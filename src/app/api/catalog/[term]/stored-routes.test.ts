@@ -1,3 +1,8 @@
+/**
+ * Copyright (C) 2026 Term Organize contributors.
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
