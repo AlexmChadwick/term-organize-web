@@ -174,13 +174,13 @@ describe("raw catalog email check", () => {
     expect(prose("jo&#x40;example.org").length).toBeGreaterThan(0);
     expect(prose("jo%40example.org").length).toBeGreaterThan(0);
     expect(prose("jo\uff20example.org").length).toBeGreaterThan(0);
-    expect(prose("jo\ufe6bexample.org").length).toBeGreaterThan(0);
     expect(prose("jo@example&period;org").length).toBeGreaterThan(0);
   });
 
   it("catches a small commercial at (U+FE6B) in prose", () => {
     expect(prose("jo\ufe6bexample.org").length).toBeGreaterThan(0);
-    expect(prose("jo\ufe6bneu.edu")).toEqual([]);
+    // Candidates come from the pre-NFKC text, so a lookalike at sign is flagged even before an allowed domain.
+    expect(prose("jo\ufe6bneu.edu").length).toBeGreaterThan(0);
   });
 
   it("allows encoded allowed addresses", () => {
