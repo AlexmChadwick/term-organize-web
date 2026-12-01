@@ -174,6 +174,7 @@ describe("raw catalog email check", () => {
     expect(prose("jo&#x40;example.org").length).toBeGreaterThan(0);
     expect(prose("jo%40example.org").length).toBeGreaterThan(0);
     expect(prose("jo\uff20example.org").length).toBeGreaterThan(0);
+    expect(prose("jo\ufe6bexample.org").length).toBeGreaterThan(0);
     expect(prose("jo@example&period;org").length).toBeGreaterThan(0);
   });
 
