@@ -8,6 +8,14 @@ This repository does not include a hosted site. Run it locally.
 
 Course titles, descriptions, seats, and instructor names come from Northeastern’s public class search at <https://nubanner.neu.edu/StudentRegistrationSsb>. Program text comes from the public academic catalog at <https://catalog.northeastern.edu>. That material is © Northeastern University and is not covered by this project’s license. Fall 2026 and Spring 2027 ship in this repo as `data/term-202710.json.gz` and `data/term-202730.json.gz`.
 
+## Platforms
+
+- macOS and iOS (Swift reference): [Northeastern-Term-Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize)
+- Web (this repository)
+- Android: [term-organize-android](https://github.com/AlexmChadwick/term-organize-android)
+- Linux: [term-organize-linux](https://github.com/AlexmChadwick/term-organize-linux)
+- Windows: [term-organize-windows](https://github.com/AlexmChadwick/term-organize-windows)
+
 ## Run locally
 
 Node.js 22.13 or newer (see `engines` in `package.json`) and npm.
