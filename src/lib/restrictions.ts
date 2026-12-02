@@ -77,12 +77,21 @@ export function sectionCpsNote(restrictions: readonly SectionRestriction[] | nul
   return sectionIsCpsOnly(restrictions) === true ? CPS_ONLY_NOTE : null;
 }
 
-/** Course caption from the sections whose restrictions have been loaded. Unknown sections add nothing. */
+/**
+ * Course caption. Nothing when no section is known to be CPS-only. The full note only when
+ * every section's restrictions were loaded and all of them are CPS-only. The shorter note
+ * when at least one is CPS-only and the rest are not, or not yet loaded.
+ */
 export function courseCpsNote(sections: readonly { restrictions?: readonly SectionRestriction[] | null }[]): string | null {
-  const known = sections.filter((section) => section.restrictions != null);
-  if (known.length === 0) return null;
-  const flags = known.map((section) => sectionIsCpsOnly(section.restrictions) === true);
-  if (flags.every(Boolean)) return CPS_ONLY_NOTE;
-  if (flags.some(Boolean)) return CPS_SOME_NOTE;
-  return null;
+  let cps = 0;
+  let knownNotCps = 0;
+  for (const section of sections) {
+    const flag = sectionIsCpsOnly(section.restrictions);
+    if (flag === true) cps += 1;
+    else if (flag === false) knownNotCps += 1;
+  }
+  if (cps === 0) return null;
+  const unknown = sections.length - cps - knownNotCps;
+  if (knownNotCps === 0 && unknown === 0) return CPS_ONLY_NOTE;
+  return CPS_SOME_NOTE;
 }

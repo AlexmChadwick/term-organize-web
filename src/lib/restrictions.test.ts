@@ -31,14 +31,17 @@ describe("section restrictions", () => {
     expect(sectionIsCpsOnly(undefined)).toBeNull();
   });
 
-  it("shows the full note only when every loaded section is CPS-only", () => {
+  it("shows the full note only when every section is known and CPS-only", () => {
     const cps = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc]));
     const open = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc, "Undergraduate"]));
     expect(courseCpsNote([])).toBeNull();
     expect(courseCpsNote([{ restrictions: null }, { restrictions: undefined }])).toBeNull();
-    expect(courseCpsNote([{ restrictions: cps }, { restrictions: null }])).toBe(CPS_ONLY_NOTE);
-    expect(courseCpsNote([{ restrictions: cps }, { restrictions: cps }])).toBe(CPS_ONLY_NOTE);
-    expect(courseCpsNote([{ restrictions: cps }, { restrictions: open }])).toBe(CPS_SOME_NOTE);
     expect(courseCpsNote([{ restrictions: open }])).toBeNull();
+    expect(courseCpsNote([{ restrictions: open }, { restrictions: null }])).toBeNull();
+    expect(courseCpsNote([{ restrictions: cps }])).toBe(CPS_ONLY_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: cps }])).toBe(CPS_ONLY_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: null }])).toBe(CPS_SOME_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: cps }, { restrictions: null }])).toBe(CPS_SOME_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: open }])).toBe(CPS_SOME_NOTE);
   });
 });
