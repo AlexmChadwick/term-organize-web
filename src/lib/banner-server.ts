@@ -297,6 +297,15 @@ async function loadSectionRestrictions(term: string, sections: CourseSection[]):
   }
 }
 
+/** Course keys that have at least one section whose restrictions are not loaded yet. */
+function courseKeysMissingRestrictions(catalog: TermCatalog): Set<string> {
+  const missing = new Set<string>();
+  for (const section of catalog.sections) {
+    if (section.restrictions == null) missing.add(keyId(section));
+  }
+  return missing;
+}
+
 async function fillTermCourseDetailsOnce(termCode: string, limit: number): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
   const source = await loadBestCatalog(termCode);
   if (!source) return null;
@@ -305,7 +314,10 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number): Promi
     courses: source.courses.map((course) => ({ ...course, postreqs: [...course.postreqs] })),
     sections: source.sections.map((section) => ({ ...section, meetings: section.meetings.map((meeting) => ({ ...meeting })) })),
   };
-  const pending = catalog.courses.filter((course) => !course.detailsLoaded);
+  // A course needs a pass when its details are missing OR any of its sections still has
+  // unknown restrictions; bundled catalogs ship detailsLoaded with restrictions unloaded.
+  const missingRestrictions = courseKeysMissingRestrictions(catalog);
+  const pending = catalog.courses.filter((course) => !course.detailsLoaded || missingRestrictions.has(keyId(course)));
   const batch = pending.slice(0, Math.max(1, limit));
   if (!batch.length) return { filled: 0, remaining: 0, catalog };
   const subjects = catalog.subjects.length ? catalog.subjects : await fetchSubjects(termCode).catch(() => [] as Subject[]);
@@ -319,12 +331,14 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number): Promi
       return;
     }
     try {
-      Object.assign(course, await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics));
-      if (course.specialTopics) {
-        for (const section of sections) {
-          if (section.description != null) continue;
-          const html = await postForm("searchResults/getCourseDescription", termCode, section.crn).catch(() => "");
-          section.description = parseDescription(html);
+      if (!course.detailsLoaded) {
+        Object.assign(course, await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics));
+        if (course.specialTopics) {
+          for (const section of sections) {
+            if (section.description != null) continue;
+            const html = await postForm("searchResults/getCourseDescription", termCode, section.crn).catch(() => "");
+            section.description = parseDescription(html);
+          }
         }
       }
       await loadSectionRestrictions(termCode, sections);
@@ -334,7 +348,8 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number): Promi
   });
   recomputePostreqs(catalog);
   await saveBuiltCatalog(catalog);
-  const remaining = catalog.courses.filter((course) => !course.detailsLoaded).length;
+  const stillMissing = courseKeysMissingRestrictions(catalog);
+  const remaining = catalog.courses.filter((course) => !course.detailsLoaded || stillMissing.has(keyId(course))).length;
   return { filled: batch.length, remaining, catalog };
 }
 
@@ -518,6 +533,8 @@ export async function refreshCourse(term: string, subject: string, number: strin
       }
     }
   }
+  // Live sections arrive without restrictions; fetch them so CPS-only notes populate.
+  await loadSectionRestrictions(term, sections);
   const value = { sections, coursePatch: patch };
   cache.set(key, { at: Date.now(), value });
   return value;
