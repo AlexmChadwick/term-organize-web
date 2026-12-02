@@ -1,6 +1,6 @@
 "use client";
 
-import { WeekCalendar, blocksFromSections, courseHref, type CalendarBlock } from "@/components/bits";
+import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type CalendarBlock } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
@@ -12,15 +12,17 @@ import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, sectionChoice, sectionsConflict, termName, timeLabel } from "@/lib/models";
+import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
 import { generateOffThread } from "@/lib/schedule/generate-client";
 import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
+import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { newId } from "@/lib/user";
+import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 
@@ -65,18 +67,21 @@ export default function SchedulePage() {
 
   const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
 
-  const conflicts = useMemo(() => {
-    const pairs: string[] = [];
-    for (let i = 0; i < selected.length; i++) {
-      for (let j = i + 1; j < selected.length; j++) {
-        if (sectionsConflict(selected[i]!, selected[j]!)) pairs.push(`${selected[i]!.subject} ${selected[i]!.number} overlaps ${selected[j]!.subject} ${selected[j]!.number}.`);
-      }
-    }
-    return pairs;
-  }, [selected]);
+  const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
+
+  const notices = useMemo(() => {
+    if (!resolved) return [];
+    return scheduleNotices(resolved, index ? termName(index.catalog.term) : termCode, !index);
+  }, [resolved, index, termCode]);
 
   function current() {
     return active ?? ensurePlan();
+  }
+
+  function applyNoticeFix(notice: ScheduleNotice) {
+    if (!active || !notice.fix || notice.fix.kind !== "removeSections") return;
+    const crns = notice.fix.crns;
+    updatePlan(active.id, (item) => removeStaleCRNs(crns, item));
   }
 
   function colorFor(section: CourseSection) {
@@ -338,10 +343,22 @@ export default function SchedulePage() {
         </div>
 
         <div className="grid gap-4">
-          {conflicts.length ? (
-            <div className="card border-bad p-4 text-sm text-bad">
-              {conflicts.map((line) => (
-                <p key={line}>{line}</p>
+          {notices.length ? (
+            <div className="grid gap-2">
+              {notices.map((notice) => (
+                <div key={notice.id} className={`card p-4 text-sm ${noticeSeverityClass(notice.severity)}`}>
+                  <p className="font-semibold">{notice.title}</p>
+                  {notice.lines.map((line) => (
+                    <p key={line} className="mt-1 opacity-80">
+                      {line}
+                    </p>
+                  ))}
+                  {notice.fix && notice.fixTitle ? (
+                    <Button className="tiny mt-2" variant="ghost" type="button" onClick={() => applyNoticeFix(notice)}>
+                      {notice.fixTitle}
+                    </Button>
+                  ) : null}
+                </div>
               ))}
             </div>
           ) : null}
@@ -353,6 +370,29 @@ export default function SchedulePage() {
               showWeekends={user.preferences.showWeekends}
             />
           </section>
+          {resolved?.untimed.length ? (
+            <section className="card p-4">
+              <h2 className="font-semibold">Online / TBA</h2>
+              <p className="text-sm text-muted">Chosen sections without a set weekly meeting time.</p>
+              <ul className="mt-2 grid gap-2">
+                {resolved.untimed.map(({ entry, section }) => (
+                  <li key={section.crn} className="flex items-center gap-3 rounded-2xl border border-line p-3" style={{ borderColor: courseColorAt(entry.planCourse.colorIndex).stroke }}>
+                    {sectionIsOnline(section) ? (
+                      <Wifi className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                    ) : (
+                      <Clock className="h-4 w-4 shrink-0 text-muted" aria-hidden="true" />
+                    )}
+                    <div>
+                      <Link className="font-semibold underline" href={sectionHref(termCode, section.crn)}>
+                        {keyId({ subject: section.subject, number: section.number })} · {section.sectionNumber ? `${section.classType} ${section.sectionNumber}` : section.classType}
+                      </Link>
+                      <p className="text-sm text-muted">{scheduleSummary(section)}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="ghost" onClick={() => copyCrns(selected)}>
               Copy CRNs
@@ -665,6 +705,12 @@ function EmptyGeneration({
       {degree && semesterID && blocking.length ? <SemesterMoves plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
     </div>
   );
+}
+
+function noticeSeverityClass(severity: ScheduleNotice["severity"]): string {
+  if (severity === "error") return "border-bad text-bad";
+  if (severity === "warning") return "border-warn text-warn";
+  return "border-line text-muted";
 }
 
 function minutesToTime(minutes?: number | null): string {
