@@ -24,6 +24,12 @@ describe("section restrictions", () => {
     expect(parseRestrictions("<p>Not all restrictions are listed for this section.</p>")).toEqual([]);
   });
 
+  it("returns an empty list for the no-restriction markers", () => {
+    expect(parseRestrictions("<div>No restriction information available.</div>")).toEqual([]);
+    expect(parseRestrictions("<div>This section has no restrictions.</div>")).toEqual([]);
+    expect(parseRestrictions("<div>NO RESTRICTION</div>")).toEqual([]);
+  });
+
   it("treats only-CPS levels or colleges as CPS-only and ignores cannot lists", () => {
     const onlyUc = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc]));
     const mixed = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc, "Undergraduate", "Graduate"]));

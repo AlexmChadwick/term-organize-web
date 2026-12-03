@@ -9,7 +9,7 @@
 
 import path from "node:path";
 import { catalogCodesContain, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, subjectLookup, type BannerSection } from "./banner";
-import { parseRestrictions } from "./restrictions";
+import { parseRestrictions, type SectionRestriction } from "./restrictions";
 import { listStoredTermCodes, loadBestCatalog, normalizeBundledCatalog, saveBuiltCatalog } from "./catalog-store";
 import { publishedInstructorEmail } from "./instructor-email";
 import type { CourseInfo } from "./course-info";
@@ -228,6 +228,8 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
 }
 
 const DETAIL_BATCH = 24;
+/** Consecutive no-progress passes per course, by term, so the fill rotates past unreadable courses. */
+const fillStalls = new Map<string, Map<string, number>>();
 const detailQueues = new Map<string, Promise<unknown>>();
 
 function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
@@ -279,29 +281,73 @@ async function mapPool<T>(items: T[], limit: number, run: (item: T) => Promise<v
  * Reads this term's own course descriptions from Banner for courses that are still stubs.
  * One call covers a batch so the request stays short; call again until `remaining` is 0.
  */
-export function fillTermCourseDetails(termCode: string, limit = DETAIL_BATCH): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
-  return enqueueDetail(termCode, () => fillTermCourseDetailsOnce(termCode, limit));
+export function fillTermCourseDetails(
+  termCode: string,
+  limit = DETAIL_BATCH,
+  restrictionBudget = RESTRICTION_FILL_BUDGET,
+): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
+  return enqueueDetail(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
 }
 
 /** At most this many restriction reads per call, so a user-facing GET stays short. */
 const RESTRICTION_SECTION_CAP = 12;
 
 /**
- * One restriction page per section, a single attempt each with no retry, and a short
- * pause between reads. The first failure stops the pass: that section and the rest stay
- * unknown instead of multiplying Banner load while it is rate limiting.
+ * Total restriction reads the details fill makes per term for the life of the server process.
+ * A bundled term has about 8.4k sections; this covers them with room for retries and keeps a
+ * stuck or hostile loop from running forever. Progress is saved, so a restart continues.
  */
-async function loadSectionRestrictions(term: string, sections: CourseSection[]): Promise<void> {
+const RESTRICTION_FILL_BUDGET = 10_000;
+const fillBudgetUsed = new Map<string, number>();
+
+/** Restrictions read so far, by term and CRN, so live refreshes continue past the per-call cap. */
+const restrictionMemo = new Map<string, SectionRestriction[]>();
+const RESTRICTION_MEMO_MAX = 20_000;
+
+function rememberRestrictions(term: string, crn: string, restrictions: SectionRestriction[]): void {
+  if (restrictionMemo.size >= RESTRICTION_MEMO_MAX) {
+    const oldest = restrictionMemo.keys().next().value;
+    if (oldest !== undefined) restrictionMemo.delete(oldest);
+  }
+  restrictionMemo.set(`${term}|${crn}`, restrictions);
+}
+
+/** Fills known restrictions from the stored catalog and earlier reads. No Banner requests. */
+function seedRestrictions(term: string, sections: CourseSection[], stored: TermCatalog | null): void {
+  const known = new Map<string, SectionRestriction[]>();
+  for (const section of stored?.sections ?? []) {
+    if (section.restrictions != null) known.set(section.crn, section.restrictions);
+  }
+  for (const section of sections) {
+    if (section.restrictions != null) continue;
+    const found = restrictionMemo.get(`${term}|${section.crn}`) ?? known.get(section.crn);
+    if (found) section.restrictions = found;
+  }
+}
+
+/**
+ * One restriction page per section that is still unknown, a single attempt each with no
+ * retry, and a short pause between reads. The cap counts only those requests, so sections
+ * seeded from the catalog or an earlier read do not use it up. The first failure stops the
+ * pass: that section and the rest stay unknown instead of multiplying Banner load while it
+ * is rate limiting. `budget`, when given, is shared across a fill batch and stops it when spent.
+ */
+async function loadSectionRestrictions(term: string, sections: CourseSection[], budget?: { left: number }): Promise<void> {
   let requested = 0;
   for (const section of sections) {
     if (section.restrictions != null) continue;
     if (requested >= RESTRICTION_SECTION_CAP) break;
+    if (budget) {
+      if (budget.left <= 0) break;
+      budget.left -= 1;
+    }
     requested += 1;
     try {
       const html = await postFormOnce("searchResults/getRestrictions", term, section.crn);
       const parsed = parseRestrictions(html);
       if (parsed == null) break;
       section.restrictions = parsed;
+      rememberRestrictions(term, section.crn, parsed);
     } catch {
       break;
     }
@@ -318,7 +364,7 @@ function courseKeysMissingRestrictions(catalog: TermCatalog): Set<string> {
   return missing;
 }
 
-async function fillTermCourseDetailsOnce(termCode: string, limit: number): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
+async function fillTermCourseDetailsOnce(termCode: string, limit: number, restrictionBudget: number): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
   const source = await loadBestCatalog(termCode);
   if (!source) return null;
   const catalog: TermCatalog = {
@@ -328,16 +374,40 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number): Promi
   };
   // A course needs a pass when its details are missing OR any of its sections still has
   // unknown restrictions; bundled catalogs ship detailsLoaded with restrictions unloaded.
+  // Once the per-term budget is spent, only missing details count; the rest wait for a live refresh.
+  const budget = { left: restrictionBudget - (fillBudgetUsed.get(termCode) ?? 0) };
+  const budgetStart = budget.left;
+  const stalls = fillStalls.get(termCode) ?? new Map<string, number>();
+  fillStalls.set(termCode, stalls);
+  const needsPass = (course: Course, missing: Set<string>) => !course.detailsLoaded || (budget.left > 0 && missing.has(keyId(course)));
   const missingRestrictions = courseKeysMissingRestrictions(catalog);
-  const pending = catalog.courses.filter((course) => !course.detailsLoaded || missingRestrictions.has(keyId(course)));
+  // Courses that made no progress in an earlier call go last, so an unreadable head cannot block the rest.
+  const pending = catalog.courses
+    .filter((course) => needsPass(course, missingRestrictions))
+    .map((course, index) => ({ course, index, stalled: stalls.get(keyId(course)) ?? 0 }))
+    .sort((a, b) => a.stalled - b.stalled || a.index - b.index)
+    .map((item) => item.course);
   const batch = pending.slice(0, Math.max(1, limit));
   if (!batch.length) return { filled: 0, remaining: 0, catalog };
   const subjects = catalog.subjects.length ? catalog.subjects : await fetchSubjects(termCode).catch(() => [] as Subject[]);
   const lookup = subjectLookup(subjects);
   if (!catalog.subjects.length && subjects.length) catalog.subjects = subjects;
+  const unknownBefore = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
   await mapPool(batch, 4, async (course) => {
     const sections = catalog.sections.filter((section) => section.subject === course.subject && section.number === course.number);
     const crn = sections[0]?.crn;
+    const detailsBefore = course.detailsLoaded;
+    const unknown = unknownBefore(sections);
+    try {
+      await fillCourse(course, sections, crn);
+    } finally {
+      const progressed = (!detailsBefore && course.detailsLoaded) || unknownBefore(sections) < unknown;
+      const done = course.detailsLoaded && unknownBefore(sections) === 0;
+      if (progressed || done) stalls.delete(keyId(course));
+      else stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
+    }
+  });
+  async function fillCourse(course: Course, sections: CourseSection[], crn: string | undefined) {
     if (!crn) {
       course.detailsLoaded = true;
       return;
@@ -353,15 +423,16 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number): Promi
           }
         }
       }
-      await loadSectionRestrictions(termCode, sections);
+      await loadSectionRestrictions(termCode, sections, budget);
     } catch {
       course.detailsLoaded = true;
     }
-  });
+  }
+  fillBudgetUsed.set(termCode, (fillBudgetUsed.get(termCode) ?? 0) + (budgetStart - budget.left));
   recomputePostreqs(catalog);
   await saveBuiltCatalog(catalog);
   const stillMissing = courseKeysMissingRestrictions(catalog);
-  const remaining = catalog.courses.filter((course) => !course.detailsLoaded || stillMissing.has(keyId(course))).length;
+  const remaining = catalog.courses.filter((course) => needsPass(course, stillMissing)).length;
   return { filled: batch.length, remaining, catalog };
 }
 
@@ -572,7 +643,9 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
       }
     }
   }
-  // Live sections arrive without restrictions; fetch them so CPS-only notes populate.
+  // Live sections arrive without restrictions. Seed what the catalog or an earlier read knows,
+  // then fetch only the unknown ones (capped per call), so sections past the cap fill in later.
+  seedRestrictions(term, sections, await loadBestCatalog(term).catch(() => null));
   await loadSectionRestrictions(term, sections);
   const value = { sections, coursePatch: patch };
   cache.set(key, { at: Date.now(), value });
