@@ -8,7 +8,7 @@ import { courseUseName, resultFor, ruleResults, runDegreeAudit, type DegreeAudit
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { applyReorderSuggestion } from "@/lib/degree/reordering";
 import { course, emptyPlan, requirements, substitution, term } from "@/lib/degree/swift-fixtures";
-import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, newDegreePlanDraft } from "@/lib/degree-logic";
+import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, removePlanCourseRow } from "@/lib/degree-logic";
 import { keyId, type CourseKey } from "@/lib/models";
 import { allRules } from "@/lib/requirements";
 import type { SchedulePlan } from "@/lib/user";
@@ -140,6 +140,101 @@ describe("degree plan duplicate rows", () => {
     const again = scheduleForDegreePlan(plans, semester, "202710");
     expect(again?.isNew).toBe(false);
     expect(plans).toHaveLength(1);
+  });
+
+  it("gives each duplicated row its own warning note", () => {
+    const plan = emptyPlan("Rows");
+    const first = course("CS 4973", 4, "Seminar");
+    const second = course("CS 4973", 4, "Seminar");
+    plan.terms = [term("fall", "fall", 2026, [first, second])];
+    const note = "Listed more than once in Fall 2026. Each copy still counts.";
+    expect(duplicateRowNote(plan, first, "Fall 2026")).toBe(note);
+    expect(duplicateRowNote(plan, second, "Fall 2026")).toBe(note);
+
+    const mixed = emptyPlan("Mixed rows");
+    const done = course("CS 4973", 4, "Seminar");
+    const planned = course("CS 4973", 4, "Seminar");
+    mixed.completed = [done];
+    mixed.terms = [term("spring", "spring", 2027, [planned])];
+    expect(duplicateRowNote(mixed, planned, "Spring 2027")).toBe("Already in your completed courses. Each copy still counts.");
+    expect(duplicateRowNote(mixed, done)).toBe("Also planned in Spring 2027. Each copy still counts.");
+
+    const across = emptyPlan("Across terms");
+    const fallRow = course("CS 4973", 4, "Seminar");
+    const springRow = course("CS 4973", 4, "Seminar");
+    across.terms = [term("fall", "fall", 2026, [fallRow]), term("spring", "spring", 2027, [springRow])];
+    expect(duplicateRowNote(across, fallRow, "Fall 2026")).toBe("Also planned in Spring 2027. Each copy still counts.");
+    expect(duplicateRowNote(across, springRow, "Spring 2027")).toBe("Also planned in Fall 2026. Each copy still counts.");
+
+    const doneTwice = emptyPlan("Completed twice");
+    const a = course("CS 4973", 4, "Seminar");
+    const b = course("CS 4973", 4, "Seminar");
+    doneTwice.completed = [a, b];
+    expect(duplicateRowNote(doneTwice, a)).toBe("Listed more than once in completed courses. Each copy still counts.");
+    expect(duplicateRowNote(doneTwice, b)).toBe("Listed more than once in completed courses. Each copy still counts.");
+
+    const differentCrn = emptyPlan("Different CRNs");
+    differentCrn.terms = [
+      term("fall", "fall", 2026, [
+        { ...course("CS 4973", 4, "Seminar"), crn: "10001" },
+        { ...course("CS 4973", 4, "Seminar"), crn: "10002" },
+      ]),
+    ];
+    const [pinnedA, pinnedB] = differentCrn.terms[0]!.courses;
+    expect(duplicateRowNote(differentCrn, pinnedA!, "Fall 2026")).toBeNull();
+    expect(duplicateRowNote(differentCrn, pinnedB!, "Fall 2026")).toBeNull();
+
+    const topical = emptyPlan("Topics");
+    const t1 = course("CS 4973", 4, "Special Topics");
+    const t2 = course("CS 4973", 4, "Special Topics");
+    topical.terms = [term("fall", "fall", 2026, [t1, t2])];
+    expect(duplicateRowNote(topical, t1, "Fall 2026")).toBeNull();
+    expect(duplicateRowNote(topical, t2, "Fall 2026")).toBeNull();
+
+    const plain = emptyPlan("Plain");
+    const solo = course("CS 3000", 4, "Algorithms and Data");
+    plain.terms = [term("fall", "fall", 2026, [solo])];
+    expect(duplicateRowNote(plain, solo, "Fall 2026")).toBeNull();
+  });
+
+  it("keeps the catalog title on a second copy so the topic exemption still works", () => {
+    const topics = () => ({ title: "Special Topics in Computer Science", credits: 4 });
+    const first = planCourseFromDraft("CS 4973", topics);
+    const second = planCourseFromDraft("CS 4973", topics);
+    expect(first.title).toBe("Special Topics in Computer Science");
+    expect(second.title).toBe("Special Topics in Computer Science");
+    const plan = emptyPlan("From draft");
+    plan.terms = [term("fall", "fall", 2026, [first, second])];
+    expect(duplicateKeys(plan)).toEqual(new Set());
+    expect(duplicateRowNote(plan, second, "Fall 2026")).toBeNull();
+
+    const unlisted = planCourseFromDraft("CS 4973", () => null);
+    const unlisted2 = planCourseFromDraft("CS 4973", () => null);
+    expect(unlisted.title).toBe("CS 4973");
+    expect(unlisted2.title).toBe("CS 4973");
+    const fallbackPlan = emptyPlan("Fallback");
+    fallbackPlan.terms = [term("fall", "fall", 2026, [unlisted, unlisted2])];
+    expect(duplicateKeys(fallbackPlan)).toEqual(new Set(["CS 4973"]));
+    expect(duplicateRowNote(fallbackPlan, unlisted2, "Fall 2026")).toBe("Listed more than once in Fall 2026. Each copy still counts.");
+  });
+
+  it("removes only the one row that was removed", () => {
+    const plan = emptyPlan("Remove one");
+    const first = course("CS 4973", 4, "Seminar");
+    const second = course("CS 4973", 4, "Seminar");
+    plan.terms = [term("fall", "fall", 2026, [first, second])];
+    const after = removePlanCourseRow(plan, first.id);
+    expect(after.terms[0]!.courses.map((course) => course.id)).toEqual([second.id]);
+    expect(duplicateKeys(after)).toEqual(new Set());
+    expect(plan.terms[0]!.courses).toHaveLength(2);
+
+    const completedPlan = emptyPlan("Remove completed row");
+    const doneA = course("CS 4973", 4, "Seminar");
+    const doneB = course("CS 4973", 4, "Seminar");
+    completedPlan.completed = [doneA, doneB];
+    const afterDone = removePlanCourseRow(completedPlan, doneB.id);
+    expect(afterDone.completed.map((course) => course.id)).toEqual([doneA.id]);
+    expect(duplicateKeys(afterDone)).toEqual(new Set());
   });
 
   it("moves one duplicate row and leaves the other", () => {
