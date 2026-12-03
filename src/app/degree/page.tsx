@@ -14,7 +14,7 @@ import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide
 import { courseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
-import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, newDegreePlanDraft, planCourseRows, planTermMatches, prerequisiteStatus, termCreditTotal } from "@/lib/degree-logic";
+import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
@@ -468,18 +468,17 @@ function PlanEditor({
     const key = parseCourseKey(draft);
     const place = key ? duplicateAddPlace(plan, key, where) : null;
     setAddNote(key && place ? { id: keyId(key), text: duplicateAddNote(place) } : null);
-    const listed = key && index ? index.course(key) : null;
-    const choice = listed ? catalogChoice(listed) : null;
-    const course: DegreePlanCourse = {
-      id: newId(),
-      key,
-      label: key ? keyId(key) : draft.trim(),
-      title: key ? keyId(key) : draft.trim(),
-      credits: choice?.credits ?? 4,
-      ...(choice?.creditLow != null && choice.creditHigh != null ? { creditLow: choice.creditLow, creditHigh: choice.creditHigh } : {}),
-    };
+    const course = planCourseFromDraft(draft, (lookupKey) => {
+      if (!index) return null;
+      const listed = index.course(lookupKey);
+      return listed ? catalogChoice(listed) : null;
+    });
     if (where === "completed") onChange({ ...plan, completed: [...plan.completed, course] });
     else onChange({ ...plan, terms: plan.terms.map((term, index) => (index === where ? { ...term, courses: [...term.courses, course] } : term)) });
+  }
+
+  function removeRow(courseId: string) {
+    onChange(removePlanCourseRow(plan, courseId));
   }
 
   return (
@@ -531,7 +530,7 @@ function PlanEditor({
       ) : null}
       <div>
         <h3 className="font-semibold">Completed</h3>
-        <CourseList plan={plan} courses={plan.completed} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onChange={(courses) => onChange({ ...plan, completed: courses })} />
+        <CourseList plan={plan} courses={plan.completed} duplicates={duplicates} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, completed: courses })} />
       </div>
       {plan.terms.map((term, termIndex) => (
         <div key={term.id} className="rounded-2xl border border-line p-3">
@@ -552,7 +551,7 @@ function PlanEditor({
               Remove semester
             </Button>
           </div>
-          <CourseList plan={plan} courses={term.courses} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onChange={(courses) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, courses } : item)) })} />
+          <CourseList plan={plan} courses={term.courses} duplicates={duplicates} termName={`${PLAN_SEASON_SHORT[term.season]} ${term.year}`} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, courses } : item)) })} />
           <ul className="mt-2 text-sm">
             {term.courses.map((course) => {
               if (!course.key) return null;
@@ -624,7 +623,10 @@ function catalogChoice(course: { title: string; minCredits: number; maxCredits: 
 function CourseList({
   plan,
   courses,
+  duplicates,
+  termName,
   onChange,
+  onRemoveRow,
   onCredits,
   termCode,
   retiredNote,
@@ -632,7 +634,10 @@ function CourseList({
 }: {
   plan: DegreePlan;
   courses: DegreePlanCourse[];
+  duplicates: Set<string>;
+  termName?: string;
   onChange: (courses: DegreePlanCourse[]) => void;
+  onRemoveRow: (courseId: string) => void;
   onCredits: (courseId: string, credits: number) => void;
   termCode: string;
   retiredNote: (key: CourseKey) => string | null;
@@ -641,28 +646,32 @@ function CourseList({
   if (!courses.length) return <p className="mt-2 text-sm text-muted">None yet.</p>;
   return (
     <ul className="mt-2 grid gap-2">
-      {courses.map((course) => (
-        <li key={course.id} className="flex flex-wrap items-center gap-2 text-sm">
-          {course.key ? (
-            <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
-              {courseCopyLabel(plan, course)}
-            </Link>
-          ) : (
-            <span className="font-semibold">{course.label}</span>
-          )}
-          {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
-          <TextInput className="max-w-[220px] py-1" value={course.title} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))} />
-          {rowIsVariable(course) ? (
-            <CreditStepper credits={course.credits} low={course.creditLow!} high={course.creditHigh!} onChange={(value) => onCredits(course.id, value)} />
-          ) : (
-            <TextInput className="w-20 py-1" value={String(course.credits)} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, credits: Number(event.target.value) || 0 } : item)))} />
-          )}
-          {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
-          <button type="button" className="text-muted" onClick={() => onChange(courses.filter((item) => item.id !== course.id))}>
-            Remove
-          </button>
-        </li>
-      ))}
+      {courses.map((course) => {
+        const note = course.key && duplicates.has(keyId(course.key)) ? duplicateRowNote(plan, course, termName) : null;
+        return (
+          <li key={course.id} className="flex flex-wrap items-center gap-2 text-sm">
+            {course.key ? (
+              <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
+                {courseCopyLabel(plan, course)}
+              </Link>
+            ) : (
+              <span className="font-semibold">{course.label}</span>
+            )}
+            {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
+            <TextInput className="max-w-[220px] py-1" value={course.title} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))} />
+            {rowIsVariable(course) ? (
+              <CreditStepper credits={course.credits} low={course.creditLow!} high={course.creditHigh!} onChange={(value) => onCredits(course.id, value)} />
+            ) : (
+              <TextInput className="w-20 py-1" value={String(course.credits)} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, credits: Number(event.target.value) || 0 } : item)))} />
+            )}
+            {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
+            {note ? <p className="basis-full text-xs text-warn">{note}</p> : null}
+            <button type="button" className="text-muted" onClick={() => onRemoveRow(course.id)}>
+              Remove
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
 }

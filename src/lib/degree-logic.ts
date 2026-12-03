@@ -10,7 +10,7 @@
 import type { CatalogIndex } from "./catalog-index";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
-import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
+import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
 import type { SchedulePlan } from "./user";
@@ -230,6 +230,62 @@ export function duplicatePlanNote(count: number): string {
 /** Shown when a course number is added somewhere it already exists. */
 export function duplicateAddNote(term: string): string {
   return `Already in ${term}. Adding it again keeps both copies.`;
+}
+
+/**
+ * The non-blocking warning for one duplicated row, or null when the row is not
+ * duplicated. Every copy of a duplicated course number gets its own note:
+ * completed-vs-completed, completed-vs-planned, and planned-vs-planned all warn.
+ * `termName` names the semester a planned row sits in (e.g. "Fall 2026").
+ */
+export function duplicateRowNote(plan: DegreePlan, course: DegreePlanCourse, termName?: string): string | null {
+  if (!course.key || !duplicateKeys(plan).has(keyId(course.key))) return null;
+  const key = course.key;
+  const named = (term: DegreePlanTerm) => `${PLAN_SEASON_SHORT[term.season]} ${term.year}`;
+  const holds = (courses: readonly DegreePlanCourse[]) => courses.some((item) => item.id !== course.id && item.key != null && sameKey(item.key, key));
+  if (plan.completed.some((item) => item.id === course.id)) {
+    const planned = plan.terms.filter((term) => holds(term.courses));
+    return planned.length > 0
+      ? `Also planned in ${planned.map(named).join(", ")}. Each copy still counts.`
+      : "Listed more than once in completed courses. Each copy still counts.";
+  }
+  if (holds(plan.completed)) return "Already in your completed courses. Each copy still counts.";
+  const ownTerm = plan.terms.find((term) => term.courses.some((item) => item.id === course.id));
+  if (ownTerm && holds(ownTerm.courses)) return `Listed more than once in ${termName ?? named(ownTerm)}. Each copy still counts.`;
+  const others = plan.terms.filter((term) => term !== ownTerm && holds(term.courses));
+  if (others.length > 0) return `Also planned in ${others.map(named).join(", ")}. Each copy still counts.`;
+  return null;
+}
+
+/** Removes exactly one row by id, leaving sibling copies of the same course number in place. */
+export function removePlanCourseRow(plan: DegreePlan, courseId: string): DegreePlan {
+  return {
+    ...plan,
+    completed: plan.completed.filter((item) => item.id !== courseId),
+    terms: plan.terms.map((term) => ({ ...term, courses: term.courses.filter((item) => item.id !== courseId) })),
+  };
+}
+
+/**
+ * Builds the row for a typed draft like "CS 4973". The catalog title is kept when
+ * the course is listed, so a second copy of a topics course keeps its own title
+ * and the "topic" duplicate exemption still applies.
+ */
+export function planCourseFromDraft(
+  draft: string,
+  lookup: (key: CourseKey) => { title: string; credits: number; creditLow?: number | null; creditHigh?: number | null } | null,
+): DegreePlanCourse {
+  const key = parseCourseKey(draft);
+  const choice = key ? lookup(key) : null;
+  const fallback = key ? keyId(key) : draft.trim();
+  return {
+    id: newId(),
+    key,
+    label: fallback,
+    title: choice?.title ?? fallback,
+    credits: choice?.credits ?? 4,
+    ...(choice?.creditLow != null && choice?.creditHigh != null ? { creditLow: choice.creditLow, creditHigh: choice.creditHigh } : {}),
+  };
 }
 
 /** Where this course number already sits, preferring the list the new row is joining. */
