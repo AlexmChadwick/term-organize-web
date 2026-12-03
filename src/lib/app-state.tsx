@@ -26,8 +26,9 @@ import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-function missingDetails(catalog: TermCatalog): boolean {
-  return catalog.courses.some((course) => !course.detailsLoaded);
+/** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
+export function missingDetails(catalog: TermCatalog): boolean {
+  return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
 }
 
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */

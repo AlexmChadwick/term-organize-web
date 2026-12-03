@@ -1,0 +1,406 @@
+/**
+ * Copyright (C) 2026 Term Organize contributors.
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Course, CourseSection, TermCatalog } from "@/lib/models";
+import { sectionIsCpsOnly, type SectionRestriction } from "@/lib/restrictions";
+
+// In-memory catalog store so fillTermCourseDetails never reads or writes data/.
+const store = vi.hoisted(() => ({
+  catalogs: new Map<string, TermCatalog>(),
+  saved: [] as TermCatalog[],
+}));
+
+vi.mock("@/lib/catalog-store", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/lib/catalog-store")>();
+  return {
+    ...original,
+    loadBestCatalog: async (term: string) => store.catalogs.get(term) ?? null,
+    saveBuiltCatalog: async (catalog: TermCatalog) => {
+      store.saved.push(catalog);
+      store.catalogs.set(catalog.term.code, catalog);
+    },
+  };
+});
+
+import { fillTermCourseDetails, refreshCourse } from "@/lib/banner-server";
+
+const UC = "CPS - Undergraduate Semester (UC)";
+
+function page(heading: string, values: string[]): string {
+  const items = values.map((value) => `<li>${value}</li>`).join("");
+  return `<h3>${heading}</h3><ul>${items}</ul>`;
+}
+
+const CPS_HTML = page("Must be enrolled in one of the following Levels:", [UC]);
+const OPEN_HTML = page("Must be enrolled in one of the following Levels:", [UC, "Undergraduate", "Graduate"]);
+
+interface Call {
+  url: string;
+  body: string;
+}
+
+let calls: Call[];
+
+function fakeResponse(body: string, cookie?: string): Response {
+  return {
+    ok: true,
+    status: 200,
+    headers: { getSetCookie: () => (cookie ? [cookie] : []) },
+    text: async () => body,
+    json: async () => JSON.parse(body),
+  } as unknown as Response;
+}
+
+function errorResponse(status: number): Response {
+  return {
+    ok: false,
+    status,
+    headers: { getSetCookie: () => [] },
+    text: async () => "",
+    json: async () => ({}),
+  } as unknown as Response;
+}
+
+function bannerSection(crn: string, subject: string, number: string) {
+  return {
+    courseReferenceNumber: crn,
+    subject,
+    courseNumber: number,
+    courseTitle: `${subject} ${number} title`,
+    sequenceNumber: "001",
+    partOfTerm: "1",
+    maximumEnrollment: 30,
+    seatsAvailable: 5,
+    enrollment: 25,
+    waitCapacity: 0,
+    waitCount: 0,
+    waitAvailable: 0,
+    scheduleTypeDescription: "Lecture",
+    campusDescription: "Boston",
+    meetingsFaculty: [],
+    sectionAttributes: [],
+  };
+}
+
+/** Routes the Banner endpoints banner-server uses; records every call. */
+function mockBannerFetch(sectionsByCourse: Record<string, ReturnType<typeof bannerSection>[]>, restrictionsByCrn: Record<string, string>, restrictionsStatus?: number) {
+  return vi.fn(async (input: unknown, init?: { body?: unknown }) => {
+    const url = String(input);
+    const rawBody = init?.body;
+    const body = typeof rawBody === "string" ? rawBody : rawBody instanceof URLSearchParams ? rawBody.toString() : "";
+    calls.push({ url, body });
+    const parsed = new URL(url);
+    const path = parsed.pathname;
+    const params = new URLSearchParams(body);
+    const crn = params.get("courseReferenceNumber") ?? "";
+    if (path.endsWith("/term/search")) return fakeResponse("", "JSESSIONID=test-session; Path=/");
+    if (path.endsWith("/searchResults/searchResults")) {
+      const key = `${parsed.searchParams.get("txt_subject") ?? ""} ${parsed.searchParams.get("txt_courseNumber") ?? ""}`;
+      const data = sectionsByCourse[key] ?? [];
+      return fakeResponse(JSON.stringify({ totalCount: data.length, data }));
+    }
+    if (path.endsWith("/searchResults/getRestrictions")) {
+      if (restrictionsStatus) return errorResponse(restrictionsStatus);
+      return fakeResponse(restrictionsByCrn[crn] ?? "<p>Not all restrictions are listed for this section.</p>");
+    }
+    if (path.endsWith("/searchResults/getFacultyMeetingTimes")) return fakeResponse("{}");
+    return fakeResponse("");
+  });
+}
+
+function fixtureSection(crn: string, subject: string, number: string, restrictions: CourseSection["restrictions"]): CourseSection {
+  return {
+    crn,
+    subject,
+    number,
+    title: `${subject} ${number}`,
+    sectionNumber: "001",
+    partOfTerm: "1",
+    seatCapacity: 30,
+    seatsRemaining: 5,
+    enrollment: 25,
+    waitlistCapacity: 0,
+    waitlistCount: 0,
+    waitlistRemaining: 0,
+    classType: "Lecture",
+    honors: false,
+    campus: "Boston",
+    meetings: [],
+    crossListCRNs: [],
+    attributes: [],
+    restrictions,
+  };
+}
+
+function fixtureCourse(subject: string, number: string, detailsLoaded: boolean): Course {
+  return {
+    subject,
+    number,
+    title: `${subject} ${number}`,
+    description: detailsLoaded ? "Loaded description." : "",
+    minCredits: 4,
+    maxCredits: 4,
+    attributes: [],
+    prereqs: null,
+    coreqs: null,
+    postreqs: [],
+    specialTopics: false,
+    college: null,
+    department: null,
+    detailsLoaded,
+  };
+}
+
+function fixtureCatalog(term: string, courses: Course[], sections: CourseSection[]): TermCatalog {
+  return {
+    version: 1,
+    term: { code: term, bannerDescription: term },
+    generatedAt: 0,
+    sectionsUpdatedAt: 0,
+    courses,
+    sections,
+    subjects: [{ code: "ITC", name: "Information Technology" }],
+    attributes: [],
+    campuses: [],
+  };
+}
+
+function restrictionCrns(): string[] {
+  return calls
+    .filter((call) => call.url.includes("getRestrictions"))
+    .map((call) => new URLSearchParams(call.body).get("courseReferenceNumber") ?? "")
+    .sort();
+}
+
+describe("refreshCourse restrictions", () => {
+  beforeEach(() => {
+    calls = [];
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("fetches getRestrictions for every live section", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockBannerFetch(
+        { "ITC 1000": [bannerSection("90001", "ITC", "1000"), bannerSection("90002", "ITC", "1000")] },
+        { "90001": CPS_HTML, "90002": OPEN_HTML },
+      ),
+    );
+    const live = await refreshCourse("202730", "ITC", "1000", [{ code: "ITC", name: "Information Technology" }]);
+    expect(live.sections).toHaveLength(2);
+    const byCrn = new Map(live.sections.map((section) => [section.crn, section]));
+    expect(sectionIsCpsOnly(byCrn.get("90001")?.restrictions)).toBe(true);
+    expect(sectionIsCpsOnly(byCrn.get("90002")?.restrictions)).toBe(false);
+    expect(restrictionCrns()).toEqual(["90001", "90002"]);
+    for (const call of calls.filter((c) => c.url.includes("getRestrictions"))) {
+      expect(new URLSearchParams(call.body).get("term")).toBe("202730");
+    }
+  });
+
+  it("makes a single attempt and stops after the first 429, leaving the rest unknown", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockBannerFetch(
+        {
+          "ITC 1100": [bannerSection("90101", "ITC", "1100"), bannerSection("90102", "ITC", "1100"), bannerSection("90103", "ITC", "1100")],
+        },
+        {},
+        429,
+      ),
+    );
+    const start = Date.now();
+    const live = await refreshCourse("202734", "ITC", "1100", [{ code: "ITC", name: "Information Technology" }]);
+    const elapsed = Date.now() - start;
+    expect(live.sections).toHaveLength(3);
+    // One attempt for the first section, then the pass stops: no 4x retry, no later sections.
+    expect(restrictionCrns()).toEqual(["90101"]);
+    expect(live.sections.every((section) => section.restrictions == null)).toBe(true);
+    // bannerFetch would sleep 400 ms per retry; a single attempt finishes fast.
+    expect(elapsed).toBeLessThan(400);
+  });
+
+  it("caps the number of restriction reads per refresh", async () => {
+    const sections = Array.from({ length: 15 }, (_, i) => bannerSection(`902${String(i).padStart(2, "0")}`, "ITC", "1200"));
+    vi.stubGlobal("fetch", mockBannerFetch({ "ITC 1200": sections }, {}));
+    const live = await refreshCourse("202735", "ITC", "1200", [{ code: "ITC", name: "Information Technology" }]);
+    expect(live.sections).toHaveLength(15);
+    expect(restrictionCrns()).toHaveLength(12);
+    const capped = live.sections.slice(12);
+    expect(capped.every((section) => section.restrictions == null)).toBe(true);
+    expect(live.sections.slice(0, 12).every((section) => section.restrictions != null)).toBe(true);
+  });
+
+  it("continues past the cap on the next refresh using earlier reads", async () => {
+    const sections = Array.from({ length: 20 }, (_, i) => bannerSection(`903${String(i).padStart(2, "0")}`, "ITC", "1250"));
+    vi.stubGlobal("fetch", mockBannerFetch({ "ITC 1250": sections }, {}));
+    const subjects = [{ code: "ITC", name: "Information Technology" }];
+    const realNow = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(realNow);
+    const first = await refreshCourse("202738", "ITC", "1250", subjects);
+    expect(first.sections.filter((section) => section.restrictions == null)).toHaveLength(8);
+    now.mockReturnValue(realNow + 120_000);
+    const second = await refreshCourse("202738", "ITC", "1250", subjects);
+    now.mockRestore();
+    expect(second.sections.every((section) => section.restrictions != null)).toBe(true);
+    // 12 then the remaining 8: no section is requested twice.
+    expect(restrictionCrns()).toHaveLength(20);
+    expect(new Set(restrictionCrns()).size).toBe(20);
+  });
+
+  it("seeds live sections from the stored catalog and does not request them", async () => {
+    const stored: SectionRestriction[] = [{ kind: "must", category: "Levels", values: [UC] }];
+    const crns = Array.from({ length: 14 }, (_, i) => `904${String(i).padStart(2, "0")}`);
+    store.catalogs.set(
+      "202739",
+      fixtureCatalog("202739", [fixtureCourse("ITC", "1260", true)], crns.slice(0, 13).map((crn) => fixtureSection(crn, "ITC", "1260", stored))),
+    );
+    vi.stubGlobal("fetch", mockBannerFetch({ "ITC 1260": crns.map((crn) => bannerSection(crn, "ITC", "1260")) }, {}));
+    const live = await refreshCourse("202739", "ITC", "1260", [{ code: "ITC", name: "Information Technology" }]);
+    expect(live.sections.every((section) => section.restrictions != null)).toBe(true);
+    expect(restrictionCrns()).toEqual([crns[13]]);
+    store.catalogs.clear();
+  });
+
+  it("dedupes concurrent refreshes of the same course", async () => {
+    vi.stubGlobal(
+      "fetch",
+      mockBannerFetch({ "ITC 1300": [bannerSection("90301", "ITC", "1300"), bannerSection("90302", "ITC", "1300")] }, { "90301": CPS_HTML, "90302": OPEN_HTML }),
+    );
+    const subjects = [{ code: "ITC", name: "Information Technology" }];
+    const [first, second] = await Promise.all([refreshCourse("202736", "ITC", "1300", subjects), refreshCourse("202736", "ITC", "1300", subjects)]);
+    expect(first).toBe(second);
+    expect(restrictionCrns()).toEqual(["90301", "90302"]);
+  });
+});
+
+describe("fillTermCourseDetails restrictions", () => {
+  beforeEach(() => {
+    calls = [];
+    store.catalogs.clear();
+    store.saved.length = 0;
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("fetches restrictions for bundled courses that already have detailsLoaded", async () => {
+    store.catalogs.set(
+      "202731",
+      fixtureCatalog(
+        "202731",
+        [fixtureCourse("ITC", "1000", true)],
+        [fixtureSection("90011", "ITC", "1000", null), fixtureSection("90012", "ITC", "1000", null)],
+      ),
+    );
+    vi.stubGlobal("fetch", mockBannerFetch({}, { "90011": CPS_HTML, "90012": OPEN_HTML }));
+    const result = await fillTermCourseDetails("202731", 10);
+    expect(result).not.toBeNull();
+    expect(result!.filled).toBe(1);
+    expect(result!.remaining).toBe(0);
+    expect(restrictionCrns()).toEqual(["90011", "90012"]);
+    // Details were already loaded, so the course detail endpoints must not be re-fetched.
+    expect(calls.some((call) => call.url.includes("getCourseDescription"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("getSectionPrerequisites"))).toBe(false);
+    expect(calls.some((call) => call.url.includes("getSectionCatalogDetails"))).toBe(false);
+    const saved = store.saved.at(-1)!;
+    const byCrn = new Map(saved.sections.map((section) => [section.crn, section]));
+    expect(sectionIsCpsOnly(byCrn.get("90011")?.restrictions)).toBe(true);
+    expect(sectionIsCpsOnly(byCrn.get("90012")?.restrictions)).toBe(false);
+  });
+
+  it("skips courses whose restrictions are already loaded", async () => {
+    const loaded: SectionRestriction[] = [{ kind: "must", category: "Levels", values: [UC] }];
+    store.catalogs.set(
+      "202732",
+      fixtureCatalog("202732", [fixtureCourse("ITC", "2000", true)], [fixtureSection("90021", "ITC", "2000", loaded)]),
+    );
+    vi.stubGlobal("fetch", mockBannerFetch({}, {}));
+    const result = await fillTermCourseDetails("202732", 10);
+    expect(result).not.toBeNull();
+    expect(result!.filled).toBe(0);
+    expect(result!.remaining).toBe(0);
+    expect(calls.some((call) => call.url.includes("getRestrictions"))).toBe(false);
+  });
+
+  it("leaves restrictions unknown and keeps the course remaining when Banner returns 429", async () => {
+    store.catalogs.set(
+      "202737",
+      fixtureCatalog(
+        "202737",
+        [fixtureCourse("ITC", "3500", true)],
+        [fixtureSection("90311", "ITC", "3500", null), fixtureSection("90312", "ITC", "3500", null)],
+      ),
+    );
+    vi.stubGlobal("fetch", mockBannerFetch({}, {}, 429));
+    const result = await fillTermCourseDetails("202737", 10);
+    expect(result).not.toBeNull();
+    expect(result!.remaining).toBe(1);
+    expect(restrictionCrns()).toEqual(["90311"]);
+    const saved = store.saved.at(-1)!;
+    expect(saved.sections.every((section) => section.restrictions == null)).toBe(true);
+  });
+
+  it("still loads details and restrictions for courses without detailsLoaded", async () => {
+    store.catalogs.set(
+      "202733",
+      fixtureCatalog("202733", [fixtureCourse("ITC", "3000", false)], [fixtureSection("90031", "ITC", "3000", null)]),
+    );
+    vi.stubGlobal("fetch", mockBannerFetch({}, { "90031": CPS_HTML }));
+    const result = await fillTermCourseDetails("202733", 10);
+    expect(result).not.toBeNull();
+    expect(result!.filled).toBe(1);
+    expect(result!.remaining).toBe(0);
+    expect(calls.some((call) => call.url.includes("getCourseDescription"))).toBe(true);
+    expect(restrictionCrns()).toEqual(["90031"]);
+    const saved = store.saved.at(-1)!;
+    expect(saved.courses[0]!.detailsLoaded).toBe(true);
+    expect(sectionIsCpsOnly(saved.sections[0]!.restrictions)).toBe(true);
+  });
+
+  it("completes on a no-restriction page", async () => {
+    store.catalogs.set(
+      "202740",
+      fixtureCatalog("202740", [fixtureCourse("ITC", "4000", true)], [fixtureSection("90401", "ITC", "4000", null)]),
+    );
+    vi.stubGlobal("fetch", mockBannerFetch({}, { "90401": "<div>No restriction information available.</div>" }));
+    const first = await fillTermCourseDetails("202740", 10);
+    expect(first!.remaining).toBe(0);
+    expect(store.saved.at(-1)!.sections[0]!.restrictions).toEqual([]);
+    const second = await fillTermCourseDetails("202740", 10);
+    expect(second!.filled).toBe(0);
+    expect(restrictionCrns()).toEqual(["90401"]);
+  });
+
+  it("rotates past courses that made no progress", async () => {
+    const courses = Array.from({ length: 30 }, (_, i) => fixtureCourse("ITC", String(5000 + i), true));
+    const sections = courses.map((course, i) => fixtureSection(`906${String(i).padStart(2, "0")}`, "ITC", course.number, null));
+    store.catalogs.set("202741", fixtureCatalog("202741", courses, sections));
+    const unreadable = Object.fromEntries(sections.slice(0, 24).map((section) => [section.crn, "<html><body>Your session has expired</body></html>"]));
+    vi.stubGlobal("fetch", mockBannerFetch({}, unreadable));
+    const remaining: number[] = [];
+    for (let i = 0; i < 3; i++) remaining.push((await fillTermCourseDetails("202741", 24))!.remaining);
+    expect(remaining).toEqual([30, 24, 24]);
+    const saved = store.saved.at(-1)!;
+    expect(saved.sections.slice(24).every((section) => section.restrictions != null)).toBe(true);
+    expect(saved.sections.slice(0, 24).every((section) => section.restrictions == null)).toBe(true);
+  });
+
+  it("stops requesting restrictions once the per-term budget is spent", async () => {
+    const courses = Array.from({ length: 6 }, (_, i) => fixtureCourse("ITC", String(7000 + i), true));
+    const sections = courses.map((course, i) => fixtureSection(`907${String(i).padStart(2, "0")}`, "ITC", course.number, null));
+    store.catalogs.set("202742", fixtureCatalog("202742", courses, sections));
+    vi.stubGlobal("fetch", mockBannerFetch({}, {}));
+    const first = await fillTermCourseDetails("202742", 24, 4);
+    expect(restrictionCrns()).toHaveLength(4);
+    expect(first!.remaining).toBe(0);
+    const second = await fillTermCourseDetails("202742", 24, 4);
+    expect(second!.filled).toBe(0);
+    expect(restrictionCrns()).toHaveLength(4);
+    expect(store.saved.at(-1)!.sections.filter((section) => section.restrictions == null)).toHaveLength(2);
+  });
+});
