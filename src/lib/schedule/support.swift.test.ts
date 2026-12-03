@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
-import { Day, keyId, parseCourseKey } from "@/lib/models";
+import { Day, keyId, parseCourseKey, scheduleSummary } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
@@ -21,6 +21,7 @@ import {
   makePlanCoursesOptional,
   parseDroppedCourses,
   removePlanCourse,
+  removeStaleCRNs,
   reorderSemester,
   restorePlanCourse,
   scheduleCarouselLayout,
@@ -151,6 +152,44 @@ describe("ScheduleSupportTests", () => {
     expect(notices.find((item) => item.id === "unlisted")?.fix).toEqual({ kind: "removeSections", crns: ["99999"] });
     expect(notices.find((item) => item.id === "orphaned")?.fix).toEqual({ kind: "removeSections", crns: ["C1"] });
     expect(notices.find((item) => item.id === "orphaned")?.fixTitle).toBe("Remove");
+  });
+
+  it("untimedCollectsSelectedSectionsWithoutWeeklyTimes", () => {
+    const timed = section("A1", "CS", "3000", [1, 3], 10, 11.5);
+    const tba = { ...section("T1", "ENGW", "1111", [2], 13, 14), meetings: [{ ...timed.meetings[0]!, days: 4, start: null, end: null }] };
+    const online = { ...section("O1", "CS", "5800", [1], 9, 10, { campus: "Online", method: "Online" }), meetings: [] };
+    const index = indexOf(
+      [catalogCourse("CS", "3000"), catalogCourse("ENGW", "1111"), catalogCourse("CS", "5800")],
+      [timed, tba, online],
+    );
+    const resolved = new ResolvedPlan(plan(["CS 3000", "ENGW 1111", "CS 5800"], ["A1", "T1", "O1"]), index);
+    expect(resolved.selectedSections.map((item) => item.crn).sort()).toEqual(["A1", "O1", "T1"]);
+    expect(resolved.untimed.map(({ section }) => section.crn).sort()).toEqual(["O1", "T1"]);
+    expect(resolved.untimed.find(({ section }) => section.crn === "O1")?.entry.key).toEqual(parseCourseKey("CS 5800"));
+    expect(scheduleSummary(online)).toBe("Asynchronous / online");
+    expect(scheduleSummary(tba)).toBe("Times TBA");
+    expect(new ResolvedPlan(plan(["CS 3000"], ["A1"]), index).untimed).toEqual([]);
+  });
+
+  it("removeStaleCRNsDropsThemFromSelectionAndFavoritesWithoutTouchingTheOriginal", () => {
+    const item = plan(["CS 3000", "MATH 2331"], ["A1", "B1", "99999"]);
+    item.favoriteCombinations = [["A1", "99999"], ["B1"]];
+    const next = removeStaleCRNs(["99999"], item);
+    expect(next.selectedCRNs).toEqual(["A1", "B1"]);
+    expect(next.favoriteCombinations).toEqual([["B1"]]);
+    expect(item.selectedCRNs).toEqual(["A1", "B1", "99999"]);
+    expect(item.favoriteCombinations).toEqual([["A1", "99999"], ["B1"]]);
+  });
+
+  it("theUnlistedNoticeFixClearsStaleCRNsEverywhere", () => {
+    const index = clashingIndex();
+    const item = plan(["CS 3000"], ["A1", "99999"]);
+    item.favoriteCombinations = [["A1", "99999"]];
+    const notice = scheduleNotices(new ResolvedPlan(item, index), "Fall 2026", false).find((entry) => entry.id === "unlisted");
+    expect(notice?.fix).toEqual({ kind: "removeSections", crns: ["99999"] });
+    const next = removeStaleCRNs(notice!.fix!.crns, item);
+    expect(next.selectedCRNs).toEqual(["A1"]);
+    expect(next.favoriteCombinations).toEqual([]);
   });
 
   it("aMissingCatalogIsReportedOnceItIsKnownToBeMissing", () => {
