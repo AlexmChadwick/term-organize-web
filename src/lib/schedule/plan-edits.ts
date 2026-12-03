@@ -134,6 +134,8 @@ export class ResolvedPlan {
   readonly orphanedCRNs: string[];
   readonly selectedSections: CourseSection[];
   readonly conflicts: ScheduleConflict[];
+  /** Selected sections without a fixed weekly time (online / TBA). */
+  readonly untimed: { entry: ResolvedEntry; section: CourseSection }[];
   readonly fullSections: { entry: ResolvedEntry; section: CourseSection }[];
   readonly missingCourses: CourseKey[];
   readonly credits: { min: number; max: number };
@@ -197,6 +199,9 @@ export class ResolvedPlan {
     const sections = entries.flatMap((entry) => entry.selected);
     this.selectedSections = sections;
     this.conflicts = conflictsAmong(sections);
+    this.untimed = entries.flatMap((entry) =>
+      entry.selected.filter((section) => weeklyMeetings(section).length === 0).map((section) => ({ entry, section })),
+    );
     this.fullSections = entries.flatMap((entry) =>
       entry.selected.filter(sectionIsFull).map((section) => ({ entry, section })),
     );
@@ -370,6 +375,19 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
     });
   }
   return items;
+}
+
+/**
+ * Drops saved CRNs from a plan: out of `selectedCRNs` and out of any favorite
+ * combination that used them. Used by the unlisted/orphaned notice's Remove fix.
+ */
+export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan): SchedulePlan {
+  const stale = new Set(crns);
+  return {
+    ...plan,
+    selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn)),
+    favoriteCombinations: plan.favoriteCombinations.filter((combination) => !combination.some((crn) => stale.has(crn))),
+  };
 }
 
 /** Applies one "no schedules fit" suggestion to the plan's courses, filters, or preferences. */
