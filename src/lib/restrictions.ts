@@ -21,10 +21,17 @@ export const CPS_SOME_NOTE = "Some sections are CPS only";
 
 const HEADING = /^(Must|Cannot) be enrolled in one of the following\s+(.+?):$/i;
 
-/** Restriction categories from a `getRestrictions` HTML page. */
-export function parseRestrictions(html: string): SectionRestriction[] {
+/**
+ * Restriction categories from a `getRestrictions` HTML page. Null when the response is
+ * not a restrictions fragment (error page, expired session), so it stays unknown instead
+ * of being cached as "known, not CPS". Matches the Linux core's `enrollment_restrictions`.
+ */
+export function parseRestrictions(html: string): SectionRestriction[] | null {
   const prepared = html.replace(/<\/(li|div|tr|p|h\d|dt|dd)>/gi, "\n");
-  const lines = plainText(prepared)
+  const text = plainText(prepared);
+  const lowered = text.toLowerCase();
+  if (!lowered.includes("enrolled in one of the following") && !lowered.includes("not all restrictions")) return null;
+  const lines = text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);

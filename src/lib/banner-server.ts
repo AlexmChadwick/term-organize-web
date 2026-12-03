@@ -283,15 +283,27 @@ export function fillTermCourseDetails(termCode: string, limit = DETAIL_BATCH): P
   return enqueueDetail(termCode, () => fillTermCourseDetailsOnce(termCode, limit));
 }
 
-/** One restriction page at a time, with a short pause, so a detail batch does not hammer Banner. */
+/** At most this many restriction reads per call, so a user-facing GET stays short. */
+const RESTRICTION_SECTION_CAP = 12;
+
+/**
+ * One restriction page per section, a single attempt each with no retry, and a short
+ * pause between reads. The first failure stops the pass: that section and the rest stay
+ * unknown instead of multiplying Banner load while it is rate limiting.
+ */
 async function loadSectionRestrictions(term: string, sections: CourseSection[]): Promise<void> {
+  let requested = 0;
   for (const section of sections) {
     if (section.restrictions != null) continue;
+    if (requested >= RESTRICTION_SECTION_CAP) break;
+    requested += 1;
     try {
-      const html = await postForm("searchResults/getRestrictions", term, section.crn);
-      section.restrictions = parseRestrictions(html);
+      const html = await postFormOnce("searchResults/getRestrictions", term, section.crn);
+      const parsed = parseRestrictions(html);
+      if (parsed == null) break;
+      section.restrictions = parsed;
     } catch {
-      // Unknown stays hidden.
+      break;
     }
     await new Promise((resolve) => setTimeout(resolve, 75));
   }
@@ -491,17 +503,44 @@ async function postForm(path: string, term: string, crn: string): Promise<string
   return res.text();
 }
 
+/** A single attempt with no retry, for reads that happen inside a user-facing GET. */
+async function postFormOnce(path: string, term: string, crn: string): Promise<string> {
+  const res = await fetch(endpoint(path), {
+    method: "POST",
+    headers: {
+      Accept: "application/json, text/html;q=0.9, */*;q=0.8",
+      "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+    },
+    body: new URLSearchParams({ term, courseReferenceNumber: crn }),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new BannerHttpError(res.status);
+  return res.text();
+}
+
 export interface LiveCourse {
   sections: CourseSection[];
   coursePatch: Partial<Course>;
 }
 
 const cache = new Map<string, { at: number; value: LiveCourse }>();
+const inFlight = new Map<string, Promise<LiveCourse>>();
 
 export async function refreshCourse(term: string, subject: string, number: string, subjects: { code: string; name: string }[]): Promise<LiveCourse> {
   const key = `${term}|${subject}|${number}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.value;
+  // Dedupe concurrent calls for the same course so parallel UI triggers share one fetch.
+  const running = inFlight.get(key);
+  if (running) return running;
+  const job = refreshCourseOnce(term, subject, number, subjects, key).finally(() => {
+    inFlight.delete(key);
+  });
+  inFlight.set(key, job);
+  return job;
+}
+
+async function refreshCourseOnce(term: string, subject: string, number: string, subjects: { code: string; name: string }[], key: string): Promise<LiveCourse> {
   const cookie = await openSession(term);
   const raw = (await searchSections(cookie, term, subject, number)).filter((s) => s.subject === subject && s.courseNumber === number);
   const sections = sectionsFromBanner(raw);

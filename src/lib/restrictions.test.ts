@@ -17,6 +17,13 @@ describe("section restrictions", () => {
     ]);
   });
 
+  it("returns null for pages that are not restrictions fragments", () => {
+    expect(parseRestrictions("<html><head><title>Error</title></head><body><h1>Your session has expired</h1></body></html>")).toBeNull();
+    expect(parseRestrictions("<p>None</p>")).toBeNull();
+    expect(parseRestrictions("")).toBeNull();
+    expect(parseRestrictions("<p>Not all restrictions are listed for this section.</p>")).toEqual([]);
+  });
+
   it("treats only-CPS levels or colleges as CPS-only and ignores cannot lists", () => {
     const onlyUc = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc]));
     const mixed = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc, "Undergraduate", "Graduate"]));
