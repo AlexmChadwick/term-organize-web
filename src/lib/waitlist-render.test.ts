@@ -6,7 +6,7 @@ import { SectionDetails, SectionsGrid } from "@/components/course-view";
 import { SectionView } from "@/components/section-view";
 import { sectionsFromBanner, type BannerSection } from "./banner";
 import { makeStats } from "./catalog-index";
-import { openSeats, sectionChoice, sectionIsOpen, sectionMatchesFilters, seatsLabel, type SearchFilters, type CourseSection, type ScheduleFilters } from "./models";
+import { emptyScheduleFilters, openSeats, sectionChoice, sectionIsOpen, sectionMatchesFilters, seatsLabel, type SearchFilters, type CourseSection, type ScheduleFilters } from "./models";
 import { emptyPreferences } from "./preferences";
 import { GeneratedSchedule, generateSchedules, rejectionReasons } from "./schedule/generator";
 import { preferenceRejectionBits, sectionIsFull } from "./schedule/preference-rules";
@@ -125,24 +125,31 @@ describe("generator and preferences", () => {
   });
 });
 
-describe("waitlisted flag in every component", () => {
-  it("course section rows read 0 of 15 open and waitlist toned", () => {
-    const out = renderToStaticMarkup(createElement(SectionsGrid, { term: "202730", sections: [queued], isWatched: () => false, onWatch: () => {} }));
-    expect(out).toContain("seat-waitlist");
-    expect(out).toContain("0 of 15 open");
+describe.each([
+  { section: queued, tone: "waitlist", count: 0, label: "Waitlist 3/10" },
+  { section: queuedNoCap, tone: "waitlist", count: 0, label: "Waitlist 3" },
+  { section: open, tone: "low", count: 2, label: "Waitlist 0/10" },
+])("rendered section with $label", ({ section, tone, count, label }) => {
+  function expectAvailability(out: string) {
+    expect(out).toContain(`<span class="seat-${tone}">${count} of 15 open</span>`);
+    expect(out.match(/Waitlist [0-9/]+/g)).toEqual([label]);
+  }
+
+  it("shows the open count and queue in the course grid", () => {
+    const out = renderToStaticMarkup(createElement(SectionsGrid, { term: "202730", sections: [section], isWatched: () => false, onWatch: () => {} }));
+    expectAvailability(out);
+    expect(out).toContain(`${count} of 15 seats`);
   });
 
-  it("the course section details read 0 of 15 open and waitlist toned", () => {
-    const out = renderToStaticMarkup(createElement(SectionDetails, { term: "202730", section: queued }));
-    expect(out).toContain("seat-waitlist");
-    expect(out).toContain("0 of 15 open");
+  it("shows the open count and queue in course details", () => {
+    expectAvailability(renderToStaticMarkup(createElement(SectionDetails, { term: "202730", section })));
   });
 
-  it("the section page reads 0 of 15 open and waitlist toned", () => {
-    appSection = queued;
-    const out = renderToStaticMarkup(createElement(SectionView, { term: "202730", crn: queued.crn }));
-    expect(out).toContain("seat-waitlist");
-    expect(out).toContain("0 of 15 open");
+  it("shows the open count and queue on the section page", () => {
+    appSection = section;
+    const out = renderToStaticMarkup(createElement(SectionView, { term: "202730", crn: section.crn }));
+    expectAvailability(out);
+    expect(out).toContain(`${count} of 15 seats`);
   });
 });
 
@@ -170,11 +177,26 @@ describe("raw seat reads", () => {
     expect(seatsLabel(open)).toBe("2 of 15 seats");
   });
 
-  it("schedule seat measures count a queued section as 0", () => {
-    const measured = GeneratedSchedule.fromSections([queued]);
-    expect([measured.minSeats, measured.totalSeats]).toEqual([0, 0]);
-    const input = { key: { subject: "INAM", number: "1925" }, isRequired: true, sections: [queued] };
-    const [schedule] = generateSchedules([input], { freeDays: 0, includeHonors: true, includeOnline: true, hideFullSections: false, minSeats: 0 }).schedules;
-    expect([schedule?.minSeats, schedule?.totalSeats]).toEqual([0, 0]);
+  it("keeps raw seats for styling while the picker and search use open seats", () => {
+    expect(queuedNoCap.seatsRemaining).toBe(2);
+    expect(sectionChoice(queuedNoCap)).toMatch(/0 open \u00b7 Waitlist 3$/);
+    expect(seatsLabel(queuedNoCap)).toBe("0 of 15 seats");
+    expect(sectionMatchesFilters(queuedNoCap, searchFilters({ openSeatsOnly: true }))).toBe(false);
+  });
+
+  it.each([queued, queuedNoCap])("measures mixed schedules using open seats with capacity $waitlistCapacity", (waiting) => {
+    const available = { ...open, subject: "MATH", number: "2331", crn: "12345" };
+    const sections = [waiting, available];
+    const inputs = sections.map((section) => ({
+      key: { subject: section.subject, number: section.number },
+      isRequired: true,
+      sections: [section],
+    }));
+    const expected = { minSeats: 0, totalSeats: 2, fullSections: 1 };
+    expect(GeneratedSchedule.fromSections(sections)).toMatchObject(expected);
+    const filters = emptyScheduleFilters();
+    expect(generateSchedules(inputs, filters).schedules).toMatchObject([expected]);
+    expect(generateSchedules(inputs, { ...filters, minSeats: 1 }).schedules).toHaveLength(0);
+    expect(sections.map((section) => section.seatsRemaining)).toEqual([2, 2]);
   });
 });
