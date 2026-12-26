@@ -809,22 +809,23 @@ export interface TermCatalog {
   campuses: Campus[];
 }
 
-export function recomputePostreqs(catalog: TermCatalog): void {
-  const map = new Map<string, CourseKey[]>();
-  const push = (target: CourseKey, from: CourseKey) => {
-    const id = keyId(target);
-    const list = map.get(id) ?? [];
-    if (!list.some((k) => sameKey(k, from))) list.push(from);
-    map.set(id, list);
-  };
+/** Keep reverse links even for prerequisites not offered in this term. */
+export function recomputePostreqs(catalog: TermCatalog): Map<string, CourseKey[]> {
+  const dependents = new Map<string, Map<string, CourseKey>>();
   for (const course of catalog.courses) {
     if (!course.prereqs) continue;
-    for (const key of referencedCourses(course.prereqs)) push(key, courseKeyOf(course));
+    const from = courseKeyOf(course);
+    for (const key of referencedCourses(course.prereqs)) {
+      const id = keyId(key);
+      const courses = dependents.get(id) ?? new Map<string, CourseKey>();
+      courses.set(keyId(from), from);
+      dependents.set(id, courses);
+    }
   }
-  for (const course of catalog.courses) {
-    const list = map.get(keyId(courseKeyOf(course))) ?? [];
-    course.postreqs = [...list].sort(compareCourseKeys);
-  }
+  const result = new Map<string, CourseKey[]>();
+  for (const [id, courses] of dependents) result.set(id, [...courses.values()].sort(compareCourseKeys));
+  for (const course of catalog.courses) course.postreqs = result.get(keyId(courseKeyOf(course))) ?? [];
+  return result;
 }
 
 // MARK: - Course colors (Shared/CourseColor.swift)

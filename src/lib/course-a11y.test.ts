@@ -21,6 +21,7 @@ vi.mock("@/lib/app-state", () => ({
       catalog: { term: { code: term } },
       course: () => ({ title: "Example" }),
       sectionsOf: () => sections,
+      dependentsOf: () => [{ subject: "CS", number: "2000" }],
       sectionByCRN: (crn: string) => sections.find((section) => section.crn === crn),
     },
     isSaved: () => true,
@@ -35,6 +36,7 @@ describe("course and section accessibility", () => {
     expect(html).toMatch(/aria-pressed="true"[^>]*>Save course/);
     expect(html).toContain('role="status"');
     expect(html).toContain('role="grid" aria-label="Sections"');
+    expect(html).toContain("CS 2000 Example");
     const rows = html.split("<tbody>")[1]!.split("</tbody>")[0]!.split("</tr>").filter(Boolean);
     expect(rows).toHaveLength(2);
     for (const [index, row] of rows.entries()) {

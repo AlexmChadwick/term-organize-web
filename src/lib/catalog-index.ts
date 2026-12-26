@@ -195,6 +195,7 @@ function normalizedCourse(course: Course, lookup: ReturnType<typeof subjectLooku
 
 export class CatalogIndex {
   readonly catalog: TermCatalog;
+  private readonly postreqsByKey: Map<string, CourseKey[]>;
   readonly coursesByKey = new Map<string, Course>();
   readonly sectionsByCourse = new Map<string, CourseSection[]>();
   readonly sectionsByCRN = new Map<string, CourseSection>();
@@ -220,6 +221,7 @@ export class CatalogIndex {
     documents: SearchDocument[];
   }) {
     this.catalog = parts.catalog;
+    this.postreqsByKey = recomputePostreqs(this.catalog);
     this.campusNames = parts.campusNames;
     this.classTypes = parts.classTypes;
     this.activeSubjects = parts.activeSubjects;
@@ -238,6 +240,10 @@ export class CatalogIndex {
 
   course(key: CourseKey): Course | undefined {
     return this.coursesByKey.get(keyId(key));
+  }
+
+  dependentsOf(key: CourseKey): CourseKey[] {
+    return this.postreqsByKey.get(keyId(key)) ?? [];
   }
 
   sectionsOf(key: CourseKey): CourseSection[] {
@@ -265,7 +271,6 @@ export class CatalogIndex {
     if (catalog.courses.some(needsSubjectFix)) {
       const lookup = subjectLookup(catalog.subjects);
       catalog.courses = catalog.courses.map((c) => normalizedCourse(c, lookup));
-      recomputePostreqs(catalog);
     }
     const index = new CatalogIndex({
       catalog,

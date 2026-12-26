@@ -154,6 +154,31 @@ function index(courses: Course[], sections: CourseSection[] = [], term = "202710
   return CatalogIndex.build(catalog);
 }
 
+describe("Prerequisite for", () => {
+  it("indexes nested alternatives once, including absent courses, and refreshes both sides", () => {
+    const base = catalogCourse("CS 1800");
+    base.postreqs = [key("CS 9999")];
+    const nested = reqOr([
+      requisite("CS 1800"),
+      reqAnd([requisite("CS 1800"), requisite("CS 2100"), { test: "Placement" }]),
+    ]);
+    const later = catalogCourse("CS 4000", "", nested);
+    later.coreqs = requisite("CS 4001");
+    const original = index([later, base, catalogCourse("CS 3000", "", nested)]);
+    const expected = [key("CS 3000"), key("CS 4000")];
+    expect(original.course(key("CS 1800"))?.postreqs).toEqual(expected);
+    expect(original.dependentsOf(key("CS 2100"))).toEqual(expected);
+    expect(original.dependentsOf(key("CS 4001"))).toEqual([]);
+    expect(base.postreqs).toEqual([key("CS 9999")]);
+
+    const updated = original.replaceCourse(key("CS 4000"), { ...later, prereqs: requisite("CS 3000") }, []);
+    expect(updated.course(key("CS 1800"))?.postreqs).toEqual([key("CS 3000")]);
+    expect(updated.dependentsOf(key("CS 2100"))).toEqual([key("CS 3000")]);
+    expect(updated.dependentsOf(key("CS 3000"))).toEqual([key("CS 4000")]);
+    expect(original.dependentsOf(key("CS 1800"))).toEqual(expected);
+  });
+});
+
 let courseN = 0;
 function plannedCourse(code: string, credits = 4, title = code): DegreePlanCourse {
   courseN += 1;

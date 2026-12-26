@@ -6,10 +6,10 @@ import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseInfoCreditsLabel } from "@/lib/degree-logic";
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
-import { courseKeyOf, creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
+import { creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
 import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-course-info";
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
-import { sortedSections as sortSections, type CatalogIndex } from "@/lib/catalog-index";
+import { sortedSections as sortSections } from "@/lib/catalog-index";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -64,6 +64,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [term, subject, number]);
 
+  const dependents = indexMatches ? index.dependentsOf(key) : [];
   const hasLiveSections = (liveSections?.length ?? 0) > 0;
   if (missingFromTerm && !hasLiveSections) {
     if (status === "idle" || status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
@@ -75,7 +76,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
         entry={entry}
         state={entryState}
         sectionError={status === "error" ? error : null}
-        dependents={dependentsOf(key, index)}
+        dependents={dependents}
         onRetry={() => {
           void retryCourseFacts({ keys: [key], attributes: false, suggest: false });
           void refresh();
@@ -172,9 +173,9 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
             <p className="mt-2 text-sm text-muted">None listed.</p>
           )}
           <h3 className="mt-5 font-semibold">Prerequisite for</h3>
-          {course.postreqs?.length ? (
+          {dependents.length ? (
             <ul className="mt-2 grid gap-1 text-sm">
-              {course.postreqs.map((item) => (
+              {dependents.map((item) => (
                 <li key={keyId(item)}>
                   <Link className="underline" href={courseHref(term, item)}>
                     {keyId(item)} {index?.course(item)?.title}
@@ -330,15 +331,6 @@ export function SectionDetails({ term, section }: { term: string; section: Cours
       </Link>
     </aside>
   );
-}
-
-function dependentsOf(key: CourseKey, index: CatalogIndex | null): CourseKey[] {
-  if (!index) return [];
-  const id = keyId(key);
-  return index.courses.flatMap((course) => {
-    if (!course.prereqs || !referencedCourses(course.prereqs).some((item) => keyId(item) === id)) return [];
-    return [courseKeyOf(course)];
-  });
 }
 
 function CatalogEntry({
