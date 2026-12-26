@@ -171,3 +171,68 @@ describe("combined schedule requests", () => {
     expect(preferences.timeOfDay).toEqual({});
   });
 });
+
+describe("independent wishes", () => {
+  it.each([
+    ["prefer early mornings", { earlyMorning: "prefer" }],
+    ["prefer mornings", { morning: "prefer" }],
+    ["no mornings", { earlyMorning: "avoid", morning: "avoid" }],
+    ["prefer noon", { midday: "prefer" }],
+    ["prefer 12pm", { midday: "prefer" }],
+    ["prefer afternoons", { afternoon: "prefer" }],
+    ["avoid afternoons", { afternoon: "avoid" }],
+    ["no evenings", { evening: "avoid", night: "avoid" }],
+    ["prefer evenings but avoid nights", { evening: "prefer", night: "avoid" }],
+    ["prefer night classes", { night: "prefer" }],
+    ["no classes before 10am, Fridays off, prefer afternoons", { afternoon: "prefer" }],
+    ["nothing after 5pm, prefer mornings", { morning: "prefer" }],
+  ] as const)("keeps band cues distinct for %s", (description, bands) => {
+    expect(interpretPreferences(description).preferences.timeOfDay).toEqual(bands);
+  });
+
+  it.each([
+    ["No more than 5 hours of class each day", undefined, 300],
+    ["up to three classes a day", 3, undefined],
+    ["after 9, 2 classes and 4 hours per day", 2, 240],
+    ["8 classes and twelve hours daily", 8, 720],
+    ["9 classes and 13 hours daily", undefined, undefined],
+    ["two classes", undefined, undefined],
+    ["after 3pm, fewer classes each day", undefined, undefined],
+  ] as const)("associates quantities with their own units in %s", (description, classes, minutes) => {
+    const { preferences } = interpretPreferences(description);
+    expect(preferences.maxClassesPerDay).toBe(classes);
+    expect(preferences.maxMinutesPerDay).toBe(minutes);
+    expect(preferences.dayLayout).toBe("noPreference");
+  });
+
+  it.each([
+    ["lunch break", { lunch: { minutes: 30 } }],
+    ["time to walk", { breaks: "atLeast", minimumBreakMinutes: 15 }],
+    ["avoid back-to-back classes", { breaks: "avoidBackToBack" }],
+    ["compact schedule", { dayLayout: "fewerDays" }],
+    ["spread classes out", { dayLayout: "spreadOut" }],
+    ["open seats", { seats: "openOnly" }],
+    ["wait list is fine", { seats: "waitlistOK" }],
+  ] as const)("applies and acknowledges %s", (description, fields) => {
+    const { preferences, summary } = interpretPreferences(description);
+    expect(preferences).toMatchObject(fields);
+    expect(summary.join(" ")).not.toContain("Nothing specific");
+  });
+
+  it.each([
+    ["choir Tue 8-10pm", 1200, 1320],
+    ["practice Tue 6-8am", 360, 480],
+    ["club Tue 11-1pm", 660, 780],
+    ["work Tue 1-5", 780, 1020],
+    ["work Tue 14:00 to 17:00", 840, 1020],
+  ] as const)("handles the range in %s", (text, start, end) => {
+    expect(interpretPreferences(text).preferences.blockedTimes).toMatchObject([{ start, end }]);
+  });
+
+  it("preserves an existing end when a new limit conflicts with the saved start", () => {
+    const base = interpretPreferences("after 10, done by 5").preferences;
+    const { preferences, summary } = interpretPreferences("nothing after 9am", base);
+    expect(preferences).toEqual(base);
+    expect(summary.join(" ")).not.toContain("Done by");
+  });
+});

@@ -39,14 +39,31 @@ export function emptyDraft(): PreferenceDraft {
   return { preferredTimes: [], avoidedTimes: [], daysOff: [], blockedTimes: [], notes: [] };
 }
 
-const BAND_CUES: { band: TimeBand; cues: string[] }[] = [
-  { band: "earlyMorning", cues: ["early morning", "before 9", "8am", "8 am", "7am", "7 am", "dawn"] },
-  { band: "morning", cues: ["morning", "before noon", "9am", "9 am", "10am", "10 am", "11am", "11 am"] },
-  { band: "midday", cues: ["midday", "noon", "lunchtime", "12pm", "12 pm", "1pm", "1 pm"] },
-  { band: "afternoon", cues: ["afternoon", "after lunch", "2pm", "2 pm", "3pm", "3 pm", "4pm", "4 pm"] },
-  { band: "evening", cues: ["evening", "after 5", "5pm", "5 pm", "6pm", "6 pm"] },
-  { band: "night", cues: ["night", "after 7", "late class", "7pm", "7 pm", "8pm", "8 pm", "9pm", "9 pm"] },
+const BAND_CUES: [TimeBand, RegExp][] = [
+  ["earlyMorning", /\b(?:early mornings?|[78] ?am|dawn)\b/],
+  ["morning", /\b(?:(?<!early )mornings?|(?:9|10|11) ?am)\b/],
+  ["midday", /\b(?:midday|noon|lunchtime|(?:12|1) ?pm)\b/],
+  ["afternoon", /\b(?:afternoons?|after lunch|[234] ?pm)\b/],
+  ["evening", /\b(?:evenings?|[56] ?pm)\b/],
+  ["night", /\b(?:nights?|late class(?:es)?|[789] ?pm)\b/],
 ];
+
+function readBands(text: string, draft: PreferenceDraft) {
+  for (const part of draftClauses(text)) {
+    const avoid = /\b(avoid|no|not|don't|dont|hate|without|skip)\b/.test(part);
+    const prefer = /\b(prefer|like|love|only|want|classes in|mornings|afternoons|in the morning|in the afternoon)\b/.test(part);
+    if (!avoid && !prefer) continue;
+    for (const [band, pattern] of BAND_CUES) {
+      if (!pattern.test(part)) continue;
+      const bands = avoid ? draft.avoidedTimes : draft.preferredTimes;
+      bands.push(band);
+      if (avoid && band === "morning") bands.push("earlyMorning");
+      if (avoid && band === "evening") bands.push("night");
+    }
+  }
+  draft.avoidedTimes = [...new Set(draft.avoidedTimes)];
+  draft.preferredTimes = [...new Set(draft.preferredTimes)].filter((band) => !draft.avoidedTimes.includes(band));
+}
 
 const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
 const START_CUE = /(?:no class(?:es)?|nothing|not|no|can't do classes) before|start(?:ing)? (?:after|at)|no earlier than|after/;
@@ -75,11 +92,14 @@ function extractBounds(text: string, draft: PreferenceDraft): string {
 
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12 };
 
-function quantity(text: string): number | null {
-  const digit = text.match(/(\d+)/);
-  if (digit) return Number(digit[1]);
-  for (const [word, n] of Object.entries(NUMBER_WORDS)) if (text.includes(word)) return n;
-  return null;
+function readDailyLimits(text: string, draft: PreferenceDraft) {
+  if (!mentionsCue(text, GROUND_CUES.perDay)) return;
+  for (const match of text.matchAll(/\b(\w+) (class(?:es)?|hours?)\b/g)) {
+    const word = match[1]!;
+    const n = NUMBER_WORDS[word] ?? Number(word);
+    if (n >= 1 && n <= 8 && match[2]!.startsWith("class")) draft.maxClassesPerDay = n;
+    if (n >= 1 && n <= 12 && match[2]!.startsWith("hour")) draft.maxHoursPerDay = n;
+  }
 }
 
 const DAY = /\b(?:sun|mon|tue|wed|thu|fri|sat|tues|thurs?|(?:satur|sun|mon|tues|wednes|thurs|fri)days?|weekends?)\b/;
@@ -126,42 +146,14 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   const draft = emptyDraft();
   const descriptionText = description.toLowerCase().replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
   const text = extractBounds(" " + descriptionText + " ", draft);
-  const parts = draftClauses(text);
-
-  for (const part of parts) {
-    const avoid = /\b(avoid|no|not|don't|dont|hate|without|skip)\b/.test(part);
-    for (const { band, cues } of BAND_CUES) {
-      if (!cues.some((c) => part.includes(c))) continue;
-      if (avoid) draft.avoidedTimes.push(band);
-      else if (/\b(prefer|like|love|want|morning|afternoon|evening|night)\b/.test(part) || part.includes(cues[0]!)) {
-        if (avoid) draft.avoidedTimes.push(band);
-        else if (/\b(prefer|like|only|want)\b/.test(part) || part.includes("classes in the") || part.includes("classes in")) draft.preferredTimes.push(band);
-      }
-    }
-  }
-  // Bare "mornings" / "no evenings" even without "prefer".
-  if (/\bmorning/.test(text) && !draft.preferredTimes.includes("morning") && !/\bno morning|avoid morning|not morning/.test(text)) {
-    if (/\bprefer|\blike|\bwant|\bonly\b|classes in the morning/.test(text)) draft.preferredTimes.push("morning");
-  }
-  if (/no evening|avoid evening|not at night|no night|avoid night/.test(text)) draft.avoidedTimes.push("evening", "night");
-  if (/no morning|avoid morning|not in the morning|no early/.test(text)) draft.avoidedTimes.push("earlyMorning", "morning");
-  if (/prefer afternoon|afternoons|in the afternoon/.test(text) && !/no afternoon|avoid afternoon/.test(text)) draft.preferredTimes.push("afternoon");
-  if (/prefer morning|mornings|in the morning/.test(text) && !/no morning|avoid morning/.test(text)) draft.preferredTimes.push("morning");
-
+  readBands(text, draft);
   draft.daysOff = requestedDaysOff(text);
 
   if (mentionsCue(text, GROUND_CUES.layout.filter((cue) => cue !== "each day" && cue !== "every day"))) {
     if (/spread|evenly|all week/.test(text)) draft.layout = "spreadOut";
     else draft.layout = "fewerDays";
   }
-  if (mentionsCue(text, GROUND_CUES.perDay) && /class/.test(text)) {
-    const n = quantity(text.match(/.{0,24}class.{0,24}/)?.[0] ?? text);
-    if (n && n <= 8) draft.maxClassesPerDay = n;
-  }
-  if (mentionsCue(text, GROUND_CUES.perDay) && /hour/.test(text)) {
-    const n = quantity(text.match(/.{0,24}hour.{0,24}/)?.[0] ?? text);
-    if (n && n <= 12) draft.maxHoursPerDay = n;
-  }
+  readDailyLimits(text, draft);
   if (mentionsCue(text, GROUND_CUES.breaks)) {
     if (/walk|between building|travel|time to get/.test(text)) draft.breaks = "timeToWalk";
     else draft.breaks = "avoidBackToBack";
@@ -200,8 +192,8 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   const preferences = applyDraft(grounded, base);
 
   const summary: string[] = [];
-  if (draft.preferredTimes.length) summary.push(`Prefer ${[...new Set(draft.preferredTimes)].join(", ")}`);
-  if (draft.avoidedTimes.length) summary.push(`Avoid ${[...new Set(draft.avoidedTimes)].join(", ")}`);
+  if (draft.preferredTimes.length) summary.push(`Prefer ${draft.preferredTimes.join(", ")}`);
+  if (draft.avoidedTimes.length) summary.push(`Avoid ${draft.avoidedTimes.join(", ")}`);
   if (draft.earliestStart && preferences.earliestStart && minutesFromClockText(draft.earliestStart) !== 1440) {
     summary.push(`No classes before ${timeLabel(preferences.earliestStart.minutes)}`);
   }
@@ -211,6 +203,12 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   if (draft.daysOff.length) summary.push("Days off noted");
   if (draft.blockedTimes.length) summary.push(`${draft.blockedTimes.length} blocked time${draft.blockedTimes.length === 1 ? "" : "s"}`);
   if (draft.format) summary.push(draft.format === "inPerson" ? "In person" : draft.format === "online" ? "Online" : "Hybrid");
+  if (draft.wantsLunchBreak) summary.push("Lunch break");
+  if (draft.maxClassesPerDay) summary.push(`Up to ${draft.maxClassesPerDay} classes a day`);
+  if (draft.maxHoursPerDay) summary.push(`Up to ${draft.maxHoursPerDay} hours a day`);
+  if (draft.layout) summary.push(draft.layout === "fewerDays" ? "Fewer days" : "Spread out");
+  if (draft.breaks) summary.push(draft.breaks === "timeToWalk" ? "Time to walk" : "Avoid back-to-back classes");
+  if (draft.seats) summary.push(draft.seats === "openSeatsOnly" ? "Open seats only" : "Waitlist OK");
   if (!summary.length) summary.push("Nothing specific was recognized. Try “no classes before 10am, Fridays off, lunch break”.");
   draft.notes = summary;
   return { preferences, draft, summary };
