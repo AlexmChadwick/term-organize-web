@@ -315,9 +315,9 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
       severity: "warning",
       title: resolved.fullSections.length === 1 ? "1 section is full" : `${resolved.fullSections.length} sections are full`,
       lines: resolved.fullSections.map(({ section }) => {
-        const label = waitlistLabel(section);
-        const waitlist = label ? ` ${DOT} ${label}` : "";
-        return `${keyId({ subject: section.subject, number: section.number })} ${sectionTitle(section)} is full${waitlist}`;
+        const message = `${keyId(section)} ${sectionTitle(section)} is full`;
+        const waitlist = waitlistLabel(section);
+        return waitlist ? `${message} ${DOT} ${waitlist}` : message;
       }),
       fix: null,
       fixTitle: null,
