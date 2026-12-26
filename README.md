@@ -35,7 +35,11 @@ npm run build
 npm start
 ```
 
-`npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
+`npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers.
+
+CI checks added text lines for literal U+2013, U+2014, and U+2212. Use an ASCII hyphen or an explicit escape such as `\u2013` in code. Run `python3 scripts/check-dashes.py origin/main...HEAD` to check committed branch changes locally.
+
+CI then runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
 
 `npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
 
