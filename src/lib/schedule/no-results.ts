@@ -114,7 +114,7 @@ export const ScheduleNoResultsText = {
     for (const key of option.courses) {
       const missing = blockers.unavailable.find((item) => sameKey(item.key, key));
       if (missing) {
-        parts.push(`CRN ${missing.crn} is unavailable`);
+        parts.push(`${keyId(key)}'s chosen section is unavailable`);
       } else if (blockers.notOffered.some((offered) => sameKey(offered, key))) {
         parts.push(`${keyId(key)} isn${APOSTROPHE}t offered in ${termName}`);
       } else if (blockers.filteredOut.some((filtered) => sameKey(filtered, key))) {
@@ -146,17 +146,14 @@ export const ScheduleNoResultsText = {
     const result: NoResultsReason[] = [];
 
     for (const report of diagnostics.courses) {
-      if (!report.isBlocked || !report.unavailableCRN) continue;
-      result.push({
-        symbol: "exclamationmark.triangle",
-        title: `CRN ${report.unavailableCRN} is unavailable`,
-        detail: `${keyId(report.key)} stays locked to that section.`,
-      });
-    }
-
-    for (const report of diagnostics.courses) {
-      if (!report.isBlocked || !report.isRequired || report.unavailableCRN) continue;
-      if (report.totalSections === 0) {
+      if (!report.isBlocked || !report.isRequired) continue;
+      if (report.unavailableCRN) {
+        result.push({
+          symbol: "lock",
+          title: `${keyId(report.key)} is unavailable`,
+          detail: `CRN ${report.unavailableCRN} is no longer in the ${termName} catalog. Another section was not substituted.`,
+        });
+      } else if (report.totalSections === 0) {
         result.push({
           symbol: "questionmark.folder",
           title: `${keyId(report.key)} isn${APOSTROPHE}t offered in ${termName}`,

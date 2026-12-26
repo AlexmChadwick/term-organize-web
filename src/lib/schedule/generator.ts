@@ -265,14 +265,12 @@ export function courseInputsFor(
   return planCourses.map((planCourse) => {
     const course = index.course(planCourse.key);
     const all = index.sectionsFor(planCourse.key);
-    const pin = planCourse.pinnedCRN ?? null;
-    const lookedUp = pin ? index.sectionByCrn?.(pin) : null;
+    const pin = planCourse.pinnedCRN?.trim() || null;
     const pinned = pin
-      ? (all.find((section) => section.crn === pin) ??
-        (lookedUp && sameKey({ subject: lookedUp.subject, number: lookedUp.number }, planCourse.key) ? lookedUp : null))
+      ? (index.sectionByCrn ? index.sectionByCrn(pin) : all.find((section) => section.crn === pin))
       : null;
     const chosen = typeof planCourse.credits === "number" ? roundCreditsUp(planCourse.credits) : null;
-    const input = courseInput(planCourse.key, pin ? (pinned ? [pinned] : []) : all, {
+    const input = courseInput(planCourse.key, pin ? (pinned && sameKey(pinned, planCourse.key) ? [pinned] : []) : all, {
       isRequired: planCourse.isRequired,
       excludedCRNs: planCourse.excludedCRNs,
       minCredits: chosen ?? roundCreditsUp(course?.minCredits ?? 0),
@@ -849,27 +847,18 @@ function run(
 
   const kept: CourseSection[][] = [];
   const reports: CourseReport[] = [];
-  const pinnedElsewhere = new Set(courses.flatMap((course) => (course.pinnedCRN ? [course.pinnedCRN] : [])));
+  const pinnedElsewhere = new Set(courses.map((course) => course.pinnedCRN?.trim()).filter(Boolean));
   for (const course of courses) {
-    if (course.pinnedCRN) {
-      const pinned = course.sections.find((section) => section.crn === course.pinnedCRN) ?? null;
-      kept.push(pinned ? [pinned] : []);
-      reports.push({
-        key: course.key,
-        isRequired: course.isRequired,
-        totalSections: pinned ? course.sections.length : 0,
-        remainingSections: pinned ? 1 : 0,
-        rejections: {},
-        isBlocked: pinned == null,
-        ...(pinned ? {} : { unavailableCRN: course.pinnedCRN }),
-      });
-      continue;
-    }
+    // A pin narrows the candidates before the same hard rules apply to every row.
+    const pin = course.pinnedCRN?.trim();
+    const candidates = pin
+      ? course.sections.filter((section) => section.crn === pin && sameKey(section, course.key))
+      : course.sections;
     const remaining: CourseSection[] = [];
     const rejections: Partial<Record<ScheduleFilterReason, number>> = {};
     const excluded = course.excludedCRNs ?? EMPTY_EXCLUSIONS;
-    for (const section of course.sections) {
-      if (pinnedElsewhere.has(section.crn)) continue;
+    for (const section of candidates) {
+      if (!pin && pinnedElsewhere.has(section.crn)) continue;
       const reasons = rejectionReasons(section, filters, preferences, excluded);
       if (reasons === 0) {
         remaining.push(section);
@@ -883,7 +872,8 @@ function run(
     reports.push({
       key: course.key,
       isRequired: course.isRequired,
-      totalSections: course.sections.length,
+      totalSections: candidates.length,
+      ...(pin && !candidates.length ? { unavailableCRN: pin } : {}),
       remainingSections: remaining.length,
       rejections,
       isBlocked: remaining.length === 0,
@@ -1231,7 +1221,7 @@ export class ScheduleBlockerAnalysis {
   isIncomplete = false;
 
   get unschedulable(): CourseKey[] {
-    return [...this.notOffered, ...this.filteredOut];
+    return [...this.notOffered, ...this.unavailable.map(({ key }) => key), ...this.filteredOut];
   }
 
   get blockingCourses(): CourseKey[] {

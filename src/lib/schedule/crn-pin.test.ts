@@ -12,9 +12,10 @@ import { courseAttributes } from "@/lib/degree/nupath";
 import { applyReorderSuggestion } from "@/lib/degree/reordering";
 import { CourseEquivalences } from "@/lib/equivalences";
 import type { CourseKey, Requisite } from "@/lib/models";
-import { keyId, parseCourseKey } from "@/lib/models";
+import { Day, keyId, parseCourseKey } from "@/lib/models";
 import type { ProgramRequirements } from "@/lib/requirements";
-import { courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
+import { analyzeBlockers, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
+import { emptyPreferences } from "@/lib/preferences";
 import { ScheduleNoResultsText } from "@/lib/schedule/no-results";
 import {
   applyCourseMoves,
@@ -119,13 +120,50 @@ describe("CRN pins", () => {
     const result = generateSchedules(inputs, filters);
     expect(result.totalFound).toBe(0);
     expect(result.diagnostics.courses[0]?.unavailableCRN).toBe("999");
-    expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall 2026").map((reason) => reason.title)).toEqual(["CRN 999 is unavailable"]);
-    expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall 2026")[0]?.detail).toBe("CS 5976 stays locked to that section.");
+    expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall 2026")).toEqual([{
+      symbol: "lock",
+      title: "CS 5976 is unavailable",
+      detail: "CRN 999 is no longer in the Fall 2026 catalog. Another section was not substituted.",
+    }]);
+
+    const other = course("B", "2", [section("555", "B", "2", [2], 9, 10)]);
+    const blockers = analyzeBlockers([...inputs, other], filters);
+    expect(blockers.unschedulable).toEqual([inputs[0]!.key]);
+    expect(blockers.notOffered).toEqual([]);
+    expect(ScheduleNoResultsText.detail(blockers.options[0]!, blockers, "Fall 2026"))
+      .toBe("1 schedule · CS 5976's chosen section is unavailable");
 
     const leaked = generate([{ ...course("CS", "5976", topics), pinnedCRN: "999" }]);
     expect(leaked.totalFound).toBe(0);
     expect(leaked.schedules.some((item) => item.crns.some((crn) => crn === "111" || crn === "222" || crn === "333"))).toBe(false);
     expect(leaked.diagnostics.courses[0]?.unavailableCRN).toBe("999");
+  });
+
+  it("filters only the pinned candidate and explains every hard rejection in Swift order", () => {
+    const pinned = { ...course("CS", "5976", topics, { excludedCRNs: ["111"] }), pinnedCRN: " 111 " };
+    const result = generate([pinned], { ...emptyPreferences(), daysOff: Day.monday, daysOffStrength: "required" },
+      { ...emptyPlanFilters(), minSeats: 2 });
+    expect(result.schedules).toEqual([]);
+    expect(result.diagnostics.courses[0]).toMatchObject({
+      totalSections: 1, remainingSections: 0, rejections: { excludedByUser: 1, seats: 1, prefDayOff: 1 },
+    });
+    expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall 2026")[0]).toMatchObject({
+      title: "No CS 5976 sections left",
+      detail: "Of 1 sections: 1 is skipped by you, 1 is full or low on seats, 1 meets on a day you want off.",
+    });
+  });
+
+  it("trims pins, treats blanks as unpinned and rejects a CRN reassigned to another course", () => {
+    const index = {
+      course: () => null,
+      sectionsFor: () => topics,
+      sectionByCrn: (crn: string) => crn === "111" ? section("111", "B", "2", [2], 10, 11) : null,
+    };
+    const [missing, blank] = courseInputsFor([entry("CS", "5976", " 111 "), entry("CS", "5976", " ")], index);
+    expect(missing).toMatchObject({ pinnedCRN: "111", sections: [] });
+    expect(blank).toMatchObject({ pinnedCRN: null, sections: topics });
+    const optional = generate([{ ...missing!, isRequired: false }]);
+    expect(ScheduleNoResultsText.reasons(optional.diagnostics, "Fall 2026")).toEqual([]);
   });
 
   it("catalog refresh keeps the pinned CRN when the payload only has other sections", () => {
