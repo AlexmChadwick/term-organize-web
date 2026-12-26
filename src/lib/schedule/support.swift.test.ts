@@ -4,7 +4,7 @@ import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/
 import { Day, keyId, parseCourseKey, scheduleSummary } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
-import { registrationText } from "@/lib/schedule/export";
+import { registrationText, scheduleImage } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
 import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
 import {
@@ -466,5 +466,45 @@ describe("registration export", () => {
     const resolved = new ResolvedPlan(item, indexOf([], sections));
     expect(registrationText(resolved.selectedSections)).toBe("23456\n00123");
     expect(registrationText([])).toBe("");
+  });
+});
+
+describe("schedule picture", () => {
+  const term = { code: "202710", bannerDescription: "Fall 2026 Semester" };
+
+  it("shows the weekly weekend grid and every chosen section in the legend", () => {
+    const saturday = section("00123", "CS", "3000", [6], 18, 20, { instructors: ["Instructor"] });
+    saturday.meetings.push({ kind: "Final Exam", days: Day.sunday, start: 360, end: 480 });
+    const online = section("23456", "CS", "5000", [], 0, 0, { campus: "Online" });
+    const tba = section("34567", "CS", "6000", [], 0, 0);
+    const course = { ...catalogCourse("CS", "3000"), title: "Algorithms" };
+    const index = indexOf([course], [saturday, online, tba]);
+    const item = plan(["CS 3000", "CS 5000", "CS 6000"], ["34567", "00123", "23456"]);
+    const image = scheduleImage(new ResolvedPlan(item, index), term);
+    expect(image.filename).toBe("Plan A - Fall 2026.png");
+    expect(image.subtitle).toContain("Fall 2026 · 4 credits");
+    expect(image.days).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(image.endHour).toBe(20);
+    expect(image.blocks).toEqual([expect.objectContaining({ day: 6, code: "CS 3000" })]);
+    expect(image.rows.map((row) => row.lines[1])).toEqual([
+      "Lecture 01 · CRN 00123", "Lecture 01 · CRN 23456", "Lecture 01 · CRN 34567",
+    ]);
+    expect(image.rows[0].lines).toContain("CS 3000 · Algorithms");
+    expect(image.rows[0].lines).toContain("Instructor");
+    expect(image.rows[0].lines[2]).toContain("WVH 210");
+    expect(image.rows[1].lines[2]).toContain("Asynchronous / online");
+    expect(image.rows[2].lines[2]).toBe("Times TBA");
+  });
+
+  it("keeps a timed virtual class and ignores a weekend final when choosing columns", () => {
+    const virtual = section("00123", "CS", "3000", [1], 7, 9);
+    virtual.meetings[0].campusCode = "VTL";
+    virtual.meetings.push({ kind: "Final Exam", days: Day.saturday, start: 600, end: 720 });
+    const resolved = new ResolvedPlan(plan(["CS 3000"], ["00123"]), indexOf([], [virtual]));
+    const image = scheduleImage(resolved, term);
+    expect(image.startHour).toBe(7);
+    expect(image.days).toEqual([1, 2, 3, 4, 5]);
+    expect(image.blocks).toHaveLength(1);
+    expect(image.rows[0].lines[2]).toContain(" · Online");
   });
 });

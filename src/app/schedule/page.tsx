@@ -12,11 +12,11 @@ import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, scheduleFileName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
+import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
-import { registrationText } from "@/lib/schedule/export";
+import { registrationText, shareImage } from "@/lib/schedule/export";
 import { generateOffThread } from "@/lib/schedule/generate-client";
 import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
@@ -422,7 +422,7 @@ export default function SchedulePage() {
               Export .ics
             </Button>
             {active && !canExport ? <p className="self-center text-sm text-muted">{exportNotice}</p> : null}
-            <Button type="button" variant="ghost" onClick={() => void shareImage(selected, active?.name ?? "Schedule", colorFor, hours.start, hours.end, user.preferences.showWeekends, prefs.blockedTimes)}>
+            <Button type="button" variant="ghost" disabled={!selected.length} onClick={() => resolved && void shareImage(resolved, index.catalog.term)}>
               Share image
             </Button>
           </div>
@@ -889,84 +889,4 @@ function InstructorNames({
       />
     </div>
   );
-}
-
-async function shareImage(
-  sections: CourseSection[],
-  title: string,
-  colorFor: (section: CourseSection) => number,
-  startHour: number,
-  endHour: number,
-  weekends: boolean,
-  blocked: BlockedTime[] = [],
-) {
-  const days = weekends ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
-  const width = 120 + days.length * 160;
-  const height = 80 + (endHour - startHour) * 36;
-  const canvas = document.createElement("canvas");
-  canvas.width = width * 2;
-  canvas.height = height * 2;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.scale(2, 2);
-  ctx.fillStyle = "#fffcf8";
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = "#1c1416";
-  ctx.font = "600 18px sans-serif";
-  ctx.fillText(title, 16, 32);
-  ctx.font = "12px sans-serif";
-  ctx.fillStyle = "#6e6164";
-  ctx.fillText("Term Organize · unofficial", 16, 52);
-  const top = 70;
-  const span = (endHour - startHour) * 60;
-  days.forEach((day, column) => {
-    const x = 70 + column * 160;
-    ctx.fillStyle = "#6e6164";
-    ctx.fillText(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]!, x, top);
-  });
-  for (const block of blocked) {
-    if (!blockedTimeIsValid(block) || !block.isEnabled) continue;
-    for (const day of dayIndices(block.days)) {
-      const column = days.indexOf(day);
-      if (column < 0) continue;
-      const x = 70 + column * 160;
-      const y = top + 8 + ((block.start - startHour * 60) / span) * ((endHour - startHour) * 36);
-      const h = Math.max(18, ((block.end - block.start) / span) * ((endHour - startHour) * 36));
-      ctx.fillStyle = "#6e6164";
-      ctx.globalAlpha = 0.22;
-      ctx.fillRect(x, y, 150, h);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = "#3d3336";
-      ctx.fillText(block.label.trim() || "Blocked", x + 6, y + 14);
-    }
-  }
-  for (const section of sections) {
-    const color = courseColorAt(colorFor(section));
-    for (const meeting of section.meetings) {
-      if (meeting.start == null || meeting.end == null) continue;
-      for (let day = 0; day < 7; day++) {
-        if ((meeting.days & (1 << day)) === 0) continue;
-        const column = days.indexOf(day);
-        if (column < 0) continue;
-        const x = 70 + column * 160;
-        const y = top + 8 + ((meeting.start - startHour * 60) / span) * ((endHour - startHour) * 36);
-        const h = Math.max(18, ((meeting.end - meeting.start) / span) * ((endHour - startHour) * 36));
-        ctx.fillStyle = color.stroke;
-        ctx.globalAlpha = 0.18;
-        ctx.fillRect(x, y, 150, h);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = color.text;
-        ctx.fillText(`${section.subject} ${section.number}`, x + 6, y + 14);
-        ctx.fillText(timeLabel(meeting.start), x + 6, y + 28);
-      }
-    }
-  }
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) return;
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${title.replace(/[^\w.-]+/g, "-")}.png`;
-  link.click();
-  URL.revokeObjectURL(url);
 }
