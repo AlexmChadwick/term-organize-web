@@ -13,7 +13,7 @@ import {
   emptyUserData,
   keepOnePrimaryDegree,
   keepOnePrimaryPlan,
-  loadUserData,
+  readUserStorage,
   newId,
   nextColorIndex,
   saveUserData,
@@ -94,6 +94,7 @@ function applyTheme(theme: ThemeChoice) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
+  const [protectedSave, setProtectedSave] = useState(false);
   const [storageFailed, setStorageFailed] = useState(false);
   const [user, setUser] = useState<UserData>(emptyUserData());
   const [theme, setThemeState] = useState<ThemeChoice>("system");
@@ -106,7 +107,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const termCode = initialTermCode(user.preferences.selectedTermCode);
 
   useEffect(() => {
-    const stored = loadUserData();
+    const { data: stored, protected: protectedSave } = readUserStorage();
+    setProtectedSave(protectedSave);
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
     setUser(stored);
     let savedTheme: ThemeChoice = "system";
@@ -126,8 +128,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    setStorageFailed(!saveUserData(user));
-  }, [user, ready]);
+    setStorageFailed(protectedSave || !saveUserData(user));
+  }, [user, ready, protectedSave]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -255,6 +257,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const replaceUser = useCallback((next: UserData) => {
     if (!saveUserData(next, true)) return false;
+    setProtectedSave(false);
     setUser(next);
     return true;
   }, []);
@@ -452,7 +455,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return error instanceof Error ? error.message : "Seat check failed.";
     }
     const outcome = compareWatchlist(user.watchlist, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
+    // A response for an old watchlist must not undo an import or erase.
+    if (userRef.current.watchlist !== user.watchlist) return null;
+    setUser((prev) => prev.watchlist === user.watchlist ? { ...prev, watchlist: outcome.items } : prev);
     if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {
@@ -464,18 +469,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user.watchlist, user.preferences.notificationsEnabled]);
 
   useEffect(() => {
-    if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
+    if (!ready || protectedSave || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
     const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
     const id = window.setInterval(() => {
       void refreshWatchlist();
     }, minutes * 60_000);
     return () => window.clearInterval(id);
-  }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
+  }, [ready, protectedSave, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
-    if (!ready || !user.preferences.backgroundRefreshEnabled) return;
+    if (!ready || protectedSave || !user.preferences.backgroundRefreshEnabled) return;
     void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+  }, [ready, protectedSave, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
 
   const value: AppContextValue = {
     ready,

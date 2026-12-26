@@ -3,8 +3,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyPreferences } from "./preferences";
 import {
-  emptyPlanFilters, emptyUserData, loadUserData, mergeUserData,
-  saveUserData, type UserData,
+  emptyPlanFilters, emptyUserData, exportUserData, importUserData, loadUserData, mergeUserData,
+  portableWatchlist, readUserStorage, saveUserData, type UserData,
 } from "./user";
 
 const storageKey = "term-organize.user.v1";
@@ -61,6 +61,7 @@ describe("browser persistence", () => {
   it.each(["", "{", "null", "[]", "false", "{}", '{"version":2,"plans":[]}', '{"saved":"bad"}'])(
     "protects damaged and unsupported saves from startup writes (%#)", (raw) => {
       const map = install(raw);
+      expect(readUserStorage().protected).toBe(true);
       const user = loadUserData();
       expect(user).toEqual(emptyUserData());
       expect(saveUserData(user)).toBe(false);
@@ -104,6 +105,7 @@ describe("browser persistence", () => {
     const fail = () => { throw new Error("unavailable"); };
     for (const storage of [undefined, { getItem: fail }, { getItem: () => null, setItem: fail }]) {
       vi.stubGlobal("localStorage", storage);
+      expect(readUserStorage().protected).toBe(storage == null || storage.getItem === fail);
       expect(loadUserData()).toEqual(emptyUserData());
       expect(saveUserData(fixture())).toBe(false);
     }
@@ -115,5 +117,65 @@ describe("browser persistence", () => {
     for (const preferences of [{ selectedTermCode: {} }, { calendarEndHour: 1e20 }, { showWeekends: "false" }]) {
       expect(mergeUserData({ preferences }).preferences).toEqual(emptyUserData().preferences);
     }
+  });
+});
+
+describe("Settings JSON", () => {
+  it("round trips all collections through storage and two portable transfers", () => {
+    const expected = fixture();
+    install();
+    expect(saveUserData(expected)).toBe(true);
+    const json = exportUserData(loadUserData());
+    const imported = importUserData(json);
+    expect(imported).toEqual(expected);
+    expect(exportUserData(imported)).toBe(json);
+    expect(saveUserData(imported)).toBe(true);
+    expect(loadUserData()).toEqual(expected);
+  });
+
+  it("migrates older backups without optional collections or pins", () => {
+    const legacy = fixture();
+    delete legacy.plans[0]!.manualPinsMigrated;
+    delete legacy.plans[0]!.preferences;
+    const imported = importUserData(JSON.stringify({ ...legacy, degreePlans: undefined, searchHistory: undefined }));
+    expect(imported).toEqual({ ...legacy, degreePlans: [], searchHistory: [] });
+  });
+
+  it("leaves the old save untouched when a valid replacement exceeds quota", () => {
+    const original = JSON.stringify(fixture());
+    vi.stubGlobal("localStorage", {
+      getItem: () => original,
+      setItem: () => { throw new Error("full"); },
+    });
+    expect(saveUserData(importUserData(exportUserData(emptyUserData())), true)).toBe(false);
+    expect(loadUserData()).toEqual(fixture());
+  });
+
+  it("keeps private metadata local and strips unknown nested fields from backups and alerts", () => {
+    const user = fixture();
+    Object.assign(user, { catalog: "private" });
+    Object.assign(user.preferences, { subscription: "private" });
+    Object.assign(user.degreePlans[0]!, { studentName: "private", studentID: "private", importedFrom: "private" });
+    Object.assign(user.watchlist[0]!, { extra: "private", courseKey: { ...key, extra: "private" } });
+    install();
+    expect(saveUserData(user)).toBe(true);
+    const local = loadUserData();
+    expect(exportUserData(local)).not.toContain("private");
+    expect(importUserData(JSON.stringify(local))).toEqual(fixture());
+    expect(portableWatchlist(local.watchlist)).toEqual(fixture().watchlist);
+    expect(local).toEqual(user);
+    expect(loadUserData()).toEqual(user);
+  });
+
+  it.each(["{", "null", "[]", "{}", '{"version":1,"plans":[]}',
+    JSON.stringify({ ...fixture(), version: 2 }),
+    JSON.stringify({ ...fixture(), plans: [null] }),
+    JSON.stringify({ ...fixture(), degreePlans: [{ terms: [{ courses: null }] }] }),
+    JSON.stringify({ ...fixture(), saved: [fixture().saved[0], false] }),
+  ])("rejects incomplete, newer or malformed imports atomically (%#)", (input) => {
+    const original = JSON.stringify(fixture());
+    const map = install(original);
+    expect(() => importUserData(input)).toThrow();
+    expect(map.get(storageKey)).toBe(original);
   });
 });

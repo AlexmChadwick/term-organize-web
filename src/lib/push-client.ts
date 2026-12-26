@@ -1,6 +1,6 @@
 "use client";
 
-import type { WatchItem } from "@/lib/user";
+import { portableWatchlist, type WatchItem } from "@/lib/user";
 
 export async function pushConfigured(): Promise<boolean> {
   const res = await fetch("/api/push/vapid");
@@ -65,7 +65,7 @@ async function syncSubscription(subscription: PushSubscription, watchlist: Watch
   const res = await fetch("/api/push/subscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist, intervalMinutes }),
+    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist: portableWatchlist(watchlist), intervalMinutes }),
   });
   if (!res.ok) return "Could not save the push subscription.";
   return null;

@@ -163,6 +163,34 @@ const STORAGE_KEY = "term-organize.user.v1";
 
 const local = userSchemas("local", newId);
 const recovery = userSchemas("recover", newId);
+const portable = userSchemas("portable", newId);
+
+export function portableWatchlist(items: WatchItem[]): WatchItem[] {
+  return portable.watch.array().parse(items);
+}
+
+function portableData(raw: unknown): UserData {
+  const data = portable.data.parse(raw);
+  for (const plan of data.degreePlans) {
+    delete plan.studentName;
+    delete plan.studentID;
+    delete plan.importedFrom;
+  }
+  return data;
+}
+
+export function exportUserData(data: UserData): string {
+  return JSON.stringify(portableData(data), null, 2);
+}
+
+export function importUserData(json: string): UserData {
+  const raw: unknown = JSON.parse(json);
+  if (!recognized(raw) || raw.version !== 1 || !raw.preferences ||
+      !Array.isArray(raw.saved) || !Array.isArray(raw.plans) || !Array.isArray(raw.watchlist)) {
+    throw new Error("Unsupported backup");
+  }
+  return portableData(raw);
+}
 
 export function decodeDegreePlan(raw: unknown): DegreePlan | null {
   return recovery.degree.safeParse(raw).data ?? null;
@@ -177,25 +205,30 @@ function recognized(raw: unknown): raw is Partial<UserData> {
     Object.keys(emptyUserData()).some((key) => key !== "version" && Object.hasOwn(raw, key));
 }
 
-export function loadUserData(): UserData {
+export function readUserStorage(): { data: UserData; protected: boolean } {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw == null ? emptyUserData() : mergeUserData(JSON.parse(raw));
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (stored == null) return { data: emptyUserData(), protected: false };
+    const raw: unknown = JSON.parse(stored);
+    if (recognized(raw)) {
+      const decoded = local.data.safeParse(raw);
+      if (decoded.success) return { data: decoded.data, protected: false };
+      return { data: mergeUserData(raw), protected: true };
+    }
   } catch {
-    return emptyUserData();
+    // Even a temporary read failure must not lead to saving an empty profile.
   }
+  return { data: emptyUserData(), protected: true };
+}
+
+export function loadUserData(): UserData {
+  return readUserStorage().data;
 }
 
 /** Only an explicit replacement may overwrite a damaged or newer save. */
 export function saveUserData(data: UserData, replace = false): boolean {
   try {
-    if (!replace) {
-      const existing = localStorage.getItem(STORAGE_KEY);
-      if (existing != null) {
-        const raw: unknown = JSON.parse(existing);
-        if (!recognized(raw) || !local.data.safeParse(raw).success) return false;
-      }
-    }
+    if (!replace && readUserStorage().protected) return false;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(local.data.parse(data)));
     return true;
   } catch {
