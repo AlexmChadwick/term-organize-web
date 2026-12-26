@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { idbGetCatalog, idbSetCatalog } from "./idb";
-import type { CourseSection, Instructor, TermCatalog } from "./models";
+import type { Instructor, TermCatalog } from "./models";
 
 const ALLOWED = /^[^\s@]+@(?:northeastern\.edu|neu\.edu)$/i;
 
@@ -30,7 +30,12 @@ function dirtyCatalog(): TermCatalog {
     generatedAt: 0,
     sectionsUpdatedAt: 0,
     courses: [],
-    sections: [{ instructors: DIRTY.map((instructor) => ({ ...instructor })) } as CourseSection],
+    sections: [{
+      subject: "TEST", number: "1000", crn: "12345", title: "Example", campus: "", classType: "Lecture",
+      sectionNumber: "01", partOfTerm: "", seatCapacity: 1, seatsRemaining: 1, enrollment: 0,
+      waitlistCapacity: 0, waitlistCount: 0, waitlistRemaining: 0, honors: false,
+      attributes: [], crossListCRNs: [], meetings: [],
+      instructors: DIRTY.map((instructor) => ({ ...instructor })) }],
     subjects: [],
     attributes: [],
     campuses: [],
@@ -56,6 +61,7 @@ function later(run: () => void) {
 /** In-memory IndexedDB. Seed the map directly to imitate a catalog cached before filtering. */
 function installStub(records: Map<string, unknown> = new Map()): Map<string, unknown> {
   const db = {
+    close: vi.fn(),
     objectStoreNames: { contains: (name: string) => name === "catalogs" },
     createObjectStore() {
       return undefined;
@@ -103,6 +109,43 @@ afterEach(() => {
 });
 
 describe("IndexedDB catalog cache", () => {
+  it.each([
+    null, "{", {}, { ...dirtyCatalog(), version: 2 }, { ...dirtyCatalog(), term: { code: "other" } },
+    { ...dirtyCatalog(), courses: [null] }, { ...dirtyCatalog(), sections: {} },
+    ...[[null], [{ name: "Example", email: ["private"] }], "invalid"].map((instructors) =>
+      ({ ...dirtyCatalog(), sections: [{ ...dirtyCatalog().sections[0], instructors }] })),
+  ])("treats corrupt or incompatible record %# as a miss", async (record) => {
+    installStub(new Map([["202730", record]]));
+    expect(await idbGetCatalog("202730")).toBeNull();
+  });
+
+  it("preserves additive fields and refuses to overwrite with a mismatched term", async () => {
+    const records = installStub();
+    const extended = { ...dirtyCatalog(), extra: true };
+    await idbSetCatalog("202730", extended);
+    await idbSetCatalog("202730", { ...dirtyCatalog(), term: { ...extended.term, code: "other" } });
+    expect(records.size).toBe(1);
+    expect(await idbGetCatalog("202730")).toMatchObject({ extra: true });
+  });
+
+  it("tolerates denied access and aborted transactions", async () => {
+    for (const indexedDB of [undefined, { open() { throw new Error("denied"); } }, {
+      open() {
+        const request = { onsuccess: vi.fn(), result: { close: vi.fn(), transaction() {
+          const tx = { onabort: vi.fn(), objectStore: () => ({ get: () => ({}), put: vi.fn() }) };
+          later(() => tx.onabort());
+          return tx;
+        } } };
+        later(() => request.onsuccess());
+        return request;
+      },
+    }]) {
+      vi.stubGlobal("indexedDB", indexedDB);
+      expect(await idbGetCatalog("202730")).toBeNull();
+      await idbSetCatalog("202730", dirtyCatalog());
+    }
+  });
+
   it("returns only allowed instructor addresses from a dirty cached catalog", async () => {
     const dirty = dirtyCatalog();
     installStub(new Map([["202730", dirty]]));

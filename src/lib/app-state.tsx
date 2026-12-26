@@ -170,11 +170,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setIndex(null);
     (async () => {
       try {
-        const cached = await idbGetCatalog(termCode);
+        let cached = await idbGetCatalog(termCode);
         if (cancelled) return;
         if (cached) {
-          setIndex(CatalogIndex.build(cached));
-          setCatalogStatus("ready");
+          try {
+            setIndex(CatalogIndex.build(cached));
+            setCatalogStatus("ready");
+          } catch {
+            // A malformed nested prerequisite can still fail during indexing.
+            cached = null;
+          }
         }
         let remote: TermCatalog | null = null;
         try {
