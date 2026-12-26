@@ -39,19 +39,6 @@ export function emptyDraft(): PreferenceDraft {
   return { preferredTimes: [], avoidedTimes: [], daysOff: [], blockedTimes: [], notes: [] };
 }
 
-function mentions(text: string, cues: string[]): boolean {
-  return cues.some((c) => text.includes(c));
-}
-
-const CUES = {
-  format: ["online", "remote", "virtual", "zoom", "in person", "in-person", "on campus", "on-campus", "hybrid", "face to face", "face-to-face"],
-  seats: ["seat", "waitlist", "wait list", "wait-list", "capacity", "full class", "full section", "open section", "open class", "closed class"],
-  breaks: ["back to back", "back-to-back", "walk", "between class", "between building", "break between", "gap", "rush", "far apart", "time to get", "travel"],
-  lunch: ["lunch", "meal", " eat "],
-  perDay: ["per day", "a day", "each day", "every day", "in a day", "in one day", "daily", "same day"],
-  layout: ["few days", "fewer days", "fewest days", "spread", "evenly", "compact", "long weekend", "bunch", "pack ", "cram", "consolidat", "days a week", "days per week", "days on campus"],
-};
-
 const BAND_CUES: { band: TimeBand; cues: string[] }[] = [
   { band: "earlyMorning", cues: ["early morning", "before 9", "8am", "8 am", "7am", "7 am", "dawn"] },
   { band: "morning", cues: ["morning", "before noon", "9am", "9 am", "10am", "10 am", "11am", "11 am"] },
@@ -62,12 +49,12 @@ const BAND_CUES: { band: TimeBand; cues: string[] }[] = [
 ];
 
 const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
-const START_CUE = /(?:no classes?|nothing|not|no|can't do classes) before|start(?:ing)? (?:after|at)|no earlier than|after/;
-const END_CUE = /(?:no classes?|nothing|not|no|can't do classes) after|(?:done|out|home|finished|finish|end) by|no later than|before/;
+const START_CUE = /(?:no class(?:es)?|nothing|not|no|can't do classes) before|start(?:ing)? (?:after|at)|no earlier than|after/;
+const END_CUE = /(?:no class(?:es)?|nothing|not|no|can't do classes) after|(?:done|out|home|finished|finish|end) by|no later than|before/;
 
 // Bare school-day hours like "done by 5" imply PM. Keep explicit 24-hour clocks intact.
 function scheduleClock(raw: string): string | undefined {
-  const clock = raw.replace(/[\s.]/g, "");
+  const clock = raw.toLowerCase().replace(/[\s.]/g, "");
   if (minutesFromClockText(clock) == null) return undefined;
   return /^[1-7](?::\d{2})?$/.test(clock) ? clock + "pm" : clock;
 }
@@ -93,6 +80,46 @@ function quantity(text: string): number | null {
   if (digit) return Number(digit[1]);
   for (const [word, n] of Object.entries(NUMBER_WORDS)) if (text.includes(word)) return n;
   return null;
+}
+
+const DAY = /\b(?:sun|mon|tue|wed|thu|fri|sat|tues|thurs?|(?:satur|sun|mon|tues|wednes|thurs|fri)days?|weekends?)\b/;
+const DAY_LIST = DAY.source + "(?:(?:, *(?:and )?| and | & |/| )" + DAY.source + ")*";
+
+function dayNumbers(list: string): number[] {
+  const days = new Set<number>();
+  for (const [word] of list.toLowerCase().matchAll(new RegExp(DAY, "g"))) {
+    if (word.startsWith("weekend")) {
+      days.add(0);
+      days.add(6);
+    } else {
+      const index = parseDayName(word.slice(0, 3));
+      if (index != null) days.add(index);
+    }
+  }
+  return [...days].sort();
+}
+
+function requestedDaysOff(text: string): number[] {
+  const prefix = /\b(?:(?:no|without|don't have|dont have) class(?:es)?(?: on)?|nothing on|skip|free|no) /;
+  const suffix = / (?:off|free|without classes|(?:so )?(?:i )?(?:need|want) (?:them|it) off)\b/;
+  const requests = new RegExp(prefix.source + "(" + DAY_LIST + ")|(" + DAY_LIST + ")" + suffix.source, "g");
+  const lists = Array.from(text.matchAll(requests), (match) => match[1] ?? match[2]);
+  return dayNumbers(lists.join(" "));
+}
+
+function requestedFormat(text: string): PreferenceDraft["format"] {
+  const formats = new Set<NonNullable<PreferenceDraft["format"]>>();
+  const cues = new RegExp("\\b(?:" + GROUND_CUES.format.join("|") + ")\\b", "g");
+  for (const match of text.matchAll(cues)) {
+    const before = text.slice(0, match.index);
+    if (/\b(?:no|not|avoid|without|don't want|hate|skip)(?: any)? $/.test(before)) continue;
+    if (match[0] === "on campus" && /\bdays $/.test(before)) continue;
+    if (match[0] === "hybrid") formats.add("hybrid");
+    else if (/^(online|remote|virtual|zoom)$/.test(match[0])) formats.add("online");
+    else formats.add("inPerson");
+  }
+  // A single format cannot represent a choice between multiple alternatives.
+  return formats.size === 1 ? [...formats][0] : undefined;
 }
 
 export function interpretPreferences(description: string, base: SchedulePreferences = emptyPreferences()): { preferences: SchedulePreferences; draft: PreferenceDraft; summary: string[] } {
@@ -121,55 +148,42 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   if (/prefer afternoon|afternoons|in the afternoon/.test(text) && !/no afternoon|avoid afternoon/.test(text)) draft.preferredTimes.push("afternoon");
   if (/prefer morning|mornings|in the morning/.test(text) && !/no morning|avoid morning/.test(text)) draft.preferredTimes.push("morning");
 
-  for (const name of WEEKDAYS) {
-    const re = new RegExp(`\\b${name.slice(0, 3)}\\w*\\b`);
-    if (!re.test(text)) continue;
-    const off = parts.some((c) => re.test(c) && / off|free|no class|without class|nothing on|don't have|dont have/.test(c));
-    if (off || new RegExp(`no classes on ${name.slice(0, 3)}|${name.slice(0, 3)}\\w* off`).test(text)) {
-      const idx = parseDayName(name);
-      if (idx != null) draft.daysOff.push(idx);
-    }
-  }
-  if (/weekends? off|no weekends|free weekends/.test(text)) draft.daysOff.push(0, 6);
-  if (/fridays off|friday off|no friday|free friday/.test(text) && !draft.daysOff.includes(5)) draft.daysOff.push(5);
+  draft.daysOff = requestedDaysOff(text);
 
-  if (mentions(text, CUES.layout)) {
+  if (mentionsCue(text, GROUND_CUES.layout.filter((cue) => cue !== "each day" && cue !== "every day"))) {
     if (/spread|evenly|all week/.test(text)) draft.layout = "spreadOut";
     else draft.layout = "fewerDays";
   }
-  if (mentions(text, CUES.perDay) && /class/.test(text)) {
+  if (mentionsCue(text, GROUND_CUES.perDay) && /class/.test(text)) {
     const n = quantity(text.match(/.{0,24}class.{0,24}/)?.[0] ?? text);
     if (n && n <= 8) draft.maxClassesPerDay = n;
   }
-  if (mentions(text, CUES.perDay) && /hour/.test(text)) {
+  if (mentionsCue(text, GROUND_CUES.perDay) && /hour/.test(text)) {
     const n = quantity(text.match(/.{0,24}hour.{0,24}/)?.[0] ?? text);
     if (n && n <= 12) draft.maxHoursPerDay = n;
   }
-  if (mentions(text, CUES.breaks)) {
+  if (mentionsCue(text, GROUND_CUES.breaks)) {
     if (/walk|between building|travel|time to get/.test(text)) draft.breaks = "timeToWalk";
     else draft.breaks = "avoidBackToBack";
   }
-  if (mentions(text, CUES.lunch)) draft.wantsLunchBreak = true;
-  if (mentions(text, CUES.format)) {
-    if (/hybrid/.test(text)) draft.format = "hybrid";
-    else if (/online|remote|virtual|zoom/.test(text) && !/in person|in-person|on campus/.test(text)) draft.format = "online";
-    else draft.format = "inPerson";
-  }
-  if (mentions(text, CUES.seats)) {
+  if (mentionsCue(text, GROUND_CUES.lunch)) draft.wantsLunchBreak = true;
+  draft.format = requestedFormat(text);
+  if (mentionsCue(text, GROUND_CUES.seats)) {
     if (/waitlist|wait list|wait-list/.test(text)) draft.seats = "waitlistOK";
     else draft.seats = "openSeatsOnly";
   }
 
-  const blockRe = /(?:my |the )?([a-z][a-z0-9 ]{1,32}?)\s+(?:is |meets |happens |on |from )?((?:(?:mon|tue|wed|thu|fri|sat|sun)\w*(?:,| and | )?)+)\s+(?:from\s+)?(\d{1,2}(?::\d{2})?\s*[ap]m)\s*(?:to|-|\u2013|until)\s*(\d{1,2}(?::\d{2})?\s*[ap]m)/gi;
+  const labelPattern = /(?:my |the )?([a-z][a-z0-9 ]{1,32}?) +(?:is |meets |happens |on |from )?/;
+  const range = " +(?:from +)?(" + CLOCK.source + ") *(?:to|-|\\u2013|until) *(" + CLOCK.source + ")";
+  const blockRe = new RegExp(labelPattern.source + "(" + DAY_LIST + ")" + range, "gi");
   for (const match of description.matchAll(blockRe)) {
     const label = match[1]!.trim();
-    const dayText = match[2]!.toLowerCase();
-    const days: number[] = [];
-    for (const name of WEEKDAYS) if (dayText.includes(name.slice(0, 3))) {
-      const idx = parseDayName(name);
-      if (idx != null) days.push(idx);
-    }
-    const start = scheduleClock(match[3]!);
+    const days = dayNumbers(match[2]!);
+    // In "8-10pm" the suffix applies to both hours, unlike "11-1pm".
+    const first = match[3]!;
+    const period = match[4]!.match(/[ap]\.?m\.?$/i)?.[0];
+    const sharePeriod = period && /^\d{1,2}(?::\d{2})?$/.test(first) && parseInt(first) < parseInt(match[4]!);
+    const start = scheduleClock(sharePeriod ? first + period : first);
     const end = scheduleClock(match[4]!);
     if (!days.length || !start || !end) continue;
     draft.blockedTimes.push({ label: label.replace(/^(i have|i've got)\s+/i, ""), days, start, end });
@@ -184,7 +198,6 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   draft.timeLimitsAreFlexible = grounded.timeLimitsAreFlexible;
   draft.daysOffAreRequired = grounded.daysOffAreRequired;
   const preferences = applyDraft(grounded, base);
-
 
   const summary: string[] = [];
   if (draft.preferredTimes.length) summary.push(`Prefer ${[...new Set(draft.preferredTimes)].join(", ")}`);

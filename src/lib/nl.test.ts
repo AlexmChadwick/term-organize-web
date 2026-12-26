@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { Day } from "./models";
 import { interpretPreferences } from "./nl";
 import { emptyPreferences } from "./preferences";
 
@@ -73,5 +74,100 @@ describe("natural language time bounds", () => {
     const { preferences } = interpretPreferences(description);
     expect(preferences.earliestStart?.strength).toBe(strength);
     if (preferences.latestEnd) expect(preferences.latestEnd.strength).toBe(strength);
+  });
+});
+
+describe("days off", () => {
+  it.each([
+    ["Sunday", Day.sunday], ["Mondays", Day.monday], ["Tues", Day.tuesday],
+    ["WED", Day.wednesday], ["Thursdays", Day.thursday], ["Fri", Day.friday], ["Sat", Day.saturday],
+  ] as const)("recognizes %s in either position", (day, mask) => {
+    for (const text of [day + " off", "free " + day, "skip " + day, "no " + day + " classes"]) {
+      expect(interpretPreferences(text).preferences.daysOff, text).toBe(mask);
+    }
+  });
+
+  it.each([
+    ["Mondays and Fridays off", Day.monday | Day.friday, "preferred"],
+    ["no classes on Mon, Wed, and Fri", Day.monday | Day.wednesday | Day.friday, "required"],
+    ["nothing on Tue & Thu", Day.tuesday | Day.thursday, "required"],
+    ["I work Fridays so I need them off", Day.friday, "required"],
+    ["I must have Thursdays free", Day.thursday, "required"],
+    ["I’d like Mondays off but I need Friday off", Day.monday | Day.friday, "required"],
+    ["no weekends", Day.sunday | Day.saturday, "preferred"],
+    ["Sundays off, weekends off", Day.sunday | Day.saturday, "preferred"],
+    ["Tues/Thurs free", Day.tuesday | Day.thursday, "preferred"],
+    ["I need lunch, ideally Fridays off", Day.friday, "preferred"],
+  ] as const)("collects all days and grounds strength for %s", (text, mask, strength) => {
+    const { preferences, draft } = interpretPreferences(text);
+    expect(preferences.daysOff).toBe(mask);
+    expect(preferences.daysOffStrength).toBe(strength);
+    expect(new Set(draft.daysOff).size).toBe(draft.daysOff.length);
+  });
+
+  it.each(["money off", "friends off", "free samples", "Saturday office hours", "Tuesday",
+    "no classes before 10 on Fridays", "no classes after 5 on Mondays", "choir on Fridays 6-8pm"])(
+    "does not block a whole day for %s", (text) => {
+      expect(interpretPreferences(text).preferences.daysOff).toBe(0);
+    },
+  );
+});
+
+describe("class format", () => {
+  it.each([
+    ["online", "online"], ["remote", "online"], ["virtual", "online"], ["Zoom", "online"],
+    ["hybrid", "hybrid"], ["in person", "inPerson"], ["in-person", "inPerson"],
+    ["on campus", "inPerson"], ["on-campus", "inPerson"], ["face to face", "inPerson"],
+    ["face-to-face", "inPerson"], ["remote or online", "online"],
+    ["online, not hybrid", "online"], ["in person but no online", "inPerson"],
+    ["avoid in-person, prefer remote", "online"],
+  ] as const)("reads %s", (phrase, format) => {
+    const { draft, preferences } = interpretPreferences(phrase + " classes");
+    expect(draft.format).toBe(format);
+    expect(preferences.format).toBe(format);
+    expect(preferences.formatStrength).toBe("preferred");
+  });
+
+  it.each(["no online classes", "avoid hybrid", "I don't want in person", "virtualization",
+    "zooming", "remotely", "fewer days on campus", "online or in person", ""])(
+    "keeps the existing format for %s", (text) => {
+      const base = emptyPreferences();
+      base.format = "hybrid";
+      base.formatStrength = "required";
+      const { preferences, draft } = interpretPreferences(text, base);
+      expect(draft.format).toBeUndefined();
+      expect(preferences.format).toBe("hybrid");
+      expect(preferences.formatStrength).toBe("required");
+    },
+  );
+});
+
+describe("combined schedule requests", () => {
+  it("reads the Swift assistant example and preserves unrelated wishes on reapplication", () => {
+    const text = "No classes before 10, choir Tuesdays 6-8pm, Fridays off";
+    const base = emptyPreferences();
+    base.campus = "Boston";
+    const { preferences } = interpretPreferences(text, base);
+    expect(preferences.earliestStart).toEqual({ minutes: 600, strength: "required" });
+    expect(preferences.timeOfDay).toEqual({});
+    expect(preferences.daysOff).toBe(Day.friday);
+    expect(preferences.daysOffStrength).toBe("preferred");
+    expect(preferences.blockedTimes).toMatchObject([
+      { label: "choir", days: Day.tuesday, start: 1080, end: 1200, strength: "required" },
+    ]);
+    expect(preferences.campus).toBe("Boston");
+    expect(base.blockedTimes).toEqual([]);
+    expect(interpretPreferences(text, preferences).preferences).toEqual(preferences);
+  });
+
+  it("keeps a recurring commitment separate from days off and time bands", () => {
+    const text = "I have robotics club Tuesdays and Thursdays 6\u20138pm, I’d like Fridays off and a lunch break";
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.blockedTimes).toMatchObject([
+      { label: "robotics club", days: Day.tuesday | Day.thursday, start: 1080, end: 1200 },
+    ]);
+    expect(preferences.daysOff).toBe(Day.friday);
+    expect(preferences.lunch?.minutes).toBe(30);
+    expect(preferences.timeOfDay).toEqual({});
   });
 });
