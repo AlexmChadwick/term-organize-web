@@ -216,10 +216,10 @@ export function timeLabel(minutes: number, includePeriod = true): string {
   return includePeriod ? `${base} ${period}` : base;
 }
 
-/** `10:30 – 11:35 AM` (en dash). */
+/** `10:30 \u2013 11:35 AM` (en dash). */
 export function rangeLabel(start: number, end: number): string {
   const samePeriod = start / 60 < 12 === end / 60 < 12;
-  return `${timeLabel(start, !samePeriod)} – ${timeLabel(end)}`;
+  return `${timeLabel(start, !samePeriod)} \u2013 ${timeLabel(end)}`;
 }
 
 export function hourAxisLabel(hour: number): string {
@@ -232,7 +232,7 @@ export function creditNumber(value: number): string {
 }
 
 export function creditsLabel(min: number, max: number): string {
-  const text = min === max ? creditNumber(min) : `${creditNumber(min)}–${creditNumber(max)}`;
+  const text = min === max ? creditNumber(min) : `${creditNumber(min)}\u2013${creditNumber(max)}`;
   return `${text} ${max === 1 && min === 1 ? "credit" : "credits"}`;
 }
 
@@ -583,7 +583,7 @@ export function waitlistLabel(s: CourseSection): string | null {
   return count > 0 ? `Waitlist ${count}` : null;
 }
 
-/** Fills waitlist numbers missing from catalogs saved before they were recorded. */
+/** Copies the catalog and each section, defaulting missing waitlist numbers to zero. */
 export function normalizeWaitlist(catalog: TermCatalog): TermCatalog {
   return {
     ...catalog,
