@@ -6,17 +6,18 @@ import { Button, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { availabilityLabel } from "@/lib/catalog-index";
 import type { CourseSection, LevelBand, SearchFilters, SearchSort } from "@/lib/models";
-import { DAY_SHORT, NU_PATHS, creditsLabel, emptySearchFilters, instructorDisplayName, keyId, searchFilterCount } from "@/lib/models";
+import { DAY_FULL, DAY_SHORT, NU_PATHS, creditsLabel, emptySearchFilters, instructorDisplayName, keyId, searchFilterCount } from "@/lib/models";
 import { courseCpsNote } from "@/lib/restrictions";
 import { searchCatalog, type SearchResult } from "@/lib/search";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 function SearchScreen() {
   const params = useSearchParams();
   const router = useRouter();
   const { index, catalogStatus, catalogDetail, catalogError, rememberSearch, user, updateUser, termCode } = useApp();
+  const search = useRef<HTMLInputElement>(null);
   const initial = params.get("q") ?? "";
   const [text, setText] = useState(initial);
   const [filters, setFilters] = useState<SearchFilters>(emptySearchFilters());
@@ -63,10 +64,11 @@ function SearchScreen() {
 
   return (
     <div className="grid gap-4">
+      <h1 className="sr-only">Course search</h1>
       <div className="flex flex-col gap-2 md:flex-row md:items-end">
         <label className="label grow">
           Search
-          <TextInput value={text} onChange={(event) => setText(event.target.value)} placeholder="fundies, orgo, CS 3000, 12345" />
+          <TextInput ref={search} value={text} onChange={(event) => setText(event.target.value)} placeholder="fundies, orgo, CS 3000, 12345" />
         </label>
         <label className="label">
           Sort
@@ -77,7 +79,7 @@ function SearchScreen() {
             <option value="openSeats">Open seats</option>
           </select>
         </label>
-        <Button variant="ghost" type="button" onClick={() => setShowFilters((value) => !value)}>
+        <Button variant="ghost" type="button" disabled={!index} aria-expanded={showFilters && !!index} onClick={() => setShowFilters((value) => !value)}>
           Filters{searchFilterCount(filters) ? ` (${searchFilterCount(filters)})` : ""}
         </Button>
       </div>
@@ -91,16 +93,18 @@ function SearchScreen() {
                 const on = (filters.levelBand ?? "all") === band;
                 const label = band === "all" ? "All" : band === "undergrad" ? "Undergrad" : "Grad";
                 return (
-                  <button
-                    key={band}
-                    type="button"
-                    role="radio"
-                    aria-checked={on}
-                    className={`rounded-full px-3 py-1 text-sm ${on ? "bg-accent text-white" : "text-muted"}`}
-                    onClick={() => chooseLevel(band)}
-                  >
-                    {label}
-                  </button>
+                  <label key={band} className="relative cursor-pointer">
+                    <input
+                      className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      type="radio"
+                      name="level-band"
+                      checked={on}
+                      onChange={() => chooseLevel(band)}
+                    />
+                    <span className="block rounded-full px-3 py-1 text-sm text-muted peer-checked:bg-accent peer-checked:text-accent-ink peer-checked:font-bold peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">
+                      {label}
+                    </span>
+                  </label>
                 );
               })}
             </div>
@@ -115,7 +119,7 @@ function SearchScreen() {
               <option value="">Any subject</option>
               {index.activeSubjects.map((subject) => (
                 <option key={subject.code} value={subject.code}>
-                  {subject.code} — {subject.name}
+                  {subject.code} - {subject.name}
                 </option>
               ))}
             </select>
@@ -172,7 +176,7 @@ function SearchScreen() {
             <input type="checkbox" checked={filters.noCorequisites} onChange={(event) => setFilters({ ...filters, noCorequisites: event.target.checked })} />
             No corequisites
           </label>
-          <div className="label md:col-span-2">
+          <div role="group" aria-label="NUpath (every selected area)" className="label md:col-span-2">
             NUpath (every selected area)
             <div className="flex flex-wrap gap-1">
               {NU_PATHS.map((path) => {
@@ -180,8 +184,10 @@ function SearchScreen() {
                 return (
                   <button
                     key={path.code}
+                    aria-label={`${path.short} - ${path.name}`}
+                    aria-pressed={on}
                     type="button"
-                    className={`chip ${on ? "border-accent text-accent" : ""}`}
+                    className="chip"
                     onClick={() =>
                       setFilters({
                         ...filters,
@@ -195,15 +201,18 @@ function SearchScreen() {
               })}
             </div>
           </div>
-          <div className="label md:col-span-2">
+          <div role="group" aria-label="Meets only on" className="label md:col-span-2">
             Meets only on
             <div className="flex flex-wrap gap-1">
               {DAY_SHORT.map((label, index) => {
+                const on = filters.allowedDays != null && (filters.allowedDays & (1 << index)) !== 0;
                 return (
                   <button
                     key={label}
+                    aria-label={DAY_FULL[index]}
+                    aria-pressed={on}
                     type="button"
-                    className={`chip ${filters.allowedDays != null && (filters.allowedDays & (1 << index)) !== 0 ? "border-accent text-accent" : ""}`}
+                    className="chip"
                     onClick={() => {
                       const current = filters.allowedDays ?? 0;
                       const next = current ^ (1 << index);
@@ -248,10 +257,10 @@ function SearchScreen() {
         </div>
       ) : null}
 
-      {catalogStatus === "loading" && !index ? <p className="state text-muted">Loading the catalog…</p> : null}
-      {catalogStatus === "building" ? <p className="state text-muted">{catalogDetail ?? "Downloading every section of this term from Banner…"}</p> : null}
+      {catalogStatus === "loading" && !index ? <p role="status" className="state text-muted">Loading the catalog…</p> : null}
+      {catalogStatus === "building" ? <p role="status" className="state text-muted">{catalogDetail ?? "Downloading every section of this term from Banner…"}</p> : null}
       {catalogStatus === "ready" && catalogDetail ? <p className="text-sm text-muted">{catalogDetail}</p> : null}
-      {catalogStatus === "error" ? <p className="state text-bad">{catalogError ?? "The catalog did not load. Refresh the page."}</p> : null}
+      {catalogStatus === "error" ? <p role="alert" className="state text-bad">{catalogError ?? "The catalog did not load. Refresh the page."}</p> : null}
 
       {!text.trim() && searchFilterCount(filters) === 0 ? (
         <div className="grid gap-3">
@@ -259,7 +268,10 @@ function SearchScreen() {
           {user.searchHistory.length ? (
             <div className="flex flex-wrap gap-2">
               {user.searchHistory.map((item) => (
-                <button key={item} className="chip" type="button" onClick={() => setText(item)}>
+                <button key={item} className="chip" type="button" onClick={() => {
+                  setText(item);
+                  search.current?.focus();
+                }}>
                   {item}
                 </button>
               ))}
@@ -288,16 +300,18 @@ function SearchScreen() {
         </div>
       ) : null}
 
-      {response ? (
-        <p className="text-sm text-muted">
-          {response.results.length.toLocaleString()} course{response.results.length === 1 ? "" : "s"}
-          {response.results.length > shown.length ? ` · showing ${shown.length}` : ""}
-        </p>
-      ) : null}
+      <div role="status" className="empty:sr-only">
+        {response ? (
+          <p className="text-sm text-muted">
+            {response.results.length.toLocaleString()} course{response.results.length === 1 ? "" : "s"}
+            {response.results.length > shown.length ? ` · showing ${shown.length}` : ""}
+          </p>
+        ) : null}
+      </div>
 
       {shown.length ? (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-          <div role="listbox" aria-label="Search results" className="grid gap-2">
+          <div role="grid" aria-label="Search results" className="grid gap-2">
             {shown.map((result, rowIndex) => {
               const key = { subject: result.course.subject, number: result.course.number };
               const note = index ? courseCpsNote(index.sectionsOf(key)) : null;
@@ -305,31 +319,33 @@ function SearchScreen() {
               return (
                 <div
                   key={result.id}
-                  role="option"
+                  role="row"
                   aria-selected={picked}
                   tabIndex={rows.tabIndex(rowIndex)}
                   ref={(node) => {
                     rows.itemRefs.current[rowIndex] = node;
                   }}
                   className={`card block w-full cursor-pointer p-4 text-left hover:border-accent ${picked ? "border-accent" : ""}`}
-                  onClick={() => rows.select(rowIndex)}
+                  onClick={(event) => rows.click(event, rowIndex)}
                   onKeyDown={(event) => rows.move(event, rowIndex)}
                 >
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="font-semibold">
-                      <Link className="underline" href={courseHref(termCode, key)}>
-                        {keyId(key)}
-                      </Link>{" "}
-                      <span className="font-normal text-muted">{result.course.title}</span>
+                  <div role="gridcell">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div className="font-semibold">
+                        <Link tabIndex={rows.tabIndex(rowIndex)} className="underline" href={courseHref(termCode, key)}>
+                          {keyId(key)}
+                        </Link>{" "}
+                        <span className="font-normal text-muted">{result.course.title}</span>
+                      </div>
+                      <div className="text-sm">{creditsLabel(result.course.minCredits, result.course.maxCredits)}</div>
                     </div>
-                    <div className="text-sm">{creditsLabel(result.course.minCredits, result.course.maxCredits)}</div>
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
+                      <span>{availabilityLabel(result.stats)}</span>
+                      <SeatText remaining={result.stats.seatsRemaining} capacity={result.stats.seatCapacity} />
+                      <NuChips attributes={result.course.attributes} />
+                    </div>
+                    {note ? <p className="mt-2 text-xs text-muted">{note}</p> : null}
                   </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
-                    <span>{availabilityLabel(result.stats)}</span>
-                    <SeatText remaining={result.stats.seatsRemaining} capacity={result.stats.seatCapacity} />
-                    <NuChips attributes={result.course.attributes} />
-                  </div>
-                  {note ? <p className="mt-2 text-xs text-muted">{note}</p> : null}
                 </div>
               );
             })}
@@ -393,7 +409,7 @@ function timeToMinutes(value: string): number | null {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<p className="state text-muted">Loading search…</p>}>
+    <Suspense fallback={<p role="status" className="state text-muted">Loading search…</p>}>
       <SearchScreen />
     </Suspense>
   );

@@ -51,7 +51,7 @@ test("a CPS-only course shows the restriction note", async ({ page }, testInfo) 
   });
   await page.goto("/search?q=ITC%201000");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
-  const option = page.getByRole("option", { name: /ITC 1000/ });
+  const option = page.getByRole("row", { name: /ITC 1000/ });
   await expect(option).toBeVisible();
   await expect(option).toContainText(CPS_NOTE);
   await option.click();
@@ -82,7 +82,7 @@ async function atLeast5000(page: Page): Promise<boolean> {
 }
 
 async function courseNumbers(page: Page): Promise<number[]> {
-  const names = await page.getByRole("listbox", { name: "Search results" }).getByRole("option").allTextContents();
+  const names = await page.getByRole("grid", { name: "Search results" }).getByRole("row").allTextContents();
   return names.flatMap((name) => {
     const match = name.match(/CS (\d+)/);
     return match ? [Number(match[1])] : [];

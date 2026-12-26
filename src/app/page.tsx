@@ -7,11 +7,12 @@ import { keyId, timeLabel } from "@/lib/models";
 import { popularSubjects } from "@/lib/catalog-index";
 import { upcomingClasses } from "@/lib/upcoming";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 export default function HomePage() {
   const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready } = useApp();
   const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
   const subjects = index ? popularSubjects(index, 8) : [];
   const sections = useMemo(() => {
     if (!index || !plan) return [];
@@ -30,11 +31,11 @@ export default function HomePage() {
         <p className="mt-3 max-w-2xl text-muted">
           Search the catalog, compare open seats, generate a conflict-free week, and check it against your degree plan. {UNOFFICIAL_NOTICE}
         </p>
-        <form className="mt-6 flex flex-col gap-2 sm:flex-row" action="/search">
+        <form role="search" aria-label="Course catalog" className="mt-6 flex flex-col gap-2 sm:flex-row" action="/search">
           <label className="sr-only" htmlFor="home-q">
             Search courses
           </label>
-          <input id="home-q" name="q" className="field" placeholder="CS 3000, fundies, linear algebra, a CRN" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input ref={search} id="home-q" name="q" className="field" placeholder="CS 3000, fundies, linear algebra, a CRN" value={query} onChange={(event) => setQuery(event.target.value)} />
           <button className="btn" type="submit">
             Search
           </button>
@@ -50,15 +51,18 @@ export default function HomePage() {
             <li>Schedules, plans, and seat alerts stay in this browser until you export them.</li>
             <li>Fall 2026 and Spring 2027 are already downloaded. Any other term Banner lists is fetched the first time you open it, including that term’s own course descriptions.</li>
           </ul>
-          <button className="btn mt-3" type="button" onClick={() => updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, hasCompletedOnboarding: true } }))}>
+          <button className="btn mt-3" type="button" onClick={() => {
+            updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, hasCompletedOnboarding: true } }));
+            search.current?.focus();
+          }}>
             Got it
           </button>
         </section>
       ) : null}
 
-      {!index && catalogStatus === "error" ? <p className="state text-bad">{catalogError ?? "The catalog did not load. Refresh the page."}</p> : null}
+      {!index && catalogStatus === "error" ? <p role="alert" className="state text-bad">{catalogError ?? "The catalog did not load. Refresh the page."}</p> : null}
       {!index && catalogStatus !== "error" ? (
-        <p className="state text-muted">{catalogStatus === "building" ? (catalogDetail ?? "Downloading every section of this term from Banner…") : "Loading the catalog…"}</p>
+        <p role="status" className="state text-muted">{catalogStatus === "building" ? (catalogDetail ?? "Downloading every section of this term from Banner…") : "Loading the catalog…"}</p>
       ) : null}
 
       {index ? (
@@ -76,7 +80,7 @@ export default function HomePage() {
                       {item.code} {item.happening ? "· now" : item.dayOffset === 0 ? "· today" : item.dayOffset === 1 ? "· tomorrow" : ""}
                     </div>
                     <div className="text-sm text-muted">
-                      {timeLabel(item.start)} – {timeLabel(item.end)} · {item.location}
+                      {timeLabel(item.start)} to {timeLabel(item.end)} · {item.location}
                     </div>
                   </Link>
                 </li>

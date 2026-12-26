@@ -326,3 +326,21 @@ a.url { overflow-wrap: normal; word-break: normal; }
   .term-select { max-width: 36vw; }
   .week { min-width: 680px; grid-template-columns: 36px repeat(var(--days, 5), minmax(72px, 1fr)); }
 }
+
+.main :is(.field, .select) { border-color: var(--muted); }
+.main .field::placeholder { color: var(--muted); opacity: 1; }
+.main :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  scroll-margin-block: 6rem;
+}
+.main tr:focus-visible { outline-offset: -3px; }
+.main [role="row"][aria-selected="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 4px 0 var(--accent);
+}
+.main .chip[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  text-decoration: underline;
+}
