@@ -1,6 +1,7 @@
 "use client";
 
 import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
+import { creditMark } from "@/lib/variable-credits";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
@@ -226,13 +227,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [termCode, ready]);
 
+  // Track row identities separately so writing refreshed bounds cannot trigger another refresh.
+  const schedulePins = JSON.stringify(
+    user.plans
+      .filter((plan) => plan.termCode === termCode)
+      .map((plan) => [plan.id, plan.courses.map((row) => creditMark(row.key, row.pinnedCRN))]),
+  );
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
     setUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key), (crn) => index.sectionByCRN(crn));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
-  }, [ready, index, termCode, setUser]);
+  }, [ready, index, termCode, schedulePins, setUser]);
 
   useEffect(() => {
     let cancelled = false;
