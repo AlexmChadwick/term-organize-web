@@ -78,6 +78,7 @@ export interface WatchItem {
   lastSeatsRemaining: number;
   lastWaitlistRemaining: number;
   seatCapacity: number;
+  missing?: boolean;
   lastCheckedAt?: number | null;
   notifyOnWaitlist: boolean;
   lastNotifiedAt?: number | null;

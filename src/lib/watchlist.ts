@@ -75,7 +75,7 @@ export function compareWatchlist(
     const section = (termSections[keyId(item.courseKey)] ?? []).find((s) => s.crn === item.crn);
     if (!section) {
       missingIDs.push(watchId(item));
-      updated[index] = { ...item, lastCheckedAt: now };
+      updated[index] = { ...item, missing: true, lastCheckedAt: now };
       return;
     }
     // Freed seats go to the waitlist first, so a waitlisted section has no open seats.
@@ -89,6 +89,7 @@ export function compareWatchlist(
       section.waitlistRemaining > 0;
     const next: WatchItem = {
       ...item,
+      missing: false,
       lastSeatsRemaining: seats,
       lastWaitlistRemaining: section.waitlistRemaining,
       seatCapacity: section.seatCapacity,
@@ -106,13 +107,13 @@ export function compareWatchlist(
         courseKey: item.courseKey,
         courseTitle: item.courseTitle,
         sectionName: name,
-        seatsRemaining: section.seatsRemaining,
+        seatsRemaining: seats,
         seatCapacity: section.seatCapacity,
         waitlistRemaining: section.waitlistRemaining,
         title: kind === "seats" ? `Seats open in ${code}` : `Waitlist spot open in ${code}`,
         body:
           kind === "seats"
-            ? `${section.seatCapacity > 0 ? `${section.seatsRemaining} of ${section.seatCapacity} seats` : `${section.seatsRemaining} seats`} in ${name} (CRN ${item.crn}). Register soon!`
+            ? `${section.seatCapacity > 0 ? `${seats} of ${section.seatCapacity} seats` : seats === 1 ? "1 seat" : `${seats} seats`} in ${name} (CRN ${item.crn}). Register soon!`
             : `${section.waitlistRemaining === 1 ? "1 waitlist spot" : `${section.waitlistRemaining} waitlist spots`} open in ${name} (CRN ${item.crn}). Join soon!`,
         url: `termorganize://section/${item.termCode}/${item.crn}`,
       });
@@ -125,7 +126,7 @@ export function compareWatchlist(
 export type WatchStatus = "open" | "waitlist" | "full" | "missing";
 
 /** Availability of a watched section as of its last check. Missing wins over the last numbers. */
-export function watchlistStatus(item: WatchItem, isMissing: boolean): WatchStatus {
+export function watchlistStatus(item: WatchItem, isMissing = item.missing): WatchStatus {
   if (isMissing) return "missing";
   if (item.lastSeatsRemaining > 0) return "open";
   if (item.lastWaitlistRemaining > 0) return "waitlist";

@@ -1,10 +1,11 @@
 "use client";
 
-import { courseHref, sectionHref, SeatText } from "@/components/bits";
+import { courseHref, sectionHref } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
 import { disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
+import { watchlistDetail, watchlistStatus } from "@/lib/watchlist";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -99,15 +100,18 @@ export default function WatchlistPage() {
         {items.map((item) => (
           <li key={item.crn} className="card flex flex-wrap items-center justify-between gap-3 p-4">
             <div>
-              <Link className="font-semibold underline" href={sectionHref(item.termCode, item.crn)}>
-                {keyId(item.courseKey)} · CRN {item.crn}
-              </Link>
+              {item.missing ? (
+                <span className="font-semibold">{keyId(item.courseKey)} · CRN {item.crn}</span>
+              ) : (
+                <Link className="font-semibold underline" href={sectionHref(item.termCode, item.crn)}>
+                  {keyId(item.courseKey)} · CRN {item.crn}
+                </Link>
+              )}
               <div className="text-sm text-muted">
                 {item.sectionLabel} · {item.courseTitle}
               </div>
               <div className="text-sm">
-                <SeatText remaining={item.lastSeatsRemaining} capacity={item.seatCapacity} />
-                {item.notifyOnWaitlist ? ` · waitlist spots last seen ${item.lastWaitlistRemaining}` : ""}
+                {watchlistDetail(watchlistStatus(item), item)}
               </div>
               <Link className="text-sm underline" href={courseHref(item.termCode, item.courseKey)}>
                 Course page
