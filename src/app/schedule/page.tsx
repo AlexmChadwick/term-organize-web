@@ -343,25 +343,33 @@ export default function SchedulePage() {
         </div>
 
         <div className="grid gap-4">
-          {notices.length ? (
-            <div className="grid gap-2">
-              {notices.map((notice) => (
-                <div key={notice.id} className={`card p-4 text-sm ${noticeSeverityClass(notice.severity)}`}>
-                  <p className="font-semibold">{notice.title}</p>
-                  {notice.lines.map((line) => (
-                    <p key={line} className="mt-1 opacity-80">
-                      {line}
-                    </p>
-                  ))}
-                  {notice.fix && notice.fixTitle ? (
-                    <Button className="tiny mt-2" variant="ghost" type="button" onClick={() => applyNoticeFix(notice)}>
-                      {notice.fixTitle}
-                    </Button>
-                  ) : null}
-                </div>
-              ))}
-            </div>
-          ) : null}
+          <div aria-live="polite" className="contents">
+            {notices.length ? (
+              <div className="grid gap-2">
+                {notices.map((notice) => (
+                  <div key={notice.id} className={`card p-4 text-sm ${noticeSeverityClass(notice.severity)}`}>
+                    <p className="font-semibold">{notice.title}</p>
+                    {notice.lines.map((line, lineIndex) => (
+                      <p key={lineIndex} className="mt-1">
+                        {line}
+                      </p>
+                    ))}
+                    {notice.fix && notice.fixTitle ? (
+                      <Button
+                        className="tiny mt-2"
+                        variant="ghost"
+                        type="button"
+                        aria-label={`${notice.fixTitle} CRN${notice.fix.crns.length === 1 ? "" : "s"} ${notice.fix.crns.join(", ")}`}
+                        onClick={() => applyNoticeFix(notice)}
+                      >
+                        {notice.fixTitle}
+                      </Button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <section className="card overflow-x-auto p-3">
             <WeekCalendar
               blocks={[...blocksFromSections(selected, colorFor, termCode), ...blocksFromBlocked(prefs.blockedTimes)]}
