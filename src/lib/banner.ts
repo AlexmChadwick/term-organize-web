@@ -388,7 +388,6 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       .map(facultyToInstructor)
       .filter((i): i is Instructor => i != null);
     const prior = previous.get(s.courseReferenceNumber);
-    const credits = bannerCreditBounds(s);
     const group = blank(s.crossList);
     const crossList = (group ? crossLists.get(group) ?? [] : []).filter((crn) => crn !== s.courseReferenceNumber);
     return {
@@ -415,9 +414,9 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       description: prior?.description ?? null,
       prereqs: prior?.prereqs ?? null,
       coreqs: prior?.coreqs ?? null,
-      creditLow: credits.low,
-      creditHigh: credits.high,
-      creditHours: credits.creditHours,
+      creditLow: s.creditHourLow ?? null,
+      creditHigh: s.creditHourHigh ?? null,
+      creditHours: s.creditHours ?? null,
       restrictions: prior?.restrictions,
     };
   });

@@ -1,3 +1,4 @@
+import { sectionsFromBanner } from "@/lib/banner";
 import { describe, expect, it } from "vitest";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
@@ -210,6 +211,23 @@ describe("Swift CreditSpan", () => {
     expect(clampChosenCredits(0.6, 0.25, 0.75)).toBe(0.75);
     expect(defaultChosenCredits({ low: 1.2, high: 1.8, creditHours: 1.7 })).toBe(1.8);
     expect(clampChosenCredits(1, 1.2, 2.1)).toBe(2);
+  });
+
+  it.each([
+    { fields: {}, expected: 4 },
+    { fields: { creditHours: 0 }, expected: 0 },
+    { fields: { creditHourLow: 0, creditHourHigh: 0 }, expected: 0 },
+  ])("refreshes pinned rows from Banner fields $fields", ({ fields, expected }) => {
+    const crn = "10001";
+    const [section] = sectionsFromBanner([{ courseReferenceNumber: crn, subject: "CS", courseNumber: "8982", ...fields }]);
+    if (!Object.keys(fields).length) expect(section).toMatchObject({ creditLow: null, creditHigh: null, creditHours: null });
+    const plan = emptyPlan("Banner");
+    plan.terms = [term("fall", "fall", 2026, [{ ...course("CS 8982", 4), crn }])];
+    const schedule = makeSchedule([{ ...row("8982", 4), pinnedCRN: crn }]);
+    const refreshed = refreshCreditsFromCatalog(withData(plan, [schedule]), "202710",
+      () => ({ minCredits: 4, maxCredits: 4 }), () => section);
+    expect(refreshed.plans[0]!.courses[0]!.credits).toBe(expected);
+    expect(runDegreeAudit(refreshed.degreePlans[0]!, requirements()).plannedHours).toBe(expected);
   });
 
   it("refreshes each pinned copy from its own section and falls back for missing or stale pins", () => {
