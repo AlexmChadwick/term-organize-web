@@ -16,7 +16,7 @@ import {
   type SearchFilters,
   type TermCatalog,
 } from "./models";
-import { searchCatalog } from "./search";
+import { expandAliases, normalizeSearch, searchCatalog } from "./search";
 
 let index: CatalogIndex;
 
@@ -199,3 +199,39 @@ function tinyCatalog(courses: Course[]): TermCatalog {
     campuses: [],
   };
 }
+
+describe("Swift search token precedence", () => {
+  it("expands whole words without treating inherited object keys as aliases", () => {
+    const codes = new Set(["CHEM", "STAT"]);
+    expect(expandAliases(normalizeSearch("Chem, stat & stats"), codes)).toBe("chem stat and statistics");
+    expect(expandAliases("constructor algos algorithmic fundies cs1", codes))
+      .toBe("constructor algorithms algorithmic program design program design implementation 1");
+  });
+
+  it("uses a recognized code prefix before expanding cs1 as a title", () => {
+    const catalog = tinyCatalog([
+      listed({ subject: "CS", number: "1800", title: "Discrete Structures" }),
+      listed({ subject: "CS", number: "2500", title: "Program Design Implementation 1" }),
+    ]);
+    const tiny = CatalogIndex.build(catalog);
+    const numbers = (text: string) => searchCatalog(tiny, text, emptySearchFilters(), "relevance").results.map((hit) => hit.course.number);
+    expect(numbers("CS1")).toEqual(["1800"]);
+    expect(numbers("fundies")).toEqual(["2500"]);
+    expect(numbers("intro cs1")).toEqual(["2500"]);
+  });
+
+  it("combines all selected NUpaths with loaded requisites and overlapping credits", () => {
+    const base = listed({ subject: "CS", number: "1000", title: "Algorithms", attributes: ["NCND", "NCFQ"], minCredits: 1, maxCredits: 8 });
+    const tiny = CatalogIndex.build(tinyCatalog([
+      base,
+      { ...base, number: "1001", attributes: ["NCND"] },
+      { ...base, number: "1002", detailsLoaded: false },
+      { ...base, number: "1003", coreqs: reqCourse(base) },
+      { ...base, number: "1004", maxCredits: 3 },
+    ]));
+    const filters = { ...emptySearchFilters(), nupaths: base.attributes, noPrerequisites: true, noCorequisites: true, minCredits: 4, maxCredits: 4 };
+    for (const query of ["", "algo", "CS 1"]) {
+      expect(searchCatalog(tiny, query, filters, "relevance").results.map((hit) => hit.course.number)).toEqual(["1000"]);
+    }
+  });
+});

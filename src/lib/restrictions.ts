@@ -19,7 +19,7 @@ export interface SectionRestriction {
 export const CPS_ONLY_NOTE = "Restricted to CPS (College of Professional Studies) students";
 export const CPS_SOME_NOTE = "Some sections are CPS only";
 
-const HEADING = /^(Must|Cannot) be enrolled in one of the following\s+(.+?):$/i;
+const HEADING = /^(Must|Cannot) be enrolled in one of the following\s+(.+?):?$/i;
 
 const KNOWN_MARKERS = ["enrolled in one of the following", "not all restrictions", "no restrictions", "no restriction"];
 
@@ -58,17 +58,15 @@ export function parseRestrictions(html: string): SectionRestriction[] | null {
   return restrictions;
 }
 
-function mustValues(restrictions: readonly SectionRestriction[], category: string): string[] | null {
-  const found = restrictions.find((item) => item.kind === "must" && item.category.toLowerCase() === category.toLowerCase());
-  return found ? found.values : null;
+function mustValues(restrictions: readonly SectionRestriction[], category: string): string[] {
+  return restrictions
+    .filter((item) => item.kind === "must" && item.category.toLowerCase() === category)
+    .flatMap((item) => item.values);
 }
 
-function onlyCpsLevels(values: readonly string[]): boolean {
-  return values.length > 0 && values.every((value) => value.trim().toLowerCase().startsWith("cps -"));
-}
-
-function onlyProfessionalStudies(values: readonly string[]): boolean {
-  return values.length > 0 && values.every((value) => value.trim().toLowerCase().startsWith("college of professional studies"));
+function isProfessionalStudiesCollege(value: string): boolean {
+  const name = value.trim().toLowerCase();
+  return name === "cps" || name.startsWith("cps -") || name.startsWith("cps-") || name.includes("college of professional studies");
 }
 
 /**
@@ -77,11 +75,10 @@ function onlyProfessionalStudies(values: readonly string[]): boolean {
  */
 export function sectionIsCpsOnly(restrictions: readonly SectionRestriction[] | null | undefined): boolean | null {
   if (restrictions == null) return null;
-  const levels = mustValues(restrictions, "Levels");
-  const colleges = mustValues(restrictions, "Colleges");
-  if (levels && onlyCpsLevels(levels)) return true;
-  if (colleges && onlyProfessionalStudies(colleges)) return true;
-  return false;
+  const levels = mustValues(restrictions, "levels");
+  const colleges = mustValues(restrictions, "colleges");
+  return (levels.length > 0 && levels.every((value) => value.trim().startsWith("CPS -"))) ||
+    (colleges.length > 0 && colleges.every(isProfessionalStudiesCollege));
 }
 
 export function sectionCpsNote(restrictions: readonly SectionRestriction[] | null | undefined): string | null {
