@@ -11,8 +11,7 @@
 import "server-only";
 import webpush from "web-push";
 import { refreshWatched } from "./banner-server";
-import { keyId, courseKeyOf } from "./models";
-import type { CourseSection } from "./models";
+import { fetchWatchlist } from "./watch-refresh";
 import { pushPayload, subscriptionIsDue, type PushSubscriptionRecord } from "./push-logic";
 import { loadPushSubscriptions, savePushSubscriptions } from "./push-store";
 import { compareWatchlist } from "./watchlist";
@@ -53,29 +52,7 @@ export async function sendDuePushes(now = Date.now()): Promise<number> {
 }
 
 async function pushOne(record: PushSubscriptionRecord, now: number, gone: Set<string>): Promise<number> {
-  const groups = new Map<string, { subject: string; number: string }[]>();
-  for (const item of record.watchlist) {
-    const list = groups.get(item.termCode) ?? [];
-    if (!list.some((course) => course.subject === item.courseKey.subject && course.number === item.courseKey.number)) {
-      list.push({ subject: item.courseKey.subject, number: item.courseKey.number });
-    }
-    groups.set(item.termCode, list);
-  }
-  const live: Record<string, Record<string, CourseSection[]>> = {};
-  try {
-    for (const [term, courses] of groups) {
-      const sections = await refreshWatched(term, courses);
-      const byCourse: Record<string, CourseSection[]> = {};
-      for (const section of sections) {
-        const id = keyId(courseKeyOf(section));
-        byCourse[id] = [...(byCourse[id] ?? []), section];
-      }
-      live[term] = byCourse;
-    }
-  } catch {
-    record.lastRunAt = now;
-    return 0;
-  }
+  const { live } = await fetchWatchlist(record.watchlist, refreshWatched);
   const outcome = compareWatchlist(record.watchlist, live, now);
   record.watchlist = outcome.items;
   record.lastRunAt = now;

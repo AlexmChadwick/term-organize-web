@@ -104,8 +104,9 @@ async function searchPage(
   if (subject) query.txt_subject = subject;
   if (courseNumber) query.txt_courseNumber = courseNumber;
   const res = await bannerFetch(endpoint("searchResults/searchResults", query), { headers: { Cookie: cookie } });
-  const page = (await res.json()) as { totalCount?: number; data?: BannerSection[] };
-  return { totalCount: page.totalCount ?? 0, data: page.data ?? [] };
+  const page = (await res.json()) as { success?: boolean; totalCount?: number; data?: BannerSection[] };
+  if (page.success === false || !Array.isArray(page.data)) throw new Error("Banner returned an invalid search result.");
+  return { totalCount: page.totalCount ?? 0, data: page.data };
 }
 
 async function searchSections(cookie: string, term: string, subject?: string, courseNumber?: string): Promise<BannerSection[]> {
@@ -679,10 +680,12 @@ export async function refreshWatched(term: string, courses: { subject: string; n
   const all: CourseSection[] = [];
   for (let i = 0; i < courses.length; i++) {
     if (i > 0) {
-      await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } }).catch(() => undefined);
+      await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } });
     }
     const course = courses[i]!;
-    const raw = (await searchSections(cookie, term, course.subject, course.number)).filter(
+    const page = await searchPage(cookie, term, 0, 500, course.subject, course.number);
+    if (page.totalCount > page.data.length) throw new Error("Banner returned an incomplete seat check.");
+    const raw = page.data.filter(
       (s) => s.subject === course.subject && s.courseNumber === course.number,
     );
     all.push(...sectionsFromBanner(raw));

@@ -6,7 +6,7 @@ import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
-import { catalogIsNewer, courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
+import { catalogIsNewer, keyId, sameKey, termName } from "@/lib/models";
 import { emptyPreferences } from "@/lib/preferences";
 import {
   emptyPlanFilters,
@@ -23,7 +23,9 @@ import {
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
 import { syncClosedAlerts } from "@/lib/push-client";
-import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
+import { pushPayload } from "@/lib/push-logic";
+import { compareCurrentWatches, fetchWatchlist } from "@/lib/watch-refresh";
+import { newWatchItem } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
@@ -414,47 +416,48 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const refreshWatchlist = useCallback(async () => {
-    const groups = new Map<string, { subject: string; number: string }[]>();
-    for (const item of user.watchlist) {
-      const list = groups.get(item.termCode) ?? [];
-      if (!list.some((course) => course.subject === item.courseKey.subject && course.number === item.courseKey.number)) {
-        list.push({ subject: item.courseKey.subject, number: item.courseKey.number });
-      }
-      groups.set(item.termCode, list);
-    }
-    if (!groups.size) return null;
-    const live: Record<string, Record<string, CourseSection[]>> = {};
-    try {
-      for (const [term, courses] of groups) {
+  const pendingCheck = useRef<Promise<string | null> | null>(null);
+  const refreshWatchlist = useCallback(() => {
+    if (pendingCheck.current) return pendingCheck.current;
+    const start = userRef.current.watchlist;
+    const check = async () => {
+      const { live, failedTerms } = await fetchWatchlist(start, async (term, courses) => {
         const res = await fetch("/api/banner/watch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ term, courses }),
         });
-        const body = (await res.json()) as { sections?: CourseSection[]; error?: string };
-        if (!res.ok) throw new Error(body.error || "Seat check failed.");
-        const byCourse: Record<string, CourseSection[]> = {};
-        for (const section of body.sections ?? []) {
-          const id = keyId(courseKeyOf(section));
-          byCourse[id] = [...(byCourse[id] ?? []), section];
+        const body = (await res.json()) as { sections?: CourseSection[] };
+        if (!res.ok || !Array.isArray(body.sections)) throw new Error("Seat check failed.");
+        return body.sections;
+      });
+      const current = userRef.current;
+      const outcome = compareCurrentWatches(start, current.watchlist, live);
+      if (outcome.checkedTermCodes.length) {
+        setUser((prev) => ({
+          ...prev,
+          watchlist: prev.watchlist === current.watchlist
+            ? outcome.items
+            : compareCurrentWatches(start, prev.watchlist, live).items,
+        }));
+      }
+      const count = outcome.alerts.length;
+      if (count && current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        const registration = await navigator.serviceWorker?.ready.catch(() => null);
+        for (const alert of outcome.alerts) {
+          const { title, body, url } = pushPayload(alert);
+          if (registration) await registration.showNotification(title, { body, data: { url } });
+          else new Notification(title, { body });
         }
-        live[term] = byCourse;
       }
-    } catch (error) {
-      return error instanceof Error ? error.message : "Seat check failed.";
-    }
-    const outcome = compareWatchlist(user.watchlist, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const registration = await navigator.serviceWorker?.ready.catch(() => null);
-      for (const alert of outcome.alerts) {
-        if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
-        else new Notification(alert.title, { body: alert.body });
-      }
-    }
-    return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
-  }, [user.watchlist, user.preferences.notificationsEnabled]);
+      const messages = [];
+      if (count) messages.push(`${count} seat alert${count === 1 ? "" : "s"}.`);
+      if (failedTerms.length) messages.push(`Could not check ${failedTerms.join(", ")}. Try again later.`);
+      return messages.join(" ") || null;
+    };
+    pendingCheck.current = check().finally(() => { pendingCheck.current = null; });
+    return pendingCheck.current;
+  }, []);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;

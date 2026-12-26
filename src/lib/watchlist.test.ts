@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { compareCurrentWatches, fetchWatchlist } from "./watch-refresh";
+import { refreshWatched } from "./banner-server";
 import { sectionsFromBanner } from "./banner";
 import { compareWatchlist, newWatchItem, watchlistStatus } from "./watchlist";
 
@@ -48,4 +50,61 @@ describe("watchlist transitions", () => {
     expect(back.items.map(item => watchlistStatus(item))).toEqual(["open", "missing"]);
     expect(back.alerts).toEqual([]);
   });
+});
+
+describe("watchlist refresh", () => {
+  it("deduplicates courses per term and still checks later terms after a failure", async () => {
+    const items = [watch, { ...watch, crn: "23456" }, { ...watch, termCode: other }];
+    const load = vi.fn(async (termCode: string) => {
+      if (termCode === term) throw new Error("Unavailable");
+      return [{ ...section, waitlistCount: 0 }];
+    });
+    const { live, failedTerms } = await fetchWatchlist(items, load);
+    expect(load).toHaveBeenCalledWith(term, [watch.courseKey]);
+    expect(load).toHaveBeenCalledWith(other, [watch.courseKey]);
+    expect(failedTerms).toEqual([term]);
+    const result = compareWatchlist(items, live, 3);
+    expect(result.items.slice(0, 2)).toEqual(items.slice(0, 2));
+    expect(result.alerts).toMatchObject([{ termCode: other, kind: "seats" }]);
+    expect(result.missingIDs).toEqual([]);
+  });
+
+  it("discards incomplete terms when a second batch fails", async () => {
+    const items = Array.from({ length: 41 }, (_, i) => ({
+      ...watch, crn: String(i), courseKey: { subject: "CS", number: String(3000 + i) },
+    }));
+    const sizes: number[] = [];
+    const result = await fetchWatchlist(items, async (_, courses) => {
+      sizes.push(courses.length);
+      if (sizes.length === 2) throw new Error("Unavailable");
+      return [section];
+    });
+    expect(sizes).toEqual([40, 1]);
+    expect(result).toEqual({ live: {}, failedTerms: [term] });
+  });
+
+  it("does not revive removed watches or check new and replaced watches", () => {
+    const removed = { ...watch, crn: "23456" };
+    const current = [{ ...watch, addedAt: 2 }, { ...watch, crn: "34567" }];
+    const result = compareCurrentWatches([watch, removed], current, {
+      [term]: { "CS 3000": [{ ...section, waitlistCount: 0 }] },
+    });
+    expect(result.items).toEqual(current);
+    expect(result.alerts).toEqual([]);
+    expect(result.missingIDs).toEqual([]);
+  });
+
+  it.each([{ success: false, data: [] }, {}, { totalCount: 1, data: [] }])(
+    "treats an invalid Banner result as an unchecked term: %j", async page => {
+      const fetch = vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(new Response("", { headers: { "Set-Cookie": "session=test" } }))
+        .mockResolvedValueOnce(Response.json(page));
+      try {
+        expect(await fetchWatchlist([watch], refreshWatched)).toEqual({ live: {}, failedTerms: [term] });
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        fetch.mockRestore();
+      }
+    },
+  );
 });
