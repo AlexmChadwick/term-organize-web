@@ -51,9 +51,10 @@ function foldLine(line: string): string {
   return result + current;
 }
 
-function parseIso(iso: string): Date {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y!, (m ?? 1) - 1, d!));
+function validDate(iso: string | null | undefined): iso is string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(iso);
 }
 
 function icsDateTime(iso: string, minutes: number): string {
@@ -68,7 +69,7 @@ function dateStamp(iso: string): string {
 }
 
 function nextDay(iso: string): string {
-  const date = parseIso(iso);
+  const date = new Date(iso);
   date.setUTCDate(date.getUTCDate() + 1);
   const yy = date.getUTCFullYear();
   const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
@@ -78,16 +79,16 @@ function nextDay(iso: string): string {
 
 function firstMeetingDate(
   startIso: string,
-  endIso: string | undefined | null,
+  endIso: string,
   weekdays: number[],
 ): string | null {
   if (weekdays.length === 0) return null;
-  const current = parseIso(startIso);
-  const end = endIso ? parseIso(endIso) : null;
+  const current = new Date(startIso);
+  const end = new Date(endIso);
 
   for (let i = 0; i < 7; i++) {
     if (weekdays.includes(current.getUTCDay())) {
-      if (end && current.getTime() > end.getTime()) return null;
+      if (current.getTime() > end.getTime()) return null;
       const y = current.getUTCFullYear();
       const m = String(current.getUTCMonth() + 1).padStart(2, "0");
       const d = String(current.getUTCDate()).padStart(2, "0");
@@ -154,8 +155,8 @@ function eventForWeekly(
     !meetingHasTime(meeting) ||
     meeting.start == null ||
     meeting.end == null ||
-    !meeting.startDate ||
-    !meeting.endDate
+    !validDate(meeting.startDate) ||
+    !validDate(meeting.endDate)
   ) {
     return null;
   }
@@ -196,7 +197,7 @@ function eventForFinal(
   stamp: string,
   title: string,
 ): string[] | null {
-  if (!exam.startDate) return null;
+  if (!validDate(exam.startDate)) return null;
   const code = keyId(sectionKey(section));
   const uid = `${calendarId}-${section.crn}-final@neuclasssearch`;
   const summary = escapeText(`${code} Final Exam`);
@@ -235,6 +236,11 @@ function eventForFinal(
 /** `Plan - Term`, or the term alone when the plan name is blank. Used for both the calendar name and the file name. */
 export function calendarName(planName: string, termLabel: string): string {
   return planName.trim() ? `${planName} - ${termLabel}` : termLabel;
+}
+
+export function scheduleFileName(name: string, extension: "ics" | "png"): string {
+  const cleaned = name.replace(/[/\\:*?"<>|\r\n]/g, "-").trim();
+  return `${cleaned || "Schedule"}.${extension}`;
 }
 
 export function sectionsToICS(
@@ -283,7 +289,7 @@ export function sectionsToICS(
     });
 
     const exam = finalExam(section);
-    if (exam && exam.startDate) {
+    if (exam) {
       const examLines = eventForFinal(section, exam, planId, stamp, title);
       if (examLines) lines.push(...examLines);
     }

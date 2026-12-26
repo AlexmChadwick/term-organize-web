@@ -9,7 +9,7 @@ import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
-import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
+import { calendarName, scheduleFileName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
@@ -420,7 +420,7 @@ export default function SchedulePage() {
                   undefined,
                   (key) => index.course(key)?.title ?? index.sectionsOf(key)[0]?.title,
                 );
-                downloadText(`${name}.ics`, contents, "text/calendar");
+                downloadText(scheduleFileName(name, "ics"), contents, "text/calendar");
               }}
             >
               Export .ics
