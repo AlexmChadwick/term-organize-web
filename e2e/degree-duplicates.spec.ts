@@ -85,6 +85,12 @@ test("completed and planned copies keep independent credits and renumber after r
   });
   const original = row("CS 3000");
   const copy = row("CS 3000 (2)");
+  // A row added before the catalog loads can start with just the course code as its title.
+  await original.getByRole("textbox").first().fill("Algorithms and Data");
+  const copyTitle = copy.getByRole("textbox").first();
+  await copyTitle.fill("Different title");
+  await expect(page.getByText(header)).toHaveCount(0);
+  await copyTitle.fill("Algorithms and Data");
   await expect(page.getByText(header)).toBeVisible();
   await expect(original).toContainText("Also planned in Fall");
   await expect(copy).toContainText("Already in your completed courses.");

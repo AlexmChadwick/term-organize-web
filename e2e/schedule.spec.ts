@@ -61,6 +61,9 @@ test("show the overlap for conflicting pins and clear it when a section changes"
   await databases.selectOption("31060");
   await expect(warning).toHaveCount(0);
   await expect(overlap).toHaveCount(0);
+  await page.reload();
+  await expect(databases).toHaveValue("31060");
+  await expect(warning).toHaveCount(0);
   await generate.click();
   await expect(page.getByText("1 schedule fit.")).toBeVisible();
   await expect(page.getByText("CS 3000 33214 · CS 3200 31060")).toBeVisible();
