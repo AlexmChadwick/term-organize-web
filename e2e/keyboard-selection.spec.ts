@@ -2,24 +2,35 @@ import { expect, test } from "@playwright/test";
 
 test("arrow keys move search results and sections only while that list is focused", async ({ page }) => {
   await page.goto("/search?q=cs");
-  const results = page.getByRole("listbox", { name: "Search results" });
-  const options = results.getByRole("option");
+  const results = page.getByRole("grid", { name: "Search results" });
+  const options = results.getByRole("row");
   await expect(options.first()).toBeVisible();
-  await expect(results.getByRole("option", { selected: true })).toHaveCount(0);
+  await expect(results.getByRole("row", { selected: true })).toHaveCount(0);
 
   const search = page.getByRole("textbox", { name: "Search", exact: true });
   await search.focus();
   await page.keyboard.press("ArrowDown");
-  await expect(results.getByRole("option", { selected: true })).toHaveCount(0);
+  await expect(results.getByRole("row", { selected: true })).toHaveCount(0);
 
-  await page.getByRole("button", { name: /^Filters/ }).click();
+  const filters = page.getByRole("button", { name: /^Filters/ });
+  await filters.click();
+  await expect(filters).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("radio", { name: "Undergrad", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
-  await expect(results.getByRole("option", { selected: true })).toHaveCount(0);
+  await expect(results.getByRole("row", { selected: true })).toHaveCount(0);
+
+  await expect(page.getByRole("radio", { name: "Grad", exact: true })).toBeChecked();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("radio", { name: "All", exact: true })).toBeChecked();
+  const monday = page.getByRole("button", { name: "Monday" });
+  await monday.click();
+  await expect(monday).toHaveAttribute("aria-pressed", "true");
+  await monday.click();
 
   const first = options.first();
   const second = options.nth(1);
-  await first.click();
+  await first.focus();
+  await page.keyboard.press("Space");
   await expect(first).toHaveAttribute("aria-selected", "true");
   await expect(first).toBeFocused();
   const details = page.getByRole("complementary", { name: "Course details" });
@@ -33,6 +44,10 @@ test("arrow keys move search results and sections only while that list is focuse
   await expect(second).toHaveAttribute("tabindex", "0");
   await expect(details.getByRole("heading")).not.toHaveText(firstTitle);
   await expect(second).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(second.getByRole("link")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(details.getByRole("link")).toBeFocused();
 
   await search.focus();
   await page.keyboard.press("ArrowDown");
@@ -67,6 +82,15 @@ test("arrow keys move search results and sections only while that list is focuse
   await expect(body.nth(1)).toBeFocused();
   await expect(sectionDetails.getByText(/^CRN /)).not.toHaveText(firstCrn);
   await expect(body.nth(1)).toBeInViewport();
+
+  const watch = body.nth(1).getByRole("button", { name: /^Watch seats for CRN/ });
+  await watch.focus();
+  await page.keyboard.press("Enter");
+  await expect(watch).toBeFocused();
+  await expect(watch).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(watch).toHaveAttribute("aria-pressed", "false");
+  await expect(watch).toBeFocused();
 
   await body.nth(1).getByRole("link").first().focus();
   await page.keyboard.press("ArrowDown");

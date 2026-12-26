@@ -66,7 +66,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
 
   const hasLiveSections = (liveSections?.length ?? 0) > 0;
   if (missingFromTerm && !hasLiveSections) {
-    if (status === "idle" || status === "loading") return <p className="state text-muted">Asking Banner for {subject} {number}…</p>;
+    if (status === "idle" || status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
     return (
       <CatalogEntry
         courseKey={key}
@@ -83,18 +83,19 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       />
     );
   }
-  if (!course && status === "loading") return <p className="state text-muted">Asking Banner for {subject} {number}…</p>;
+  if (!course && status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
   if (!course && status === "error") {
     return (
       <div className="card p-5">
         <h1 className="text-2xl font-semibold">{subject} {number}</h1>
-        <p className="mt-2 text-bad">{error}</p>
+        <p role="alert" className="mt-2 text-bad">{error}</p>
         <Button className="mt-3" type="button" onClick={() => void refresh()}>Try again</Button>
       </div>
     );
   }
-  if (!course) return <p className="state text-muted">Looking up {subject} {number}…</p>;
+  if (!course) return <p role="status" className="state text-muted">Looking up {subject} {number}…</p>;
 
+  const saved = isSaved(key);
   const title = course.title || `${subject} ${number}`;
   const description = course.description || "No description in this snapshot yet.";
 
@@ -116,14 +117,25 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={() => addCourseToPlan(key)}>Add to schedule</Button>
-          <Button variant="ghost" type="button" onClick={() => toggleSaved(key)}>{isSaved(key) ? "Saved" : "Save"}</Button>
-          <Button variant="soft" type="button" onClick={() => void refresh()} disabled={status === "loading"}>
+          <Button variant="ghost" type="button" aria-pressed={saved} onClick={() => toggleSaved(key)}>
+            Save course{saved ? <span aria-hidden="true"> ✓</span> : null}
+          </Button>
+          <Button
+            variant="soft"
+            type="button"
+            aria-disabled={status === "loading"}
+            onClick={() => {
+              if (status !== "loading") void refresh();
+            }}
+          >
             {status === "loading" ? "Refreshing…" : "Refresh seats"}
           </Button>
         </div>
       </header>
-      {error ? <p className="text-sm text-bad">{error} Showing the snapshot until Banner answers.</p> : null}
-      {status === "live" ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
+      <div role="status" className="empty:sr-only">
+        {error ? <p className="text-sm text-bad">{error} Showing the snapshot until Banner answers.</p> : null}
+        {status === "live" ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
+      </div>
 
       <section className="card p-5">
         <h2 className="font-semibold">Description</h2>
@@ -224,6 +236,7 @@ export function SectionsGrid({
           <tbody>
             {sections.map((section, rowIndex) => {
               const note = sectionCpsNote(section.restrictions);
+              const watched = isWatched(section.crn);
               const picked = rows.selected === rowIndex;
               return (
                 <tr
@@ -235,11 +248,11 @@ export function SectionsGrid({
                     rows.itemRefs.current[rowIndex] = node;
                   }}
                   className={picked ? "bg-surface-2" : undefined}
-                  onClick={() => rows.select(rowIndex)}
+                  onClick={(event) => rows.click(event, rowIndex)}
                   onKeyDown={(event) => rows.move(event, rowIndex)}
                 >
                   <td role="gridcell">
-                    <Link className="font-semibold underline" href={sectionHref(term, section.crn)}>
+                    <Link tabIndex={rows.tabIndex(rowIndex)} className="font-semibold underline" href={sectionHref(term, section.crn)}>
                       {section.crn}
                     </Link>
                   </td>
@@ -255,7 +268,7 @@ export function SectionsGrid({
                   </td>
                   <td role="gridcell">
                     {section.instructors?.[0] ? (
-                      <Link className="underline" href={`/professor/${encodeURIComponent(section.instructors[0].name)}`}>
+                      <Link tabIndex={rows.tabIndex(rowIndex)} className="underline" href={`/professor/${encodeURIComponent(section.instructors[0].name)}`}>
                         {instructorLabel(section)}
                       </Link>
                     ) : (
@@ -269,11 +282,14 @@ export function SectionsGrid({
                   <td role="gridcell">
                     <Button
                       className="tiny"
-                      variant={isWatched(section.crn) ? "soft" : "ghost"}
+                      variant={watched ? "soft" : "ghost"}
+                      tabIndex={rows.tabIndex(rowIndex)}
+                      aria-pressed={watched}
+                      aria-label={`Watch seats for CRN ${section.crn}`}
                       type="button"
                       onClick={() => onWatch(section)}
                     >
-                      {isWatched(section.crn) ? "Watching" : "Watch seats"}
+                      Watch seats{watched ? <span aria-hidden="true"> ✓</span> : null}
                     </Button>
                   </td>
                 </tr>
@@ -348,7 +364,7 @@ function CatalogEntry({
   const code = `${courseKey.subject} ${courseKey.number}`;
 
   if (state === "unknown" || state === "loading") {
-    return <p className="text-muted">Checking Banner&apos;s catalog…</p>;
+    return <p role="status" className="text-muted">Checking Banner&apos;s catalog…</p>;
   }
   if (state === "found" && entry) {
     const credits = courseInfoCreditsLabel(entry.minCredits, entry.maxCredits);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 /**
  * Roving tabindex for one listbox or grid.
@@ -30,15 +30,24 @@ export function useRovingRows(count: number) {
     itemRefs.current[index]?.focus();
   }
 
+  function click(event: MouseEvent<HTMLElement>, index: number) {
+    if (event.target instanceof Element && event.target.closest("a, button")) return;
+    select(index);
+  }
+
   function move(event: KeyboardEvent<HTMLElement>, index: number) {
     if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      select(index);
+      return;
+    }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
     event.preventDefault();
     const next =
       event.key === "ArrowDown" ? Math.min(count - 1, index + 1) : event.key === "ArrowUp" ? Math.max(0, index - 1) : event.key === "Home" ? 0 : Math.max(0, count - 1);
-    setSelected(next);
-    itemRefs.current[next]?.focus();
+    select(next);
   }
 
-  return { selected, select, move, tabIndex, itemRefs };
+  return { selected, click, move, tabIndex, itemRefs };
 }
