@@ -13,7 +13,7 @@ import webpush from "web-push";
 import { refreshWatched } from "./banner-server";
 import { fetchWatchlist } from "./watch-refresh";
 import { pushPayload, subscriptionIsDue, type PushSubscriptionRecord } from "./push-logic";
-import { loadPushSubscriptions, savePushSubscriptions } from "./push-store";
+import { loadPushSubscriptions, removePushSubscription, savePushCheck } from "./push-store";
 import { compareWatchlist } from "./watchlist";
 
 export function vapidConfig(): { publicKey: string; privateKey: string; subject: string } | null {
@@ -43,19 +43,16 @@ export async function sendDuePushes(now = Date.now()): Promise<number> {
   const due = records.filter((record) => record.watchlist.length > 0 && subscriptionIsDue(record, now));
   if (!due.length) return 0;
   let sent = 0;
-  const gone = new Set<string>();
   for (const record of due) {
-    sent += await pushOne(record, now, gone);
+    sent += await pushOne(record, now);
   }
-  await savePushSubscriptions(records.filter((record) => !gone.has(record.endpoint)));
   return sent;
 }
 
-async function pushOne(record: PushSubscriptionRecord, now: number, gone: Set<string>): Promise<number> {
+async function pushOne(record: PushSubscriptionRecord, now: number): Promise<number> {
   const { live } = await fetchWatchlist(record.watchlist, refreshWatched);
   const outcome = compareWatchlist(record.watchlist, live, now);
-  record.watchlist = outcome.items;
-  record.lastRunAt = now;
+  if (!(await savePushCheck(record, outcome.items, now))) return 0;
   let sent = 0;
   for (const alert of outcome.alerts) {
     const payload = pushPayload(alert);
@@ -67,7 +64,10 @@ async function pushOne(record: PushSubscriptionRecord, now: number, gone: Set<st
       sent += 1;
     } catch (error) {
       const status = typeof error === "object" && error && "statusCode" in error ? Number(error.statusCode) : 0;
-      if (status === 404 || status === 410) gone.add(record.endpoint);
+      if (status === 404 || status === 410) {
+        await removePushSubscription(record.endpoint);
+        break;
+      }
     }
   }
   return sent;
