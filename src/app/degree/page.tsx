@@ -30,6 +30,7 @@ const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summe
 export default function DegreePage() {
   const { user, updateUser, index, termCode } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
+  const [keepStudent, setKeepStudent] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [requirements, setRequirements] = useState<ProgramRequirements | null>(null);
   const [programs, setPrograms] = useState<CatalogProgram[]>([]);
@@ -57,12 +58,13 @@ export default function DegreePage() {
   }
 
   async function onFile(file: File) {
+    setKeepStudent(false);
     try {
       const bytes = await file.arrayBuffer();
       const header = new TextDecoder().decode(bytes.slice(0, 5));
       const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf" || header.startsWith("%PDF");
       const text = isPdf ? await (await import("@/lib/pdf-text")).textFromPDF(bytes) : new TextDecoder().decode(bytes);
-      const parsed = parseDegreePlanText(text, file.name);
+      const parsed = parseDegreePlanText(text, undefined, keepStudent);
       parsed.plan.isPrimary = true;
       updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, parsed.plan], parsed.plan.id) }));
       setNotice(parsed.skippedLines.length ? `Imported with ${parsed.skippedLines.length} skipped lines.` : "Imported the degree audit plan.");
@@ -159,6 +161,10 @@ export default function DegreePage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={createPlan}>New plan</Button>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={keepStudent} onChange={(event) => setKeepStudent(event.target.checked)} />
+            Save student name and ID with the next imported plan
+          </label>
           <label className="btn ghost cursor-pointer">
             Import PDF or text
             <input
@@ -189,13 +195,14 @@ export default function DegreePage() {
 
       {plan ? (
         <PlanEditor
+          key={plan.id}
           plan={plan}
           duplicates={duplicates}
           termCode={termCode}
           onChange={save}
           onDelete={() => updateUser((prev) => ({ ...prev, degreePlans: prev.degreePlans.filter((item) => item.id !== plan.id) }))}
-          onExportText={() => {
-            const text = degreePlanText(plan, new Date(), true);
+          onExportText={(includeStudent) => {
+            const text = degreePlanText(plan, new Date(), includeStudent);
             const blob = new Blob([text], { type: "text/plain" });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
@@ -204,8 +211,8 @@ export default function DegreePage() {
             link.click();
             URL.revokeObjectURL(url);
           }}
-          onExportPDF={() => {
-            void renderDegreePlanPDF(plan, new Date(), true).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
+          onExportPDF={(includeStudent) => {
+            void renderDegreePlanPDF(plan, new Date(), includeStudent).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
           }}
           onAutofill={() => {
             const draft = newDegreePlanDraft(plan.name, plan, user.plans, (term, key) => {
@@ -446,8 +453,8 @@ function PlanEditor({
   termCode: string;
   onChange: (plan: DegreePlan) => void;
   onDelete: () => void;
-  onExportText: () => void;
-  onExportPDF: () => void;
+  onExportText: (includeStudent: boolean) => void;
+  onExportPDF: (includeStudent: boolean) => void;
   onAutofill: () => void;
   lookupPrereq: (key: ReturnType<typeof parseCourseKey> & object, termIndex: number, crn?: string | null) => { kind: string; text?: string };
   index: CatalogIndex | null;
@@ -459,10 +466,16 @@ function PlanEditor({
   onConfirmEquivalence: (prompt: DegreeEquivalencePrompt) => void;
   onDismissEquivalence: (prompt: DegreeEquivalencePrompt) => void;
 }) {
+  const [includeStudent, setIncludeStudent] = useState(false);
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
+
+  function exportOnce(download: (includeStudent: boolean) => void) {
+    setIncludeStudent(false);
+    download(includeStudent);
+  }
 
   function addCourse(where: "completed" | number) {
     const key = parseCourseKey(draft);
@@ -498,8 +511,14 @@ function PlanEditor({
       </p>
       {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
       <div className="flex flex-wrap gap-2">
-        <Button variant="ghost" type="button" onClick={onExportPDF}>Export PDF</Button>
-        <Button variant="ghost" type="button" onClick={onExportText}>Export text</Button>
+        {plan.studentName || plan.studentID ? (
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={includeStudent} onChange={(event) => setIncludeStudent(event.target.checked)} />
+            Include student name and ID in the next export
+          </label>
+        ) : null}
+        <Button variant="ghost" type="button" onClick={() => exportOnce(onExportPDF)}>Export PDF</Button>
+        <Button variant="ghost" type="button" onClick={() => exportOnce(onExportText)}>Export text</Button>
         <Button variant="soft" type="button" onClick={onAutofill}>Autofill from schedules</Button>
         <Button variant="ghost" type="button" onClick={onDelete}>Delete plan</Button>
       </div>

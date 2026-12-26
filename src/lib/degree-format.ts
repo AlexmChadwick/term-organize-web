@@ -27,7 +27,7 @@ export interface ParseResult {
   skippedLines: string[];
 }
 
-export function parseDegreePlanText(text: string, fileName?: string): ParseResult {
+export function parseDegreePlanText(text: string, fileName?: string, includeStudent = false): ParseResult {
   const now = Date.now();
   const plan: DegreePlan = {
     id: newId(),
@@ -35,7 +35,7 @@ export function parseDegreePlanText(text: string, fileName?: string): ParseResul
     completed: [],
     terms: [],
     isPrimary: false,
-    importedFrom: fileName ?? null,
+    importedFrom: includeStudent ? fileName ?? null : null,
     createdAt: now,
     updatedAt: now,
     substitutions: [],
@@ -56,12 +56,12 @@ export function parseDegreePlanText(text: string, fileName?: string): ParseResul
     }
     const studentId = headerValue(line, "StudentID:") ?? headerValue(line, "Student ID:");
     if (studentId != null) {
-      plan.studentID = studentId.trim() || null;
+      if (includeStudent) plan.studentID = studentId.trim() || null;
       continue;
     }
     const student = headerValue(line, "Student:");
     if (student != null) {
-      plan.studentName = student.trim() || null;
+      if (includeStudent) plan.studentName = student.trim() || null;
       continue;
     }
     const name = headerValue(line, "Degree Audit Plan Name:") ?? headerValue(line, "Plan Name:");
