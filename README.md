@@ -46,7 +46,7 @@ npm run e2e
 
 ## What it does
 
-Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. Any other term Banner lists is downloaded the first time you open it, with that term’s course descriptions, then cached in this browser (IndexedDB).
+Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. For other terms, the server downloads sections from Banner on demand and stores them on disk. Course details load in batches. The browser caches the catalog in IndexedDB.
 
 ### Seats and waitlists
 
@@ -58,19 +58,23 @@ Search totals, the open-seats filter, and “Hide full sections” use that same
 
 Search by course code, title, instructor, or CRN. Shorthand such as `fundies`, `linalg`, and `orgo` is expanded, and a small typo still matches a longer title word. Filters: All, Undergrad, or Grad (undergrad is a course number below 5000, grad is 5000 and up), plus subject, campus, level, in person or online, open seats, honors, no prerequisites, no corequisites, NUpath, meeting days, start and end times, and a credit range. Sort by relevance, course number, title, or open seats.
 
-When restriction lists have been loaded, a CPS-only section is labeled “Restricted to CPS (College of Professional Studies) students”. A course whose loaded sections are mixed is labeled “Some sections are CPS only”.
+The app checks Banner restrictions in batches, including for the bundled terms. A section marked “Restricted to CPS (College of Professional Studies) students” has a known CPS-only restriction. A course gets that label only when every section is known to be CPS only. If at least one is CPS only and the rest include other or unknown restrictions, the course says “Some sections are CPS only”. Missing labels do not guarantee eligibility.
 
-Course pages show the description, prerequisite and corequisite trees, and “prerequisite for”, and can refresh that course’s sections from Banner.
+Course pages show descriptions, prerequisites, corequisites, and courses that require this one. They try to refresh seats from Banner on opening and show the snapshot if the refresh fails.
+
+With focus on a search result or section row, use Up and Down to move between rows and update the details panel. Arrow keys in the search field, filters, links, and buttons leave the row selection alone.
 
 ### Schedules
 
-A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
+The weekly calendar shows timed meetings. Chosen sections without weekly times appear under **Online / TBA**. Schedule notices flag conflicts and full sections. When a notice offers removal, the button names the affected CRNs for screen readers.
+
+The generator ranks schedules using your preferences. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. The page explains the rankings or why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
 
 A variable-credit course, where Banner’s low and high differ, gets a whole-number stepper on that row. The default is Banner’s `creditHours` when it falls inside the range, otherwise the low end.
 
 ### Degree plan
 
-Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export the same A4 Helvetica layout as a PDF or as text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
+Import a degree-audit View Plan PDF or a text file, or start a blank plan. The editor flags missing prerequisites and marks duplicate rows individually. Removing one copy leaves the others in place. Export the plan as an A4 PDF in Helvetica or as plain text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
 
@@ -94,7 +98,7 @@ An instructor email is kept only when the domain is exactly `northeastern.edu` o
 
 Live Banner responses go through that filter. Bundled snapshots and catalogs cached on disk are normalized with the same filter when they are loaded or saved.
 
-No student personal data is collected. There are no accounts and no analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. A name or student ID printed on a degree-audit file you import stays in that browser with the plan and is not uploaded. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+There are no accounts or analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. The browser parses imported plans locally without uploading the file. Imported names and student IDs can be saved with the plan and included in PDF, text, and Settings JSON exports. Review files before sharing them. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 
 ## Web Push seat alerts
 
