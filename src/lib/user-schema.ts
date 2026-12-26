@@ -1,0 +1,130 @@
+/** SPDX-License-Identifier: AGPL-3.0-only */
+
+import { z } from "zod";
+import { emptyPreferences } from "./preferences";
+import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
+
+const text = z.string();
+const id = text.min(1);
+const number = z.number();
+const bool = z.boolean();
+const termCode = text.regex(/^\d{6}$/);
+const strength = z.enum(["preferred", "required"]);
+const credits = { creditLow: number.nullish(), creditHigh: number.nullish() };
+const now = () => Date.now() / 1000;
+
+// Local saves retain additive fields. Portable files and push requests use
+// only known fields. Recovery skips bad rows, while import fails atomically.
+export function userSchemas(mode: "local" | "recover" | "portable", newId: () => string) {
+  function object<T extends z.ZodRawShape>(shape: T) {
+    return mode === "local" ? z.looseObject(shape) : z.object(shape);
+  }
+  const recovering = mode === "recover";
+  function rows<T>(schema: z.ZodType<T>) {
+    const list = z.array(schema);
+    if (!recovering) return list;
+    return z.array(z.unknown()).transform((items) => items.flatMap((item) => {
+      const row = schema.safeParse(item);
+      return row.success ? [row.data] : [];
+    }));
+  }
+  function collection<T>(schema: z.ZodType<T>) {
+    const list = rows(schema).default([]);
+    return recovering ? list.catch([]) : list;
+  }
+
+  const key = object({ subject: id, number: id });
+  const time = object({ minutes: number, strength });
+  const schedulePreferences = object({
+    timeOfDay: z.partialRecord(z.enum(["earlyMorning", "morning", "midday", "afternoon", "evening", "night"]),
+      z.enum(["avoid", "okay", "prefer"])),
+    earliestStart: time.nullish(), latestEnd: time.nullish(), daysOff: number, daysOffStrength: strength,
+    dayLayout: z.enum(["noPreference", "fewerDays", "spreadOut"]),
+    maxClassesPerDay: number.nullish(), maxMinutesPerDay: number.nullish(),
+    gaps: z.enum(["compact", "noPreference", "fine"]), breaks: z.enum(["fine", "avoidBackToBack", "atLeast"]),
+    minimumBreakMinutes: number, minimumBreakStrength: strength,
+    lunch: object({ start: number, end: number, minutes: number }).nullish(),
+    blockedTimes: collection(object({ id, label: text, days: number, start: number, end: number, strength, isEnabled: bool })),
+    format: z.enum(["noPreference", "inPerson", "hybrid", "online"]), formatStrength: strength,
+    campus: text.nullish(), campusStrength: strength, seats: z.enum(["any", "waitlistOK", "openOnly"]),
+    preferredInstructors: collection(text), avoidedInstructors: collection(text),
+    creditTarget: object({ lower: number, upper: number }).nullish(),
+  }).partial().transform((value) => ({ ...emptyPreferences(), ...value }));
+  const filters = object({
+    earliestStart: number.nullish(), latestEnd: number.nullish(), freeDays: number.default(0),
+    includeHonors: bool.default(true), includeOnline: bool.default(true), hideFullSections: bool.default(false),
+    minSeats: number.default(0), campus: text.nullish(), courseCount: number.nullish(),
+  });
+  const plan = object({
+    id, name: text, termCode,
+    courses: rows(object({
+      key, isRequired: bool.default(true), excludedCRNs: collection(text), colorIndex: number.default(0),
+      pinnedCRN: text.optional(), credits: number.optional(), ...credits,
+    }).transform(migratePlanCourse)),
+    selectedCRNs: collection(text), filters: filters.prefault({}),
+    preferences: (recovering ? schedulePreferences.catch(emptyPreferences) : schedulePreferences).nullish(),
+    favoriteCombinations: collection(z.array(text)), manualPinsMigrated: bool.optional(),
+    isPrimary: bool.default(false), createdAt: number.default(Date.now), updatedAt: number.default(Date.now),
+  });
+
+  const course = object({
+    id, key: key.nullish(), label: text, title: text, credits: number.default(4), ...credits, crn: text.nullish(),
+  }).transform(migrateDegreeCourse);
+  const replacement = object({
+    count: number.nullish(), hours: number.nullish(), likeRuleID: text.nullish(), likeRuleTitle: text.nullish(),
+    courses: z.array(key), courseNumbers: z.union([
+      object({ type: z.literal("sameAsRequirement") }), object({ type: z.literal("anyNumber") }),
+      object({ type: z.literal("atLeast"), minimum: number }),
+    ]).nullish(),
+  });
+  const substitution = object({
+    id, ruleID: text, ruleTitle: text, note: text, approvedOn: number.nullish(), createdAt: number,
+    change: z.union([
+      object({ type: z.literal("waive") }), object({ type: z.literal("replace"), replacement }),
+      object({ type: z.literal("countCourse"), course: key, rowID: text.nullish() }),
+    ]),
+  });
+  const degree = object({
+    id: id.default(newId), name: text.default("Degree Plan"), program: text.nullish(),
+    studentName: text.nullish(), studentID: text.nullish(), importedFrom: text.nullish(), printedAt: number.nullish(),
+    completed: rows(course).default([]),
+    terms: rows(object({
+      id, season: z.enum(["winter", "spring", "summerA", "summerFull", "summerB", "fall"]),
+      year: number, courses: rows(course),
+    })).default([]),
+    isPrimary: bool.default(false), createdAt: number.default(now), updatedAt: number.default(now),
+    catalogYear: number.nullish(), catalogProgramPath: text.nullish(), catalogProgramTitle: text.nullish(),
+    concentrationID: text.nullish(), substitutions: collection(substitution),
+    courseEquivalences: collection(object({ id, course: key, countsAs: key, note: text })),
+  });
+  const watch = object({
+    termCode, crn: id, courseKey: key, courseTitle: text, sectionLabel: text, addedAt: number,
+    lastSeatsRemaining: number, lastWaitlistRemaining: number, seatCapacity: number,
+    lastCheckedAt: number.nullish(), notifyOnWaitlist: bool, lastNotifiedAt: number.nullish(),
+  });
+  const preferenceFields = object({
+    selectedTermCode: termCode.nullish(), preferredCampus: text.nullish(),
+    hasCompletedOnboarding: bool.default(false), showWeekends: bool.default(false),
+    autoRefreshSeats: bool.default(true), backgroundRefreshEnabled: bool.default(true),
+    calendarStartHour: number.int().min(6).max(12).default(8), calendarEndHour: number.int().min(16).max(23).default(21),
+    watchlistIntervalMinutes: number.min(1).max(120).default(15), notificationsEnabled: bool.default(false),
+    searchLevel: z.enum(["all", "undergrad", "grad"]).optional(),
+  });
+  const preferences = preferenceFields.prefault({});
+  const data = object({
+    version: z.literal(1).default(1),
+    preferences: recovering ? preferences.catch(({ input }) => {
+      // Preserve valid choices even when a single preference is malformed.
+      if (!input || typeof input !== "object") return preferences.parse({});
+      const valid = Object.entries(input).filter(([name, value]) => {
+        if (!Object.hasOwn(preferenceFields.shape, name)) return false;
+        return preferenceFields.shape[name as keyof typeof preferenceFields.shape].safeParse(value).success;
+      });
+      return preferences.parse(Object.fromEntries(valid));
+    }) : preferences,
+    saved: collection(object({ termCode, key, savedAt: number })),
+    recents: collection(object({ termCode, key, viewedAt: number })),
+    plans: collection(plan), watchlist: collection(watch), searchHistory: collection(text), degreePlans: collection(degree),
+  });
+  return { data, degree, watch };
+}

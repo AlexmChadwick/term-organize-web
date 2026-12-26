@@ -23,7 +23,7 @@ const LINKS = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { terms, termCode, setTermCode, theme, setTheme, index } = useApp();
+  const { storageFailed, terms, termCode, setTermCode, theme, setTheme, index } = useApp();
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
@@ -61,7 +61,15 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
-      <main className="main">{children}</main>
+      <main className="main">
+        {storageFailed && (
+          <p role="alert" className="card p-3">
+            Changes are only in this tab. Browser storage is unavailable, full, damaged, or from a newer version.
+            Export your work in <Link href="/settings" className="underline">Settings</Link> before closing this tab.
+          </p>
+        )}
+        {children}
+      </main>
       <p className="footer-note">
         {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
         {index ? ` · ${index.courses.length.toLocaleString()} courses in this snapshot` : ""}.{" "}

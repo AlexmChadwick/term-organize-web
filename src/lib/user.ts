@@ -10,7 +10,7 @@
 
 import type { CourseKey, LevelBand } from "./models";
 import { COURSE_PALETTE, keyId, sameKey } from "./models";
-import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
+import { userSchemas } from "./user-schema";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan } from "./requirements";
 
@@ -161,73 +161,46 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
 
 const STORAGE_KEY = "term-organize.user.v1";
 
+const local = userSchemas("local", newId);
+const recovery = userSchemas("recover", newId);
+
+export function decodeDegreePlan(raw: unknown): DegreePlan | null {
+  return recovery.degree.safeParse(raw).data ?? null;
+}
+
+export function mergeUserData(raw: unknown): UserData {
+  return local.data.safeParse(raw).data ?? recovery.data.safeParse(raw).data ?? emptyUserData();
+}
+
+function recognized(raw: unknown): raw is Partial<UserData> {
+  return !!raw && typeof raw === "object" && !Array.isArray(raw) &&
+    Object.keys(emptyUserData()).some((key) => key !== "version" && Object.hasOwn(raw, key));
+}
+
 export function loadUserData(): UserData {
-  if (typeof localStorage === "undefined") return emptyUserData();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return emptyUserData();
-    return mergeUserData(JSON.parse(raw));
+    return raw == null ? emptyUserData() : mergeUserData(JSON.parse(raw));
   } catch {
     return emptyUserData();
   }
 }
 
-export function saveUserData(data: UserData): void {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-}
-
-/**
- * Degree-plan decode matching `DegreePlan.init(from:)`.
- * A present `completed` or `terms` value that is not an array fails the whole plan
- * (the entry is skipped). Missing substitutions and equivalences become empty lists.
- * A missing catalog year stays unset.
- */
-export function decodeDegreePlan(raw: unknown): DegreePlan | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const plan = { ...(raw as DegreePlan) };
-  if (plan.completed != null && !Array.isArray(plan.completed)) return null;
-  if (plan.terms != null && !Array.isArray(plan.terms)) return null;
-  if (plan.catalogYear != null && typeof plan.catalogYear !== "number") return null;
-  if (typeof plan.name !== "string") plan.name = "Degree Plan";
-  if (typeof plan.id !== "string") plan.id = newId();
-  if (!Array.isArray(plan.completed)) plan.completed = [];
-  if (!Array.isArray(plan.terms)) plan.terms = [];
-  if (typeof plan.isPrimary !== "boolean") plan.isPrimary = false;
-  if (typeof plan.createdAt !== "number") plan.createdAt = Date.now() / 1000;
-  if (typeof plan.updatedAt !== "number") plan.updatedAt = Date.now() / 1000;
-  if (!Array.isArray(plan.substitutions)) plan.substitutions = [];
-  if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
-  plan.completed = plan.completed.map((course) => migrateDegreeCourse(course));
-  plan.terms = plan.terms.map((term) => ({ ...term, courses: term.courses.map((course) => migrateDegreeCourse(course)) }));
-  return plan;
-}
-
-/** Tolerant merge: unknown or broken entries are skipped. */
-export function mergeUserData(raw: unknown): UserData {
-  const base = emptyUserData();
-  if (!raw || typeof raw !== "object") return base;
-  const o = raw as Partial<UserData>;
-  base.version = typeof o.version === "number" ? o.version : 1;
-  if (o.preferences && typeof o.preferences === "object") {
-    base.preferences = { ...base.preferences, ...o.preferences };
+/** Only an explicit replacement may overwrite a damaged or newer save. */
+export function saveUserData(data: UserData, replace = false): boolean {
+  try {
+    if (!replace) {
+      const existing = localStorage.getItem(STORAGE_KEY);
+      if (existing != null) {
+        const raw: unknown = JSON.parse(existing);
+        if (!recognized(raw) || !local.data.safeParse(raw).success) return false;
+      }
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(local.data.parse(data)));
+    return true;
+  } catch {
+    return false;
   }
-  base.saved = arrayOf(o.saved);
-  base.recents = arrayOf(o.recents);
-  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
-    plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
-  );
-  base.watchlist = arrayOf(o.watchlist);
-  base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
-  base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {
-    const decoded = decodeDegreePlan(plan);
-    return decoded ? [decoded] : [];
-  });
-  return base;
-}
-
-function arrayOf<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : [];
 }
 
 export function keepOnePrimaryPlan(plans: SchedulePlan[], termCode: string, primaryId: string): SchedulePlan[] {

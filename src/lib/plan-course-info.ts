@@ -132,8 +132,11 @@ export interface CourseFactsSnapshot {
 }
 
 function dismissedSet(): Set<string> {
-  if (typeof localStorage === "undefined") return new Set();
-  return decodeDismissed(localStorage.getItem(DISMISSED_EQUIVALENCE_KEY) ?? "");
+  try {
+    return decodeDismissed(localStorage.getItem(DISMISSED_EQUIVALENCE_KEY) ?? "");
+  } catch {
+    return new Set();
+  }
 }
 
 export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): CourseFactsSnapshot {
@@ -177,9 +180,12 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
     },
     dismissed: dismissedSet(),
     dismiss(course, countsAs) {
-      if (typeof localStorage === "undefined") return;
-      const raw = localStorage.getItem(DISMISSED_EQUIVALENCE_KEY) ?? "";
-      localStorage.setItem(DISMISSED_EQUIVALENCE_KEY, dismissPair(course, countsAs, raw));
+      try {
+        const raw = localStorage.getItem(DISMISSED_EQUIVALENCE_KEY) ?? "";
+        localStorage.setItem(DISMISSED_EQUIVALENCE_KEY, dismissPair(course, countsAs, raw));
+      } catch {
+        return;
+      }
       notify();
     },
   };

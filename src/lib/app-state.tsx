@@ -14,7 +14,6 @@ import {
   keepOnePrimaryDegree,
   keepOnePrimaryPlan,
   loadUserData,
-  mergeUserData,
   newId,
   nextColorIndex,
   saveUserData,
@@ -31,8 +30,6 @@ export function missingDetails(catalog: TermCatalog): boolean {
   return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
 }
 
-/* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
-
 export type ThemeChoice = "light" | "dark" | "system";
 
 export type { TermOption };
@@ -41,7 +38,8 @@ interface AppContextValue {
   ready: boolean;
   user: UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
-  replaceUser: (user: UserData) => void;
+  storageFailed: boolean;
+  replaceUser: (user: UserData) => boolean;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
   termCode: string;
@@ -96,15 +94,8 @@ function applyTheme(theme: ThemeChoice) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
-  const readyRef = useRef(false);
-  const [user, setUserState] = useState<UserData>(emptyUserData());
-  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
-    setUserState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (readyRef.current) saveUserData(next);
-      return next;
-    });
-  }, []);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const [user, setUser] = useState<UserData>(emptyUserData());
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
@@ -117,9 +108,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const stored = loadUserData();
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
-    readyRef.current = true;
     setUser(stored);
-    const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) ?? "system";
+    let savedTheme: ThemeChoice = "system";
+    try {
+      const value = localStorage.getItem(THEME_KEY);
+      if (value === "light" || value === "dark") savedTheme = value;
+    } catch {
+      // Storage can be disabled by browser privacy settings.
+    }
     setThemeState(savedTheme);
     applyTheme(savedTheme);
     setReady(true);
@@ -130,7 +126,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    saveUserData(user);
+    setStorageFailed(!saveUserData(user));
   }, [user, ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
@@ -258,12 +254,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const replaceUser = useCallback((next: UserData) => {
-    setUser(mergeUserData(next));
+    if (!saveUserData(next, true)) return false;
+    setUser(next);
+    return true;
   }, []);
 
   const setTheme = useCallback((next: ThemeChoice) => {
     setThemeState(next);
-    localStorage.setItem(THEME_KEY, next);
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // Still apply the theme for this session.
+    }
     applyTheme(next);
   }, []);
 
@@ -479,6 +481,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ready,
     user,
     updateUser,
+    storageFailed,
     replaceUser,
     theme,
     setTheme,
