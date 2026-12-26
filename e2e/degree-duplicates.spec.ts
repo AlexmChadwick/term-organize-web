@@ -71,3 +71,31 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
   await expect(page.getByText(header)).toHaveCount(0);
   await expect(page.getByText(added)).toHaveCount(0);
 });
+
+test("completed and planned copies keep independent credits and renumber after removal", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByPlaceholder("CS 2500").fill("CS 3000");
+  await page.getByRole("button", { name: "Add completed" }).click();
+  await page.getByRole("button", { name: "Add semester" }).click();
+  await page.getByRole("button", { name: "Add course" }).click();
+
+  const row = (name: string) => page.getByRole("listitem").filter({
+    has: page.getByRole("link", { name, exact: true }),
+  });
+  const original = row("CS 3000");
+  const copy = row("CS 3000 (2)");
+  await expect(page.getByText(header)).toBeVisible();
+  await expect(original).toContainText("Also planned in Fall");
+  await expect(copy).toContainText("Already in your completed courses.");
+  await copy.getByRole("textbox").last().fill("3");
+  await expect(page.getByText("4 completed · 3 planned · 7 total credits")).toBeVisible();
+
+  await page.reload();
+  await expect(copy.getByRole("textbox").last()).toHaveValue("3");
+  await original.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByText("0 completed · 3 planned · 3 total credits")).toBeVisible();
+  await expect(original.getByRole("textbox").last()).toHaveValue("3");
+  await expect(copy).toHaveCount(0);
+  await expect(page.getByText(/Each copy still counts/)).toHaveCount(0);
+});
