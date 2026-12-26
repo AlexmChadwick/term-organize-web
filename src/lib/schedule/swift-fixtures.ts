@@ -4,7 +4,7 @@
  */
 
 import type { CourseKey, CourseSection, DaySet, Meeting, ScheduleFilters } from "@/lib/models";
-import { dateWindowsOverlap, dayMask, keyId, meetingDays, sectionsConflict, weeklyMeetings } from "@/lib/models";
+import { dateWindowsOverlap, dayMask, keyId, meetingDays, meetingIsOnline, sectionIsOnline, sectionsConflict, weeklyMeetings } from "@/lib/models";
 import type { BlockedTime, FormatPreference, SchedulePreferences } from "@/lib/preferences";
 import { TIME_BANDS, activeBlockedTimes, bandPreference, emptyPreferences, normalizePreferences } from "@/lib/preferences";
 import { bandPhrase, daysOffPhrase, formatTitle, shortTime } from "@/lib/schedule/preference-rules";
@@ -221,17 +221,19 @@ export function keyText(key: CourseKey): string {
   return keyId(key);
 }
 
-/** Swift walking-time rule: unknown buildings are the same building, so they are not "too close". */
+/** Swift walking-time rule: only known matching buildings waive the walk. */
 export function swiftTooClose(a: CourseSection, b: CourseSection, minutes: number): boolean {
+  if (sectionIsOnline(a) || sectionIsOnline(b)) return false;
   for (const x of weeklyMeetings(a)) {
     for (const y of weeklyMeetings(b)) {
-      if ((x.days & y.days) === 0) continue;
+      if (meetingIsOnline(x) || meetingIsOnline(y) || (x.days & y.days) === 0) continue;
       if (x.start == null || x.end == null || y.start == null || y.end == null) continue;
       const gap = y.start >= x.end ? y.start - x.end : x.start >= y.end ? x.start - y.end : -1;
       if (gap < 0) continue;
       if (gap >= minutes) continue;
       if (!dateWindowsOverlap(x.startDate, x.endDate, y.startDate, y.endDate)) continue;
-      if (x.buildingCode !== y.buildingCode) return true;
+      const from = x.buildingCode ?? x.building;
+      if (from == null || from !== (y.buildingCode ?? y.building)) return true;
     }
   }
   return false;
