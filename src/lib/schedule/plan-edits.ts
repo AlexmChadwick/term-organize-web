@@ -315,9 +315,9 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
       severity: "warning",
       title: resolved.fullSections.length === 1 ? "1 section is full" : `${resolved.fullSections.length} sections are full`,
       lines: resolved.fullSections.map(({ section }) => {
-        const label = waitlistLabel(section);
-        const waitlist = label ? ` ${DOT} ${label}` : "";
-        return `${keyId({ subject: section.subject, number: section.number })} ${sectionTitle(section)} is full${waitlist}`;
+        const message = `${keyId(section)} ${sectionTitle(section)} is full`;
+        const waitlist = waitlistLabel(section);
+        return waitlist ? `${message} ${DOT} ${waitlist}` : message;
       }),
       fix: null,
       fixTitle: null,
@@ -377,16 +377,12 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
   return items;
 }
 
-/**
- * Drops saved CRNs from a plan: out of `selectedCRNs` and out of any favorite
- * combination that used them. Used by the unlisted/orphaned notice's Remove fix.
- */
+/** Removes unlisted or orphaned sections from the selection while preserving favorites. */
 export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan): SchedulePlan {
   const stale = new Set(crns);
   return {
     ...plan,
     selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn)),
-    favoriteCombinations: plan.favoriteCombinations.filter((combination) => !combination.some((crn) => stale.has(crn))),
   };
 }
 

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { CatalogIndex } from "./catalog-index";
 import { loadBundledCatalog, normalizeBundledCatalog } from "./catalog-store";
 import { publishedInstructorEmail } from "./instructor-email";
-import type { CourseSection, Instructor, TermCatalog } from "./models";
+import { normalizeWaitlist, type CourseSection, type Instructor, type TermCatalog } from "./models";
 
 const EXACT_WORK_EMAIL = /^[^\s@]+@(?:northeastern\.edu|neu\.edu)$/i;
 
@@ -32,8 +32,20 @@ function deepFreeze<T>(value: T): T {
 }
 
 describe("bundled catalog normalization", () => {
+  it("copies sections even when all waitlist numbers are present", () => {
+    const base = catalogWith([]);
+    const section = { ...base.sections[0]!, waitlistCapacity: 10, waitlistCount: 3, waitlistRemaining: 7 };
+    const input = deepFreeze({ ...base, sections: [section] });
+    const normalized = normalizeWaitlist(input);
+    expect(normalized).toEqual(input);
+    expect(normalized).not.toBe(input);
+    expect(normalized.sections).not.toBe(input.sections);
+    expect(normalized.sections[0]).not.toBe(section);
+  });
+
   it("does not mutate a deep-frozen input and returns copies", () => {
-    const base = catalogWith([{ name: "Work", primary: true, email: "person@gmail.com" }]);
+    const instructor = { name: "Work", primary: true, email: "other@example.org work@neu.edu" };
+    const base = catalogWith([instructor]);
     const bare = { crn: "1", seatsRemaining: 2 } as CourseSection;
     const input = deepFreeze({ ...base, sections: [...base.sections, bare] });
     const snapshot = JSON.stringify(input);
@@ -42,9 +54,12 @@ describe("bundled catalog normalization", () => {
 
     expect(JSON.stringify(input)).toBe(snapshot);
     expect("waitlistCount" in bare).toBe(false);
+    expect(out).not.toBe(input);
+    expect(out.sections).not.toBe(input.sections);
+    expect(out.sections[0]).not.toBe(input.sections[0]);
+    expect(out.sections[0]?.instructors).toEqual([{ ...instructor, email: "work@neu.edu" }]);
     expect(out.sections[1]).not.toBe(bare);
-    expect(out.sections[1]?.waitlistCount).toBe(0);
-    expect(out.sections[0]?.instructors?.[0]).not.toHaveProperty("email", "person@gmail.com");
+    expect(out.sections[1]).toStrictEqual({ ...bare, waitlistCapacity: 0, waitlistCount: 0, waitlistRemaining: 0 });
   });
 });
 
