@@ -10,7 +10,7 @@
 import type { CatalogIndex } from "./catalog-index";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
-import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
+import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, sectionKey, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
 import type { SchedulePlan } from "./user";
@@ -170,7 +170,8 @@ export function prerequisiteStatus(
   const listed = catalog?.course(key);
   if (crn && catalog) {
     const section = catalog.sectionByCRN(crn);
-    if (section && section.prereqs !== undefined) return statusOf(section.prereqs, taken, counting);
+    // Section stubs have null trees and CRNs can be reused across terms.
+    if (section?.prereqs && sameKey(sectionKey(section), key)) return statusOf(section.prereqs, taken, counting);
   }
   if (listed?.detailsLoaded) {
     return statusOf(listed.prereqs, taken, counting);

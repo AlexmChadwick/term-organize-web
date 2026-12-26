@@ -518,6 +518,21 @@ describe("PrerequisiteCheckTests", () => {
     expectStatus(prerequisiteStatus(key("CS 3000"), 0, student, stub, wrong), "CS 9999");
   });
 
+  it("only uses a matching section tree and does not count same-term prerequisites", () => {
+    const student = plan([], ["CS 1800", "CS 3000"]);
+    const listed = index([catalogCourse("CS 3000", "", reqCourse(cs1800))], [
+      section("101", "CS 3000"),
+      { ...section("102", "CS 3000"), prereqs: reqCourse(cs2100) },
+      { ...section("103", "CS 4000"), prereqs: reqCourse(cs2510) },
+    ]);
+    const check = (crn: string) => prerequisiteStatus(key("CS 3000"), 0, student, listed, undefined, undefined, crn);
+    expectStatus(check("101"), "CS 1800");
+    expectStatus(check("102"), "CS 2100");
+    expectStatus(check("103"), "CS 1800");
+    student.completed.push(plannedCourse("CS 1800"));
+    expectStatus(check("101"), "met");
+  });
+
   it("equivalencesApplyToPlannedCourses", () => {
     const needsRenumbered = reqCourse(cs2100);
     const student = plan(["CS 2510"], ["CS 3386"]);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { meetingFromBanner, parseCatalogDetails, parseCorequisites, parseDescription, parsePrerequisites, subjectLookup } from "./banner";
 import { decodeEntities } from "./html";
-import { dayCompactLabel, isFinalExam, isReqAnd, isReqOr, keyId, meetingLocation, referencedCourses, reqCourse, reqOr, reqTest } from "./models";
+import { dayCompactLabel, isFinalExam, isReqAnd, isReqOr, keyId, meetingLocation, referencedCourses, reqCourse, reqOr, reqTest, requisiteSatisfied } from "./models";
 
 const subjects = subjectLookup([
   { code: "CS", name: "Computer Science" },
@@ -44,6 +44,36 @@ describe("BannerParserTests", () => {
     const keys = referencedCourses(requisite ?? { and: [] }).map(keyId);
     expect.soft(keys).toContain("EECE 2160");
     expect.soft(keys).toContain("CS 201M");
+  });
+
+  it("keeps nested alternatives distinct when parentheses share a cell", () => {
+    const html = table([
+      row("", true, "", "", "CS", "2100").replace("(", "(("),
+      row("Or", false, "Placement", "75.5", "", "", true),
+      row("And", false, "", "", "CS", "1800", true).replace("D-", "B+"),
+      row("Or", false, "", "", "DS", "2500"),
+    ]);
+    const tree = parsePrerequisites(html, subjects)!;
+    expect(tree).toEqual({
+      or: [
+        { and: [{ or: [{ s: "CS", n: "2100" }, { test: "Placement", score: 75.5 }] }, { s: "CS", n: "1800" }] },
+        { s: "DS", n: "2500" },
+      ],
+    });
+    expect(requisiteSatisfied(tree, new Set(["CS 2100"]))).toBe(false);
+    expect(requisiteSatisfied(tree, new Set(["CS 1800"]))).toBe(false);
+    expect(requisiteSatisfied(tree, new Set(["CS 1800"]), true)).toBe(true);
+    expect(requisiteSatisfied(tree, new Set(["CS 1800", "CS 2100"]))).toBe(true);
+    expect(requisiteSatisfied(tree, new Set(["DS 2500"]))).toBe(true);
+  });
+
+  it("requires all corequisites across both Banner table layouts", () => {
+    const tree = parseCorequisites(table([
+      "<tr><td>Computer Science</td><td>3001</td><td>Lab</td></tr>",
+      "<tr><td></td><td>Mathematics</td><td>1342</td><td>Recitation</td></tr>",
+    ]), subjects)!;
+    expect(requisiteSatisfied(tree, new Set(["CS 3001"]))).toBe(false);
+    expect(requisiteSatisfied(tree, new Set(["CS 3001", "MATH 1342"]))).toBe(true);
   });
 
   it("parsesSingleCourseAndTests", () => {

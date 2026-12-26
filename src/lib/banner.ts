@@ -72,7 +72,8 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
     const andOr = cell(0).toLowerCase();
     if (andOr === "and") current.isAnd = true;
     else if (andOr === "or") current.isAnd = false;
-    if (cell(1)) {
+    const opens = cell(1).match(/\(/g)?.length ?? (cell(1) ? 1 : 0);
+    for (let i = 0; i < opens; i++) {
       const child: Condition = { isAnd: false, items: [] };
       current.items.push({ node: child });
       stack.push(child);
@@ -83,12 +84,14 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
       const score = cell(3) ? Number(cell(3)) : NaN;
       current.items.push({ leaf: { test: testName, ...(Number.isFinite(score) ? { score } : {}) } });
     }
+    // Swift models course completion only. Level and minimum grade are not leaves.
     const subjectName = cell(4);
     const number = cell(5);
     if (subjectName && number) {
       current.items.push({ leaf: reqCourse({ subject: subjects.code(subjectName), number }) });
     }
-    if (cell(8) && stack.length > 1) {
+    const closes = cell(8).match(/\)/g)?.length ?? (cell(8) ? 1 : 0);
+    for (let i = 0; i < closes && stack.length > 1; i++) {
       stack.pop();
       current = stack[stack.length - 1]!;
     }
