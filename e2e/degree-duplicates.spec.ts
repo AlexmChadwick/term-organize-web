@@ -1,4 +1,3 @@
-import { copyFileSync, mkdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 const header = "1 course appears more than once in this plan. Each copy still counts.";
@@ -56,10 +55,8 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
   await expect(page.getByRole("link", { name: "CS 4973 (2)", exact: true })).toBeVisible();
   const editor = page.locator("section.card").first();
 
-  mkdirSync("/opt/cursor/artifacts/screenshots", { recursive: true });
   const light = testInfo.outputPath("degree-duplicates-light.png");
   await editor.screenshot({ path: light });
-  copyFileSync(light, "/opt/cursor/artifacts/screenshots/degree-duplicates-light.png");
 
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
@@ -67,7 +64,6 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
   await expect(page.getByText(added)).toBeVisible();
   const dark = testInfo.outputPath("degree-duplicates-dark.png");
   await editor.screenshot({ path: dark });
-  copyFileSync(dark, "/opt/cursor/artifacts/screenshots/degree-duplicates-dark.png");
 
   await page.getByRole("button", { name: "Remove", exact: true }).first().click();
   await expect(page.getByRole("link", { name: "CS 4973", exact: true })).toBeVisible();
