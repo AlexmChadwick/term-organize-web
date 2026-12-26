@@ -63,7 +63,7 @@ function listKeys(keys: readonly CourseKey[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-function optionFrom(suggestion: ReorderSuggestion, originID: string): MoveOption {
+export function reorderOption(suggestion: ReorderSuggestion, originID: string): MoveOption {
   const away = suggestion.moves.filter((move) => move.from === originID);
   const movedAway = away.map((move) => move.course);
   const movedAwayCRNs = away.map((move) => move.crn ?? null);
@@ -126,7 +126,7 @@ export async function loadSemesterMoves(options: {
     history = history.merging(await fetchOfferingHistory(later));
     found = ask(history);
   }
-  return { options: found.map((suggestion) => optionFrom(suggestion, origin.id)), historyKnown: history.checkedTerms.length > 0 };
+  return { options: found.map((suggestion) => reorderOption(suggestion, origin.id)), historyKnown: history.checkedTerms.length > 0 };
 }
 
 export function applyMoveToPlan(suggestion: ReorderSuggestion, plan: DegreePlan): DegreePlan {

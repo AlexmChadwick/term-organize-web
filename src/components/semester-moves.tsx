@@ -14,12 +14,14 @@ export function SemesterMoves({
   termID,
   blocking,
   index,
+  showScheduleEffect = false,
   onApply,
 }: {
   plan: DegreePlan;
   termID: string;
   blocking: readonly CourseKey[];
   index: CatalogIndex | null;
+  showScheduleEffect?: boolean;
   onApply: (option: MoveOption) => void;
 }) {
   const [phase, setPhase] = useState<"loading" | "ready">("loading");
@@ -67,7 +69,7 @@ export function SemesterMoves({
     <section className="mt-3 grid gap-2 rounded-2xl border border-line bg-surface-2/40 p-3" aria-label="Rearrange your degree plan">
       <h3 className="text-sm font-semibold">Rearrange your degree plan</h3>
       {phase === "loading" ? <p className="text-sm text-muted">Checking when these courses are usually offered…</p> : null}
-      {options.map((option) => (
+      {phase === "ready" && options.map((option) => (
         <article key={option.id} className="grid gap-1">
           <strong className="text-sm">{option.title}</strong>
           <ul className="text-sm text-muted">
@@ -76,6 +78,7 @@ export function SemesterMoves({
             ))}
             {option.addsSemester ? <li className="text-warn">Adds a semester to your degree plan</li> : null}
           </ul>
+          {showScheduleEffect && option.scheduleEffect ? <p className="text-sm">{option.scheduleEffect}</p> : null}
           <Button className="tiny justify-self-start" type="button" onClick={() => onApply(option)}>
             Apply to degree plan
           </Button>

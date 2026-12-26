@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { planTermMatches } from "@/lib/degree-logic";
-import { OfferingHistory, applyReorderSuggestion, reorderSuggestions, type ReorderSuggestion } from "@/lib/degree/reordering";
-import type { CourseKey, CourseSection, ScheduleFilters, Term } from "@/lib/models";
+import { OfferingHistory, applyReorderSuggestion, reorderSuggestions } from "@/lib/degree/reordering";
+import { reorderOption } from "@/lib/semester-moves";
+import type { CourseSection, ScheduleFilters, Term } from "@/lib/models";
 import { Day, dayMask, emptyScheduleFilters, keyId, parseCourseKey, weeklyMeetings } from "@/lib/models";
 import {
   applyDraft,
@@ -177,25 +178,6 @@ function history(): OfferingHistory {
     ],
     checkedKeys: null,
   });
-}
-
-function reorderOption(suggestion: ReorderSuggestion, originId: string) {
-  const movedAway = suggestion.moves.filter((move) => move.from === originId).map((move) => move.course);
-  const movedIn = suggestion.moves.filter((move) => move.to === originId).map((move) => move.course);
-  const names = (keys: CourseKey[]) => (keys.length <= 1 ? keys.map((key) => keyId(key)).join("") : `${keys.slice(0, -1).map((key) => keyId(key)).join(", ")} and ${keyId(keys[keys.length - 1]!)}`);
-  const parts: string[] = [];
-  if (movedAway.length) parts.push(`${names(movedAway)} ${movedAway.length === 1 ? "comes" : "come"} out of this schedule.`);
-  if (movedIn.length) parts.push(`${names(movedIn)} will be added to it if ${movedIn.length === 1 ? "it\u2019s" : "they\u2019re"} offered this term.`);
-  return {
-    title: suggestion.title,
-    reasons: suggestion.reasons,
-    addsSemester: suggestion.addsSemester != null,
-    movedAway,
-    movedIn,
-    appliedText: suggestion.title.startsWith("Move ") ? `Moved ${suggestion.title.slice("Move ".length)}` : "Updated your degree plan",
-    scheduleEffect: parts.join(" "),
-    suggestion,
-  };
 }
 
 describe("SchedulePreferencesTests", () => {
@@ -1454,6 +1436,22 @@ describe("ScheduleReorderBridgeTests", () => {
       ? reorderSuggestions({ plan, termID: summerTerm.id, blocking: [parseCourseKey("CS 3386")!], history: history(), prerequisites: () => null })
       : [];
     expect(summerOptions).toEqual([]);
+  });
+
+  it("describes only moves touching this term and keeps pins aligned with departing courses", () => {
+    const option = reorderOption({
+      id: "swap", title: "Swap courses", reasons: ["Offering history unknown"], addsSemester: null,
+      moves: [
+        { course: parseCourseKey("AA 1000")!, from: "fall", to: "spring", crn: "111" },
+        { course: parseCourseKey("BB 1000")!, from: "spring", to: "fall" },
+        { course: parseCourseKey("CC 1000")!, from: "fall", to: "spring" },
+        { course: parseCourseKey("DD 1000")!, from: "spring", to: "fall" },
+        { course: parseCourseKey("EE 1000")!, from: "spring", to: "summer" },
+      ],
+    }, "fall");
+    expect(option.movedAwayCRNs).toEqual(["111", null]);
+    expect(option.reasons).toEqual(["Offering history unknown"]);
+    expect(option.scheduleEffect).toBe("AA 1000 and CC 1000 come out of this schedule. BB 1000 and DD 1000 will be added to it if they’re offered this term.");
   });
 
   it("titlesThatAreNotMovesStillReadSensibly", () => {

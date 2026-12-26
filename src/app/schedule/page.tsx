@@ -178,7 +178,7 @@ export default function SchedulePage() {
     updatePlan(current().id, (item) =>
       applyCourseMoves(item, option.movedAway, option.movedIn, (key) => catalog.sectionsOf(key), option.movedAwayCRNs),
     );
-    setMessage(option.scheduleEffect ? `${option.appliedText} ${option.scheduleEffect}` : option.appliedText);
+    setMessage(option.appliedText);
     setEmptyHelp(null);
     setResults(null);
   }
@@ -727,7 +727,7 @@ function EmptyGeneration({
         </div>
       ))}
       {!degree && blocking.length ? <p className="text-sm text-muted">Import a degree plan to get suggestions for moving a course to another semester.</p> : null}
-      {degree && semesterID && blocking.length ? <SemesterMoves plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
+      {degree && semesterID && blocking.length ? <SemesterMoves showScheduleEffect plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
     </div>
   );
 }
