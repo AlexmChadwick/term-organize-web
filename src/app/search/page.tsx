@@ -2,7 +2,7 @@
 
 import { courseHref, NuChips, SeatText } from "@/components/bits";
 import { useRovingRows } from "@/components/roving-selection";
-import { Button, TextInput } from "@/components/ui";
+import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { availabilityLabel } from "@/lib/catalog-index";
 import type { CourseSection, LevelBand, SearchFilters, SearchSort } from "@/lib/models";
@@ -68,7 +68,7 @@ function SearchScreen() {
       <div className="flex flex-col gap-2 md:flex-row md:items-end">
         <label className="label grow">
           Search
-          <TextInput ref={search} value={text} onChange={(event) => setText(event.target.value)} placeholder="fundies, orgo, CS 3000, 12345" />
+          <input className="field" ref={search} value={text} onChange={(event) => setText(event.target.value)} placeholder="fundies, orgo, CS 3000, 12345" />
         </label>
         <label className="label">
           Sort
