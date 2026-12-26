@@ -217,10 +217,11 @@ describe("DegreeRequirementsTests", () => {
 
     const electiveResult = must(resultFor(audit, electives.id), "electives");
     expect(electiveResult.status).toBe("planned");
-    expect(new Set(keyIdsOf(electiveResult.used))).toEqual(new Set(["CS 3000", "CS 3800"]));
+    expect(new Set(keyIdsOf(electiveResult.used))).toEqual(new Set(["DS 3000", "CS 4410"]));
     const scienceResult = must(resultFor(audit, science.id), "science");
     expect(scienceResult.status).toBe("planned");
-    expect(new Set(keyIdsOf(scienceResult.used))).toEqual(new Set(["CS 4100", "DS 3000"]));
+    expect(new Set(keyIdsOf(scienceResult.used))).toEqual(new Set(["CS 3800", "CS 4100"]));
+    expect(ruleResults(audit).flatMap((result) => result.used).every((use) => use.credits > 0)).toBe(true);
     expect(scienceResult.substitutions[0]?.note).toBe("Petition approved");
 
     expect(new Set(audit.unmatchedSubstitutions.map((item) => item.ruleTitle))).toEqual(new Set(["CS 4400", "Electives"]));

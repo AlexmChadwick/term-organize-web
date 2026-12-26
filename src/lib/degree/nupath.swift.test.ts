@@ -548,3 +548,18 @@ describe("CourseAttributeRepositoryTests", () => {
     }
   });
 });
+
+it("ignores zero-credit attributes and pending lookups while preserving co-op credit for EX", () => {
+  const plan = emptyPlan("NUpath attempts");
+  plan.completed = [course("CS 3000", 0), course("CS 3200", 0), course("COOP 3946", 0)];
+  const data = attributes({ "CS 3000": ["NCFQ", "WI"] }, ["CS 3200"]);
+  const check = nupathCheck(runDegreeAudit(plan, requirements(), undefined, data));
+  expect(item(check, "FQ")?.status).toBe("missing");
+  expect(item(check, "WI")?.status).toBe("missing");
+  expect(item(check, "EX")?.status).toBe("complete");
+
+  plan.terms = [term("fall", "fall", 2026, [course("CS 3000")])];
+  const retry = nupathCheck(runDegreeAudit(plan, requirements(), undefined, data));
+  expect(item(retry, "FQ")?.status).toBe("planned");
+  expect(item(retry, "WI")?.status).toBe("partial");
+});

@@ -139,7 +139,7 @@ function missingCountNode(requisite: Requisite, covered: Set<string>): number {
   if ("s" in requisite && "n" in requisite) return covered.has(`${requisite.s} ${requisite.n}`) ? 0 : 1;
   if ("test" in requisite) return 0;
   if ("and" in requisite) return requisite.and.reduce((s, item) => s + missingCountNode(item, covered), 0);
-  if ("or" in requisite) return Math.min(...requisite.or.map((item) => missingCountNode(item, covered)));
+  if ("or" in requisite && requisite.or.length > 0) return Math.min(...requisite.or.map((item) => missingCountNode(item, covered)));
   return 0;
 }
 

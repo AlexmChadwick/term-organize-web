@@ -361,3 +361,8 @@ describe("DegreePlanTests", () => {
     expect(plans.find((plan) => plan.id === first.id)?.isPrimary).toBe(true);
   });
 });
+
+it("counts an empty alternative list as zero missing courses in nested requisites", () => {
+  expect(missingCount({ or: [] }, taken())).toBe(0);
+  expect(missingCount({ and: [{ or: [] }, courseReq("CS 1800")] }, taken())).toBe(1);
+});
