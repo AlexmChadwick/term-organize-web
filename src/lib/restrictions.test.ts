@@ -17,6 +17,19 @@ describe("section restrictions", () => {
     ]);
   });
 
+  it("returns null for pages that are not restrictions fragments", () => {
+    expect(parseRestrictions("<html><head><title>Error</title></head><body><h1>Your session has expired</h1></body></html>")).toBeNull();
+    expect(parseRestrictions("<p>None</p>")).toBeNull();
+    expect(parseRestrictions("")).toBeNull();
+    expect(parseRestrictions("<p>Not all restrictions are listed for this section.</p>")).toEqual([]);
+  });
+
+  it("returns an empty list for the no-restriction markers", () => {
+    expect(parseRestrictions("<div>No restriction information available.</div>")).toEqual([]);
+    expect(parseRestrictions("<div>This section has no restrictions.</div>")).toEqual([]);
+    expect(parseRestrictions("<div>NO RESTRICTION</div>")).toEqual([]);
+  });
+
   it("treats only-CPS levels or colleges as CPS-only and ignores cannot lists", () => {
     const onlyUc = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc]));
     const mixed = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc, "Undergraduate", "Graduate"]));
@@ -31,14 +44,17 @@ describe("section restrictions", () => {
     expect(sectionIsCpsOnly(undefined)).toBeNull();
   });
 
-  it("shows the full note only when every loaded section is CPS-only", () => {
+  it("shows the full note only when every section is known and CPS-only", () => {
     const cps = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc]));
     const open = parseRestrictions(page("Must be enrolled in one of the following Levels:", [uc, "Undergraduate"]));
     expect(courseCpsNote([])).toBeNull();
     expect(courseCpsNote([{ restrictions: null }, { restrictions: undefined }])).toBeNull();
-    expect(courseCpsNote([{ restrictions: cps }, { restrictions: null }])).toBe(CPS_ONLY_NOTE);
-    expect(courseCpsNote([{ restrictions: cps }, { restrictions: cps }])).toBe(CPS_ONLY_NOTE);
-    expect(courseCpsNote([{ restrictions: cps }, { restrictions: open }])).toBe(CPS_SOME_NOTE);
     expect(courseCpsNote([{ restrictions: open }])).toBeNull();
+    expect(courseCpsNote([{ restrictions: open }, { restrictions: null }])).toBeNull();
+    expect(courseCpsNote([{ restrictions: cps }])).toBe(CPS_ONLY_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: cps }])).toBe(CPS_ONLY_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: null }])).toBe(CPS_SOME_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: cps }, { restrictions: null }])).toBe(CPS_SOME_NOTE);
+    expect(courseCpsNote([{ restrictions: cps }, { restrictions: open }])).toBe(CPS_SOME_NOTE);
   });
 });

@@ -21,10 +21,21 @@ export const CPS_SOME_NOTE = "Some sections are CPS only";
 
 const HEADING = /^(Must|Cannot) be enrolled in one of the following\s+(.+?):$/i;
 
-/** Restriction categories from a `getRestrictions` HTML page. */
-export function parseRestrictions(html: string): SectionRestriction[] {
+const KNOWN_MARKERS = ["enrolled in one of the following", "not all restrictions", "no restrictions", "no restriction"];
+
+/**
+ * Restriction categories from a `getRestrictions` HTML page. Null when the response is
+ * not a restrictions fragment (error page, expired session), so it stays unknown instead
+ * of being cached as "known, not CPS". Accepts the same markers as the Linux core's
+ * `enrollment_restrictions`: a heading list, "not all restrictions", "no restrictions" or
+ * "no restriction" (the last two return an empty list).
+ */
+export function parseRestrictions(html: string): SectionRestriction[] | null {
   const prepared = html.replace(/<\/(li|div|tr|p|h\d|dt|dd)>/gi, "\n");
-  const lines = plainText(prepared)
+  const text = plainText(prepared);
+  const lowered = text.toLowerCase();
+  if (!KNOWN_MARKERS.some((marker) => lowered.includes(marker))) return null;
+  const lines = text
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
@@ -77,12 +88,21 @@ export function sectionCpsNote(restrictions: readonly SectionRestriction[] | nul
   return sectionIsCpsOnly(restrictions) === true ? CPS_ONLY_NOTE : null;
 }
 
-/** Course caption from the sections whose restrictions have been loaded. Unknown sections add nothing. */
+/**
+ * Course caption. Nothing when no section is known to be CPS-only. The full note only when
+ * every section's restrictions were loaded and all of them are CPS-only. The shorter note
+ * when at least one is CPS-only and the rest are not, or not yet loaded.
+ */
 export function courseCpsNote(sections: readonly { restrictions?: readonly SectionRestriction[] | null }[]): string | null {
-  const known = sections.filter((section) => section.restrictions != null);
-  if (known.length === 0) return null;
-  const flags = known.map((section) => sectionIsCpsOnly(section.restrictions) === true);
-  if (flags.every(Boolean)) return CPS_ONLY_NOTE;
-  if (flags.some(Boolean)) return CPS_SOME_NOTE;
-  return null;
+  let cps = 0;
+  let knownNotCps = 0;
+  for (const section of sections) {
+    const flag = sectionIsCpsOnly(section.restrictions);
+    if (flag === true) cps += 1;
+    else if (flag === false) knownNotCps += 1;
+  }
+  if (cps === 0) return null;
+  const unknown = sections.length - cps - knownNotCps;
+  if (knownNotCps === 0 && unknown === 0) return CPS_ONLY_NOTE;
+  return CPS_SOME_NOTE;
 }
