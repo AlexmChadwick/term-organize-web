@@ -93,6 +93,7 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   expect(pdfPath).toBeTruthy();
 
   await page.locator('input[type="file"]').setInputFiles(pdfPath!);
+  await page.getByRole("button", { name: "Import as new plan" }).click();
   await expect(page.getByText(/Imported/)).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 3000" }).first()).toBeVisible();
 
@@ -149,4 +150,31 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Professors" })).toBeVisible();
   await page.goto("/watchlist");
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
+});
+
+test("student details need separate consent for each import and export", async ({ page }) => {
+  await page.goto("/degree");
+  const keep = page.getByLabel("Save student name and ID with the next imported plan");
+  const include = page.getByLabel("Include student name and ID in the next export");
+  const file = page.locator('input[type="file"]');
+  const sample = {
+    name: "fixture.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Privacy\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\nCS 4973 (1 Hour) Seminar"),
+  };
+  await expect(keep).not.toBeChecked();
+  await keep.check();
+  await file.setInputFiles(sample);
+  await expect(include).toBeVisible();
+  await expect(include).not.toBeChecked();
+  await expect(keep).not.toBeChecked();
+  await include.check();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export PDF" }).click();
+  const pdf = await (await download).path();
+  await expect(include).not.toBeChecked();
+  await file.setInputFiles(pdf!);
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  await expect(include).toHaveCount(0);
+  await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
 });

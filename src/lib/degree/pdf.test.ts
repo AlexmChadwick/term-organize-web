@@ -1,3 +1,7 @@
+import { matchingPlan, preparePlanImport } from "@/lib/degree/plan-import";
+import { course, emptyPlan, requirements, substitution, term } from "@/lib/degree/swift-fixtures";
+import { resultFor, runDegreeAudit } from "@/lib/degree/audit";
+import { allRules, plannedCredits } from "@/lib/requirements";
 import { describe, expect, it } from "vitest";
 import { PDFDocument } from "pdf-lib";
 import { degreePlanText, parseDegreePlanText } from "@/lib/degree-format";
@@ -27,5 +31,70 @@ describe("View Plan privacy", () => {
       expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({ studentName: "TEST ONLY", studentID: "ID-FIXTURE" });
       expect(JSON.stringify(parseDegreePlanText(text))).not.toMatch(privateFields);
     }
+  });
+});
+
+describe("View Plan re-import", () => {
+  it("matches the newest plan by both name and program", () => {
+    const incoming = { ...emptyPlan("Sample"), program: "CS" };
+    const recent = { ...emptyPlan(" sample "), program: "cs ", updatedAt: 2 };
+    const older = { ...incoming, updatedAt: 1 };
+    const other = { ...incoming, program: "EE", updatedAt: 3 };
+    expect(matchingPlan([older, recent, other], incoming)).toBe(recent);
+    expect(matchingPlan([other], incoming)).toBeUndefined();
+  });
+
+  it("round-trips each chosen value and restores only the matching catalog term", async () => {
+    const plan = emptyPlan();
+    plan.completed = [course("CS 4973", 0.5, "Seminar")];
+    plan.terms = [
+      term("fall", "fall", 2026, [course("CS 4973", 1, "Seminar"), course("CS 4973", 3, "Seminar")]),
+      term("spring", "spring", 2027, [course("CS 4973", 2, "Seminar")]),
+    ];
+    const text = await textFromPDF(await renderDegreePlanPDF(plan));
+    const incoming = parseDegreePlanText(text).plan;
+    const imported = preparePlanImport(incoming, undefined, {
+      termCode: "202710",
+      course: () => ({ minCredits: 1, maxCredits: 4, defaultCredits: 4 }),
+    });
+    expect(imported.completed[0].credits).toBe(0.5);
+    expect(imported.completed[0].creditLow).toBeUndefined();
+    expect(imported.terms[0].courses).toMatchObject([
+      { credits: 1, creditLow: 1, creditHigh: 4 },
+      { credits: 3, creditLow: 1, creditHigh: 4 },
+    ]);
+    expect(imported.terms[1].courses[0].creditLow).toBeUndefined();
+    expect(plannedCredits(imported)).toBe(6);
+  });
+
+  it("keeps identical copies separate and restores local substitutions only on update", async () => {
+    const req = requirements();
+    const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
+    const plan = emptyPlan();
+    plan.isPrimary = true;
+    plan.studentID = "ID-FIXTURE";
+    plan.catalogYear = 2026;
+    const first = course("CS 4973", 4, "Seminar");
+    const second = { ...course("CS 4973", 4, "Seminar"), creditLow: 1, creditHigh: 4 };
+    plan.terms = [term("fall", "fall", 2026, [first, second])];
+    plan.substitutions = [substitution(rule.id, rule.label, { type: "countCourse", course: second.key!, rowID: second.id }, "LOCAL-NOTE")];
+    const text = await textFromPDF(await renderDegreePlanPDF(plan));
+    expect(text).not.toMatch(/LOCAL-NOTE|ID-FIXTURE/);
+    const incoming = parseDegreePlanText(text).plan;
+    const fresh = preparePlanImport(incoming);
+    expect(fresh.substitutions).toEqual([]);
+    expect(new Set(fresh.terms[0].courses.map((row) => row.id)).size).toBe(2);
+    const updated = preparePlanImport(incoming, plan);
+    expect(updated).toMatchObject({ id: plan.id, isPrimary: true, catalogYear: 2026 });
+    expect(updated.studentID).toBeUndefined();
+    expect(updated.terms[0].courses.map((row) => row.id)).toEqual([first.id, second.id]);
+    expect(updated.terms[0].courses[1].creditLow).toBe(1);
+    const audit = runDegreeAudit(updated, req);
+    expect(audit.plannedHours).toBe(8);
+    expect(resultFor(audit, rule.id)?.used).toMatchObject([{ id: second.id, bySubstitution: true }]);
+
+    incoming.terms[0].courses.pop();
+    const reduced = preparePlanImport(incoming, plan);
+    expect(runDegreeAudit(reduced, req).unmatchedSubstitutions).toContainEqual(plan.substitutions[0]);
   });
 });
