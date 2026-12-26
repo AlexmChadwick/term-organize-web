@@ -10,6 +10,7 @@ import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
+import { SCHEDULE_PRESETS, presetApplied, togglePreset } from "@/lib/schedule/presets";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
@@ -449,6 +450,22 @@ export default function SchedulePage() {
             >
               Read that into preferences
             </Button>
+            <div role="group" aria-label="Schedule presets" className="flex flex-wrap gap-1">
+              {SCHEDULE_PRESETS.map(({ id, label }) => (
+                <button
+                  key={id}
+                  className="chip"
+                  type="button"
+                  aria-pressed={presetApplied(id, prefs)}
+                  onClick={() => updatePlan(current().id, (item) => ({
+                    ...item,
+                    preferences: togglePreset(id, item.preferences ?? emptyPreferences()),
+                  }))}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="flex flex-wrap gap-1">
               {TIME_BANDS.map((band) => (
                 <button key={band} className="chip" type="button" onClick={() => cycleBand(current().id, band)}>

@@ -1,12 +1,11 @@
 /**
  * Shared builders for the Swift schedule-test ports.
- * Production modules are not modified; phrase assembly and presets live here
- * because the web app does not export SchedulePreferences.summary or SchedulePreset.
+ * Phrase assembly lives here because the web app does not export SchedulePreferences.summary.
  */
 
 import type { CourseKey, CourseSection, DaySet, Meeting, ScheduleFilters } from "@/lib/models";
 import { dateWindowsOverlap, dayMask, keyId, meetingDays, sectionsConflict, weeklyMeetings } from "@/lib/models";
-import type { BlockedTime, FormatPreference, SchedulePreferences, TimeBand, TimePreference } from "@/lib/preferences";
+import type { BlockedTime, FormatPreference, SchedulePreferences } from "@/lib/preferences";
 import { TIME_BANDS, activeBlockedTimes, bandPreference, emptyPreferences, normalizePreferences } from "@/lib/preferences";
 import { bandPhrase, daysOffPhrase, formatTitle, shortTime } from "@/lib/schedule/preference-rules";
 import {
@@ -216,55 +215,6 @@ export function summary(p: SchedulePreferences, limit = 3): string {
   if (!parts.length) return "No preferences yet";
   if (parts.length <= limit) return parts.join(" · ");
   return [...parts.slice(0, limit), `+${parts.length - limit}`].join(" · ");
-}
-
-type Preset = "morningPerson" | "nightOwl" | "longWeekends" | "compactDays";
-
-const PRESET_BANDS: Record<"morningPerson" | "nightOwl", Partial<Record<TimeBand, TimePreference>>> = {
-  morningPerson: { earlyMorning: "prefer", morning: "prefer", evening: "avoid", night: "avoid" },
-  nightOwl: { earlyMorning: "avoid", morning: "avoid", afternoon: "prefer", evening: "prefer", night: "prefer" },
-};
-
-function sameBands(a: Partial<Record<TimeBand, TimePreference>>, b: Partial<Record<TimeBand, TimePreference>>): boolean {
-  const keys = TIME_BANDS.filter((band) => a[band] != null || b[band] != null);
-  return keys.every((band) => (a[band] ?? "okay") === (b[band] ?? "okay")) && Object.keys(a).length === Object.keys(b).length;
-}
-
-export function presetApplied(preset: Preset, p: SchedulePreferences): boolean {
-  if (preset === "morningPerson" || preset === "nightOwl") return sameBands(p.timeOfDay, PRESET_BANDS[preset]);
-  if (preset === "longWeekends") return (p.daysOff & (1 << 5)) !== 0 && p.dayLayout === "fewerDays";
-  return p.dayLayout === "fewerDays" && p.gaps === "compact";
-}
-
-/** Swift `SchedulePreset.toggled(in:)`. Presets are not exported by the web app. */
-export function togglePreset(preset: Preset, p: SchedulePreferences): SchedulePreferences {
-  const next: SchedulePreferences = {
-    ...p,
-    timeOfDay: { ...p.timeOfDay },
-    blockedTimes: p.blockedTimes.map((block) => ({ ...block })),
-    preferredInstructors: [...p.preferredInstructors],
-    avoidedInstructors: [...p.avoidedInstructors],
-  };
-  if (presetApplied(preset, p)) {
-    if (preset === "morningPerson" || preset === "nightOwl") next.timeOfDay = {};
-    else if (preset === "longWeekends") {
-      next.daysOff = p.daysOff & ~(1 << 5);
-      if (p.gaps !== "compact") next.dayLayout = "noPreference";
-    } else {
-      next.gaps = "noPreference";
-      if ((p.daysOff & (1 << 5)) === 0) next.dayLayout = "noPreference";
-    }
-    return next;
-  }
-  if (preset === "morningPerson" || preset === "nightOwl") next.timeOfDay = { ...PRESET_BANDS[preset] };
-  else if (preset === "longWeekends") {
-    next.daysOff = p.daysOff | (1 << 5);
-    next.dayLayout = "fewerDays";
-  } else {
-    next.dayLayout = "fewerDays";
-    next.gaps = "compact";
-  }
-  return next;
 }
 
 export function keyText(key: CourseKey): string {

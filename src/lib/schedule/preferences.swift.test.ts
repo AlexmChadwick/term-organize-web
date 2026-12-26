@@ -1,3 +1,4 @@
+import { presetApplied, togglePreset } from "@/lib/schedule/presets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
@@ -54,11 +55,9 @@ import {
   expectSets,
   generate,
   limit,
-  presetApplied,
   section,
   summary,
   summaryParts,
-  togglePreset,
 } from "@/lib/schedule/swift-fixtures";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, loadUserData, newId, saveUserData, type SchedulePlan } from "@/lib/user";
@@ -345,6 +344,27 @@ describe("SchedulePreferencesModelTests", () => {
     expect(p.gaps).toBe("compact");
     p = togglePreset("compactDays", p);
     expect(isDefaultPreferences(p)).toBe(true);
+  });
+
+  it.each(["longWeekends", "compactDays"] as const)("clearing %s preserves the other layout preset", (first) => {
+    const base = { ...emptyPreferences(), daysOff: Day.monday, daysOffStrength: "required" as const };
+    const both = togglePreset("compactDays", togglePreset("longWeekends", base));
+    const remaining = first === "longWeekends" ? "compactDays" : "longWeekends";
+    const next = togglePreset(first, both);
+    expect(next).toEqual(togglePreset(remaining, base));
+    expect(togglePreset(remaining, next)).toEqual(base);
+    expect(both.daysOff).toBe(Day.monday | Day.friday);
+  });
+
+  it("replaces custom bands and scores the new preset without an extra comfort penalty", () => {
+    const morning = togglePreset("morningPerson", emptyPreferences());
+    const custom = setBandPreference(morning, "midday", "prefer");
+    expect(presetApplied("morningPerson", custom)).toBe(false);
+    expect(togglePreset("morningPerson", custom)).toEqual(morning);
+    const classes = [course("A", "1", [section("1", "A", "1", [1], 8, 9), section("2", "A", "1", [1], 19, 20)])];
+    const ranked = (p: SchedulePreferences) => generate(classes, p).schedules.map((s) => [s.id, s.score]);
+    expect(ranked(morning)).toEqual([["1", 95], ["2", 86]]);
+    expect(ranked(togglePreset("nightOwl", custom))).toEqual([["2", 95], ["1", 86]]);
   });
 
   it("normalizingDropsWhatCantBeApplied", () => {
