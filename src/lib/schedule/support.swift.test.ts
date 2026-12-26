@@ -171,17 +171,17 @@ describe("ScheduleSupportTests", () => {
     expect(new ResolvedPlan(plan(["CS 3000"], ["A1"]), index).untimed).toEqual([]);
   });
 
-  it("removeStaleCRNsDropsThemFromSelectionAndFavoritesWithoutTouchingTheOriginal", () => {
+  it("removeStaleCRNsPreservesFavoritesAndTheOriginalPlan", () => {
     const item = plan(["CS 3000", "MATH 2331"], ["A1", "B1", "99999"]);
     item.favoriteCombinations = [["A1", "99999"], ["B1"]];
     const next = removeStaleCRNs(["99999"], item);
     expect(next.selectedCRNs).toEqual(["A1", "B1"]);
-    expect(next.favoriteCombinations).toEqual([["B1"]]);
+    expect(next.favoriteCombinations).toEqual(item.favoriteCombinations);
     expect(item.selectedCRNs).toEqual(["A1", "B1", "99999"]);
     expect(item.favoriteCombinations).toEqual([["A1", "99999"], ["B1"]]);
   });
 
-  it("theUnlistedNoticeFixClearsStaleCRNsEverywhere", () => {
+  it("theUnlistedNoticeFixOnlyClearsStaleSelections", () => {
     const index = clashingIndex();
     const item = plan(["CS 3000"], ["A1", "99999"]);
     item.favoriteCombinations = [["A1", "99999"]];
@@ -189,7 +189,7 @@ describe("ScheduleSupportTests", () => {
     expect(notice?.fix).toEqual({ kind: "removeSections", crns: ["99999"] });
     const next = removeStaleCRNs(notice!.fix!.crns, item);
     expect(next.selectedCRNs).toEqual(["A1"]);
-    expect(next.favoriteCombinations).toEqual([]);
+    expect(next.favoriteCombinations).toEqual([["A1", "99999"]]);
   });
 
   it("aMissingCatalogIsReportedOnceItIsKnownToBeMissing", () => {
