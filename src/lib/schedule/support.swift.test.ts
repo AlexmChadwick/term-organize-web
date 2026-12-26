@@ -4,6 +4,7 @@ import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/
 import { Day, keyId, parseCourseKey, scheduleSummary } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
+import { registrationText } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
 import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
 import {
@@ -451,5 +452,19 @@ describe("ScheduleSupportTests", () => {
     const spring = { ...schedule, termCode: "202730" };
     expect(reorderSemester(spring, degree, terms, null)).toBeNull();
     expect(reorderSemester(schedule, null, terms, null)).toBeNull();
+  });
+});
+
+describe("registration export", () => {
+  it("copies resolved CRNs in plan order, one per line, including untimed sections", () => {
+    const sections = [
+      section("00123", "CS", "3000", [], 0, 0, { campus: "Online" }),
+      section("23456", "CS", "5000", [], 0, 0),
+      section("34567", "CS", "6000", [1], 9, 10),
+    ];
+    const item = plan(["CS 5000", "CS 3000"], ["00123", "99999", "34567", "23456"]);
+    const resolved = new ResolvedPlan(item, indexOf([], sections));
+    expect(registrationText(resolved.selectedSections)).toBe("23456\n00123");
+    expect(registrationText([])).toBe("");
   });
 });

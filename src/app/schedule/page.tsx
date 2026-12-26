@@ -16,6 +16,7 @@ import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, schedule
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
+import { registrationText } from "@/lib/schedule/export";
 import { generateOffThread } from "@/lib/schedule/generate-client";
 import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
@@ -57,17 +58,12 @@ export default function SchedulePage() {
     return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
   }, [index, query]);
 
-  const selected = useMemo(() => {
-    if (!index || !active) return [] as CourseSection[];
-    return active.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, active]);
-
-  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
-
   const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
+  const selected = resolved?.selectedSections ?? [];
+  const canExport = useMemo(() => !!resolved && exportableEventCount(resolved.selectedSections) > 0, [resolved]);
+  const exportNotice = selected.length
+    ? "Calendar export needs a dated weekly meeting or final exam."
+    : NOTHING_TO_EXPORT_NOTICE;
 
   const notices = useMemo(() => {
     if (!resolved) return [];
@@ -402,14 +398,14 @@ export default function SchedulePage() {
             </section>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" onClick={() => copyCrns(selected)}>
+            <Button type="button" variant="ghost" disabled={!selected.length} onClick={() => copyCrns(selected)}>
               Copy CRNs
             </Button>
             <Button
               type="button"
               variant="ghost"
               disabled={!active || !canExport}
-              title={active && !canExport ? NOTHING_TO_EXPORT_NOTICE : undefined}
+              title={active && !canExport ? exportNotice : undefined}
               onClick={() => {
                 if (!active || !canExport) return;
                 const name = calendarName(active.name, termName(index.catalog.term));
@@ -425,7 +421,7 @@ export default function SchedulePage() {
             >
               Export .ics
             </Button>
-            {active && !canExport ? <p className="self-center text-sm text-muted">{NOTHING_TO_EXPORT_NOTICE}</p> : null}
+            {active && !canExport ? <p className="self-center text-sm text-muted">{exportNotice}</p> : null}
             <Button type="button" variant="ghost" onClick={() => void shareImage(selected, active?.name ?? "Schedule", colorFor, hours.start, hours.end, user.preferences.showWeekends, prefs.blockedTimes)}>
               Share image
             </Button>
@@ -733,8 +729,7 @@ function timeToMinutes(value: string): number | null {
 }
 
 async function copyCrns(sections: CourseSection[]) {
-  const text = sections.map((section) => section.crn).join(", ");
-  await navigator.clipboard.writeText(text);
+  if (sections.length) await navigator.clipboard.writeText(registrationText(sections));
 }
 
 const BLOCKED_PAINT = { fill: "var(--blocked-fill)", stroke: "var(--blocked-stroke)", text: "var(--blocked-ink)" };
