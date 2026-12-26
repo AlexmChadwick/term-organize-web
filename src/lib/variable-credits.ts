@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey } from "@/lib/models";
-import { creditNumber, keyId } from "@/lib/models";
+import { keyId } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse } from "@/lib/user";
 
@@ -64,7 +64,7 @@ export function clampChosenCredits(value: number, low: number, high: number): nu
 
 export function creditsCaption(credits: number, low: number, high: number): string {
   const chosen = clampChosenCredits(credits, low, high);
-  return `Credits: ${creditNumber(chosen)} (${creditNumber(Math.min(low, high))} to ${creditNumber(Math.max(low, high))})`;
+  return `Credits: ${chosen} (${Math.min(low, high)} to ${Math.max(low, high)})`;
 }
 
 export function rowIsVariable(row: { creditLow?: number | null; creditHigh?: number | null }): boolean {

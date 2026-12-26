@@ -1,3 +1,6 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CreditStepper } from "@/components/credit-stepper";
 import { sectionsFromBanner } from "@/lib/banner";
 import { describe, expect, it } from "vitest";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
@@ -211,6 +214,14 @@ describe("Swift CreditSpan", () => {
     expect(clampChosenCredits(0.6, 0.25, 0.75)).toBe(0.75);
     expect(defaultChosenCredits({ low: 1.2, high: 1.8, creditHours: 1.7 })).toBe(1.8);
     expect(clampChosenCredits(1, 1.2, 2.1)).toBe(2);
+  });
+
+  it.each([0.25, 0.75])("labels the stepper with its exact value %s", (credits) => {
+    const html = renderToStaticMarkup(createElement(CreditStepper, { credits, low: 0.25, high: 0.75, onChange: () => {} }));
+    const label = `Credits: ${credits} (0.25 to 0.75)`;
+    expect(html).toContain(`<span>${label}</span>`);
+    expect(html).toContain(`aria-label="${label}"`);
+    expect(html).toContain(`value="${credits}"`);
   });
 
   it.each([
