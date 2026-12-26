@@ -49,5 +49,5 @@ export function useRovingRows(count: number) {
     select(next);
   }
 
-  return { selected, click, select, move, tabIndex, itemRefs };
+  return { selected, click, move, tabIndex, itemRefs };
 }

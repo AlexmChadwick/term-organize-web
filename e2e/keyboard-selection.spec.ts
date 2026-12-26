@@ -83,6 +83,15 @@ test("arrow keys move search results and sections only while that list is focuse
   await expect(sectionDetails.getByText(/^CRN /)).not.toHaveText(firstCrn);
   await expect(body.nth(1)).toBeInViewport();
 
+  const watch = body.nth(1).getByRole("button", { name: /^Watch seats for CRN/ });
+  await watch.focus();
+  await page.keyboard.press("Enter");
+  await expect(watch).toBeFocused();
+  await expect(watch).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Space");
+  await expect(watch).toHaveAttribute("aria-pressed", "false");
+  await expect(watch).toBeFocused();
+
   await body.nth(1).getByRole("link").first().focus();
   await page.keyboard.press("ArrowDown");
   await expect(body.nth(1)).toHaveAttribute("aria-selected", "true");

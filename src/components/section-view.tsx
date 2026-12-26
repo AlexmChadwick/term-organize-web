@@ -17,7 +17,7 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
   const section = index && index.catalog.term.code === term ? index.sectionByCRN(crn) : undefined;
   if (!index || index.catalog.term.code !== term) {
     return (
-      <p className={catalogStatus === "error" ? "state text-bad" : "state text-muted"}>
+      <p role={catalogStatus === "error" ? "alert" : "status"} className={catalogStatus === "error" ? "state text-bad" : "state text-muted"}>
         {catalogStatus === "building"
           ? (catalogDetail ?? "Downloading every section of this term from Banner…")
           : catalogStatus === "error"
@@ -30,12 +30,13 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
     return (
       <div className="card p-5">
         <h1 className="text-2xl font-semibold">CRN {crn}</h1>
-        <p className="mt-2 text-muted">That CRN is not in this term’s catalog.</p>
+        <p role="status" className="mt-2 text-muted">That CRN is not in this term’s catalog.</p>
       </div>
     );
   }
   const key = { subject: section.subject, number: section.number };
   const exam = finalExam(section);
+  const watched = isWatched(crn);
   const selected = plan?.selectedCRNs.includes(crn);
 
   return (
@@ -43,7 +44,7 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
       <header>
         <p className="text-sm font-semibold text-accent">CRN {section.crn}</p>
         <h1 className="text-3xl font-semibold tracking-tight">
-          <Link className="underline decoration-line underline-offset-4" href={courseHref(term, key)}>
+          <Link className="underline underline-offset-4" href={courseHref(term, key)}>
             {keyId(key)}
           </Link>{" "}
           {section.title}
@@ -73,12 +74,13 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
               updatePlan(current.id, (item) => pinSectionOnPlan(item, key, crn));
             }}
           >
-            {selected ? "On your week" : "Use this section"}
+            Use this section
           </Button>
-          <Button variant="soft" type="button" onClick={() => (isWatched(crn) ? unwatch(crn) : watchSection(section))}>
-            {isWatched(crn) ? "Stop watching" : "Watch seats"}
+          <Button variant="soft" type="button" aria-pressed={watched} onClick={() => (watched ? unwatch(crn) : watchSection(section))}>
+            Watch seats{watched ? <span aria-hidden="true"> ✓</span> : null}
           </Button>
         </div>
+        <p role="status" className="mt-2 text-sm empty:sr-only">{selected ? "On your week" : null}</p>
       </section>
       <section className="card p-5">
         <h2 className="font-semibold">Meetings</h2>
