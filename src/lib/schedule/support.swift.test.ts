@@ -139,6 +139,8 @@ describe("ScheduleSupportTests", () => {
     };
     expect(fullLine({ waitlistCapacity: 10, waitlistCount: 3 })).toBe("MATH 2331 Lecture 01 is full \u00b7 Waitlist 3/10");
     expect(fullLine({ waitlistCapacity: 0, waitlistCount: 3 })).toBe("MATH 2331 Lecture 01 is full \u00b7 Waitlist 3");
+    expect(fullLine({ seatsRemaining: 2, waitlistCapacity: 0, waitlistCount: 3 })).toBe("MATH 2331 Lecture 01 is full \u00b7 Waitlist 3");
+    expect(fullLine({ seatsRemaining: 2, waitlistCapacity: 0, waitlistCount: 0 })).toBeUndefined();
     expect(fullLine({ waitlistCapacity: 0, waitlistCount: 0 })).toBe("MATH 2331 Lecture 01 is full");
   });
 
