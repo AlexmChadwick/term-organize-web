@@ -4,7 +4,7 @@ import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { defaultChosenCredits, isVariableCredit, rowIsVariable, sectionCreditBounds } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
@@ -46,12 +46,21 @@ export default function DegreePage() {
     }));
   }
 
-  function createPlan() {
-    const draft = newDegreePlanDraft("My degree plan", null, user.plans, (term, key) => {
-      if (!index || index.catalog.term.code !== term) return null;
-      const course = index.course(key);
-      return course ? catalogChoice(course) : null;
+  function scheduleChoice(term: string, key: CourseKey, pin: string | null) {
+    if (!index || index.catalog.term.code !== term) return null;
+    const course = index.course(key);
+    const bounds = sectionCreditBounds(key, pin ? index.sectionByCRN(pin.trim()) : null);
+    if (!bounds) return course ? catalogChoice(course) : null;
+    return catalogChoice({
+      title: course?.title ?? keyId(key),
+      minCredits: bounds.low,
+      maxCredits: bounds.high,
+      defaultCredits: bounds.creditHours,
     });
+  }
+
+  function createPlan() {
+    const draft = newDegreePlanDraft("My degree plan", null, user.plans, scheduleChoice);
     draft.isPrimary = true;
     updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, draft], draft.id) }));
   }
@@ -208,11 +217,7 @@ export default function DegreePage() {
             void renderDegreePlanPDF(plan, new Date(), true).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
           }}
           onAutofill={() => {
-            const draft = newDegreePlanDraft(plan.name, plan, user.plans, (term, key) => {
-              if (!index || index.catalog.term.code !== term) return null;
-              const course = index.course(key);
-              return course ? catalogChoice(course) : null;
-            });
+            const draft = newDegreePlanDraft(plan.name, plan, user.plans, scheduleChoice);
             save({ ...plan, terms: draft.terms, updatedAt: Date.now() });
             setNotice("Added courses from your primary schedules into matching semesters.");
           }}

@@ -4,7 +4,7 @@ import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type Calenda
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { rowIsVariable, scheduleCredits } from "@/lib/variable-credits";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -94,16 +94,7 @@ export default function SchedulePage() {
 
   function add(key: CourseKey, pinnedCRN?: string | null) {
     const target = current();
-    const listed = index?.course(key);
-    const chosen =
-      listed && isVariableCredit(listed.minCredits, listed.maxCredits)
-        ? {
-            credits: defaultChosenCredits({ low: listed.minCredits, high: listed.maxCredits, creditHours: listed.defaultCredits }),
-            creditLow: listed.minCredits,
-            creditHigh: listed.maxCredits,
-          }
-        : undefined;
-    updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
+    updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN));
     setQuery("");
   }
 
@@ -286,7 +277,7 @@ export default function SchedulePage() {
               {(active?.courses ?? []).map((course, courseIndex) => {
                 const listed = index.course(course.key);
                 const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+                const chosen = sections.find((section) => section.crn === course.pinnedCRN?.trim()) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
@@ -303,7 +294,7 @@ export default function SchedulePage() {
                     {courseCpsNote(sections) ? <p className="text-xs text-muted">{courseCpsNote(sections)}</p> : null}
                     {rowIsVariable(course) ? (
                       <CreditStepper
-                        credits={course.credits ?? course.creditLow!}
+                        credits={scheduleCredits(course, listed, chosen) ?? course.creditLow!}
                         low={course.creditLow!}
                         high={course.creditHigh!}
                         onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value))}

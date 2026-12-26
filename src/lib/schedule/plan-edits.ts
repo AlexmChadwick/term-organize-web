@@ -11,6 +11,7 @@
 
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { planTermMatches, scheduleSuggestions, type AutofillSuggestion } from "@/lib/degree-logic";
+import { scheduleCredits } from "@/lib/variable-credits";
 import type { Course, CourseKey, CourseSection, DaySet, Term } from "@/lib/models";
 import {
   creditsLabel,
@@ -206,21 +207,13 @@ export class ResolvedPlan {
       entry.selected.filter(sectionIsFull).map((section) => ({ entry, section })),
     );
     this.missingCourses = entries.filter((entry) => entry.isMissing || entry.hasNoSections).map((entry) => entry.key);
-    let low = 0;
-    let high = 0;
+    let total = 0;
     for (const entry of entries) {
       if (!entry.countsTowardsCredits) continue;
-      const chosen = entry.planCourse.credits;
-      if (typeof chosen === "number") {
-        low += chosen;
-        high += chosen;
-        continue;
-      }
-      if (!entry.course) continue;
-      low += entry.course.minCredits;
-      high += entry.course.maxCredits;
+      const pin = entry.planCourse.pinnedCRN?.trim();
+      total += scheduleCredits(entry.planCourse, entry.course, pin ? index?.sectionByCRN(pin) : null) ?? 0;
     }
-    this.credits = { min: low, max: high };
+    this.credits = { min: total, max: total };
   }
 
   get isOverCreditLimit(): boolean {

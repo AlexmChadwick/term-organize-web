@@ -448,7 +448,7 @@ export function newDegreePlanDraft(
   name: string,
   source: DegreePlan | null,
   schedulePlans: SchedulePlan[],
-  courseLookup: (term: string, key: CourseKey) => { title: string; credits: number; creditLow?: number | null; creditHigh?: number | null } | null,
+  courseLookup: (term: string, key: CourseKey, pin: string | null) => { title: string; credits: number; creditLow?: number | null; creditHigh?: number | null } | null,
 ): DegreePlan {
   const now = Date.now();
   const draft: DegreePlan = {
@@ -499,7 +499,7 @@ export function newDegreePlanDraft(
         unmatched.set(mark, left - 1);
         continue;
       }
-      const course = courseLookup(plan.termCode, planCourse.key);
+      const course = courseLookup(plan.termCode, planCourse.key, pin);
       const creditLow = planCourse.creditLow ?? course?.creditLow;
       const creditHigh = planCourse.creditHigh ?? course?.creditHigh;
       draft.terms[termPosition]!.courses.push({

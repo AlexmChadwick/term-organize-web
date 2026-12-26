@@ -6,10 +6,10 @@
  */
 
 import { planTermMatches } from "@/lib/degree-logic";
-import { sameKey, type CourseKey, type CourseSection } from "@/lib/models";
+import type { CourseKey, CourseSection } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import type { PlanCourse, SchedulePlan, UserData } from "@/lib/user";
-import { applyChosenCredits, bannerCreditBounds, clampChosenCredits, creditMark, refreshRowCredits } from "@/lib/variable-credits";
+import { applyChosenCredits, clampChosenCredits, creditMark, refreshRowCredits, sectionCreditBounds } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
@@ -108,14 +108,8 @@ export function refreshCreditsFromCatalog(
 ): UserData {
   function refresh<T extends PlanCourse | DegreePlanCourse>(row: T, key: CourseKey, crn?: string | null): T {
     const section = crn?.trim() ? sectionOf?.(crn.trim()) : null;
-    if (section && sameKey(section, key) && (section.creditLow != null || section.creditHigh != null || section.creditHours != null)) {
-      const bounds = bannerCreditBounds({
-        creditHourLow: section.creditLow,
-        creditHourHigh: section.creditHigh,
-        creditHours: section.creditHours,
-      });
-      return applyChosenCredits(row, bounds, { fillMissing: true });
-    }
+    const bounds = sectionCreditBounds(key, section);
+    if (bounds) return applyChosenCredits(row, bounds);
     return refreshRowCredits(row, courseOf(key));
   }
 

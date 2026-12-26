@@ -8,8 +8,8 @@
  * default. The student picks a whole number in that range on each row.
  */
 
-import type { CourseKey } from "@/lib/models";
-import { keyId } from "@/lib/models";
+import type { Course, CourseKey, CourseSection } from "@/lib/models";
+import { keyId, sameKey } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse } from "@/lib/user";
 
@@ -33,6 +33,31 @@ export function bannerCreditBounds(section: {
   const low = section.creditHourLow ?? section.creditHours ?? 0;
   const high = section.creditHourHigh ?? low;
   return { low, high, creditHours: section.creditHours ?? null };
+}
+
+type SectionCredits = Pick<CourseSection, "subject" | "number" | "creditLow" | "creditHigh" | "creditHours">;
+
+export function sectionCreditBounds(key: CourseKey, section?: SectionCredits | null): CreditBounds | null {
+  if (!section || !sameKey(section, key)) return null;
+  if (section.creditLow == null && section.creditHigh == null && section.creditHours == null) return null;
+  return bannerCreditBounds({
+    creditHourLow: section.creditLow,
+    creditHourHigh: section.creditHigh,
+    creditHours: section.creditHours,
+  });
+}
+
+/** Resolve a schedule choice without turning the current default into a saved edit. */
+export function scheduleCredits(
+  row: { key: CourseKey; credits?: number | null; pinnedCRN?: string | null },
+  course?: Pick<Course, "minCredits" | "maxCredits" | "defaultCredits"> | null,
+  section?: (SectionCredits & { crn: string }) | null,
+): number | undefined {
+  if (row.credits != null) return row.credits;
+  const bounds = section && section.crn === row.pinnedCRN?.trim() ? sectionCreditBounds(row.key, section) : null;
+  if (bounds) return defaultChosenCredits(bounds);
+  if (!course) return undefined;
+  return defaultChosenCredits({ low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits });
 }
 
 /** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
@@ -71,24 +96,18 @@ export function rowIsVariable(row: { creditLow?: number | null; creditHigh?: num
   return row.creditLow != null && row.creditHigh != null && isVariableCredit(row.creditLow, row.creditHigh);
 }
 
-/**
- * Keeps a chosen value and moves it into a new range.
- * A missing value takes the default. A fixed range drops the stepper fields.
- */
+/** Clamp explicit choices and keep the stepper fields only for variable ranges. */
 export function applyChosenCredits<T extends { credits?: number; creditLow?: number | null; creditHigh?: number | null }>(
   row: T,
   bounds: CreditBounds,
-  options?: { fillMissing?: boolean },
 ): T {
   const variable = isVariableCredit(bounds.low, bounds.high);
-  const had = typeof row.credits === "number" && Number.isFinite(row.credits);
-  if (!variable) {
-    const fixed = clampChosenCredits(bounds.low, bounds.low, bounds.high);
-    const credits = had ? clampChosenCredits(row.credits as number, bounds.low, bounds.high) : options?.fillMissing ? fixed : row.credits;
-    return { ...row, credits, creditLow: undefined, creditHigh: undefined };
-  }
-  const credits = had ? clampChosenCredits(row.credits as number, bounds.low, bounds.high) : options?.fillMissing ? defaultChosenCredits(bounds) : row.credits;
-  return { ...row, credits, creditLow: bounds.low, creditHigh: bounds.high };
+  return {
+    ...row,
+    credits: row.credits == null ? row.credits : clampChosenCredits(row.credits, bounds.low, bounds.high),
+    creditLow: variable ? bounds.low : undefined,
+    creditHigh: variable ? bounds.high : undefined,
+  };
 }
 
 /** Catalog refresh: clamp rows that are variable now or already had a range. Leave other credit edits alone. */
@@ -99,7 +118,7 @@ export function refreshRowCredits<T extends { credits?: number; creditLow?: numb
   if (!course) return row;
   const variable = isVariableCredit(course.minCredits, course.maxCredits);
   if (!variable && !rowIsVariable(row)) return row;
-  return applyChosenCredits(row, { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits }, { fillMissing: true });
+  return applyChosenCredits(row, { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits });
 }
 
 export function creditMark(key: CourseKey, crn?: string | null): string {
@@ -176,5 +195,5 @@ export function migratePlanCourse(course: PlanCourse): PlanCourse {
   if (typeof course.credits === "number" && Number.isFinite(course.credits)) {
     return { ...course, credits: clampChosenCredits(course.credits, course.creditLow, course.creditHigh) };
   }
-  return { ...course, credits: defaultChosenCredits({ low: course.creditLow, high: course.creditHigh, creditHours: null }) };
+  return course;
 }

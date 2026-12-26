@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CreditStepper } from "@/components/credit-stepper";
-import { sectionsFromBanner } from "@/lib/banner";
+import { CatalogIndex } from "@/lib/catalog-index";
+import { sectionsFromBanner, stubCourses } from "@/lib/banner";
 import { describe, expect, it } from "vitest";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
@@ -135,7 +136,7 @@ describe("variable credits", () => {
     const rows = loaded.degreePlans[0]!.terms[0]!.courses;
     expect(rows.map((item) => item.credits)).toEqual([4, 4, 4]);
     expect(rows[0]!.creditLow).toBeUndefined();
-    expect(loaded.plans[0]!.courses[0]!.credits).toBe(1);
+    expect(loaded.plans[0]!.courses[0]!.credits).toBeUndefined();
   });
 
   it("clamps a chosen value into a new catalog range and leaves other edits alone", () => {
@@ -239,6 +240,28 @@ describe("Swift CreditSpan", () => {
       () => ({ minCredits: 4, maxCredits: 4 }), () => section);
     expect(refreshed.plans[0]!.courses[0]!.credits).toBe(expected);
     expect(runDegreeAudit(refreshed.degreePlans[0]!, requirements()).plannedHours).toBe(expected);
+  });
+
+  it("reads changing section defaults until the user chooses credits", () => {
+    const pinnedCRN = "10001";
+    const schedule = makeSchedule([{ ...row("8982"), pinnedCRN }]);
+    let data = withData(emptyPlan("Defaults"), [schedule]);
+    for (const creditHours of [2, 4]) {
+      const banner = [{ courseReferenceNumber: pinnedCRN, subject: "CS", courseNumber: "8982", creditHourLow: 2, creditHourHigh: 4, creditHours }];
+      const index = CatalogIndex.build({
+        version: 1, term: { code: "202710", bannerDescription: "Fall" }, generatedAt: 1, sectionsUpdatedAt: 1,
+        subjects: [], campuses: [], attributes: [], sections: sectionsFromBanner(banner),
+        courses: stubCourses(banner).courses.map((course) => ({ ...course, defaultCredits: 3 })),
+      });
+      const lookup = { course: index.course.bind(index), sectionsFor: index.sectionsOf.bind(index) };
+      data = refreshCreditsFromCatalog(mergeUserData(data), "202710", lookup.course, index.sectionByCRN.bind(index));
+      const plan = data.plans[0]!;
+      expect(plan.courses[0]!.credits).toBeUndefined();
+      expect(new ResolvedPlan(plan, index).credits).toEqual({ min: creditHours, max: creditHours });
+      expect(courseInputsFor(plan.courses, lookup)[0]).toMatchObject({ minCredits: creditHours, maxCredits: creditHours });
+      const edited = setScheduleRowCredits(data, plan.id, 0, 3);
+      expect(new ResolvedPlan(edited.plans[0]!, index).credits).toEqual({ min: 3, max: 3 });
+    }
   });
 
   it("refreshes each pinned copy from its own section and falls back for missing or stale pins", () => {
