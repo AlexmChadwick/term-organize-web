@@ -6,10 +6,10 @@
  */
 
 import { planTermMatches } from "@/lib/degree-logic";
-import type { CourseKey } from "@/lib/models";
+import { sameKey, type CourseKey, type CourseSection } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import type { PlanCourse, SchedulePlan, UserData } from "@/lib/user";
-import { clampChosenCredits, creditMark, refreshRowCredits } from "@/lib/variable-credits";
+import { applyChosenCredits, bannerCreditBounds, clampChosenCredits, creditMark, refreshRowCredits } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
@@ -104,10 +104,24 @@ export function refreshCreditsFromCatalog(
   data: UserData,
   termCode: string,
   courseOf: (key: CourseKey) => { minCredits: number; maxCredits: number; defaultCredits?: number | null } | null | undefined,
+  sectionOf?: (crn: string) => Pick<CourseSection, "subject" | "number" | "creditLow" | "creditHigh" | "creditHours"> | null | undefined,
 ): UserData {
+  function refresh<T extends PlanCourse | DegreePlanCourse>(row: T, key: CourseKey, crn?: string | null): T {
+    const section = crn?.trim() ? sectionOf?.(crn.trim()) : null;
+    if (section && sameKey(section, key) && (section.creditLow != null || section.creditHigh != null || section.creditHours != null)) {
+      const bounds = bannerCreditBounds({
+        creditHourLow: section.creditLow,
+        creditHourHigh: section.creditHigh,
+        creditHours: section.creditHours,
+      });
+      return applyChosenCredits(row, bounds, { fillMissing: true });
+    }
+    return refreshRowCredits(row, courseOf(key));
+  }
+
   const plans = data.plans.map((plan) => {
     if (plan.termCode !== termCode) return plan;
-    return { ...plan, courses: plan.courses.map((course) => refreshRowCredits(course, courseOf(course.key))) };
+    return { ...plan, courses: plan.courses.map((course) => refresh(course, course.key, course.pinnedCRN)) };
   });
   const degreePlans = data.degreePlans.map((plan) => ({
     ...plan,
@@ -115,7 +129,7 @@ export function refreshCreditsFromCatalog(
       if (!planTermMatches(term, { code: termCode, bannerDescription: "" })) return term;
       return {
         ...term,
-        courses: term.courses.map((course) => (course.key ? refreshRowCredits(course, courseOf(course.key)) : course)),
+        courses: term.courses.map((course) => (course.key ? refresh(course, course.key, course.crn) : course)),
       };
     }),
   }));

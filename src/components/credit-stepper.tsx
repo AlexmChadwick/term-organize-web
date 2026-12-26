@@ -1,6 +1,6 @@
 "use client";
 
-import { clampChosenCredits, creditsCaption } from "@/lib/variable-credits";
+import { clampChosenCredits, creditChoices, creditsCaption } from "@/lib/variable-credits";
 
 /** Native whole-number stepper for one variable-credit row. */
 export function CreditStepper({
@@ -22,10 +22,8 @@ export function CreditStepper({
         className="field w-20 py-1"
         type="number"
         inputMode="numeric"
-        min={Math.ceil(low)}
-        max={Math.floor(high)}
-        step={1}
-        value={credits}
+        {...creditChoices(low, high)}
+        value={clampChosenCredits(credits, low, high)}
         aria-label={caption}
         onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
       />

@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey } from "@/lib/models";
-import { keyId } from "@/lib/models";
+import { creditNumber, keyId } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse } from "@/lib/user";
 
@@ -37,23 +37,34 @@ export function bannerCreditBounds(section: {
 
 /** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
 export function defaultChosenCredits(bounds: CreditBounds): number {
+  const low = Math.min(bounds.low, bounds.high);
+  const high = Math.max(bounds.low, bounds.high);
   const hours = bounds.creditHours;
-  if (hours != null && hours >= bounds.low && hours <= bounds.high) return clampChosenCredits(hours, bounds.low, bounds.high);
-  return clampChosenCredits(bounds.low, bounds.low, bounds.high);
+  return clampChosenCredits(hours != null && hours >= low && hours <= high ? hours : low, low, high);
 }
 
-/** Whole number inside low through high. */
+/** Use the nearest endpoint when the span contains no whole number. */
+export function creditChoices(low: number, high: number) {
+  const lower = Math.min(low, high);
+  const upper = Math.max(low, high);
+  const first = Math.ceil(lower);
+  const last = Math.floor(upper);
+  return first <= last
+    ? { min: first, max: last, step: 1 }
+    : { min: lower, max: upper, step: upper - lower || 1 };
+}
+
 export function clampChosenCredits(value: number, low: number, high: number): number {
-  const least = Math.ceil(low);
-  const most = Math.floor(high);
-  const fallback = Number.isFinite(least) ? least : 0;
-  if (!Number.isFinite(value)) return fallback;
-  if (most < least) return least;
-  return Math.min(most, Math.max(least, Math.round(value)));
+  const { min, max, step } = creditChoices(low, high);
+  if (!Number.isFinite(value)) return Number.isFinite(min) ? min : 0;
+  if (step !== 1) return Math.abs(value - min) <= Math.abs(max - value) ? min : max;
+  if (min === max) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
 }
 
 export function creditsCaption(credits: number, low: number, high: number): string {
-  return `Credits: ${credits} (${low} to ${high})`;
+  const chosen = clampChosenCredits(credits, low, high);
+  return `Credits: ${creditNumber(chosen)} (${creditNumber(Math.min(low, high))} to ${creditNumber(Math.max(low, high))})`;
 }
 
 export function rowIsVariable(row: { creditLow?: number | null; creditHigh?: number | null }): boolean {
@@ -92,7 +103,8 @@ export function refreshRowCredits<T extends { credits?: number; creditLow?: numb
 }
 
 export function creditMark(key: CourseKey, crn?: string | null): string {
-  return crn ? `${keyId(key)}#${crn}` : keyId(key);
+  const pin = crn?.trim();
+  return pin ? `${keyId(key)}#${pin}` : keyId(key);
 }
 
 /** Pair rows with the same course number and CRN, in order. Unmatched rows stay unmatched. */

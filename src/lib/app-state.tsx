@@ -229,7 +229,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
     setUser((prev) => {
-      const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
+      const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key), (crn) => index.sectionByCRN(crn));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
   }, [ready, index, termCode, setUser]);

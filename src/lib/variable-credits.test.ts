@@ -8,7 +8,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
+import { clampChosenCredits, creditChoices, creditMark, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -194,3 +194,48 @@ function makeSchedule(courses: PlanCourse[], termCode = "202710"): SchedulePlan 
 function withData(plan: ReturnType<typeof emptyPlan>, plans: SchedulePlan[]): UserData {
   return { ...emptyUserData(), degreePlans: [plan], plans };
 }
+
+describe("Swift CreditSpan", () => {
+  it("normalizes reversed bounds for defaults, controls and saved choices", () => {
+    expect(defaultChosenCredits({ low: 8, high: 1, creditHours: 4 })).toBe(4);
+    expect(defaultChosenCredits({ low: 8, high: 1, creditHours: 10 })).toBe(1);
+    expect(creditChoices(4.5, 1.5)).toEqual({ min: 2, max: 4, step: 1 });
+    expect(creditsCaption(7, 4, 1)).toBe("Credits: 4 (1 to 4)");
+  });
+
+  it("keeps fractional spans in bounds and breaks ties toward the lower endpoint", () => {
+    expect(clampChosenCredits(3, 0.5, 0.5)).toBe(0.5);
+    expect(creditChoices(0.75, 0.25)).toEqual({ min: 0.25, max: 0.75, step: 0.5 });
+    expect(clampChosenCredits(0.5, 0.25, 0.75)).toBe(0.25);
+    expect(clampChosenCredits(0.6, 0.25, 0.75)).toBe(0.75);
+    expect(defaultChosenCredits({ low: 1.2, high: 1.8, creditHours: 1.7 })).toBe(1.8);
+    expect(clampChosenCredits(1, 1.2, 2.1)).toBe(2);
+  });
+
+  it("refreshes each pinned copy from its own section and falls back for missing or stale pins", () => {
+    const plan = emptyPlan("Sections");
+    const pins = [" 10001 ", "10002", "10003", "10004", undefined];
+    const rows = pins.map((crn) => ({ ...course("CS 8982", 7), crn, creditLow: 1, creditHigh: 8 }));
+    plan.terms = [term("fall", "fall", 2026, rows)];
+    const schedule = makeSchedule(pins.map((pinnedCRN) => ({ ...row("8982", 7, [1, 8]), pinnedCRN })));
+    const key = { subject: "CS", number: "8982" };
+    expect(creditMark(key, " 10001 ")).toBe(creditMark(key, "10001"));
+    expect(creditMark(key, " ")).toBe(creditMark(key));
+    const refreshed = refreshCreditsFromCatalog(withData(plan, [schedule]), "202710",
+      () => ({ minCredits: 1, maxCredits: 6 }),
+      (crn) => {
+        if (crn === "10001") return { ...key, creditLow: 1, creditHigh: 3, creditHours: 2 };
+        if (crn === "10002") return { ...key, creditHours: 0.5 };
+        if (crn === "10003") return { ...key, number: "2500", creditHours: 4 };
+        return key;
+      },
+    );
+    const degree = refreshed.degreePlans[0]!;
+    for (const courses of [degree.terms[0]!.courses, refreshed.plans[0]!.courses]) {
+      expect(courses.map((item) => item.credits)).toEqual([3, 0.5, 6, 6, 6]);
+      expect(courses[0]?.creditHigh).toBe(3);
+      expect(courses[1]?.creditHigh).toBeUndefined();
+    }
+    expect(runDegreeAudit(degree, requirements()).plannedHours).toBe(21.5);
+  });
+});
