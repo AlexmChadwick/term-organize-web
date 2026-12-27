@@ -11,27 +11,28 @@ import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
 import { sortedSections as sortSections, type CatalogIndex } from "@/lib/catalog-index";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export function CourseView({ term, subject, number }: { term: string; subject: string; number: string }) {
-  const { index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
+  const { index, ready, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
   const key = useMemo(() => ({ subject, number }), [subject, number]);
-  const catalogCourse = index?.course(key);
-  const catalogSections = index?.sectionsOf(key) ?? [];
+  const indexMatches = index?.catalog.term.code === term;
+  const catalogCourse = indexMatches ? index.course(key) : null;
+  const catalogSections = indexMatches ? index.sectionsOf(key) : [];
+  const activeRefresh = useRef<AbortController | null>(null);
   const [liveCourse, setLiveCourse] = useState<Partial<Course> | null>(null);
   const [liveSections, setLiveSections] = useState<CourseSection[] | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "live">("idle");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (term !== termCode) setTermCode(term);
-  }, [term, termCode, setTermCode]);
+    if (ready) setTermCode(term);
+  }, [term, ready, setTermCode]);
 
   useEffect(() => {
     rememberCourse(key);
   }, [key, rememberCourse]);
 
-  const indexMatches = index?.catalog.term.code === term;
   const missingFromTerm = indexMatches && !catalogCourse;
   const facts = useCourseFacts(missingFromTerm ? { keys: [key], attributes: false, suggest: false } : null);
   const entry = facts.info(key);
@@ -42,24 +43,35 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   const termLabel = terms.find((item) => item.code === term)?.name ?? term;
 
   async function refresh() {
+    activeRefresh.current?.abort();
+    const controller = new AbortController();
+    activeRefresh.current = controller;
     setStatus("loading");
     setError(null);
     try {
-      const res = await fetch(`/api/banner/course?term=${term}&subject=${subject}&number=${number}`);
+      const query = new URLSearchParams({ term, subject, number });
+      const res = await fetch("/api/banner/course?" + query, { signal: controller.signal });
       const body = (await res.json()) as { sections?: CourseSection[]; coursePatch?: Partial<Course>; error?: string };
-      if (!res.ok) throw new Error(body.error || "Banner did not return this course.");
-      setLiveSections(body.sections ?? []);
+      if (controller.signal.aborted) return;
+      if (!res.ok || !Array.isArray(body.sections) || (!body.sections.length && catalogSections.length)) {
+        throw new Error(body.error || "Banner did not return this course.");
+      }
+      setLiveSections(body.sections);
       setLiveCourse(body.coursePatch ?? {});
-      if (index) applyLive(key, body.coursePatch ?? {}, body.sections ?? []);
+      applyLive(term, key, body.coursePatch ?? {}, body.sections);
       setStatus("live");
     } catch (err) {
+      if (controller.signal.aborted) return;
       setStatus("error");
       setError(err instanceof Error ? err.message : "Couldn't refresh seats.");
     }
   }
 
   useEffect(() => {
+    setLiveSections(null);
+    setLiveCourse(null);
     void refresh();
+    return () => activeRefresh.current?.abort();
     // Refresh once when the course opens so seats are current.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [term, subject, number]);

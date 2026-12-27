@@ -131,3 +131,32 @@ function cpsCatalog() {
     campuses: [],
   };
 }
+
+test("switching terms on a section follows the course and never reuses its CRN", async ({ page }) => {
+  const fall = cpsCatalog();
+  const spring = cpsCatalog();
+  spring.term = { code: "202735", bannerDescription: "Spring 2027 CPS Quarter" };
+  spring.courses[0]!.title = "Spring Computing";
+  spring.sections[0]!.crn = "54001";
+  await page.route("**/api/banner/terms", (route) => route.fulfill({ json: {
+    terms: [{ code: "202710", name: "Fall 2026" }, { code: "202735", name: "Spring 2027 · CPS Quarter" }],
+  } }));
+  await page.route("**/api/banner/course?*", (route) => route.fulfill({ status: 502, json: { error: "Offline" } }));
+  await page.route("**/api/catalog/*", (route) => route.fulfill({ json: route.request().url().endsWith("202735") ? spring : fall }));
+  await page.addInitScript(() => {
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({ version: 1, preferences: { selectedTermCode: "202710" } }));
+  });
+  await page.goto("/section/202710/34087");
+  await expect(page.getByRole("heading", { name: /Computers and Society/ })).toBeVisible();
+  const picker = page.getByLabel("Term", { exact: true });
+  await picker.selectOption("202735");
+  await expect(page).toHaveURL(/\/course\/202735\/ITC\/1000$/);
+  await expect(page.getByRole("heading", { name: "Spring Computing" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "54001", exact: true })).toBeVisible();
+  await expect(picker).toHaveValue("202735");
+  await picker.selectOption("202710");
+  await expect(page).toHaveURL(/\/course\/202710\/ITC\/1000$/);
+  await expect(page.getByRole("heading", { name: "Computers and Society" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "34087", exact: true })).toBeVisible();
+  await expect(picker).toHaveValue("202710");
+});

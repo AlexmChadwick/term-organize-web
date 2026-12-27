@@ -1,0 +1,95 @@
+import { normalizeBundledCatalog } from "./catalog-normalize";
+import { idbGetCatalog, idbSetCatalog } from "./idb";
+import { catalogIsNewer, type TermCatalog } from "./models";
+
+export function missingDetails(catalog: TermCatalog): boolean {
+  return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
+}
+
+export async function fetchCatalog(term: string, signal?: AbortSignal): Promise<TermCatalog | null> {
+  const res = await fetch("/api/catalog/" + term, { signal });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("The catalog did not load. Refresh the page.");
+  return normalizeBundledCatalog(await res.json(), term);
+}
+
+interface CatalogLoad {
+  signal: AbortSignal;
+  rebuild: boolean;
+  onBuilding: () => void;
+  onCatalog: (catalog: TermCatalog) => void;
+  onDetail: (message: string | null) => void;
+}
+
+/** One lifetime for the cache read, optional rebuild and every background detail pass. */
+export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuilding, onCatalog, onDetail }: CatalogLoad) {
+  const url = "/api/catalog/" + term;
+  let shown: TermCatalog | null = null;
+  if (!rebuild) {
+    const cached = await idbGetCatalog(term);
+    if (signal.aborted) return;
+    if (cached) onCatalog(cached);
+    try {
+      shown = await fetchCatalog(term, signal);
+    } catch (error) {
+      if (signal.aborted || cached) return;
+      throw error;
+    }
+    if (signal.aborted) return;
+    // A detail pass writes a full catalog. Never ask an older server copy
+    // to fill a newer browser snapshot.
+    if (cached && (!shown || catalogIsNewer(cached, shown))) return;
+    if (shown && (!cached || catalogIsNewer(shown, cached))) {
+      onCatalog(shown);
+      await idbSetCatalog(term, shown);
+    }
+  }
+
+  if (!shown) {
+    onBuilding();
+    const response = await fetch(url, {
+      method: "POST", signal,
+      ...(rebuild && { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshDetails: true }) }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (signal.aborted) return;
+    if (!response.ok) throw new Error(body.error ?? "Couldn't download that term.");
+    shown = normalizeBundledCatalog(body, term);
+    onCatalog(shown);
+    await idbSetCatalog(term, shown);
+  }
+  if (!missingDetails(shown)) return;
+
+  let previous = Number.POSITIVE_INFINITY;
+  for (let pass = 0; pass < 400 && !signal.aborted; pass += 1) {
+    try {
+      const response = await fetch(url + "/details", { method: "POST", signal });
+      const body = await response.json() as { error?: string; remaining?: number; catalog?: TermCatalog };
+      if (signal.aborted) return;
+      if (!response.ok || !body.catalog) {
+        onDetail(body.error ?? "Could not load this term's course descriptions.");
+        return;
+      }
+      const catalog = normalizeBundledCatalog(body.catalog, term);
+      if (catalogIsNewer(shown, catalog)) return;
+      shown = catalog;
+      onCatalog(catalog);
+      await idbSetCatalog(term, catalog);
+      if (signal.aborted) return;
+      const remaining = body.remaining ?? 0;
+      if (remaining <= 0) {
+        onDetail(null);
+        return;
+      }
+      if (remaining >= previous) {
+        onDetail("Some course descriptions could not be read from Banner.");
+        return;
+      }
+      previous = remaining;
+      onDetail("Loading this term's course descriptions from Banner… " + remaining + " left");
+    } catch {
+      if (!signal.aborted) onDetail("Could not load this term's course descriptions.");
+      return;
+    }
+  }
+}

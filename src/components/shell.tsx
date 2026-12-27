@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { courseHref } from "@/components/bits";
 import { useApp } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { Bell, CalendarDays, DoorOpen, GraduationCap, Moon, Search, Settings, Sun, Users } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 
 const LINKS = [
@@ -23,8 +24,29 @@ const LINKS = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { terms, termCode, setTermCode, theme, setTheme, index } = useApp();
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
+
+  function selectTerm(code: string) {
+    // Course and section pages take their term from the URL. A CRN can
+    // belong to a different course next term, so follow the course key.
+    const course = pathname.match(/^\/course\/\d{6}\/([^/]+\/[^/]+)$/);
+    if (course) {
+      router.push("/course/" + code + "/" + course[1]);
+      return;
+    }
+    const section = pathname.match(/^\/section\/(\d{6})\/([^/]+)$/);
+    if (section) {
+      const current = index?.catalog.term.code === section[1] ? index?.sectionByCRN(section[2]) : null;
+      if (current) {
+        router.push(courseHref(code, current));
+        return;
+      }
+      router.push("/search");
+    }
+    setTermCode(code);
+  }
 
   return (
     <div className="app-shell">
@@ -44,7 +66,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <label className="sr-only" htmlFor="term-select">
             Term
           </label>
-          <select id="term-select" className="select term-select py-2 text-sm" value={termCode} onChange={(event) => setTermCode(event.target.value)}>
+          <select id="term-select" className="select term-select py-2 text-sm" value={termCode} onChange={(event) => selectTerm(event.target.value)}>
             {terms.map((term) => (
               <option key={term.code} value={term.code}>
                 {term.name}
