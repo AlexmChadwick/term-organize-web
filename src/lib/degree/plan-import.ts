@@ -1,7 +1,7 @@
 import { courseLine, normalizePlanLine } from "@/lib/degree-format";
 import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey } from "@/lib/models";
-import type { DegreePlan, DegreePlanCourse } from "@/lib/requirements";
+import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import { refreshRowCredits } from "@/lib/variable-credits";
 
 export function matchingPlan(plans: readonly DegreePlan[], incoming: DegreePlan): DegreePlan | undefined {
@@ -57,10 +57,14 @@ export function preparePlanImport(
     plan.courseEquivalences = existing.courseEquivalences;
     plan.completed = restoreRows(plan.completed, existing.completed);
   }
-  plan.terms = incoming.terms.map((term, index) => {
-    const sameTerm = (other: typeof term) => other.season === term.season && other.year === term.year;
-    const occurrence = incoming.terms.slice(0, index).filter(sameTerm).length;
-    const old = existing?.terms.filter(sameTerm)[occurrence];
+  // Section order cannot identify a surviving copy of a repeated semester.
+  const section = (term: DegreePlanTerm) => `${term.season} ${term.year}`;
+  const oldTerms = Map.groupBy(existing?.terms ?? [], section);
+  const newTerms = Map.groupBy(incoming.terms, section);
+  plan.terms = incoming.terms.map((term) => {
+    const key = section(term);
+    const matches = oldTerms.get(key);
+    const old = matches?.length === 1 && newTerms.get(key)?.length === 1 ? matches[0] : undefined;
     let courses = old ? restoreRows(term.courses, old.courses) : term.courses;
     if (catalog && planTermMatches(term, { code: catalog.termCode, bannerDescription: "" })) {
       courses = courses.map((row) => row.key ? refreshRowCredits(row, catalog.course(row.key)) : row);

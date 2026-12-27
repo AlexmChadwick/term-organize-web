@@ -81,6 +81,24 @@ describe("View Plan re-import", () => {
     expect(plannedCredits(imported)).toBe(6);
   });
 
+  it("does not assign a deleted semester's row, CRN or substitution to the surviving semester", () => {
+    const req = requirements();
+    const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
+    const first = { ...course("CS 4973", 4, "Seminar"), crn: "11111" };
+    const second = { ...course("CS 4973", 4, "Seminar"), crn: "22222" };
+    const original = emptyPlan();
+    original.terms = [term("first", "fall", 2026, [first]), term("second", "fall", 2026, [second])];
+    original.substitutions = [substitution(rule.id, rule.label, { type: "countCourse", course: first.key!, rowID: first.id })];
+    const incoming = parseDegreePlanText(degreePlanText(original)).plan;
+    incoming.terms.shift();
+    const updated = preparePlanImport(incoming, original);
+    expect(updated.terms).toEqual(incoming.terms);
+    expect(updated.terms[0].courses[0].crn).toBeUndefined();
+    const audit = runDegreeAudit(updated, req);
+    expect(audit.unmatchedSubstitutions).toEqual(original.substitutions);
+    expect(resultFor(audit, rule.id)?.used).toEqual([]);
+  });
+
   it("keeps identical copies separate and restores local substitutions only on update", async () => {
     const req = requirements();
     const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
