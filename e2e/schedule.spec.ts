@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
@@ -17,6 +18,56 @@ async function addCourse(page: Page, code: string) {
   const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: code }) });
   return row.getByRole("combobox", { name: "Section" });
 }
+
+test("the grid, clipboard and downloads agree after a saved pin changes course", async ({ page, context }, testInfo) => {
+  await addCourse(page, "CS 3000");
+  const databases = await addCourse(page, "CS 3200");
+  await expect(databases).toBeVisible();
+  await page.evaluate(() => {
+    const key = "term-organize.user.v1";
+    const data = JSON.parse(localStorage.getItem(key)!);
+    const plan = data.plans[0];
+    plan.name = "Week A";
+    plan.courses[0].pinnedCRN = "33214";
+    plan.courses[1].pinnedCRN = "30257"; // Now MATH 2331. The valid CS 3200 selection is 37966.
+    plan.selectedCRNs = ["30257", "37966", "31308", "33214"];
+    localStorage.setItem(key, JSON.stringify(data));
+  });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Remove CRN 30257" })).toBeVisible();
+  const crns = ["33214", "31308", "37966"];
+  for (const crn of crns) {
+    await expect(page.locator(`.week a[href="/section/202730/${crn}"]`)).toHaveCount(2);
+  }
+  await expect(page.locator('.week a[href="/section/202730/30257"]')).toHaveCount(0);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy CRNs" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(crns.join("\n"));
+
+  const calendar = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export .ics" }).click();
+  const ics = await calendar;
+  expect(ics.suggestedFilename()).toBe("Week A - Spring 2027.ics");
+  const contents = await readFile(await ics.path(), "utf8");
+  expect(contents).toContain("X-WR-CALNAME:Week A - Spring 2027\r\n");
+  expect([...contents.matchAll(/^UID:.*-(\d{5})-0@neuclasssearch/gm)].map((match) => match[1])).toEqual(crns);
+  expect(contents).not.toContain("MATH 2331");
+
+  const image = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Share image" }).click();
+  const png = await image;
+  expect(png.suggestedFilename()).toBe("Week A - Spring 2027.png");
+  const path = testInfo.outputPath("schedule.png");
+  await png.saveAs(path);
+  const decoded = await page.evaluate(async (base64) => {
+    const picture = new Image();
+    picture.src = "data:image/png;base64," + base64;
+    await picture.decode();
+    return [picture.naturalWidth, picture.naturalHeight];
+  }, (await readFile(path)).toString("base64"));
+  expect(decoded[0]).toBeGreaterThan(0);
+  expect(decoded[1]).toBeGreaterThan(0);
+});
 
 test("apply an alternative generated week and keep the pinned section after reload", async ({ page }) => {
   const algorithms = await addCourse(page, "CS 3000");
