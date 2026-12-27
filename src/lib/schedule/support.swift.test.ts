@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
+import { sectionsToICS } from "@/lib/ics";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { Day, keyId, parseCourseKey, scheduleSummary } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
@@ -456,6 +457,54 @@ describe("ScheduleSupportTests", () => {
 });
 
 describe("registration export", () => {
+  it("exports the pinned lecture before its linked lab even when the lab was selected first", () => {
+    const lecture = section("12345", "CS", "3000", [1], 10, 11);
+    const lab = section("23456", "CS", "3000", [3], 14, 16, { classType: "Lab" });
+    const index = indexOf([catalogCourse("CS", "3000")], [lecture, lab]);
+    const item = plan(["CS 3000"], ["23456", "12345"]);
+    item.courses[0].pinnedCRN = "12345";
+    const resolved = new ResolvedPlan(item, index);
+
+    expect(registrationText(resolved.selectedSections)).toBe("12345\n23456");
+    expect(resolved.orphanedCRNs).toEqual([]);
+    const ics = sectionsToICS(resolved.selectedSections, item.name, "plan");
+    expect(ics.match(/^UID:.*$/gm)).toEqual(["UID:plan-12345-0@neuclasssearch", "UID:plan-23456-0@neuclasssearch"]);
+    const image = scheduleImage(resolved, index.catalog.term);
+    expect(image.rows.map((row) => row.lines[1])).toEqual(["Lecture 01 · CRN 12345", "Lab 01 · CRN 23456"]);
+    expect(image.blocks.map((block) => block.day)).toEqual([1, 3]);
+    expect(image.subtitle).toBe("Fall 2026 · 4 credits");
+  });
+
+  it("rejects a reassigned pin and exports only the valid same-course selection", () => {
+    const index = clashingIndex();
+    const item = plan(["CS 3000"], ["B1", "A1"]);
+    item.courses[0].pinnedCRN = "B1"; // Now belongs to MATH 2331.
+    const resolved = new ResolvedPlan(item, index);
+
+    expect(resolved.orphanedCRNs).toEqual(["B1"]);
+    expect(registrationText(resolved.selectedSections)).toBe("A1");
+    const ics = sectionsToICS(resolved.selectedSections, item.name, "plan");
+    expect(ics.match(/^SUMMARY:.*$/gm)).toEqual(["SUMMARY:CS 3000 Lecture"]);
+    expect(ics).not.toContain("CRN B1");
+    const image = scheduleImage(resolved, index.catalog.term);
+    expect(image.rows.map((row) => row.lines[1])).toEqual(["Lecture 01 · CRN A1"]);
+    expect(image.blocks.every((block) => block.code === "CS 3000")).toBe(true);
+  });
+
+  it("reserves a sibling's pin when another row needs a fallback", () => {
+    const sections = ["A1", "A2", "A3"].map((crn) => section(crn, "CS", "3000", [1], 10, 11));
+    const item = plan(["CS 3000", "CS 3000"], ["A2", "A1", "A3"]);
+    item.courses[0].pinnedCRN = "gone";
+    item.courses[1].pinnedCRN = "A2";
+    const index = indexOf([], sections);
+    const resolved = new ResolvedPlan(item, index);
+    expect(resolved.entries.map((entry) => entry.selected.map((s) => s.crn))).toEqual([["A1", "A3"], ["A2"]]);
+    item.courses[0].pinnedCRN = "A1";
+    const pinned = new ResolvedPlan(item, index);
+    expect(registrationText(pinned.selectedSections)).toBe("A1\nA2");
+    expect(pinned.orphanedCRNs).toEqual(["A3"]);
+  });
+
   it("copies resolved CRNs in plan order, one per line, including untimed sections", () => {
     const sections = [
       section("00123", "CS", "3000", [], 0, 0, { campus: "Online" }),

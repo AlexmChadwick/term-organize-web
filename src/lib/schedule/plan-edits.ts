@@ -154,27 +154,21 @@ export class ResolvedPlan {
     const entries: ResolvedEntry[] = [];
     for (const planCourse of plan.courses) {
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const siblingPins = new Set(
-        plan.courses.flatMap((course) => (course !== planCourse && course.pinnedCRN && sameKey(course.key, planCourse.key) ? [course.pinnedCRN] : [])),
-      );
-      const selected = plan.selectedCRNs.flatMap((crn) => {
-        const section = bySection.get(crn);
-        if (!section || !sameKey({ subject: section.subject, number: section.number }, planCourse.key)) return [];
-        if (planCourse.pinnedCRN) {
-          if (crn !== planCourse.pinnedCRN) return [];
-        } else if (siblingPins.has(crn) || claimed.has(crn)) {
-          return [];
-        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key))) {
-          return [];
-        }
-        claimed.add(crn);
-        return [section];
-      });
-      if (planCourse.pinnedCRN && !claimed.has(planCourse.pinnedCRN)) {
-        const section = bySection.get(planCourse.pinnedCRN);
-        if (section) {
-          claimed.add(planCourse.pinnedCRN);
+      const siblings = plan.courses.filter((course) => course !== planCourse && sameKey(course.key, planCourse.key));
+      const pin = planCourse.pinnedCRN ? bySection.get(planCourse.pinnedCRN) : undefined;
+      const selected: CourseSection[] = [];
+      if (pin && sameKey(pin, planCourse.key) && !claimed.has(pin.crn)) {
+        selected.push(pin);
+        claimed.add(pin.crn);
+      }
+      // A lone row owns linked components too. A missing or reassigned pin
+      // can fall back to matching selections, leaving sibling pins alone.
+      if (!siblings.length || !selected.length) {
+        for (const section of bySection.values()) {
+          if (claimed.has(section.crn) || !sameKey(section, planCourse.key)) continue;
+          if (siblings.some((sibling) => sibling.pinnedCRN === section.crn)) continue;
           selected.push(section);
+          claimed.add(section.crn);
         }
       }
       const course = index?.course(planCourse.key) ?? null;
