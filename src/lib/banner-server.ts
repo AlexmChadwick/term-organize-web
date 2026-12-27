@@ -104,12 +104,44 @@ async function searchPage(
   if (subject) query.txt_subject = subject;
   if (courseNumber) query.txt_courseNumber = courseNumber;
   const res = await bannerFetch(endpoint("searchResults/searchResults", query), { headers: { Cookie: cookie } });
-  const page = (await res.json()) as { totalCount?: number; data?: BannerSection[] };
-  return { totalCount: page.totalCount ?? 0, data: page.data ?? [] };
+  const page = (await res.json()) as { success?: boolean; totalCount: number; data?: BannerSection[] | null };
+  if (!page || (page.success != null && page.success !== true) || !Number.isSafeInteger(page.totalCount) || page.totalCount < 0) {
+    throw new Error("Banner did not return a valid section count.");
+  }
+  const data = page.data ?? [];
+  // The one-row probe only supplies a count. A short data page would leave
+  // a gap before the next offset and silently remove courses during a rebuild.
+  const expected = Math.min(pageSize, page.totalCount - offset);
+  const probe = pageSize === 1 && !subject;
+  if (!Array.isArray(data) || (probe ? data.length > expected : data.length !== expected)) {
+    throw new Error("Banner returned an incomplete page of sections.");
+  }
+  for (const row of data) {
+    if (!row || (row.term != null && row.term !== term) ||
+        [row.subject, row.courseNumber, row.courseReferenceNumber].some((v) => typeof v !== "string" || !v.trim()) ||
+        [row.creditHourLow, row.creditHourHigh, row.creditHours].some((v) => v != null && !Number.isFinite(v))) {
+      throw new Error("Banner returned an invalid section for this term.");
+    }
+  }
+  return { totalCount: page.totalCount, data };
 }
 
-async function searchSections(cookie: string, term: string, subject?: string, courseNumber?: string): Promise<BannerSection[]> {
-  return (await searchPage(cookie, term, 0, 500, subject, courseNumber)).data;
+/** Banner filters by prefix. An exact course may first appear on a later page. */
+async function searchSections(cookie: string, term: string, course: CourseKey, existenceOnly = false): Promise<BannerSection[]> {
+  const pageSize = existenceOnly ? 20 : 500;
+  const matches = new Map<string, BannerSection>();
+  let total: number | undefined;
+  for (let offset = 0; total == null || offset < total; offset += pageSize) {
+    const page = await searchPage(cookie, term, offset, pageSize, course.subject, course.number);
+    total ??= page.totalCount;
+    if (page.totalCount !== total) throw new Error("Banner section count changed during the search.");
+    for (const row of page.data) {
+      if (row.subject !== course.subject || row.courseNumber !== course.number) continue;
+      if (existenceOnly) return [row];
+      if (!matches.has(row.courseReferenceNumber)) matches.set(row.courseReferenceNumber, row);
+    }
+  }
+  return [...matches.values()];
 }
 
 export async function fetchCampuses(term: string): Promise<Campus[]> {
@@ -139,24 +171,34 @@ export async function fetchAllSections(term: string, parallelism = 4): Promise<B
   const workers = Math.max(1, Math.min(parallelism, pageCount));
   for (let i = 1; i < workers; i++) sessions.push(await openSession(term));
 
-  const pages: BannerSection[][] = new Array(pageCount);
+  const pages: BannerSection[][] = [];
   let nextPage = 0;
+  let failed = false;
   async function worker(slot: number) {
     let cookie = sessions[slot]!;
-    while (nextPage < pageCount) {
+    while (!failed && nextPage < pageCount) {
       const page = nextPage;
       nextPage += 1;
-      const load = async (header: string) => searchPage(header, term, page * pageSize, pageSize);
+      const load = async () => {
+        const result = await searchPage(cookie, term, page * pageSize, pageSize);
+        if (result.totalCount !== total) throw new Error("Banner section count changed during the download.");
+        return result.data;
+      };
       try {
-        pages[page] = (await load(cookie)).data;
+        pages[page] = await load();
       } catch {
+        if (failed) return;
         cookie = await openSession(term);
-        sessions[slot] = cookie;
-        pages[page] = (await load(cookie)).data;
+        pages[page] = await load();
       }
     }
   }
-  await Promise.all(sessions.map((_, slot) => worker(slot)));
+  try {
+    await Promise.all(sessions.map((_, slot) => worker(slot)));
+  } catch (error) {
+    failed = true;
+    throw error;
+  }
 
   const seen = new Set<string>();
   const all: BannerSection[] = [];
@@ -179,12 +221,13 @@ const builds = new Map<string, Promise<TermCatalog>>();
  * Other terms' descriptions are not copied in.
  */
 export function buildTermCatalog(termCode: string, refreshDetails = false): Promise<TermCatalog> {
-  const running = builds.get(termCode);
+  const key = termCode + (refreshDetails ? ":rebuild" : ":update");
+  const running = builds.get(key);
   if (running) return running;
-  const job = buildTermCatalogOnce(termCode, refreshDetails).finally(() => {
-    builds.delete(termCode);
+  const job = enqueueCatalogWrite(termCode, () => buildTermCatalogOnce(termCode, refreshDetails)).finally(() => {
+    builds.delete(key);
   });
-  builds.set(termCode, job);
+  builds.set(key, job);
   return job;
 }
 
@@ -207,7 +250,6 @@ function clearCourseDetails(catalog: TermCatalog): TermCatalog {
 
 async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): Promise<TermCatalog> {
   const listed = await fetchTerms(80).catch(() => [] as Term[]);
-  const term = listed.find((item) => item.code === termCode) ?? { code: termCode, bannerDescription: termCode };
   const [subjects, campuses, attributes] = await Promise.all([
     fetchSubjects(termCode).catch(() => null as Subject[] | null),
     fetchCampuses(termCode).catch(() => null as Campus[] | null),
@@ -215,6 +257,8 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
   ]);
   const sections = await fetchAllSections(termCode);
   const stored = await loadBestCatalog(termCode);
+  if (!sections.length && stored?.sections.length) throw new Error("Banner returned no sections for a previously populated term.");
+  const term = listed.find((item) => item.code === termCode) ?? stored?.term ?? { code: termCode, bannerDescription: termCode };
   const catalog = normalizeBundledCatalog(mergeCatalog({
     existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
     fresh: sections,
@@ -230,19 +274,16 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
 const DETAIL_BATCH = 24;
 /** Consecutive no-progress passes per course, by term, so the fill rotates past unreadable courses. */
 const fillStalls = new Map<string, Map<string, number>>();
-const detailQueues = new Map<string, Promise<unknown>>();
+// A detail pass and a section rebuild both replace the entire file for the term.
+const catalogWrites = new Map<string, Promise<unknown>>();
 
-function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
-  const previous = detailQueues.get(termCode) ?? Promise.resolve();
+function enqueueCatalogWrite<T>(termCode: string, job: () => Promise<T>): Promise<T> {
+  const previous = catalogWrites.get(termCode) ?? Promise.resolve();
   const run = previous.then(job, job);
-  detailQueues.set(
-    termCode,
-    run.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return run;
+  catalogWrites.set(termCode, run);
+  return run.finally(() => {
+    if (catalogWrites.get(termCode) === run) catalogWrites.delete(termCode);
+  });
 }
 
 /** Description, requisites, and catalog title for one section, from this term's Banner pages. */
@@ -286,7 +327,7 @@ export function fillTermCourseDetails(
   limit = DETAIL_BATCH,
   restrictionBudget = RESTRICTION_FILL_BUDGET,
 ): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
-  return enqueueDetail(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
+  return enqueueCatalogWrite(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
 }
 
 /** At most this many restriction reads per call, so a user-facing GET stays short. */
@@ -445,8 +486,7 @@ async function fetchOfferedCourses(term: string, courses: CourseKey[]): Promise<
       await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } });
     }
     const key = courses[i]!;
-    const page = await searchPage(cookie, term, 0, 20, key.subject, key.number);
-    if (page.data.some((section) => section.subject === key.subject && section.courseNumber === key.number)) offered.push(key);
+    if ((await searchSections(cookie, term, key, true)).length) offered.push(key);
   }
   return offered;
 }
@@ -523,9 +563,7 @@ export async function fetchSectionAttributes(term: string, courses: CourseKey[])
       await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } });
     }
     const key = courses[i]!;
-    const raw = (await searchSections(cookie, term, key.subject, key.number)).filter(
-      (section) => section.subject === key.subject && section.courseNumber === key.number,
-    );
+    const raw = await searchSections(cookie, term, key);
     if (!raw.length) continue;
     const codes = new Set<string>();
     for (const section of raw) {
@@ -613,7 +651,7 @@ export async function refreshCourse(term: string, subject: string, number: strin
 
 async function refreshCourseOnce(term: string, subject: string, number: string, subjects: { code: string; name: string }[], key: string): Promise<LiveCourse> {
   const cookie = await openSession(term);
-  const raw = (await searchSections(cookie, term, subject, number)).filter((s) => s.subject === subject && s.courseNumber === number);
+  const raw = await searchSections(cookie, term, { subject, number });
   const sections = sectionsFromBanner(raw);
   const lookup = subjectLookup(subjects);
   const crn = sections[0]?.crn;
@@ -654,23 +692,11 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
 
 export async function refreshCRNs(term: string, crns: string[]): Promise<CourseSection[]> {
   if (!crns.length) return [];
-  const cookie = await openSession(term);
   const wanted = new Set(crns);
-  // Banner has no CRN filter that is reliable across versions; search is by course when the caller groups them.
-  // This helper searches the whole first page only when given courses via refreshCourse. For watchlist we search each subject.
-  const res = await bannerFetch(
-    endpoint("searchResults/searchResults", {
-      txt_term: term,
-      pageOffset: "0",
-      pageMaxSize: "500",
-      sortColumn: "subjectDescription",
-      sortDirection: "asc",
-    }),
-    { headers: { Cookie: cookie } },
-  );
-  void res;
-  void wanted;
-  return [];
+  // Banner has no reliable CRN filter. Resolve the requested sections only
+  // after conversion so their cross-list peers are available.
+  const rows = await fetchAllSections(term);
+  return sectionsFromBanner(rows).filter((section) => wanted.has(section.crn));
 }
 
 export async function refreshWatched(term: string, courses: { subject: string; number: string }[]): Promise<CourseSection[]> {
@@ -679,12 +705,10 @@ export async function refreshWatched(term: string, courses: { subject: string; n
   const all: CourseSection[] = [];
   for (let i = 0; i < courses.length; i++) {
     if (i > 0) {
-      await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } }).catch(() => undefined);
+      await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } });
     }
     const course = courses[i]!;
-    const raw = (await searchSections(cookie, term, course.subject, course.number)).filter(
-      (s) => s.subject === course.subject && s.courseNumber === course.number,
-    );
+    const raw = await searchSections(cookie, term, course);
     all.push(...sectionsFromBanner(raw));
   }
   return all;
