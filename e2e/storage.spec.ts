@@ -35,27 +35,32 @@ test.beforeEach(async ({ context }) => {
   await context.route("**/api/catalog/202730", (route) => route.fulfill({ json: catalog }));
 });
 
-test("Schedule replaces an equally fresh cached term with no description", async ({ page }) => {
-  // Open the same origin without starting the app until the bad record is in place.
-  await page.route("**/seed", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
-  await page.goto("/seed");
-  await page.evaluate((record) => new Promise<void>((resolve, reject) => {
+function catalogRecord({ code, seed }: { code: string; seed?: unknown }) {
+  return new Promise<unknown>((resolve, reject) => {
     const open = indexedDB.open("term-organize", 1);
     open.onupgradeneeded = () => open.result.createObjectStore("catalogs");
     open.onerror = () => reject(open.error);
     open.onsuccess = () => {
-      const tx = open.result.transaction("catalogs", "readwrite");
-      tx.objectStore("catalogs").put(record, record.term.code);
+      const tx = open.result.transaction("catalogs", seed === undefined ? "readonly" : "readwrite");
+      const store = tx.objectStore("catalogs");
+      const request = seed === undefined ? store.get(code) : store.put(seed, code);
       tx.onabort = () => reject(tx.error);
-      tx.oncomplete = () => {
-        open.result.close();
-        resolve();
-      };
+      tx.oncomplete = () => resolve(request.result);
+      open.result.close();
     };
-  }), { ...catalog, term: { code: termCode } });
+  });
+}
+
+test("Schedule replaces an equally fresh cached term with no description", async ({ page }) => {
+  // Open the same origin without starting the app until the bad record is in place.
+  await page.route("**/seed", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+  await page.goto("/seed");
+  await page.evaluate(catalogRecord, { code: termCode, seed: { ...catalog, term: { code: termCode } } });
   await page.goto("/schedule");
   const term = page.getByRole("main").getByText("Spring 2027", { exact: true });
   await expect(term).toBeVisible();
+  // Schedule can render the fetched term before the cache write commits.
+  await expect.poll(() => page.evaluate(catalogRecord, { code: termCode })).toMatchObject(catalog);
   await page.route("**/api/catalog/202730", (route) => route.abort());
   await page.reload();
   await expect(term).toBeVisible();
