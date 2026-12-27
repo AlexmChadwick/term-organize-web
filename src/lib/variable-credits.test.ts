@@ -3,9 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CreditStepper } from "@/components/credit-stepper";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { mergeCatalog, sectionsFromBanner, stubCourses } from "@/lib/banner";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { autofillCatalogs } from "@/lib/app-state";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
-import { courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
+import { addScheduleCourses, courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
 import { runDegreeAudit } from "@/lib/degree/audit";
 import { course, emptyPlan, requirements, term } from "@/lib/degree/swift-fixtures";
 import { ResolvedPlan } from "@/lib/schedule/plan-edits";
@@ -74,12 +75,7 @@ describe("variable credits", () => {
     expect(created?.plan.courses.map((item) => item.credits)).toEqual([2, 4]);
     expect(created?.plan.courses.map((item) => item.creditHigh)).toEqual([4, 4]);
 
-    const draft = newDegreePlanDraft("From schedule", null, [makeSchedule([row("8982", 6, [1, 8])])], () => ({
-      title: "Readings",
-      credits: 4,
-      creditLow: 1,
-      creditHigh: 8,
-    }));
+    const draft = newDegreePlanDraft("From schedule", null, [makeSchedule([row("8982", 6, [1, 8])])], () => null);
     expect(draft.terms[0]!.courses.map((item) => [item.credits, item.creditLow, item.creditHigh])).toEqual([[6, 1, 8]]);
   });
 
@@ -234,6 +230,99 @@ function makeSchedule(courses: PlanCourse[], termCode = "202710"): SchedulePlan 
 function withData(plan: ReturnType<typeof emptyPlan>, plans: SchedulePlan[]): UserData {
   return { ...emptyUserData(), degreePlans: [plan], plans };
 }
+
+describe("schedule credits in degree autofill", () => {
+  const base = { subject: "CS", courseNumber: "8982", courseTitle: "Readings" };
+  const fall = CatalogIndex.build(mergeCatalog({
+    term: { code: "202710", bannerDescription: "Fall" },
+    fresh: [
+      { ...base, courseReferenceNumber: "10001", creditHourLow: 2, creditHourHigh: 4, creditHours: 4 },
+      { ...base, courseReferenceNumber: "10002", creditHours: 1 },
+      { ...base, courseReferenceNumber: "10003", courseNumber: "2500", creditHours: 4 },
+    ],
+  }));
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("loads the other primary term before resolving its unset choice", async () => {
+    const spring = mergeCatalog({
+      term: { code: "202730", bannerDescription: "Spring" },
+      fresh: [{ ...base, courseReferenceNumber: "10001", creditHourLow: 1, creditHourHigh: 3, creditHours: 2 }],
+    });
+    const request = vi.fn(async () => Response.json(spring));
+    vi.stubGlobal("fetch", request);
+    const schedules = [
+      makeSchedule([row("8982")]),
+      makeSchedule([row("8982", undefined, [1, 3])], "202730"),
+      { ...makeSchedule([row("8982")], "202740"), isPrimary: false },
+    ];
+    const catalogs = await autofillCatalogs(schedules, fall);
+    const draft = newDegreePlanDraft("Two terms", null, schedules, (code) => catalogs.get(code));
+    expect(request).toHaveBeenCalledExactlyOnceWith("/api/catalog/202730");
+    expect(draft.terms.map((item) => item.courses[0])).toMatchObject([
+      { credits: 4, creditLow: 1, creditHigh: 4 },
+      { credits: 2, creditLow: 1, creditHigh: 3 },
+    ]);
+    expect(schedules[1]!.courses[0]!.credits).toBeUndefined();
+    expect(runDegreeAudit(draft, requirements()).plannedHours).toBe(6);
+  });
+
+  it("falls back within saved bounds when the catalog is unavailable", async () => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+    const schedules = [makeSchedule([row("8982", undefined, [1, 3])], "202730")];
+    const catalogs = await autofillCatalogs(schedules, fall);
+    expect(catalogs.has("202730")).toBe(false);
+    const draft = newDegreePlanDraft("Offline", null, schedules, (code) => catalogs.get(code));
+    expect(draft.terms[0]!.courses[0]).toMatchObject({ credits: 1, creditLow: 1, creditHigh: 3 });
+  });
+
+  it("imports a sole generated CRN with section bounds unless a manual pin wins", () => {
+    const plan = makeSchedule([row("8982", undefined, [1, 8])]);
+    plan.selectedCRNs = ["10003", "10002"];
+    const fromSchedule = () => newDegreePlanDraft("Sections", null, [plan], () => fall).terms[0]!.courses;
+    const [fixed] = fromSchedule();
+    expect(fixed).toMatchObject({ crn: "10002", credits: 1 });
+    expect(fixed?.creditHigh).toBeUndefined();
+    expect(plan.courses[0]?.pinnedCRN).toBeUndefined();
+    plan.courses[0]!.pinnedCRN = " 10001 ";
+    expect(fromSchedule()[0]).toMatchObject({ crn: "10001", credits: 4, creditLow: 2, creditHigh: 4 });
+  });
+
+  it("does not guess a section for ambiguous selections or sibling rows", () => {
+    const plan = makeSchedule([row("8982")]);
+    plan.selectedCRNs = ["10001", "10002"];
+    const fromSchedule = () => newDegreePlanDraft("Sections", null, [plan], () => fall).terms[0]!.courses;
+    expect(fromSchedule()[0]?.crn).toBeUndefined();
+    plan.selectedCRNs = ["10002"];
+    plan.courses.push(row("8982", 3));
+    expect(fromSchedule().map((item) => [item.crn, item.credits])).toEqual([[undefined, 4], [undefined, 3]]);
+  });
+
+  it("updates a matched generated section only for an explicit choice and keeps its identity", () => {
+    const draft = emptyPlan("Existing");
+    const existing = { ...course("CS 8982", 3), crn: " 10002 ", creditLow: 1, creditHigh: 8 };
+    draft.terms = [term("fall", "fall", 2026, [existing])];
+    const plan = makeSchedule([row("8982", undefined, [1, 8])]);
+    plan.selectedCRNs = ["10002"];
+    addScheduleCourses(draft, [plan], () => fall);
+    expect(draft.terms[0]!.courses[0]!.credits).toBe(3);
+    plan.courses[0]!.credits = 6;
+    addScheduleCourses(draft, [plan], () => fall);
+    expect(draft.terms[0]!.courses).toMatchObject([{ id: existing.id, credits: 1 }]);
+    expect(draft.terms[0]!.courses[0]!.creditHigh).toBeUndefined();
+  });
+
+  it("pairs explicit repeated choices with planned then completed rows once each", () => {
+    const source = emptyPlan("Source");
+    source.terms = [term("fall", "fall", 2026, [course("CS 8982", 1)])];
+    source.completed = [course("CS 8982", 1)];
+    const plan = makeSchedule([row("8982", 2), row("8982", 3), row("8982", 8)]);
+    const draft = newDegreePlanDraft("Copy", source, [plan], () => fall);
+    expect(draft.terms[0]!.courses.map((item) => item.credits)).toEqual([2, 4]);
+    expect(draft.completed[0]!.credits).toBe(3);
+    expect(source.completed[0]!.credits).toBe(1);
+  });
+});
 
 describe("Swift CreditSpan", () => {
   it("normalizes reversed bounds for defaults, controls and saved choices", () => {

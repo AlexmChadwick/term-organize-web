@@ -13,8 +13,9 @@ import type { CourseKey, Requisite, Term } from "./models";
 import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
-import type { SchedulePlan } from "./user";
+import type { PlanCourse, SchedulePlan } from "./user";
 import { newId } from "./user";
+import { applyChosenCredits, courseCreditBounds, creditMark, defaultChosenCredits, sectionCreditBounds } from "./variable-credits";
 
 export type PrerequisiteStatus = { kind: "met" } | { kind: "missing"; text: string } | { kind: "unknown" };
 
@@ -444,11 +445,14 @@ export function scheduleSuggestions(options: {
   return [...exact, ...copies, ...closest];
 }
 
+export type AutofillCatalog = Pick<CatalogIndex, "coursesByKey" | "sectionsByCRN">;
+type IndexForTerm = (code: string) => AutofillCatalog | null | undefined;
+
 export function newDegreePlanDraft(
   name: string,
   source: DegreePlan | null,
   schedulePlans: SchedulePlan[],
-  courseLookup: (term: string, key: CourseKey, pin: string | null) => { title: string; credits: number; creditLow?: number | null; creditHigh?: number | null } | null,
+  indexForTerm: IndexForTerm,
 ): DegreePlan {
   const now = Date.now();
   const draft: DegreePlan = {
@@ -475,8 +479,27 @@ export function newDegreePlanDraft(
     draft.completed = source.completed.map((c) => ({ ...c, id: newId() }));
     draft.terms = source.terms.map((term) => ({ ...term, id: newId(), courses: term.courses.map((c) => ({ ...c, id: newId() })) }));
   }
+  addScheduleCourses(draft, schedulePlans, indexForTerm);
+  return draft;
+}
+
+/** A generated choice identifies a section only when both the row and the selection are unique. */
+function chosenCRN(row: PlanCourse, plan: SchedulePlan, index: ReturnType<IndexForTerm>): string | undefined {
+  const pin = row.pinnedCRN?.trim();
+  if (pin) return pin;
+  if (!index || plan.courses.filter((other) => sameKey(other.key, row.key)).length !== 1) return;
+  const matches = plan.selectedCRNs.filter((crn) => {
+    const section = index.sectionsByCRN.get(crn.trim());
+    return section && sameKey(section, row.key);
+  });
+  return matches.length === 1 ? matches[0]!.trim() : undefined;
+}
+
+/** Update a draft in place so existing row IDs (including petition targets) survive autofill. */
+export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePlan[], indexForTerm: IndexForTerm): void {
   for (const plan of schedulePlans) {
     if (!plan.isPrimary || !plan.courses.length) continue;
+    const index = indexForTerm(plan.termCode);
     const banner: Term = { code: plan.termCode, bannerDescription: "" };
     const season = planSeasonFromTerm(banner);
     const year = termCalendarYear(plan.termCode);
@@ -485,36 +508,35 @@ export function newDegreePlanDraft(
       draft.terms.push({ id: newId(), season, year, courses: [] });
       termPosition = draft.terms.length - 1;
     }
-    const unmatched = new Map<string, number>();
-    for (const course of draft.terms[termPosition]!.courses) {
-      if (!course.key) continue;
-      const mark = course.crn ? `${keyId(course.key)}#${course.crn}` : keyId(course.key);
-      unmatched.set(mark, (unmatched.get(mark) ?? 0) + 1);
-    }
-    for (const planCourse of plan.courses) {
-      const pin = planCourse.pinnedCRN ?? null;
-      const mark = pin ? `${keyId(planCourse.key)}#${pin}` : keyId(planCourse.key);
-      const left = unmatched.get(mark) ?? 0;
-      if (left > 0) {
-        unmatched.set(mark, left - 1);
+    const courses = draft.terms[termPosition]!.courses;
+    const unmatched = [...courses, ...draft.completed];
+    for (const row of plan.courses) {
+      const pin = chosenCRN(row, plan, index);
+      const mark = creditMark(row.key, pin);
+      const course = index?.coursesByKey.get(keyId(row.key));
+      const section = pin ? index?.sectionsByCRN.get(pin) : null;
+      const saved = row.creditLow != null && row.creditHigh != null ? { low: row.creditLow, high: row.creditHigh } : null;
+      const bounds = sectionCreditBounds(row.key, section) ?? courseCreditBounds(course) ?? saved;
+      const choice = bounds
+        ? applyChosenCredits({ credits: row.credits ?? defaultChosenCredits(bounds) }, bounds)
+        : { credits: row.credits ?? 4 };
+      const match = unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
+      if (match >= 0) {
+        const [matched] = unmatched.splice(match, 1);
+        if (row.credits != null) Object.assign(matched!, choice);
         continue;
       }
-      const course = courseLookup(plan.termCode, planCourse.key, pin);
-      const creditLow = planCourse.creditLow ?? course?.creditLow;
-      const creditHigh = planCourse.creditHigh ?? course?.creditHigh;
-      draft.terms[termPosition]!.courses.push({
+      courses.push({
         id: newId(),
-        key: planCourse.key,
-        label: keyId(planCourse.key),
-        title: (course?.title ?? keyId(planCourse.key)).slice(0, 30),
-        credits: planCourse.credits ?? course?.credits ?? 4,
-        ...(creditLow != null && creditHigh != null && creditLow !== creditHigh ? { creditLow, creditHigh } : {}),
+        key: row.key,
+        label: keyId(row.key),
+        title: (course?.title ?? keyId(row.key)).slice(0, 30),
+        ...choice,
         ...(pin ? { crn: pin } : {}),
       });
     }
   }
   draft.terms.sort((a, b) => termSortKey(a) - termSortKey(b));
-  return draft;
 }
 
 export function nextSemesters(plan: DegreePlan, count = 4, now = new Date()): DegreePlanTerm[] {

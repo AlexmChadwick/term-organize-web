@@ -132,7 +132,7 @@ describe("degree plan duplicate rows", () => {
     expect(created?.plan.courses.map((course) => keyId(course.key))).toEqual(["CS 4973", "CS 4973"]);
     expect(created?.plan.courses.every((course) => course.pinnedCRN == null)).toBe(true);
 
-    const back = newDegreePlanDraft("Back", null, plans, () => ({ title: "Directed Study", credits: 4 }));
+    const back = newDegreePlanDraft("Back", null, plans, () => null);
     const rows = back.terms.flatMap((term) => term.courses);
     expect(rows.map((course) => course.label)).toEqual(["CS 4973", "CS 4973"]);
     expect(rows.every((course) => !course.crn)).toBe(true);

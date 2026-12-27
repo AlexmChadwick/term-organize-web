@@ -4,17 +4,17 @@ import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { courseCreditBounds, defaultChosenCredits, isVariableCredit, rowIsVariable, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
+import { courseCreditBounds, defaultChosenCredits, isVariableCredit, rowIsVariable, type CourseCredits } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
-import { useApp } from "@/lib/app-state";
+import { autofillCatalogs, useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
 import { courseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
-import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
+import { addScheduleCourses, courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
@@ -30,6 +30,7 @@ const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summe
 export default function DegreePage() {
   const { user, updateUser, index, termCode } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
+  const [filling, setFilling] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [requirements, setRequirements] = useState<ProgramRequirements | null>(null);
   const [programs, setPrograms] = useState<CatalogProgram[]>([]);
@@ -46,23 +47,36 @@ export default function DegreePage() {
     }));
   }
 
-  function scheduleChoice(term: string, key: CourseKey, pin: string | null) {
-    if (!index || index.catalog.term.code !== term) return null;
-    const course = index.course(key);
-    const bounds = sectionCreditBounds(key, pin ? index.sectionByCRN(pin.trim()) : null);
-    if (!bounds) return course ? catalogChoice(course) : null;
-    return catalogChoice({
-      title: course?.title ?? keyId(key),
-      minCredits: bounds.low,
-      maxCredits: bounds.high,
-      defaultCredits: bounds.creditHours,
-    });
-  }
-
-  function createPlan() {
-    const draft = newDegreePlanDraft("My degree plan", null, user.plans, scheduleChoice);
-    draft.isPrimary = true;
-    updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, draft], draft.id) }));
+  async function fillFromSchedules(planId?: string) {
+    setFilling(true);
+    setNotice("Loading schedule catalogs…");
+    try {
+      const catalogs = await autofillCatalogs(user.plans, index);
+      const indexForTerm = (code: string) => catalogs.get(code);
+      updateUser((prev) => {
+        if (!planId) {
+          const draft = newDegreePlanDraft("My degree plan", null, prev.plans, indexForTerm);
+          return { ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, draft], draft.id) };
+        }
+        // Apply to the latest copy so edits made during the catalog requests survive.
+        const degreePlans = prev.degreePlans.map((current) => {
+          if (current.id !== planId) return current;
+          const draft = structuredClone(current);
+          addScheduleCourses(draft, prev.plans, indexForTerm);
+          draft.updatedAt = Date.now();
+          return draft;
+        });
+        return { ...prev, degreePlans };
+      });
+      const missing = user.plans.some((item) => item.isPrimary && item.courses.length && !catalogs.has(item.termCode));
+      setNotice(missing
+        ? "Some catalogs were unavailable. Check the credits for courses added from saved schedules."
+        : planId ? "Updated matching semesters from your primary schedules." : null);
+    } catch {
+      setNotice("Could not load your schedules. Try again.");
+    } finally {
+      setFilling(false);
+    }
   }
 
   async function onFile(file: File) {
@@ -167,7 +181,7 @@ export default function DegreePage() {
           <p className="text-muted">Import the degree audit’s View Plan PDF, edit it, and check it against the academic catalog.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={createPlan}>New plan</Button>
+          <Button type="button" disabled={filling} onClick={() => void fillFromSchedules()}>New plan</Button>
           <label className="btn ghost cursor-pointer">
             Import PDF or text
             <input
@@ -216,11 +230,7 @@ export default function DegreePage() {
           onExportPDF={() => {
             void renderDegreePlanPDF(plan, new Date(), true).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
           }}
-          onAutofill={() => {
-            const draft = newDegreePlanDraft(plan.name, plan, user.plans, scheduleChoice);
-            save({ ...plan, terms: draft.terms, updatedAt: Date.now() });
-            setNotice("Added courses from your primary schedules into matching semesters.");
-          }}
+          onAutofill={filling ? undefined : () => void fillFromSchedules(plan.id)}
           lookupPrereq={(key, termIndex, crn) => prerequisiteStatus(key, termIndex, plan, index, core.requisite, core.equivalences, crn)}
           index={index}
           prompts={prompts?.forPlanCourses ?? []}
@@ -453,7 +463,7 @@ function PlanEditor({
   onDelete: () => void;
   onExportText: () => void;
   onExportPDF: () => void;
-  onAutofill: () => void;
+  onAutofill?: () => void;
   lookupPrereq: (key: ReturnType<typeof parseCourseKey> & object, termIndex: number, crn?: string | null) => { kind: string; text?: string };
   index: CatalogIndex | null;
   onMove: (option: MoveOption) => void;
@@ -505,7 +515,7 @@ function PlanEditor({
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" type="button" onClick={onExportPDF}>Export PDF</Button>
         <Button variant="ghost" type="button" onClick={onExportText}>Export text</Button>
-        <Button variant="soft" type="button" onClick={onAutofill}>Autofill from schedules</Button>
+        <Button variant="soft" type="button" disabled={!onAutofill} onClick={onAutofill}>Autofill from schedules</Button>
         <Button variant="ghost" type="button" onClick={onDelete}>Delete plan</Button>
       </div>
       <div className="flex flex-wrap gap-2">

@@ -5,6 +5,7 @@ import { creditMark } from "@/lib/variable-credits";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
+import type { AutofillCatalog } from "@/lib/degree-logic";
 import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { catalogIsNewer, courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
@@ -510,12 +511,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
 
-export async function fetchCatalog(term: string): Promise<TermCatalog | null> {
-  const res = await fetch(`/api/catalog/${term}`);
+export async function fetchCatalog(term: string, buildIfMissing = false): Promise<TermCatalog | null> {
+  const url = `/api/catalog/${term}`;
+  let res = await fetch(url);
+  if (res.status === 404 && buildIfMissing) res = await fetch(url, { method: "POST" });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("The catalog did not load. Refresh the page.");
   // Filter before the catalog is indexed or written to the cache.
   return normalizeBundledCatalog((await res.json()) as TermCatalog);
+}
+
+/** Load each primary schedule's catalog without changing the open term or building search indexes. */
+export async function autofillCatalogs(plans: SchedulePlan[], open: CatalogIndex | null): Promise<Map<string, AutofillCatalog>> {
+  const catalogs = new Map<string, AutofillCatalog>();
+  const codes = new Set(plans.filter((plan) => plan.isPrimary && plan.courses.length).map((plan) => plan.termCode));
+  for (const code of codes) {
+    if (!/^\d{6}$/.test(code)) continue;
+    if (open?.catalog.term.code === code) {
+      catalogs.set(code, open);
+      continue;
+    }
+    const cached = await idbGetCatalog(code);
+    const remote = await fetchCatalog(code, !cached).catch(() => null);
+    const catalog = remote && (!cached || catalogIsNewer(remote, cached)) ? remote : cached;
+    if (!catalog || catalog.term.code !== code) continue;
+    if (catalog === remote) await idbSetCatalog(code, catalog);
+    catalogs.set(code, {
+      coursesByKey: new Map(catalog.courses.map((course) => [keyId(course), course])),
+      sectionsByCRN: new Map(catalog.sections.map((section) => [section.crn, section])),
+    });
+  }
+  return catalogs;
 }
 
 export function useApp(): AppContextValue {
