@@ -32,6 +32,25 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     const list = rows(schema).default([]);
     return recovering ? list.catch([]) : list;
   }
+  function degreeRows<T>(schema: z.ZodType<T>) {
+    return rows(schema).nullish().transform((items) => items ?? []);
+  }
+  function planCollection<T extends { id: string }>(schema: z.ZodType<T>) {
+    const list = collection(schema);
+    if (!recovering) {
+      return list.refine((items) => new Set(items.map((item) => item.id)).size === items.length,
+        "Plan IDs must be unique within each collection.");
+    }
+    // Keep both plans editable and exportable in recovery. The original stays protected.
+    return list.transform((items) => {
+      const seen = new Set<string>();
+      return items.map((item) => {
+        if (seen.has(item.id)) return { ...item, id: newId() };
+        seen.add(item.id);
+        return item;
+      });
+    });
+  }
 
   const key = object({ subject: id, number: id });
   const time = object({ minutes: number, strength });
@@ -87,11 +106,11 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
   const degree = object({
     id: id.default(newId), name: text.default("Degree Plan"), program: text.nullish(),
     studentName: text.nullish(), studentID: text.nullish(), importedFrom: text.nullish(), printedAt: number.nullish(),
-    completed: rows(course).default([]),
-    terms: rows(object({
+    completed: degreeRows(course),
+    terms: degreeRows(object({
       id, season: z.enum(["winter", "spring", "summerA", "summerFull", "summerB", "fall"]),
       year: number, courses: rows(course),
-    })).default([]),
+    })),
     isPrimary: bool.default(false), createdAt: number.default(now), updatedAt: number.default(now),
     catalogYear: number.nullish(), catalogProgramPath: text.nullish(), catalogProgramTitle: text.nullish(),
     concentrationID: text.nullish(), substitutions: collection(substitution),
@@ -124,7 +143,7 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     }) : preferences,
     saved: collection(object({ termCode, key, savedAt: number })),
     recents: collection(object({ termCode, key, viewedAt: number })),
-    plans: collection(plan), watchlist: collection(watch), searchHistory: collection(text), degreePlans: collection(degree),
+    plans: planCollection(plan), watchlist: collection(watch), searchHistory: collection(text), degreePlans: planCollection(degree),
   });
   return { data, degree, watch };
 }

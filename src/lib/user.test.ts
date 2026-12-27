@@ -101,6 +101,38 @@ describe("browser persistence", () => {
     });
   });
 
+  it.each(["completed", "terms"] as const)("treats a legacy null %s list as empty without losing siblings", (field) => {
+    const user = fixture();
+    const degree = user.degreePlans[0]!;
+    const legacy = { ...user, degreePlans: [{ ...degree, [field]: null }] };
+    const expected = { ...user, degreePlans: [{ ...degree, [field]: [] }] };
+    install(JSON.stringify(legacy));
+    expect(readUserStorage()).toMatchObject({ data: expected, protected: false });
+    expect(importUserData(JSON.stringify(legacy))).toEqual(expected);
+    expect(mergeUserData({ ...legacy, saved: [null, ...user.saved] })).toEqual(expected);
+  });
+
+  it.each(["plans", "degreePlans"] as const)("rejects duplicate IDs in %s and protects the original save", (field) => {
+    const user = fixture();
+    const first = user[field][0]!;
+    const raw = JSON.stringify({ ...user, [field]: [first, { ...first, name: "Another plan" }] });
+    expect(() => importUserData(raw)).toThrow(/unique/);
+    const map = install(raw);
+    const recovered = readUserStorage();
+    expect(recovered.protected).toBe(true);
+    expect(recovered.data[field].map((plan) => plan.name)).toEqual([first.name, "Another plan"]);
+    expect(recovered.data[field][1]?.id).not.toBe(first.id);
+    expect(importUserData(exportUserData(recovered.data))).toEqual(recovered.data);
+    expect(saveUserData(recovered.data)).toBe(false);
+    expect(map.get(storageKey)).toBe(raw);
+  });
+
+  it("allows a degree and a schedule to share an ID", () => {
+    const user = fixture();
+    user.degreePlans[0]!.id = user.plans[0]!.id;
+    expect(importUserData(JSON.stringify(user))).toEqual(user);
+  });
+
   it("handles missing storage, read denial and quota errors", () => {
     const fail = () => { throw new Error("unavailable"); };
     for (const storage of [undefined, { getItem: fail }, { getItem: () => null, setItem: fail }]) {
