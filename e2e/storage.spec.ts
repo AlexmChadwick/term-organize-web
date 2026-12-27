@@ -6,6 +6,10 @@ import { emptyUserData } from "../src/lib/user";
 
 const storageKey = "term-organize.user.v1";
 const termCode = "202730";
+const catalog = {
+  version: 1, term: { code: termCode, bannerDescription: "Spring 2027 Semester" },
+  generatedAt: 1, sectionsUpdatedAt: 1, subjects: [], campuses: [], attributes: [], courses: [], sections: [],
+};
 
 function stored(page: Page) {
   return page.evaluate((key) => localStorage.getItem(key), storageKey);
@@ -28,10 +32,33 @@ async function denyWrites(page: Page) {
 
 test.beforeEach(async ({ context }) => {
   await context.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [] } }));
-  await context.route("**/api/catalog/202730", (route) => route.fulfill({ json: {
-    version: 1, term: { code: termCode, bannerDescription: "Spring 2027 Semester" },
-    generatedAt: 1, sectionsUpdatedAt: 1, subjects: [], campuses: [], attributes: [], courses: [], sections: [],
-  } }));
+  await context.route("**/api/catalog/202730", (route) => route.fulfill({ json: catalog }));
+});
+
+test("Schedule replaces an equally fresh cached term with no description", async ({ page }) => {
+  // Open the same origin without starting the app until the bad record is in place.
+  await page.route("**/seed", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
+  await page.goto("/seed");
+  await page.evaluate((record) => new Promise<void>((resolve, reject) => {
+    const open = indexedDB.open("term-organize", 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("catalogs");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction("catalogs", "readwrite");
+      tx.objectStore("catalogs").put(record, record.term.code);
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => {
+        open.result.close();
+        resolve();
+      };
+    };
+  }), { ...catalog, term: { code: termCode } });
+  await page.goto("/schedule");
+  const term = page.getByRole("main").getByText("Spring 2027", { exact: true });
+  await expect(term).toBeVisible();
+  await page.route("**/api/catalog/202730", (route) => route.abort());
+  await page.reload();
+  await expect(term).toBeVisible();
 });
 
 test.describe("Settings backups", () => {
