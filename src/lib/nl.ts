@@ -136,6 +136,25 @@ function dayNumbers(list: string): number[] {
   return [...days].sort();
 }
 
+function extractDayBounds(text: string, draft: PreferenceDraft): string {
+  // "No classes on Friday after 3" and "No classes after 3 on Friday" both
+  // describe a partial day. Consume it before looking for whole days or global limits.
+  const days = "(?:(?:on )?(" + DAY_LIST + ") (?:class(?:es)? )?)?";
+  const bounds = new RegExp("\\b" + NEGATED.source + " " + days + "(before|after) " + BOUND_CLOCK + "(?: on (" + DAY_LIST + "))?", "g");
+  return text.replace(bounds, (match, leading, direction, raw, qualifier, trailing) => {
+    const list = leading ?? trailing;
+    if (!list) return match;
+    const clock = scheduleClock(raw, qualifier) ?? raw;
+    draft.blockedTimes.push({
+      label: "No classes",
+      days: dayNumbers(list),
+      start: direction === "before" ? "00:00" : clock,
+      end: direction === "before" ? clock : "midnight",
+    });
+    return ",";
+  });
+}
+
 function requestedDaysOff(text: string): number[] {
   const prefix = /\b(?:(?:no|without|don't have|dont have) class(?:es)?(?: on)?|nothing on|skip|free|no) /;
   const suffix = / (?:off|free|without classes|(?:so )?(?:i )?(?:need|want) (?:them|it) off)\b/;
@@ -162,7 +181,8 @@ function requestedFormat(text: string): PreferenceDraft["format"] {
 export function interpretPreferences(description: string, base: SchedulePreferences = emptyPreferences()): { preferences: SchedulePreferences; draft: PreferenceDraft; summary: string[] } {
   const draft = emptyDraft();
   const descriptionText = description.toLowerCase().replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
-  const text = extractBounds(" " + descriptionText + " ", draft);
+  const globalText = extractDayBounds(descriptionText, draft);
+  const text = extractBounds(" " + globalText + " ", draft);
   readBands(text, draft);
   draft.daysOff = requestedDaysOff(text);
 
@@ -199,7 +219,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
     ...draft,
     daysOff: draft.daysOff.map(dayName),
     blockedTimes: draft.blockedTimes.map((block) => ({ ...block, days: block.days.map(dayName) })),
-  }, descriptionText);
+  }, globalText);
   draft.timeLimitsAreFlexible = grounded.timeLimitsAreFlexible;
   draft.daysOffAreRequired = grounded.daysOffAreRequired;
   const preferences = applyDraft(grounded, base);

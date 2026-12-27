@@ -18,6 +18,19 @@ async function addCourse(page: Page, code: string) {
   return row.getByRole("combobox", { name: "Section" });
 }
 
+test("a Friday afternoon restriction lasts until midnight without changing global limits", async ({ page }) => {
+  await page.getByLabel("Describe the week").fill("No classes on Fridays after 3pm");
+  await page.getByRole("button", { name: "Read that into preferences" }).click();
+  await expect(page.getByText("1 blocked time", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Fri blocked", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Starts", { exact: true })).toHaveValue("15:00");
+  await expect(page.getByLabel("Ends", { exact: true })).toHaveValue("00:00");
+  await expect(page.getByLabel("Classes during this time")).toHaveValue("required");
+  await expect(page.getByLabel("No earlier than")).toHaveValue("");
+  await expect(page.getByLabel("Done by")).toHaveValue("");
+});
+
 test("apply an alternative generated week and keep the pinned section after reload", async ({ page }) => {
   const algorithms = await addCourse(page, "CS 3000");
   const databases = await addCourse(page, "CS 3200");

@@ -98,6 +98,33 @@ describe("natural language time bounds", () => {
 
 describe("days off", () => {
   it.each([
+    ["No classes on Fridays after 3pm", Day.friday, 900, 1440],
+    ["No classes after 3pm on Fridays", Day.friday, 900, 1440],
+    ["No Friday classes before 10", Day.friday, 0, 600],
+    ["Nothing on Tue and Thu before 7 in the morning", Day.tuesday | Day.thursday, 0, 420],
+    ["I can't do classes before 9:30 on Mon, Wed, and Fri", Day.monday | Day.wednesday | Day.friday, 0, 570],
+  ] as const)("limits only the named days and hours in %s", (description, days, start, end) => {
+    const { preferences, draft, summary } = interpretPreferences(description);
+    expect(preferences.blockedTimes).toMatchObject([{ days, start, end, strength: "required", isEnabled: true }]);
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(draft.daysOff).toEqual([]);
+    expect(summary).toEqual(["1 blocked time"]);
+  });
+
+  it("keeps partial days separate from saved limits and independent soft wishes", () => {
+    const base = interpretPreferences("done by 6pm").preferences;
+    const text = "Ideally after 9, no classes on Fridays after 3pm, Mondays off";
+    const { preferences } = interpretPreferences(text, base);
+    expect(preferences.daysOff).toBe(Day.monday);
+    expect(preferences.daysOffStrength).toBe("preferred");
+    expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "preferred" });
+    expect(preferences.latestEnd).toEqual(base.latestEnd);
+    expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start: 900, end: 1440 }]);
+  });
+
+  it.each([
     ["Sunday", Day.sunday], ["Mondays", Day.monday], ["Tues", Day.tuesday],
     ["WED", Day.wednesday], ["Thursdays", Day.thursday], ["Fri", Day.friday], ["Sat", Day.saturday],
   ] as const)("recognizes %s in either position", (day, mask) => {

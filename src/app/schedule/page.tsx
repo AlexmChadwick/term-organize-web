@@ -624,7 +624,7 @@ export default function SchedulePage() {
   function setLimit(field: "earliestStart" | "latestEnd", value: string) {
     updatePlan(current().id, (item) => {
       const base = item.preferences ?? emptyPreferences();
-      const minutes = timeToMinutes(value);
+      const minutes = timeToMinutes(value, field === "latestEnd");
       const previous = base[field];
       return { ...item, preferences: { ...base, [field]: minutes == null ? null : { minutes, strength: previous?.strength ?? "required" } } };
     });
@@ -723,11 +723,14 @@ function noticeSeverityClass(severity: ScheduleNotice["severity"]): string {
 
 function minutesToTime(minutes?: number | null): string {
   if (minutes == null) return "";
+  // A time input displays midnight as 00:00, even at the end of a blocked day.
+  if (minutes === 24 * 60) return "00:00";
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-function timeToMinutes(value: string): number | null {
+function timeToMinutes(value: string, isEnd = false): number | null {
   if (!value) return null;
+  if (isEnd && value === "00:00") return 24 * 60;
   const [h, m] = value.split(":").map(Number);
   return (h || 0) * 60 + (m || 0);
 }
@@ -813,7 +816,7 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
                 type="time"
                 value={minutesToTime(block.end)}
                 onChange={(event) => {
-                  const minutes = timeToMinutes(event.target.value);
+                  const minutes = timeToMinutes(event.target.value, true);
                   if (minutes == null) return;
                   patch(block.id, { end: minutes });
                 }}
