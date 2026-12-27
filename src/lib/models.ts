@@ -231,7 +231,8 @@ export function creditNumber(value: number): string {
   return value % 1 === 0 ? String(Math.trunc(value)) : value.toFixed(1);
 }
 
-export function creditsLabel(min: number, max: number): string {
+export function creditsLabel(min: number | null, max: number | null): string {
+  if (min == null || max == null) return "Credits unavailable";
   const text = min === max ? creditNumber(min) : `${creditNumber(min)}\u2013${creditNumber(max)}`;
   return `${text} ${max === 1 && min === 1 ? "credit" : "credits"}`;
 }
@@ -378,8 +379,9 @@ export interface Course {
   number: string;
   title: string;
   description: string;
-  minCredits: number;
-  maxCredits: number;
+  /** Both are null when no section reported credits. Zero is a real value. */
+  minCredits: number | null;
+  maxCredits: number | null;
   /** Banner `creditHours`, the default when the course has a credit range. */
   defaultCredits?: number | null;
   attributes: string[];
@@ -971,8 +973,8 @@ export function courseMatchesFilters(course: Course, f: SearchFilters): boolean 
     const level = courseLevel(courseKeyOf(course));
     if (level == null || !f.levels.includes(level)) return false;
   }
-  if (f.minCredits != null && course.maxCredits < f.minCredits) return false;
-  if (f.maxCredits != null && course.minCredits > f.maxCredits) return false;
+  if (f.minCredits != null && (course.maxCredits == null || course.maxCredits < f.minCredits)) return false;
+  if (f.maxCredits != null && (course.minCredits == null || course.minCredits > f.maxCredits)) return false;
   if (f.noPrerequisites && !requisiteIsNone(course, "prereqs")) return false;
   if (f.noCorequisites && !requisiteIsNone(course, "coreqs")) return false;
   if (f.levelBand === "undergrad" || f.levelBand === "grad") {

@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  *
  * Banner reports a range (`creditHourLow`/`creditHourHigh`) and a `creditHours`
- * default. The student picks a whole number in that range on each row.
+ * default. A row can use a whole number in the range or, if none fit, an endpoint.
  */
 
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
@@ -29,17 +29,23 @@ export function bannerCreditBounds(section: {
   creditHourLow?: number | null;
   creditHourHigh?: number | null;
   creditHours?: number | null;
-}): CreditBounds {
+}): CreditBounds | null {
+  if (section.creditHourLow == null && section.creditHourHigh == null && section.creditHours == null) return null;
   const low = section.creditHourLow ?? section.creditHours ?? 0;
   const high = section.creditHourHigh ?? low;
   return { low, high, creditHours: section.creditHours ?? null };
 }
 
+export type CourseCredits = Pick<Course, "minCredits" | "maxCredits" | "defaultCredits">;
 type SectionCredits = Pick<CourseSection, "subject" | "number" | "creditLow" | "creditHigh" | "creditHours">;
+
+export function courseCreditBounds(course?: CourseCredits | null): CreditBounds | null {
+  if (course?.minCredits == null || course.maxCredits == null) return null;
+  return { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits };
+}
 
 export function sectionCreditBounds(key: CourseKey, section?: SectionCredits | null): CreditBounds | null {
   if (!section || !sameKey(section, key)) return null;
-  if (section.creditLow == null && section.creditHigh == null && section.creditHours == null) return null;
   return bannerCreditBounds({
     creditHourLow: section.creditLow,
     creditHourHigh: section.creditHigh,
@@ -50,14 +56,13 @@ export function sectionCreditBounds(key: CourseKey, section?: SectionCredits | n
 /** Resolve a schedule choice without turning the current default into a saved edit. */
 export function scheduleCredits(
   row: { key: CourseKey; credits?: number | null; pinnedCRN?: string | null },
-  course?: Pick<Course, "minCredits" | "maxCredits" | "defaultCredits"> | null,
+  course?: CourseCredits | null,
   section?: (SectionCredits & { crn: string }) | null,
 ): number | undefined {
-  if (row.credits != null) return row.credits;
-  const bounds = section && section.crn === row.pinnedCRN?.trim() ? sectionCreditBounds(row.key, section) : null;
-  if (bounds) return defaultChosenCredits(bounds);
-  if (!course) return undefined;
-  return defaultChosenCredits({ low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits });
+  const pinned = section && section.crn === row.pinnedCRN?.trim() ? sectionCreditBounds(row.key, section) : null;
+  const bounds = pinned ?? courseCreditBounds(course);
+  if (!bounds) return row.credits ?? (course ? 4 : undefined);
+  return row.credits == null ? defaultChosenCredits(bounds) : clampChosenCredits(row.credits, bounds.low, bounds.high);
 }
 
 /** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
@@ -108,17 +113,6 @@ export function applyChosenCredits<T extends { credits?: number; creditLow?: num
     creditLow: variable ? bounds.low : undefined,
     creditHigh: variable ? bounds.high : undefined,
   };
-}
-
-/** Catalog refresh: clamp rows that are variable now or already had a range. Leave other credit edits alone. */
-export function refreshRowCredits<T extends { credits?: number; creditLow?: number | null; creditHigh?: number | null }>(
-  row: T,
-  course: { minCredits: number; maxCredits: number; defaultCredits?: number | null } | null | undefined,
-): T {
-  if (!course) return row;
-  const variable = isVariableCredit(course.minCredits, course.maxCredits);
-  if (!variable && !rowIsVariable(row)) return row;
-  return applyChosenCredits(row, { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits });
 }
 
 export function creditMark(key: CourseKey, crn?: string | null): string {

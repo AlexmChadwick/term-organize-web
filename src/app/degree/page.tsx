@@ -4,7 +4,7 @@ import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable, sectionCreditBounds } from "@/lib/variable-credits";
+import { courseCreditBounds, defaultChosenCredits, isVariableCredit, rowIsVariable, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
@@ -614,14 +614,15 @@ function planRows(plan: DegreePlan): { id: string; key: CourseKey; label: string
   });
 }
 
-function catalogChoice(course: { title: string; minCredits: number; maxCredits: number; defaultCredits?: number | null }): {
+function catalogChoice(course: CourseCredits & { title: string }): {
   title: string;
   credits: number;
   creditLow?: number;
   creditHigh?: number;
 } {
-  const bounds = { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits };
-  if (!isVariableCredit(bounds.low, bounds.high)) return { title: course.title, credits: course.minCredits };
+  const bounds = courseCreditBounds(course);
+  if (!bounds) return { title: course.title, credits: 4 };
+  if (!isVariableCredit(bounds.low, bounds.high)) return { title: course.title, credits: bounds.low };
   return { title: course.title, credits: defaultChosenCredits(bounds), creditLow: bounds.low, creditHigh: bounds.high };
 }
 

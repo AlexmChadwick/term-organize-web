@@ -9,7 +9,7 @@ import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import type { PlanCourse, SchedulePlan, UserData } from "@/lib/user";
-import { applyChosenCredits, clampChosenCredits, creditMark, refreshRowCredits, sectionCreditBounds } from "@/lib/variable-credits";
+import { applyChosenCredits, clampChosenCredits, courseCreditBounds, creditMark, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
@@ -103,14 +103,13 @@ export function setScheduleRowCredits(data: UserData, scheduleId: string, course
 export function refreshCreditsFromCatalog(
   data: UserData,
   termCode: string,
-  courseOf: (key: CourseKey) => { minCredits: number; maxCredits: number; defaultCredits?: number | null } | null | undefined,
+  courseOf: (key: CourseKey) => CourseCredits | null | undefined,
   sectionOf?: (crn: string) => Pick<CourseSection, "subject" | "number" | "creditLow" | "creditHigh" | "creditHours"> | null | undefined,
 ): UserData {
   function refresh<T extends PlanCourse | DegreePlanCourse>(row: T, key: CourseKey, crn?: string | null): T {
     const section = crn?.trim() ? sectionOf?.(crn.trim()) : null;
-    const bounds = sectionCreditBounds(key, section);
-    if (bounds) return applyChosenCredits(row, bounds);
-    return refreshRowCredits(row, courseOf(key));
+    const bounds = sectionCreditBounds(key, section) ?? courseCreditBounds(courseOf(key));
+    return bounds ? applyChosenCredits(row, bounds) : row;
   }
 
   const plans = data.plans.map((plan) => {

@@ -434,29 +434,30 @@ export function stubCourses(banner: BannerSection[]): { courses: Course[]; attri
       attributes.set(a.code, decodeEntities(a.description ?? a.code).trim());
     }
     const isTopics = sectionAttributes.some((a) => a.code === "TOPC");
+    const credits = bannerCreditBounds(s);
     const existing = courses.get(key);
     if (existing) {
       const codes = new Set([...existing.attributes, ...sectionAttributes.map((a) => a.code).filter((c) => c !== HONORS_ATTRIBUTE)]);
       existing.attributes = [...codes].sort();
-      const credits = bannerCreditBounds(s);
-      existing.minCredits = Math.min(existing.minCredits, credits.low);
-      existing.maxCredits = Math.max(existing.maxCredits, credits.high);
-      if (existing.defaultCredits == null && credits.creditHours != null) existing.defaultCredits = credits.creditHours;
+      if (credits) {
+        existing.minCredits = Math.min(existing.minCredits ?? credits.low, credits.low);
+        existing.maxCredits = Math.max(existing.maxCredits ?? credits.high, credits.high);
+        existing.defaultCredits ??= credits.creditHours;
+      }
       if (!existing.specialTopics && isTopics) {
         existing.specialTopics = true;
         existing.title = "Special Topics";
       }
     } else {
       const special = title.toLowerCase().includes("special topics") || isTopics;
-      const credits = bannerCreditBounds(s);
       courses.set(key, {
         subject: s.subject,
         number: s.courseNumber,
         title: special ? "Special Topics" : title,
         description: "",
-        minCredits: credits.low,
-        maxCredits: credits.high,
-        defaultCredits: credits.creditHours,
+        minCredits: credits?.low ?? null,
+        maxCredits: credits?.high ?? null,
+        defaultCredits: credits?.creditHours ?? null,
         attributes: sectionAttributes.map((a) => a.code).filter((c) => c !== HONORS_ATTRIBUTE).sort(),
         postreqs: [],
         specialTopics: special,
@@ -501,7 +502,7 @@ export function mergeCatalog(options: {
         ...known,
         minCredits: stub.minCredits,
         maxCredits: stub.maxCredits,
-        defaultCredits: stub.defaultCredits ?? known.defaultCredits,
+        defaultCredits: stub.defaultCredits,
         attributes: stub.attributes,
         specialTopics: known.specialTopics || stub.specialTopics,
       };
@@ -512,7 +513,7 @@ export function mergeCatalog(options: {
         ...borrowed,
         minCredits: stub.minCredits,
         maxCredits: stub.maxCredits,
-        defaultCredits: stub.defaultCredits ?? borrowed.defaultCredits,
+        defaultCredits: stub.defaultCredits,
         attributes: stub.attributes,
         specialTopics: borrowed.specialTopics || stub.specialTopics,
         postreqs: [],

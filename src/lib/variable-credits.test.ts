@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CreditStepper } from "@/components/credit-stepper";
 import { CatalogIndex } from "@/lib/catalog-index";
-import { sectionsFromBanner, stubCourses } from "@/lib/banner";
+import { mergeCatalog, sectionsFromBanner, stubCourses } from "@/lib/banner";
 import { describe, expect, it } from "vitest";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
@@ -139,7 +139,7 @@ describe("variable credits", () => {
     expect(loaded.plans[0]!.courses[0]!.credits).toBeUndefined();
   });
 
-  it("clamps a chosen value into a new catalog range and leaves other edits alone", () => {
+  it("clamps both fixed and variable planned rows in the refreshed term only", () => {
     const readings = { ...course("CS 8982", 8, "Readings"), creditLow: 1, creditHigh: 8 };
     const practicum = { ...course("CS 6966", 3, "Practicum"), creditLow: 2, creditHigh: 4 };
     const manual = course("CS 2500", 3, "Fundamentals");
@@ -150,7 +150,7 @@ describe("variable credits", () => {
       term("fall", "fall", 2026, [readings, practicum, manual]),
       term("spring", "spring", 2027, [{ ...course("CS 8982", 8, "Readings"), creditLow: 1, creditHigh: 8 }]),
     ];
-    const schedule = makeSchedule([row("8982", 8, [1, 8]), row("6966", 3, [2, 4])]);
+    const schedule = makeSchedule([row("8982", 8, [1, 8]), row("6966", 3, [2, 4]), row("2500", 3)]);
     const other = makeSchedule([row("8982", 8, [1, 8])], "202730");
     other.id = "other";
     const refreshed = refreshCreditsFromCatalog(withData(plan, [schedule, other]), "202710", (key) => {
@@ -160,12 +160,12 @@ describe("variable credits", () => {
       return null;
     });
     const fall = refreshed.degreePlans[0]!.terms[0]!.courses;
-    expect(fall.map((item) => item.credits)).toEqual([6, 3, 3]);
+    expect(fall.map((item) => item.credits)).toEqual([6, 3, 4]);
     expect(fall[0]!.creditHigh).toBe(6);
     expect(fall[2]!.creditLow).toBeUndefined();
     expect(refreshed.degreePlans[0]!.completed[0]!.credits).toBe(7);
     expect(refreshed.degreePlans[0]!.terms[1]!.courses[0]!.credits).toBe(8);
-    expect(refreshed.plans[0]!.courses.map((item) => item.credits)).toEqual([6, 3]);
+    expect(refreshed.plans[0]!.courses.map((item) => item.credits)).toEqual([6, 3, 4]);
     expect(refreshed.plans[1]!.courses[0]!.credits).toBe(8);
   });
 });
@@ -225,21 +225,64 @@ describe("Swift CreditSpan", () => {
     expect(html).toContain(`value="${credits}"`);
   });
 
+  it("clamps totals and generator inputs before refresh without writing the schedule", () => {
+    const base = { subject: "CS", courseNumber: "8982" };
+    const index = CatalogIndex.build(mergeCatalog({
+      term: { code: "202710", bannerDescription: "Fall" },
+      fresh: [
+        { ...base, courseReferenceNumber: "10001", creditHours: 4 },
+        { ...base, courseReferenceNumber: "10002", creditHours: 1 },
+        { ...base, courseReferenceNumber: "10003", courseNumber: "2500", creditHours: 4 },
+      ],
+    }));
+    const schedule = makeSchedule([row("2500", 3), { ...row("8982", 3), pinnedCRN: " 10002 " }]);
+    expect(new ResolvedPlan(schedule, index).credits).toEqual({ min: 5, max: 5 });
+    const inputs = courseInputsFor(schedule.courses, { course: index.course.bind(index), sectionsFor: index.sectionsOf.bind(index) });
+    expect(inputs.map(({ minCredits, maxCredits }) => [minCredits, maxCredits])).toEqual([[4, 4], [1, 1]]);
+    expect(schedule.courses.map((item) => item.credits)).toEqual([3, 3]);
+  });
+
   it.each([
     { fields: {}, expected: 4 },
     { fields: { creditHours: 0 }, expected: 0 },
     { fields: { creditHourLow: 0, creditHourHigh: 0 }, expected: 0 },
   ])("refreshes pinned rows from Banner fields $fields", ({ fields, expected }) => {
     const crn = "10001";
-    const [section] = sectionsFromBanner([{ courseReferenceNumber: crn, subject: "CS", courseNumber: "8982", ...fields }]);
-    if (!Object.keys(fields).length) expect(section).toMatchObject({ creditLow: null, creditHigh: null, creditHours: null });
+    const catalog = mergeCatalog({
+      term: { code: "202710", bannerDescription: "Fall" },
+      fresh: [{ courseReferenceNumber: crn, subject: "CS", courseNumber: "8982", ...fields }],
+    });
+    const index = CatalogIndex.build(catalog);
+    if (!Object.keys(fields).length) {
+      expect(catalog.sections[0]).toMatchObject({ creditLow: null, creditHigh: null, creditHours: null });
+      expect(catalog.courses[0]).toMatchObject({ minCredits: null, maxCredits: null });
+    }
     const plan = emptyPlan("Banner");
-    plan.terms = [term("fall", "fall", 2026, [{ ...course("CS 8982", 4), crn }])];
-    const schedule = makeSchedule([{ ...row("8982", 4), pinnedCRN: crn }]);
+    plan.terms = [term("fall", "fall", 2026, [{ ...course("CS 8982", 4), crn, creditLow: 1, creditHigh: 8 }])];
+    const schedule = makeSchedule([{ ...row("8982", 4, [1, 8]), pinnedCRN: crn }]);
+    expect(new ResolvedPlan(schedule, index).credits).toEqual({ min: expected, max: expected });
     const refreshed = refreshCreditsFromCatalog(withData(plan, [schedule]), "202710",
-      () => ({ minCredits: 4, maxCredits: 4 }), () => section);
-    expect(refreshed.plans[0]!.courses[0]!.credits).toBe(expected);
+      index.course.bind(index), index.sectionByCRN.bind(index));
+    for (const item of [refreshed.plans[0]!.courses[0]!, refreshed.degreePlans[0]!.terms[0]!.courses[0]!]) {
+      expect(item.credits).toBe(expected);
+      expect([item.creditLow, item.creditHigh]).toEqual(expected === 0 ? [undefined, undefined] : [1, 8]);
+    }
     expect(runDegreeAudit(refreshed.degreePlans[0]!, requirements()).plannedHours).toBe(expected);
+  });
+
+  it("ignores missing spans on either side of a known section and clears stale defaults", () => {
+    const term = { code: "202710", bannerDescription: "Fall" };
+    const base = { subject: "CS", courseNumber: "8982" };
+    const known = { ...base, courseReferenceNumber: "10001", creditHourLow: 2, creditHourHigh: 4 };
+    const existing = mergeCatalog({ term, fresh: [{ ...known, creditHours: 4 }] });
+    const fresh = [{ ...base, courseReferenceNumber: "10002" }, known, { ...base, courseReferenceNumber: "10003" }];
+    const knowledge = new Map([["CS 8982", existing.courses[0]!]]);
+    for (const source of [{ existing }, { knowledge }]) {
+      const catalog = mergeCatalog({ term, fresh, ...source });
+      expect(catalog.courses[0]).toMatchObject({ minCredits: 2, maxCredits: 4, defaultCredits: null });
+      const schedule = makeSchedule([row("8982")]);
+      expect(new ResolvedPlan(schedule, CatalogIndex.build(catalog)).credits).toEqual({ min: 2, max: 2 });
+    }
   });
 
   it("reads changing section defaults until the user chooses credits", () => {

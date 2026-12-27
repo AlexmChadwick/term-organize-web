@@ -9,6 +9,7 @@
 
 import type { CourseSection, DaySet } from "./models";
 import { instructorDisplayName, sectionIsOnline } from "./models";
+import type { CourseCredits } from "./variable-credits";
 
 export type PreferenceStrength = "preferred" | "required";
 
@@ -537,7 +538,7 @@ export function schedulePreferencesContext(
   plan: { courses: { key: { subject: string; number: string }; isRequired: boolean; excludedCRNs: readonly string[] }[] },
   index: {
     campusNames: readonly string[];
-    course(key: { subject: string; number: string }): { minCredits: number; maxCredits: number } | null | undefined;
+    course(key: { subject: string; number: string }): CourseCredits | null | undefined;
     sectionsOf(key: { subject: string; number: string }): { crn: string; instructors?: { name: string }[] | null }[];
   } | null,
 ): PreferencesSurveyContext {
