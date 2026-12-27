@@ -599,6 +599,20 @@ export function applyPreferenceRelaxation(p: SchedulePreferences, r: PreferenceR
   }
 }
 
+/** A generator input keeps the position of its plan row, including repeated topics. */
+export interface ScheduleRowKey extends CourseKey {
+  rowIndex: number;
+  pinnedCRN: string | null;
+}
+
+function rowKey(course: ScheduleCourseInput, rowIndex: number): ScheduleRowKey {
+  return { ...course.key, rowIndex, pinnedCRN: course.pinnedCRN?.trim() || null };
+}
+
+function rowId(key: CourseKey | ScheduleRowKey): string {
+  return "rowIndex" in key ? `${keyId(key)}#${key.rowIndex}` : keyId(key);
+}
+
 export type ScheduleRelaxation =
   | { kind: "clearEarliestStart" }
   | { kind: "clearLatestEnd" }
@@ -608,7 +622,7 @@ export type ScheduleRelaxation =
   | { kind: "allowFullSections" }
   | { kind: "clearCampus" }
   | { kind: "clearCourseCount" }
-  | { kind: "makeOptional"; key: CourseKey }
+  | { kind: "makeOptional"; key: CourseKey | ScheduleRowKey }
   | { kind: "preference"; relaxation: PreferenceRelaxation };
 
 function preferenceRelaxationKey(r: PreferenceRelaxation): string {
@@ -616,7 +630,7 @@ function preferenceRelaxationKey(r: PreferenceRelaxation): string {
 }
 
 export function relaxationId(r: ScheduleRelaxation): string {
-  if (r.kind === "makeOptional") return `optional-${keyId(r.key)}`;
+  if (r.kind === "makeOptional") return `optional-${rowId(r.key)}`;
   if (r.kind === "preference") return `preference-${preferenceRelaxationKey(r.relaxation)}`;
   return r.kind;
 }
@@ -708,7 +722,7 @@ export function applyRelaxationToPreferences(preferences: SchedulePreferences, r
 }
 
 export interface RelaxablePlan {
-  courses: { key: CourseKey; isRequired: boolean }[];
+  courses: { key: CourseKey; isRequired: boolean; pinnedCRN?: string | null }[];
   filters: ScheduleFilters;
   preferences?: SchedulePreferences | null;
 }
@@ -730,8 +744,7 @@ function clonePreferences(p: SchedulePreferences): SchedulePreferences {
 /** Applies one "no schedules fit" suggestion to a plan-shaped object. */
 export function applyRelaxation(relaxation: ScheduleRelaxation, plan: RelaxablePlan): void {
   if (relaxation.kind === "makeOptional") {
-    const course = plan.courses.find((entry) => sameKey(entry.key, relaxation.key));
-    if (course) course.isRequired = false;
+    makeCoursesOptional([relaxation.key], plan.courses);
     return;
   }
   if (relaxation.kind === "preference") {
@@ -744,10 +757,15 @@ export function applyRelaxation(relaxation: ScheduleRelaxation, plan: RelaxableP
 }
 
 export function makeCoursesOptional(
-  keys: readonly CourseKey[],
-  courses: { key: CourseKey; isRequired: boolean }[],
+  keys: readonly (CourseKey | ScheduleRowKey)[],
+  courses: RelaxablePlan["courses"],
 ): void {
   for (const key of keys) {
+    if ("rowIndex" in key) {
+      const row = courses[key.rowIndex];
+      if (row && sameKey(row.key, key) && (row.pinnedCRN?.trim() || null) === key.pinnedCRN) row.isRequired = false;
+      continue;
+    }
     const course = courses.find((entry) => sameKey(entry.key, key));
     if (course) course.isRequired = false;
   }
@@ -1178,7 +1196,7 @@ export function suggestRelaxations(
       if (!course.isRequired || courses.length <= 1) return;
       const relaxedCourses = courses.map((entry, i) => (i === index ? { ...entry, isRequired: false } : entry));
       candidates.push({
-        relaxation: { kind: "makeOptional", key: course.key },
+        relaxation: { kind: "makeOptional", key: rowKey(course, index) },
         filters,
         preferences,
         courses: relaxedCourses,
@@ -1212,7 +1230,7 @@ export function suggestRelaxations(
 // MARK: - Blockers
 
 export interface ScheduleBlockerOption {
-  courses: CourseKey[];
+  courses: ScheduleRowKey[];
   scheduleCount: number;
   isLowerBound: boolean;
   id: string;
@@ -1323,12 +1341,12 @@ export function analyzeBlockers(
     const relaxed = courses.map((course, index) => (dropSet.has(index) ? { ...course, isRequired: false } : course));
     const found = generateSchedules(relaxed, filters, preferences, "best", BLOCKER_PROBE_LIMITS, isCancelled);
     if (found.totalFound <= 0) return null;
-    const keys = [...drop].sort((a, b) => a - b).map((index) => courses[index]!.key);
+    const keys = [...drop].sort((a, b) => a - b).map((index) => rowKey(courses[index]!, index));
     return {
       courses: keys,
       scheduleCount: found.totalFound,
       isLowerBound: !found.isExhaustive,
-      id: keys.map((key) => keyId(key)).join("+"),
+      id: keys.map(rowId).join("+"),
     };
   };
 

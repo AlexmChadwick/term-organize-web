@@ -98,8 +98,8 @@ export const ScheduleNoResultsText = {
   },
 
   /** `CS 3386`, `CS 3386 and MATH 2331`, `CS 3386, MATH 2331 and PHYS 1151`. */
-  list(keys: readonly CourseKey[]): string {
-    const names = keys.map((key) => keyId(key));
+  list(keys: readonly (CourseKey & { pinnedCRN?: string | null })[]): string {
+    const names = keys.map((key) => key.pinnedCRN ? `${keyId(key)} (CRN ${key.pinnedCRN})` : keyId(key));
     if (names.length === 0) return "";
     if (names.length === 1) return names[0]!;
     return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -112,13 +112,13 @@ export const ScheduleNoResultsText = {
     const noun = option.scheduleCount === 1 && !option.isLowerBound ? "schedule" : "schedules";
     parts.push(option.isLowerBound ? `${count}+ ${noun}` : `${count} ${noun}`);
     for (const key of option.courses) {
-      const missing = blockers.unavailable.find((item) => sameKey(item.key, key));
+      const missing = blockers.unavailable.find((item) => sameKey(item.key, key) && item.crn === key.pinnedCRN);
       if (missing) {
         parts.push(`${keyId(key)}'s chosen section is unavailable`);
       } else if (blockers.notOffered.some((offered) => sameKey(offered, key))) {
         parts.push(`${keyId(key)} isn${APOSTROPHE}t offered in ${termName}`);
       } else if (blockers.filteredOut.some((filtered) => sameKey(filtered, key))) {
-        parts.push(`your rules rule out every ${keyId(key)} section`);
+        parts.push(key.pinnedCRN ? `your rules exclude CRN ${key.pinnedCRN}` : `your rules rule out every ${keyId(key)} section`);
       }
     }
     const only = option.courses[0];

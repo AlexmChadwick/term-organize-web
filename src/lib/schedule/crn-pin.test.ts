@@ -14,7 +14,7 @@ import { CourseEquivalences } from "@/lib/equivalences";
 import type { CourseKey, CourseSection, Requisite } from "@/lib/models";
 import { Day, keyId, parseCourseKey } from "@/lib/models";
 import type { ProgramRequirements } from "@/lib/requirements";
-import { analyzeBlockers, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
+import { analyzeBlockers, applyRelaxation, courseInputsFor, generateSchedules, makeCoursesOptional, reviveBlockerAnalysis, suggestRelaxations } from "@/lib/schedule/generator";
 import { emptyPreferences } from "@/lib/preferences";
 import { ScheduleNoResultsText } from "@/lib/schedule/no-results";
 import {
@@ -232,6 +232,38 @@ describe("CRN pins", () => {
     ]);
     expect(result.diagnostics.courses[1]).toMatchObject({ totalSections: 2, remainingSections: 2 });
     expect(result.schedules.map((item) => item.crns)).toEqual([["111", "222"], ["111", "333"]]);
+  });
+
+  it("makes only the probed topic optional after a worker round trip", () => {
+    const plan = schedule([entry("CS", "5976", "222"), entry("CS", "5976", "111")]);
+    plan.filters.minSeats = 2;
+    const inputs = courseInputsFor(plan.courses, { course: () => null, sectionsFor: () => topics });
+    const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(inputs, plan.filters)));
+    const option = blockers.options[0]!;
+    expect(ScheduleNoResultsText.list(option.courses)).toBe("CS 5976 (CRN 111)");
+    expect(ScheduleNoResultsText.detail(option, blockers, "Fall 2026")).toBe("1 schedule · your rules exclude CRN 111");
+
+    const stale = structuredClone(plan);
+    stale.courses.reverse();
+    makeCoursesOptional(option.courses, stale.courses);
+    expect(stale.courses.every((row) => row.isRequired)).toBe(true);
+
+    const suggestion = suggestRelaxations(inputs, plan.filters).find((item) => item.relaxation.kind === "makeOptional")!;
+    const relaxed = structuredClone(plan);
+    applyRelaxation(suggestion.relaxation, relaxed);
+    makeCoursesOptional(option.courses, plan.courses);
+    expect(plan.courses.map((row) => row.isRequired)).toEqual([true, false]);
+    expect(relaxed.courses).toEqual(plan.courses);
+    expect(generateWeek(plan, topicsIndex()).plan.selectedCRNs).toEqual(["222"]);
+  });
+
+  it("distinguishes alternative blockers for two clashing pins on one course", () => {
+    const sections = [topics[0]!, section("222", "CS", "5976", [1], 10, 11)];
+    const rows = [entry("CS", "5976", "111"), entry("CS", "5976", "222")];
+    const inputs = courseInputsFor(rows, { course: () => null, sectionsFor: () => sections });
+    const { options } = analyzeBlockers(inputs, emptyPlanFilters());
+    expect(new Set(options.map((option) => option.id)).size).toBe(2);
+    expect(options.map((option) => option.courses[0]?.pinnedCRN)).toEqual(["111", "222"]);
   });
 
   it("catalog refresh keeps the pinned CRN when the payload only has other sections", () => {

@@ -18,7 +18,7 @@ import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
 import { generateOffThread } from "@/lib/schedule/generate-client";
-import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
+import { courseInputsFor, makeCoursesOptional, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleRowKey, type ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -144,12 +144,14 @@ export default function SchedulePage() {
   const degreePlan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
   const matchingSemester = degreePlan?.terms.find((term) => planTermMatches(term, index.catalog.term)) ?? null;
 
-  function makeOptional(keys: CourseKey[]) {
-    const ids = new Set(keys.map((key) => keyId(key)));
-    updatePlan(current().id, (item) => ({
-      ...item,
-      courses: item.courses.map((course) => (ids.has(keyId(course.key)) ? { ...course, isRequired: false } : course)),
-    }));
+  function makeOptional(rows: ScheduleRowKey[]) {
+    updatePlan(current().id, (item) => {
+      const courses = item.courses.map((course) => ({ ...course }));
+      makeCoursesOptional(rows, courses);
+      return { ...item, courses };
+    });
+    setEmptyHelp(null);
+    setMessage("Updated required courses. Generate schedules to see the new options.");
   }
 
   function applyScheduleMove(option: MoveOption) {
@@ -702,7 +704,7 @@ function EmptyGeneration({
 }: {
   help: ScheduleNoResults;
   termLabel: string;
-  onOptional: (keys: CourseKey[]) => void;
+  onOptional: (rows: ScheduleRowKey[]) => void;
   degree: import("@/lib/requirements").DegreePlan | null;
   semesterID: string | null;
   index: import("@/lib/catalog-index").CatalogIndex;
