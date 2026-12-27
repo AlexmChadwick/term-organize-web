@@ -10,6 +10,8 @@ import { runDegreeAudit } from "@/lib/degree/audit";
 import { course, emptyPlan, requirements, term } from "@/lib/degree/swift-fixtures";
 import { ResolvedPlan } from "@/lib/schedule/plan-edits";
 import { courseInputsFor } from "@/lib/schedule/generator";
+import { generate } from "@/lib/schedule/swift-fixtures";
+import { emptyPreferences, schedulePreferencesContext } from "@/lib/preferences";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
@@ -92,6 +94,39 @@ describe("variable credits", () => {
       [4, 4],
       [8, 8],
     ]);
+  });
+
+  it.each([[0.25, 16], [0.5, 17], [0.75, 17]])("rounds %s credits once per row for the survey and generator cap", (fraction, total) => {
+    const index = CatalogIndex.build(mergeCatalog({
+      term: { code: "202710", bannerDescription: "Fall" },
+      fresh: [
+        { subject: "CS", courseNumber: "8982", courseReferenceNumber: "10001", creditHours: 16 },
+        { subject: "CS", courseNumber: "8983", courseReferenceNumber: "10002", creditHours: fraction },
+      ],
+    }));
+    const schedule = makeSchedule([row("8982"), row("8983")]);
+    expect(new ResolvedPlan(schedule, index).credits.min).toBe(16 + fraction);
+    expect(schedulePreferencesContext(schedule, index)).toMatchObject({ requiredCredits: total, totalCredits: total });
+    const inputs = courseInputsFor(schedule.courses, { course: index.course.bind(index), sectionsFor: index.sectionsOf.bind(index) });
+    const result = generate(inputs, { ...emptyPreferences(), creditTarget: { lower: 16, upper: 16 } });
+    if (total === 16) expect(result.totalFound).toBe(1);
+    else expect(result.diagnostics.countProblem).toEqual({ kind: "creditsOverTarget", required: 17, limit: 16 });
+  });
+
+  it("counts a fixed pin on a variable course and the optional row's chosen credits", () => {
+    const base = { subject: "CS", courseNumber: "8982" };
+    const index = CatalogIndex.build(mergeCatalog({
+      term: { code: "202710", bannerDescription: "Fall" },
+      fresh: [
+        { ...base, courseReferenceNumber: "10001", creditHourLow: 1, creditHourHigh: 4, creditHours: 4 },
+        { ...base, courseReferenceNumber: "10002", creditHours: 1 },
+        { ...base, courseReferenceNumber: "10003", courseNumber: "8983", creditHourLow: 1, creditHourHigh: 8, creditHours: 4 },
+      ],
+    }));
+    const schedule = makeSchedule([{ ...row("8982"), pinnedCRN: " 10002 " }, { ...row("8983", 3), isRequired: false }]);
+    const inputs = courseInputsFor(schedule.courses, { course: index.course.bind(index), sectionsFor: index.sectionsOf.bind(index) });
+    expect(inputs.map(({ minCredits, maxCredits }) => [minCredits, maxCredits])).toEqual([[1, 1], [3, 3]]);
+    expect(schedulePreferencesContext(schedule, index)).toMatchObject({ requiredCredits: 1, totalCredits: 4, optionalCourseCount: 1 });
   });
 
   it("migrates saved rows and still loads them", () => {

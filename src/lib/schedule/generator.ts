@@ -20,7 +20,7 @@
  * Modified 2026-10-13: ported from Swift to TypeScript for the web.
  */
 
-import { scheduleCredits } from "@/lib/variable-credits";
+import { generatorCredits } from "@/lib/variable-credits";
 import type { Course, CourseKey, CourseSection, Meeting, ScheduleFilters } from "@/lib/models";
 import {
   dayIndices,
@@ -247,13 +247,8 @@ export interface ScheduleCatalogLookup {
   sectionByCrn(crn: string): CourseSection | null | undefined;
 }
 
-function roundCreditsUp(value: number | null | undefined): number {
-  if (value == null || !Number.isFinite(value)) return 0;
-  return Math.ceil(value);
-}
-
 /**
- * One entry per plan course, credits rounded up to whole credits.
+ * One entry per plan course, with the chosen credits rounded to the nearest integer.
  * A pin narrows that entry to its CRN. A pin that is no longer in the catalog
  * leaves the entry empty so generation stays locked to it and reports it unavailable.
  */
@@ -272,7 +267,7 @@ export function courseInputsFor(
       ? (all.find((section) => section.crn === pin) ??
         (lookedUp && sameKey({ subject: lookedUp.subject, number: lookedUp.number }, planCourse.key) ? lookedUp : null))
       : null;
-    const chosen = roundCreditsUp(scheduleCredits(planCourse, course, pinned));
+    const chosen = generatorCredits(planCourse, course, pinned);
     const input = courseInput(planCourse.key, pin ? (pinned ? [pinned] : []) : all, {
       isRequired: planCourse.isRequired,
       excludedCRNs: planCourse.excludedCRNs,

@@ -53,16 +53,25 @@ export function sectionCreditBounds(key: CourseKey, section?: SectionCredits | n
   });
 }
 
+type ScheduleCreditRow = { key: CourseKey; credits?: number | null; pinnedCRN?: string | null };
+type PinnedSection = SectionCredits & { crn: string };
+
 /** Resolve a schedule choice without turning the current default into a saved edit. */
 export function scheduleCredits(
-  row: { key: CourseKey; credits?: number | null; pinnedCRN?: string | null },
+  row: ScheduleCreditRow,
   course?: CourseCredits | null,
-  section?: (SectionCredits & { crn: string }) | null,
+  section?: PinnedSection | null,
 ): number | undefined {
   const pinned = section && section.crn === row.pinnedCRN?.trim() ? sectionCreditBounds(row.key, section) : null;
   const bounds = pinned ?? courseCreditBounds(course);
   if (!bounds) return row.credits ?? (course ? 4 : undefined);
   return row.credits == null ? defaultChosenCredits(bounds) : clampChosenCredits(row.credits, bounds.low, bounds.high);
+}
+
+/** The survey and generator count each resolved choice to the nearest whole credit. */
+export function generatorCredits(row: ScheduleCreditRow, course?: CourseCredits | null, section?: PinnedSection | null): number {
+  const chosen = scheduleCredits(row, course, section);
+  return chosen != null && Number.isFinite(chosen) ? Math.round(chosen) : 0;
 }
 
 /** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */

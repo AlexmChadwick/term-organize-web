@@ -7,9 +7,11 @@
  * Web port of Logic/Schedule/SchedulePreferences.swift.
  */
 
+import type { CatalogIndex } from "./catalog-index";
 import type { CourseSection, DaySet } from "./models";
 import { instructorDisplayName, sectionIsOnline } from "./models";
-import type { CourseCredits } from "./variable-credits";
+import type { SchedulePlan } from "./user";
+import { generatorCredits } from "./variable-credits";
 
 export type PreferenceStrength = "preferred" | "required";
 
@@ -535,12 +537,8 @@ export interface PreferencesSurveyContext {
  * A missing catalog yields an empty context.
  */
 export function schedulePreferencesContext(
-  plan: { courses: { key: { subject: string; number: string }; isRequired: boolean; excludedCRNs: readonly string[] }[] },
-  index: {
-    campusNames: readonly string[];
-    course(key: { subject: string; number: string }): CourseCredits | null | undefined;
-    sectionsOf(key: { subject: string; number: string }): { crn: string; instructors?: { name: string }[] | null }[];
-  } | null,
+  plan: Pick<SchedulePlan, "courses">,
+  index: Pick<CatalogIndex, "campusNames" | "course" | "sectionsOf"> | null,
 ): PreferencesSurveyContext {
   const empty: PreferencesSurveyContext = { campusNames: [], instructors: [], optionalCourseCount: 0, requiredCredits: 0, totalCredits: 0 };
   if (!index) return empty;
@@ -554,13 +552,14 @@ export function schedulePreferencesContext(
   let totalCredits = 0;
   for (const planCourse of plan.courses) {
     const course = index.course(planCourse.key);
-    const least = Math.ceil(course?.minCredits ?? 0);
-    const most = Math.ceil(course?.maxCredits ?? 0);
-    if (planCourse.isRequired) requiredCredits += least;
+    const sections = index.sectionsOf(planCourse.key);
+    const pin = planCourse.pinnedCRN?.trim();
+    const chosen = generatorCredits(planCourse, course, pin ? sections.find((section) => section.crn === pin) : null);
+    if (planCourse.isRequired) requiredCredits += chosen;
     else optionalCourseCount += 1;
-    totalCredits += Math.max(least, most);
+    totalCredits += chosen;
     const excluded = new Set(planCourse.excludedCRNs);
-    for (const section of index.sectionsOf(planCourse.key)) {
+    for (const section of sections) {
       if (excluded.has(section.crn)) continue;
       for (const instructor of section.instructors ?? []) {
         const option = byName.get(instructor.name) ?? {
