@@ -194,3 +194,12 @@ function makeSchedule(courses: PlanCourse[], termCode = "202710"): SchedulePlan 
 function withData(plan: ReturnType<typeof emptyPlan>, plans: SchedulePlan[]): UserData {
   return { ...emptyUserData(), degreePlans: [plan], plans };
 }
+
+it("keeps fractional credits when the Banner span has no whole choice and accepts reversed bounds", () => {
+  expect(defaultChosenCredits({ low: 0.5, high: 0.5, creditHours: null })).toBe(0.5);
+  expect(defaultChosenCredits({ low: 4, high: 0, creditHours: 0 })).toBe(0);
+  expect(defaultChosenCredits({ low: 4, high: 1, creditHours: 8 })).toBe(1);
+  expect(clampChosenCredits(0.5, 0.25, 0.75)).toBe(0.25);
+  expect(clampChosenCredits(0.7, 0.75, 0.25)).toBe(0.75);
+  expect(clampChosenCredits(3.4, 4, 1)).toBe(3);
+});

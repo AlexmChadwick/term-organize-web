@@ -38,17 +38,20 @@ export function bannerCreditBounds(section: {
 /** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
 export function defaultChosenCredits(bounds: CreditBounds): number {
   const hours = bounds.creditHours;
-  if (hours != null && hours >= bounds.low && hours <= bounds.high) return clampChosenCredits(hours, bounds.low, bounds.high);
-  return clampChosenCredits(bounds.low, bounds.low, bounds.high);
+  const low = Math.min(bounds.low, bounds.high);
+  const high = Math.max(bounds.low, bounds.high);
+  return clampChosenCredits(hours != null && hours >= low && hours <= high ? hours : low, low, high);
 }
 
-/** Whole number inside low through high. */
+/** Swift CreditSpan.clamp uses the nearer endpoint if there is no whole number. */
 export function clampChosenCredits(value: number, low: number, high: number): number {
-  const least = Math.ceil(low);
-  const most = Math.floor(high);
-  const fallback = Number.isFinite(least) ? least : 0;
-  if (!Number.isFinite(value)) return fallback;
-  if (most < least) return least;
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return 0;
+  const lower = Math.min(low, high);
+  const upper = Math.max(low, high);
+  const least = Math.ceil(lower);
+  const most = Math.floor(upper);
+  if (!Number.isFinite(value)) value = lower;
+  if (most < least) return Math.abs(value - lower) <= Math.abs(upper - value) ? lower : upper;
   return Math.min(most, Math.max(least, Math.round(value)));
 }
 

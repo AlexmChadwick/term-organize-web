@@ -263,6 +263,7 @@ export function catalogCodesContain(items: { code: string }[], course: CourseKey
 // MARK: - Wire format
 
 export interface BannerSection {
+  term?: string | null;
   courseReferenceNumber: string;
   partOfTerm?: string | null;
   courseNumber: string;
@@ -380,8 +381,8 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       .flatMap((m) => m.faculty ?? [])
       .map(facultyToInstructor)
       .filter((i): i is Instructor => i != null);
-    const prior = previous.get(s.courseReferenceNumber);
-    const credits = bannerCreditBounds(s);
+    const candidate = previous.get(s.courseReferenceNumber);
+    const prior = candidate?.subject === s.subject && candidate.number === s.courseNumber ? candidate : undefined;
     const group = blank(s.crossList);
     const crossList = (group ? crossLists.get(group) ?? [] : []).filter((crn) => crn !== s.courseReferenceNumber);
     return {
@@ -408,9 +409,11 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       description: prior?.description ?? null,
       prereqs: prior?.prereqs ?? null,
       coreqs: prior?.coreqs ?? null,
-      creditLow: credits.low,
-      creditHigh: credits.high,
-      creditHours: credits.creditHours,
+      // Keep Banner's optional fields. Only course stubs need concrete bounds.
+      creditLow: s.creditHourLow,
+      creditHigh: s.creditHourHigh,
+      creditHours: s.creditHours,
+      creditHourIndicator: s.creditHourIndicator,
       restrictions: prior?.restrictions,
     };
   });
@@ -482,34 +485,22 @@ export function mergeCatalog(options: {
   now?: number;
 }): TermCatalog {
   const now = options.now ?? Date.now() / 1000;
-  const existing = options.existing ?? null;
+  const existing = options.existing?.term.code === options.term.code ? options.existing : null;
   const previousSections = new Map((existing?.sections ?? []).map((section) => [section.crn, section]));
   const previousCourses = new Map((existing?.courses ?? []).map((course) => [keyId(course), course]));
   const sections = sectionsFromBanner(options.fresh, previousSections);
   const { courses: stubs, attributes: freshAttributes } = stubCourses(options.fresh);
   const courses = stubs.map((stub) => {
     const id = keyId(stub);
-    const known = previousCourses.get(id);
+    const known = previousCourses.get(id) ?? options.knowledge?.get(id);
     if (known) {
       return {
         ...known,
         minCredits: stub.minCredits,
         maxCredits: stub.maxCredits,
-        defaultCredits: stub.defaultCredits ?? known.defaultCredits,
+        defaultCredits: stub.defaultCredits,
         attributes: stub.attributes,
         specialTopics: known.specialTopics || stub.specialTopics,
-      };
-    }
-    const borrowed = options.knowledge?.get(id);
-    if (borrowed) {
-      return {
-        ...borrowed,
-        minCredits: stub.minCredits,
-        maxCredits: stub.maxCredits,
-        defaultCredits: stub.defaultCredits ?? borrowed.defaultCredits,
-        attributes: stub.attributes,
-        specialTopics: borrowed.specialTopics || stub.specialTopics,
-        postreqs: [],
       };
     }
     return stub;

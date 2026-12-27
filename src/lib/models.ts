@@ -10,7 +10,7 @@
  * SearchNEU contributors, AGPL-3.0, modified for this app.
  *
  * CourseKey identity is `subject + " " + number`. Use `keyId` / `sameKey` in sets
- * and maps — object identity is not value identity.
+ * and maps to compare keys by value.
  */
 
 export interface CourseKey {
@@ -549,6 +549,8 @@ export interface CourseSection {
   creditHigh?: number | null;
   /** Banner `creditHours` default for this section. */
   creditHours?: number | null;
+  /** Banner reports "TO" for a range. */
+  creditHourIndicator?: string | null;
   /** Loaded restriction lists. Null or omitted means not loaded yet. */
   restrictions?: import("./restrictions").SectionRestriction[] | null;
 }
