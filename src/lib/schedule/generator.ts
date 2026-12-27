@@ -414,7 +414,7 @@ export interface CourseReport {
   remainingSections: number;
   rejections: Partial<Record<ScheduleFilterReason, number>>;
   isBlocked: boolean;
-  /** Set when a pinned CRN is not in this term's catalog. The row stays locked to it. */
+  /** Set when the CRN is unavailable for this course in this term. */
   unavailableCRN?: string;
 }
 
@@ -847,18 +847,26 @@ function run(
 
   const kept: CourseSection[][] = [];
   const reports: CourseReport[] = [];
-  const pinnedElsewhere = new Set(courses.map((course) => course.pinnedCRN?.trim()).filter(Boolean));
+  const pinsByCourse = new Map<string, Set<string>>();
+  for (const course of courses) {
+    const pin = course.pinnedCRN?.trim();
+    if (!pin) continue;
+    const id = keyId(course.key);
+    const pins = pinsByCourse.get(id) ?? new Set<string>();
+    pins.add(pin);
+    pinsByCourse.set(id, pins);
+  }
   for (const course of courses) {
     // A pin narrows the candidates before the same hard rules apply to every row.
     const pin = course.pinnedCRN?.trim();
+    const reserved = pinsByCourse.get(keyId(course.key));
     const candidates = pin
       ? course.sections.filter((section) => section.crn === pin && sameKey(section, course.key))
-      : course.sections;
+      : reserved ? course.sections.filter((section) => !reserved.has(section.crn)) : course.sections;
     const remaining: CourseSection[] = [];
     const rejections: Partial<Record<ScheduleFilterReason, number>> = {};
     const excluded = course.excludedCRNs ?? EMPTY_EXCLUSIONS;
     for (const section of candidates) {
-      if (!pin && pinnedElsewhere.has(section.crn)) continue;
       const reasons = rejectionReasons(section, filters, preferences, excluded);
       if (reasons === 0) {
         remaining.push(section);
@@ -1214,7 +1222,7 @@ export class ScheduleBlockerAnalysis {
   requiredCount = 0;
   notOffered: CourseKey[] = [];
   filteredOut: CourseKey[] = [];
-  /** Pinned CRNs that are no longer in the catalog. The row stays locked. */
+  /** Pinned CRNs unavailable for their course. The row stays locked. */
   unavailable: { key: CourseKey; crn: string }[] = [];
   options: ScheduleBlockerOption[] = [];
   conflictingPairs: ConflictPair[] = [];

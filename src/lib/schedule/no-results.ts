@@ -151,7 +151,7 @@ export const ScheduleNoResultsText = {
         result.push({
           symbol: "lock",
           title: `${keyId(report.key)} is unavailable`,
-          detail: `CRN ${report.unavailableCRN} is no longer in the ${termName} catalog. Another section was not substituted.`,
+          detail: `CRN ${report.unavailableCRN} is unavailable for ${keyId(report.key)} in ${termName}. Another section was not substituted.`,
         });
       } else if (report.totalSections === 0) {
         result.push({
@@ -291,9 +291,12 @@ export function rejectionText(report: CourseReport, diagnostics: ScheduleDiagnos
     }
   };
 
+  if (total === 1) {
+    const reasons = ordered.map(([reason]) => phrase(reason, false));
+    return `Its only section ${new Intl.ListFormat("en-US").format(reasons)}.`;
+  }
   const only = ordered[0]!;
   if (ordered.length === 1 && only[1] === total) {
-    if (total === 1) return `Its only section ${phrase(only[0], false)}.`;
     return `All ${total} sections ${phrase(only[0], true)}.`;
   }
   const parts = ordered.map(([reason, count]) => `${count} ${phrase(reason, count !== 1)}`);

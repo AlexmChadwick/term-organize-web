@@ -123,7 +123,7 @@ describe("CRN pins", () => {
     expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall 2026")).toEqual([{
       symbol: "lock",
       title: "CS 5976 is unavailable",
-      detail: "CRN 999 is no longer in the Fall 2026 catalog. Another section was not substituted.",
+      detail: "CRN 999 is unavailable for CS 5976 in Fall 2026. Another section was not substituted.",
     }]);
 
     const other = course("B", "2", [section("555", "B", "2", [2], 9, 10)]);
@@ -149,7 +149,7 @@ describe("CRN pins", () => {
     });
     expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall 2026")[0]).toMatchObject({
       title: "No CS 5976 sections left",
-      detail: "Of 1 sections: 1 is skipped by you, 1 is full or low on seats, 1 meets on a day you want off.",
+      detail: "Its only section is skipped by you, is full or low on seats, and meets on a day you want off.",
     });
   });
 
@@ -162,8 +162,32 @@ describe("CRN pins", () => {
     const [missing, blank] = courseInputsFor([entry("CS", "5976", " 111 "), entry("CS", "5976", " ")], index);
     expect(missing).toMatchObject({ pinnedCRN: "111", sections: [] });
     expect(blank).toMatchObject({ pinnedCRN: null, sections: topics });
+    expect(ScheduleNoResultsText.reasons(generate([missing!]).diagnostics, "Fall 2026")[0]?.detail)
+      .toBe("CRN 111 is unavailable for CS 5976 in Fall 2026. Another section was not substituted.");
     const optional = generate([{ ...missing!, isRequired: false }]);
     expect(ScheduleNoResultsText.reasons(optional.diagnostics, "Fall 2026")).toEqual([]);
+  });
+
+  it("lets the new course use a CRN still pinned by an unavailable optional row", () => {
+    const reassigned = section("111", "B", "2", [2], 10, 11);
+    const inputs = courseInputsFor([{ ...entry("A", "1", "111"), isRequired: false }, entry("B", "2")], {
+      course: () => null,
+      sectionsFor: (key) => key.subject === "B" ? [reassigned] : [],
+      sectionByCrn: () => reassigned,
+    });
+    const result = generate(inputs);
+    expect(result.diagnostics.courses[0]?.unavailableCRN).toBe("111");
+    expect(result.diagnostics.courses[1]).toMatchObject({ totalSections: 1, remainingSections: 1 });
+    expect(result.schedules.map((item) => item.crns)).toEqual([["111"]]);
+  });
+
+  it("counts only unreserved candidates for an unpinned sibling", () => {
+    const result = generate([
+      { ...course("CS", "5976", topics), pinnedCRN: " 111 " },
+      course("CS", "5976", topics),
+    ]);
+    expect(result.diagnostics.courses[1]).toMatchObject({ totalSections: 2, remainingSections: 2 });
+    expect(result.schedules.map((item) => item.crns)).toEqual([["111", "222"], ["111", "333"]]);
   });
 
   it("catalog refresh keeps the pinned CRN when the payload only has other sections", () => {
