@@ -27,20 +27,21 @@ export async function idbGetCatalog(term: string): Promise<TermCatalog | null> {
   if (typeof indexedDB === "undefined") return null;
   try {
     const db = await openDb();
-    return await new Promise((resolve, reject) => {
+    const cached = await new Promise<TermCatalog | undefined>((resolve, reject) => {
       const tx = db.transaction(STORE, "readonly");
       const req = tx.objectStore(STORE).get(term);
-      // A catalog saved before email filtering can still sit in this cache.
-      req.onsuccess = () => resolve(req.result ? normalizeBundledCatalog(req.result as TermCatalog) : null);
+      req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
+    // Normalize inside the try block so corrupt records count as cache misses.
+    return cached ? normalizeBundledCatalog(cached, term) : null;
   } catch {
     return null;
   }
 }
 
 export async function idbSetCatalog(term: string, catalog: TermCatalog): Promise<void> {
-  if (typeof indexedDB === "undefined") return;
+  if (typeof indexedDB === "undefined" || catalog.term?.code !== term) return;
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {

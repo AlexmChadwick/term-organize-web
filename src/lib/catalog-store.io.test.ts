@@ -68,3 +68,11 @@ describe("catalog store normalizes dirty data on every path", () => {
     expect(emails(decodeCatalogArchive(encoded))).toEqual(EXPECTED);
   });
 });
+
+it("ignores bundled and downloaded files whose embedded term differs from the filename", async () => {
+  const payload = JSON.stringify(dirtyCatalog("990005"));
+  writeFileSync(path.join(dir, "data", "term-990006.json.gz"), gzipSync(payload));
+  writeFileSync(path.join(dir, "data", "built", "term-990006.json"), payload);
+  expect(await loadBundledCatalog("990006")).toBeNull();
+  expect(await loadBuiltCatalog("990006")).toBeNull();
+});

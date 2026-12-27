@@ -38,7 +38,10 @@ export function normalizeMeeting(meeting: Meeting): Meeting {
 }
 
 /** Filters instructor emails while preserving omitted and null fields. */
-export function normalizeBundledCatalog(catalog: TermCatalog): TermCatalog {
+export function normalizeBundledCatalog(catalog: TermCatalog, expectedTerm?: string): TermCatalog {
+  if (expectedTerm != null && catalog?.term?.code !== expectedTerm) {
+    throw new Error("The catalog does not match the requested term.");
+  }
   return normalizeWaitlist({
     ...catalog,
     sections: catalog.sections.map((section) => ({

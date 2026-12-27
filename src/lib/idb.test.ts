@@ -152,3 +152,14 @@ describe("IndexedDB catalog cache", () => {
     expect(JSON.stringify(stored)).not.toMatch(/gmail|husky/);
   });
 });
+
+it("treats wrong-term and malformed records as misses and never writes across term keys", async () => {
+  const dirty = dirtyCatalog();
+  const records = installStub();
+  records.set("202735", dirty);
+  records.set("202730", { ...dirty, sections: null });
+  expect(await idbGetCatalog("202735")).toBeNull();
+  expect(await idbGetCatalog("202730")).toBeNull();
+  await idbSetCatalog("202710", dirty);
+  expect(records.has("202710")).toBe(false);
+});

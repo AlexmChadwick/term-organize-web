@@ -21,7 +21,7 @@ export async function loadBundledCatalog(term: string): Promise<TermCatalog | nu
   if (cached) return cached;
   try {
     const json = gunzipSync(await readFile(bundledPath(term))).toString("utf8");
-    const catalog = normalizeBundledCatalog(JSON.parse(json) as TermCatalog);
+    const catalog = normalizeBundledCatalog(JSON.parse(json) as TermCatalog, term);
     memory.set(`bundled:${term}`, catalog);
     return catalog;
   } catch {
@@ -33,7 +33,7 @@ export async function loadBuiltCatalog(term: string): Promise<TermCatalog | null
   const cached = memory.get(`built:${term}`);
   if (cached) return cached;
   try {
-    const catalog = normalizeBundledCatalog(JSON.parse(await readFile(builtCatalogPath(term), "utf8")) as TermCatalog);
+    const catalog = normalizeBundledCatalog(JSON.parse(await readFile(builtCatalogPath(term), "utf8")) as TermCatalog, term);
     memory.set(`built:${term}`, catalog);
     return catalog;
   } catch {
