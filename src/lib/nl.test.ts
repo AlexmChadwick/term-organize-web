@@ -167,6 +167,8 @@ describe("class format", () => {
     ["face-to-face", "inPerson"], ["remote or online", "online"],
     ["online, not hybrid", "online"], ["in person but no online", "inPerson"],
     ["avoid in-person, prefer remote", "online"],
+    ["avoid online or hybrid but prefer in person", "inPerson"],
+    ["no hybrid and I prefer remote", "online"],
   ] as const)("reads %s", (phrase, format) => {
     const { draft, preferences } = interpretPreferences(phrase + " classes");
     expect(draft.format).toBe(format);
@@ -174,15 +176,17 @@ describe("class format", () => {
     expect(preferences.formatStrength).toBe("preferred");
   });
 
-  it.each(["no online classes", "avoid hybrid", "I don't want in person", "virtualization",
+  it.each(["No online or hybrid classes", "avoid virtual and hybrid", "neither remote nor hybrid",
+    "without online, hybrid, or in-person classes", "I don't want online classes or hybrid sections",
+    "no online classes", "avoid hybrid", "I don't want in person", "virtualization",
     "zooming", "remotely", "fewer days on campus", "online or in person", ""])(
     "keeps the existing format for %s", (text) => {
       const base = emptyPreferences();
-      base.format = "hybrid";
+      base.format = "inPerson";
       base.formatStrength = "required";
       const { preferences, draft } = interpretPreferences(text, base);
       expect(draft.format).toBeUndefined();
-      expect(preferences.format).toBe("hybrid");
+      expect(preferences.format).toBe("inPerson");
       expect(preferences.formatStrength).toBe("required");
     },
   );
@@ -223,6 +227,11 @@ describe("independent wishes", () => {
     ["prefer early mornings", { earlyMorning: "prefer" }],
     ["prefer mornings", { morning: "prefer" }],
     ["no mornings", { earlyMorning: "avoid", morning: "avoid" }],
+    ["No mornings and afternoons", { earlyMorning: "avoid", morning: "avoid", afternoon: "avoid" }],
+    ["avoid afternoons or evenings", { afternoon: "avoid", evening: "avoid", night: "avoid" }],
+    ["avoid noon, afternoons, and nights", { midday: "avoid", afternoon: "avoid", night: "avoid" }],
+    ["no mornings and prefer afternoons", { earlyMorning: "avoid", morning: "avoid", afternoon: "prefer" }],
+    ["prefer evenings and nights but avoid mornings", { evening: "prefer", night: "prefer", morning: "avoid", earlyMorning: "avoid" }],
     ["prefer noon", { midday: "prefer" }],
     ["prefer 12pm", { midday: "prefer" }],
     ["prefer afternoons", { afternoon: "prefer" }],
@@ -241,6 +250,11 @@ describe("independent wishes", () => {
     ["up to three classes a day", 3, undefined],
     ["after 9, 2 classes and 4 hours per day", 2, 240],
     ["8 classes and twelve hours daily", 8, 720],
+    ["daily max 2 classes and 5 hours", 2, 300],
+    ["at most 2 classes per day and 4 hours per week", 2, undefined],
+    ["I work 5 hours a week and take 3 classes each day", 3, undefined],
+    ["I take 5 classes this term and want 2 hours per day", undefined, 120],
+    ["I take 5 classes this term. Keep a lunch break every day", undefined, undefined],
     ["9 classes and 13 hours daily", undefined, undefined],
     ["two classes", undefined, undefined],
     ["after 3pm, fewer classes each day", undefined, undefined],
@@ -249,6 +263,16 @@ describe("independent wishes", () => {
     expect(preferences.maxClassesPerDay).toBe(classes);
     expect(preferences.maxMinutesPerDay).toBe(minutes);
     expect(preferences.dayLayout).toBe("noPreference");
+  });
+
+  it("keeps the saved class cap when only the hours have a daily limit", () => {
+    const base = emptyPreferences();
+    base.maxClassesPerDay = 3;
+    const { preferences, draft, summary } = interpretPreferences("I take 5 classes this term, max 2 hours per day", base);
+    expect(preferences.maxClassesPerDay).toBe(3);
+    expect(preferences.maxMinutesPerDay).toBe(120);
+    expect(draft.maxClassesPerDay).toBeUndefined();
+    expect(summary).toEqual(["Up to 2 hours a day"]);
   });
 
   it.each([

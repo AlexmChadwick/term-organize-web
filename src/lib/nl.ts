@@ -48,18 +48,33 @@ const BAND_CUES: [TimeBand, RegExp][] = [
   ["night", /\b(?:nights?|late class(?:es)?|[789] ?pm)\b/],
 ];
 
+// A bare list connector carries the same request forward. New wording such as
+// "and prefer" or "but avoid" starts a separate request.
+function* cueContexts(text: string, cues: RegExp) {
+  let end = 0;
+  let prefix = "";
+  for (const match of text.matchAll(cues)) {
+    const gap = text.slice(end, match.index);
+    if (!end || !/^(?:class(?:es)? |sections? )?(?:,|,? *(?:and|or|nor|&|\/))$/.test(gap.trim())) {
+      prefix = gap.split(/[,;.\n]|\b(?:and|or|but)\b/).at(-1)!;
+    }
+    yield { word: match[0], prefix };
+    end = match.index + match[0].length;
+  }
+}
+
 function readBands(text: string, draft: PreferenceDraft) {
-  for (const part of draftClauses(text)) {
-    const avoid = /\b(avoid|no|not|don't|dont|hate|without|skip)\b/.test(part);
+  const cues = new RegExp(BAND_CUES.map(([, pattern]) => pattern.source).join("|"), "g");
+  for (const { word, prefix } of cueContexts(text, cues)) {
+    const part = prefix + word;
+    const avoid = /\b(avoid|no|not|don't|dont|hate|without|skip|neither)\b/.test(part);
     const prefer = /\b(prefer|like|love|only|want|classes in|mornings|afternoons|in the morning|in the afternoon)\b/.test(part);
     if (!avoid && !prefer) continue;
-    for (const [band, pattern] of BAND_CUES) {
-      if (!pattern.test(part)) continue;
-      const bands = avoid ? draft.avoidedTimes : draft.preferredTimes;
-      bands.push(band);
-      if (avoid && band === "morning") bands.push("earlyMorning");
-      if (avoid && band === "evening") bands.push("night");
-    }
+    const [band] = BAND_CUES.find(([, pattern]) => pattern.test(word))!;
+    const bands = avoid ? draft.avoidedTimes : draft.preferredTimes;
+    bands.push(band);
+    if (avoid && band === "morning") bands.push("earlyMorning");
+    if (avoid && band === "evening") bands.push("night");
   }
   draft.avoidedTimes = [...new Set(draft.avoidedTimes)];
   draft.preferredTimes = [...new Set(draft.preferredTimes)].filter((band) => !draft.avoidedTimes.includes(band));
@@ -107,16 +122,25 @@ function extractBounds(text: string, draft: PreferenceDraft): string {
   });
 }
 
-const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12 };
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const AMOUNT = new RegExp("\\b(\\d+|" + Object.keys(NUMBER_WORDS).join("|") + ") (class(?:es)?|hours?(?: of class(?:es)?)?)\\b", "g");
+const AMOUNT_GROUP = new RegExp(AMOUNT.source + "(?: (?:and|or|&) " + AMOUNT.source + ")*", "g");
+const PER_DAY = /(?:per day|a day|each day|every day|in a day|in one day|daily|(?:on )?(?:the )?same day)\b/;
+const DAILY_PREFIX = new RegExp("\\b" + PER_DAY.source + "[,:]? (?:(?:max|at most|up to|no more than) )?$");
+const DAILY_SUFFIX = new RegExp("^ " + PER_DAY.source);
 
-function readDailyLimits(text: string, draft: PreferenceDraft) {
-  if (!mentionsCue(text, GROUND_CUES.perDay)) return;
-  for (const match of text.matchAll(/\b(\w+) (class(?:es)?|hours?)\b/g)) {
-    const word = match[1]!;
-    const n = NUMBER_WORDS[word] ?? Number(word);
-    if (n >= 1 && n <= 8 && match[2]!.startsWith("class")) draft.maxClassesPerDay = n;
-    if (n >= 1 && n <= 12 && match[2]!.startsWith("hour")) draft.maxHoursPerDay = n;
+function dailyLimits(text: string) {
+  const limits: Pick<PreferenceDraft, "maxClassesPerDay" | "maxHoursPerDay"> = {};
+  for (const group of text.matchAll(AMOUNT_GROUP)) {
+    // A single "per day" can qualify "2 classes and 4 hours", but not a term total elsewhere.
+    if (!DAILY_PREFIX.test(text.slice(0, group.index)) && !DAILY_SUFFIX.test(text.slice(group.index + group[0].length))) continue;
+    for (const [, word, unit] of group[0].matchAll(AMOUNT)) {
+      const n = NUMBER_WORDS[word] ?? Number(word);
+      if (n >= 1 && n <= 8 && unit.startsWith("class")) limits.maxClassesPerDay = n;
+      if (n >= 1 && n <= 12 && unit.startsWith("hour")) limits.maxHoursPerDay = n;
+    }
   }
+  return limits;
 }
 
 const DAY = /\b(?:sun|mon|tue|wed|thu|fri|sat|tues|thurs?|(?:satur|sun|mon|tues|wednes|thurs|fri)days?|weekends?)\b/;
@@ -166,12 +190,11 @@ function requestedDaysOff(text: string): number[] {
 function requestedFormat(text: string): PreferenceDraft["format"] {
   const formats = new Set<NonNullable<PreferenceDraft["format"]>>();
   const cues = new RegExp("\\b(?:" + GROUND_CUES.format.join("|") + ")\\b", "g");
-  for (const match of text.matchAll(cues)) {
-    const before = text.slice(0, match.index);
-    if (/\b(?:no|not|avoid|without|don't want|hate|skip)(?: any)? $/.test(before)) continue;
-    if (match[0] === "on campus" && /\bdays $/.test(before)) continue;
-    if (match[0] === "hybrid") formats.add("hybrid");
-    else if (/^(online|remote|virtual|zoom)$/.test(match[0])) formats.add("online");
+  for (const { word, prefix } of cueContexts(text, cues)) {
+    if (/\b(?:no|not|avoid|without|don't want|dont want|hate|skip|neither)(?: any)? $/.test(prefix)) continue;
+    if (word === "on campus" && /\bdays $/.test(prefix)) continue;
+    if (word === "hybrid") formats.add("hybrid");
+    else if (/^(online|remote|virtual|zoom)$/.test(word)) formats.add("online");
     else formats.add("inPerson");
   }
   // A single format cannot represent a choice between multiple alternatives.
@@ -190,7 +213,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
     if (/spread|evenly|all week/.test(text)) draft.layout = "spreadOut";
     else draft.layout = "fewerDays";
   }
-  readDailyLimits(text, draft);
+  Object.assign(draft, dailyLimits(text));
   if (mentionsCue(text, GROUND_CUES.breaks)) {
     if (/walk|between building|travel|time to get/.test(text)) draft.breaks = "timeToWalk";
     else draft.breaks = "avoidBackToBack";
@@ -457,7 +480,6 @@ const GROUND_CUES = {
   seats: ["seat", "waitlist", "wait list", "wait-list", "capacity", "full class", "full section", "open section", "open class", "closed class"],
   breaks: ["back to back", "back-to-back", "walk", "between class", "between building", "break between", "gap", "rush", "far apart", "time to get", "travel"],
   lunch: ["lunch", "meal", " eat "],
-  perDay: ["per day", "a day", "each day", "every day", "in a day", "in one day", "daily", "same day"],
   layout: ["few days", "fewer days", "fewest days", "spread", "evenly", "compact", "long weekend", "bunch", "pack ", "cram", "consolidat", "every day", "each day", "all week", "days a week", "days per week", "days on campus"],
   timeLimit: ["before", "after", "earlier than", "later than", "start", "finish", "end by", "done by", "out by", "no classes", "nothing"],
   weekday: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
@@ -466,8 +488,6 @@ const GROUND_CUES = {
   firm: ["must", "have to", "has to", "need to", "i need", "can't", "can’t", "cannot", "can not", "no way", "never", "always", "required", "i work", "my job", "my shift", "shifts", "only available"],
   soft: ["ideally", "prefer", "if possible", "if i can", "if it's possible", "would like", "i'd like", "i’d like", "id like", "rather", "hopefully", "try to", "nice if", "would be nice", "wish"],
 };
-
-const QUANTITY_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "twelve", "couple", "no more than", "at most", "max"];
 
 function mentionsCue(text: string, cues: readonly string[]): boolean {
   return cues.some((cue) => text.includes(cue));
@@ -479,10 +499,6 @@ function draftClauses(text: string): string[] {
     parts = parts.flatMap((part) => part.split(separator));
   }
   return parts.map((part) => part.trim()).filter((part) => part.length > 0);
-}
-
-function hasQuantity(text: string): boolean {
-  return /\d/.test(text) || QUANTITY_WORDS.some((word) => text.includes(word));
 }
 
 const ENGLISH_WORDS = new Set(
@@ -521,9 +537,9 @@ export function groundDraft(draft: SchedulePreferencesDraft, description: string
   if (!mentionsCue(text, GROUND_CUES.breaks)) copy.breaks = undefined;
   if (!mentionsCue(text, GROUND_CUES.lunch)) copy.wantsLunchBreak = undefined;
   if (!mentionsCue(text, GROUND_CUES.layout)) copy.layout = undefined;
-  const perDay = mentionsCue(text, GROUND_CUES.perDay) && hasQuantity(text);
-  if (!(perDay && text.includes("class"))) copy.maxClassesPerDay = undefined;
-  if (!(perDay && text.includes("hour"))) copy.maxHoursPerDay = undefined;
+  const limits = dailyLimits(text);
+  if (copy.maxClassesPerDay !== limits.maxClassesPerDay) copy.maxClassesPerDay = undefined;
+  if (copy.maxHoursPerDay !== limits.maxHoursPerDay) copy.maxHoursPerDay = undefined;
   const clauses = draftClauses(text);
   const limitClauses = clauses.filter((clause) => mentionsCue(clause, GROUND_CUES.timeLimit));
   copy.timeLimitsAreFlexible = limitClauses.length > 0 && limitClauses.every((clause) => mentionsCue(clause, GROUND_CUES.soft) && !mentionsCue(clause, GROUND_CUES.firm));
