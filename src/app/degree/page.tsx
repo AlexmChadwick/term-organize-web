@@ -35,6 +35,17 @@ export default function DegreePage() {
   const [pending, setPending] = useState<{ incoming: DegreePlan; skipped: number; matchID: string } | null>(null);
   const [keepStudent, setKeepStudent] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const importChoices = useRef<HTMLElement>(null);
+  const fileRead = useRef(0);
+  const importContext = useRef({ plans: user.degreePlans, index, termCode });
+  useEffect(() => {
+    importContext.current = { plans: user.degreePlans, index, termCode };
+  }, [user.degreePlans, index, termCode]);
+  useEffect(() => {
+    if (pending) importChoices.current?.focus();
+  }, [pending]);
+
   const [loaded, setLoaded] = useState<{ planID: string; requirements: ProgramRequirements } | null>(null);
   const requirements = plan && loaded?.planID === plan.id
     && loaded.requirements.year.startYear === plan.catalogYear
@@ -128,23 +139,26 @@ export default function DegreePage() {
   }
 
   function importPlan(incoming: DegreePlan, skipped: number, existing?: DegreePlan) {
+    const { plans, index, termCode } = importContext.current;
     const imported = preparePlanImport(incoming, existing, index && index.catalog.term.code === termCode
       ? { termCode, course: (key) => index.course(key) }
       : undefined);
+    if (!existing) imported.name = uniqueName(imported.name, plans.map((item) => item.name));
     updateUser((prev) => {
       if (existing) {
         return { ...prev, degreePlans: prev.degreePlans.map((item) => item.id === existing.id ? imported : item) };
       }
-      const name = uniqueName(imported.name, prev.degreePlans.map((item) => item.name));
-      return { ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, { ...imported, name }], imported.id) };
+      return { ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, imported], imported.id) };
     });
     setPending(null);
-    setNotice(skipped ? `Imported with ${skipped} skipped lines.` : `Imported ${incoming.name}.`);
+    setNotice(`Imported ${imported.name}.` + (skipped ? ` Skipped ${skipped} lines.` : ""));
+    fileInput.current?.focus();
   }
 
   const match = pending && user.degreePlans.find((item) => item.id === pending.matchID);
 
   async function onFile(file: File) {
+    const read = ++fileRead.current;
     setPending(null);
     setNotice(null);
     setKeepStudent(false);
@@ -153,11 +167,13 @@ export default function DegreePage() {
       const header = new TextDecoder().decode(bytes.slice(0, 5));
       const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf" || header.startsWith("%PDF");
       const text = isPdf ? await (await import("@/lib/pdf-text")).textFromPDF(bytes) : new TextDecoder().decode(bytes);
+      if (fileRead.current !== read) return;
       const parsed = parseDegreePlanText(text, undefined, keepStudent);
-      const existing = matchingPlan(user.degreePlans, parsed.plan);
+      const existing = matchingPlan(importContext.current.plans, parsed.plan);
       if (existing) setPending({ incoming: parsed.plan, skipped: parsed.skippedLines.length, matchID: existing.id });
       else importPlan(parsed.plan, parsed.skippedLines.length);
     } catch (error) {
+      if (fileRead.current !== read) return;
       setNotice(error instanceof DegreeImportError ? error.message : "Could not read that file.");
     }
   }
@@ -254,10 +270,11 @@ export default function DegreePage() {
             <input type="checkbox" checked={keepStudent} onChange={(event) => setKeepStudent(event.target.checked)} />
             Save student name and ID with the next imported plan
           </label>
-          <label className="btn ghost cursor-pointer">
+          <label className="btn ghost cursor-pointer focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-2">
             Import PDF or text
             <input
-              className="hidden"
+              ref={fileInput}
+              className="sr-only"
               type="file"
               accept="application/pdf,text/plain,.pdf,.txt"
               onChange={(event) => {
@@ -270,19 +287,30 @@ export default function DegreePage() {
         </div>
       </header>
       {pending ? (
-        <section className="card grid gap-2 p-4">
-          <p>A plan named {pending.incoming.name} already exists for this program. Updating replaces its courses and student details, keeping requirements, substitutions and equivalences.</p>
+        <section
+          className="card grid gap-2 p-4"
+          role="group"
+          aria-label="Import options"
+          aria-describedby="import-match"
+          tabIndex={-1}
+          ref={importChoices}
+        >
+          <p id="import-match">A plan named {pending.incoming.name} already exists for this program. Updating replaces its courses and student details, keeping requirements, substitutions and equivalences.</p>
           {pending.skipped > 0 ? <p>{pending.skipped} lines could not be read.</p> : null}
           <div className="flex flex-wrap gap-2">
             <Button type="button" onClick={() => importPlan(pending.incoming, pending.skipped)}>Import as new plan</Button>
             {match && matchingPlan([match], pending.incoming) ? (
               <Button type="button" variant="ghost" onClick={() => importPlan(pending.incoming, pending.skipped, match)}>Update existing plan</Button>
             ) : null}
-            <Button type="button" variant="ghost" onClick={() => setPending(null)}>Cancel</Button>
+            <Button type="button" variant="ghost" onClick={() => {
+              setPending(null);
+              setNotice("Import canceled.");
+              fileInput.current?.focus();
+            }}>Cancel</Button>
           </div>
         </section>
       ) : null}
-      {notice ? <p className="text-sm text-muted">{notice}</p> : null}
+      <p role="status" className="text-sm text-muted empty:sr-only">{notice}</p>
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (

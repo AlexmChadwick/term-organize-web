@@ -103,7 +103,8 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
 
   await page.locator('input[type="file"]').setInputFiles(pdfPath!);
   await page.getByRole("button", { name: "Import as new plan" }).click();
-  await expect(page.getByText(/Imported/)).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Imported Audit plan 2.");
+  await expect(page.getByLabel("Plan name")).toHaveValue("Audit plan 2");
   await expect(page.getByRole("link", { name: "CS 3000" }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Load programs" }).click();
@@ -183,6 +184,38 @@ async function checkPlanDownload(page: Page, format: "PDF" | "text", name: strin
   }
   return path;
 }
+
+test("keyboard import focuses the choices and announces the saved name, cancellation and errors", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  const status = page.getByRole("status");
+  const choices = page.getByRole("group", { name: "Import options" });
+  const choose = async (contents: string) => {
+    await expect(file).toBeFocused();
+    const picker = page.waitForEvent("filechooser");
+    await page.keyboard.press("Enter");
+    await (await picker).setFiles({ name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from(contents) });
+  };
+  await page.getByLabel("Save student name and ID").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("label").filter({ has: file })).toHaveCSS("outline-style", "solid");
+  await choose("Plan Name: Sample");
+  await expect(status).toHaveText("Imported Sample.");
+  await choose("Plan Name: Sample");
+  await expect(choices).toBeFocused();
+  await expect(choices).toHaveAccessibleDescription(/Updating replaces its courses and student details/);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Import as new plan" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveText("Imported Sample 2.");
+  await expect(page.getByLabel("Plan name")).toHaveValue("Sample 2");
+  await choose("Plan Name: Sample");
+  await expect(choices).toBeFocused();
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(status).toHaveText("Import canceled.");
+  await choose("Unrecognized file");
+  await expect(status).toHaveText(/doesn't look like a degree audit plan/);
+});
 
 test("private headers after a carriage return stay out of saved plans and downloads", async ({ page }) => {
   await page.goto("/degree");
