@@ -192,9 +192,8 @@ export function applyCourseMoves(
   const courses = [...plan.courses];
   const removedCRNs = new Set<string>();
   movedAway.forEach((key, index) => {
-    const crn = movedAwayCRNs?.[index] ?? null;
+    const crn = movedAwayCRNs?.[index]?.trim() || null;
     let at = courses.findIndex((course) => sameKey(course.key, key) && (crn ? course.pinnedCRN === crn : !course.pinnedCRN));
-    if (at < 0 && crn) at = courses.findIndex((course) => course.pinnedCRN === crn);
     if (at < 0 && !crn) at = courses.findIndex((course) => sameKey(course.key, key));
     if (at < 0) return;
     const entry = courses[at]!;
@@ -212,6 +211,7 @@ export function applyCourseMoves(
     const added: PlanCourse = { key, isRequired: true, excludedCRNs: [], colorIndex: nextColorIndex({ ...plan, courses: next }) };
     next = [...next, added];
   }
+  if (next.length === plan.courses.length && next.every((row, i) => row === plan.courses[i])) return plan;
   return {
     ...plan,
     courses: next,

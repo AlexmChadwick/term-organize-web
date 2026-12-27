@@ -3,10 +3,11 @@
 import { Button } from "@/components/ui";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { loadCourseFacts, snapshotCourseFacts, withTimeout } from "@/lib/plan-course-info";
-import { loadSemesterMoves, type MoveOption } from "@/lib/semester-moves";
+import { loadSemesterMoves, previewScheduleMove, type MoveOption } from "@/lib/semester-moves";
 import type { CourseKey } from "@/lib/models";
 import { keyId } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
+import type { SchedulePlan } from "@/lib/user";
 import { useEffect, useState } from "react";
 
 export function SemesterMoves({
@@ -14,15 +15,15 @@ export function SemesterMoves({
   termID,
   blocking,
   index,
-  showScheduleEffect = false,
+  schedule,
   onApply,
 }: {
   plan: DegreePlan;
   termID: string;
   blocking: readonly CourseKey[];
   index: CatalogIndex | null;
-  showScheduleEffect?: boolean;
-  onApply: (option: MoveOption) => void;
+  schedule?: SchedulePlan;
+  onApply: (option: MoveOption, nextSchedule?: SchedulePlan) => void;
 }) {
   const [phase, setPhase] = useState<"loading" | "ready">("loading");
   const [options, setOptions] = useState<MoveOption[]>([]);
@@ -69,21 +70,25 @@ export function SemesterMoves({
     <section className="mt-3 grid gap-2 rounded-2xl border border-line bg-surface-2/40 p-3" aria-label="Rearrange your degree plan">
       <h3 className="text-sm font-semibold">Rearrange your degree plan</h3>
       {phase === "loading" ? <p className="text-sm text-muted">Checking when these courses are usually offered…</p> : null}
-      {phase === "ready" && options.map((option) => (
-        <article key={option.id} className="grid gap-1">
-          <strong className="text-sm">{option.title}</strong>
-          <ul className="text-sm text-muted">
-            {option.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-            {option.addsSemester ? <li className="text-warn">Adds a semester to your degree plan</li> : null}
-          </ul>
-          {showScheduleEffect && option.scheduleEffect ? <p className="text-sm">{option.scheduleEffect}</p> : null}
-          <Button className="tiny justify-self-start" type="button" onClick={() => onApply(option)}>
-            Apply to degree plan
-          </Button>
-        </article>
-      ))}
+      {phase === "ready" && options.map((option) => {
+        const preview = schedule && index ? previewScheduleMove(schedule, option, (key) => index.sectionsOf(key)) : null;
+        return (
+          <article key={option.id} className="grid gap-1">
+            <strong className="text-sm">{option.title}</strong>
+            <ul className="text-sm text-muted">
+              {option.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+              {option.addsSemester ? <li className="text-warn">Adds a semester to your degree plan</li> : null}
+            </ul>
+            {preview?.warnings.map((warning) => <p className="text-sm text-warn" key={warning}>{warning}</p>)}
+            {preview ? <p className="text-sm">{preview.effect}</p> : null}
+            <Button className="tiny justify-self-start" type="button" onClick={() => onApply(option, preview?.next)}>
+              {preview && preview.next === schedule ? "Apply to degree plan only" : "Apply to degree plan"}
+            </Button>
+          </article>
+        );
+      })}
       {phase === "ready" ? (
         <p className="text-xs text-muted">
           {historyKnown

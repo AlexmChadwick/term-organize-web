@@ -19,10 +19,10 @@ import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
 import { generateOffThread } from "@/lib/schedule/generate-client";
 import { courseInputsFor, makeCoursesOptional, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleRowKey, type ScheduleSortOption } from "@/lib/schedule";
-import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
+import { applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
-import { newId } from "@/lib/user";
+import { newId, type SchedulePlan } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
@@ -154,22 +154,19 @@ export default function SchedulePage() {
     setMessage("Updated required courses. Generate schedules to see the new options.");
   }
 
-  function applyScheduleMove(option: MoveOption) {
-    if (!degreePlan) return;
+  function applyScheduleMove(option: MoveOption, nextSchedule?: SchedulePlan) {
+    if (!degreePlan || !active || !nextSchedule) return;
     const next = applyMoveToPlan(option.suggestion, degreePlan);
     if (JSON.stringify(next.terms) === JSON.stringify(degreePlan.terms)) {
       setMessage("Your degree plan changed. Check the updated suggestions.");
       return;
     }
+    const updatedAt = Date.now();
     updateUser((prev) => ({
       ...prev,
-      degreePlans: prev.degreePlans.map((item) => (item.id === degreePlan.id ? { ...next, updatedAt: Date.now() } : item)),
+      degreePlans: prev.degreePlans.map((item) => (item.id === degreePlan.id ? { ...next, updatedAt } : item)),
+      plans: prev.plans.map((item) => (item.id === active.id && nextSchedule !== active ? { ...nextSchedule, updatedAt } : item)),
     }));
-    const catalog = index;
-    if (!catalog) return;
-    updatePlan(current().id, (item) =>
-      applyCourseMoves(item, option.movedAway, option.movedIn, (key) => catalog.sectionsOf(key), option.movedAwayCRNs),
-    );
     setMessage(option.appliedText);
     setEmptyHelp(null);
     setResults(null);
@@ -599,7 +596,7 @@ export default function SchedulePage() {
             </Button>
             {message ? <p className="text-sm text-muted">{message}</p> : null}
             {emptyHelp && results && results.schedules.length === 0 ? (
-              <EmptyGeneration help={emptyHelp} termLabel={termName(index.catalog.term)} onOptional={makeOptional} degree={degreePlan} semesterID={matchingSemester?.id ?? null} index={index} onMove={applyScheduleMove} />
+              <EmptyGeneration help={emptyHelp} termLabel={termName(index.catalog.term)} onOptional={makeOptional} degree={degreePlan} schedule={active} semesterID={matchingSemester?.id ?? null} index={index} onMove={applyScheduleMove} />
             ) : null}
             {results && results.schedules.length ? (
               <ScheduleOption
@@ -698,6 +695,7 @@ function EmptyGeneration({
   termLabel,
   onOptional,
   degree,
+  schedule,
   semesterID,
   index,
   onMove,
@@ -706,9 +704,10 @@ function EmptyGeneration({
   termLabel: string;
   onOptional: (rows: ScheduleRowKey[]) => void;
   degree: import("@/lib/requirements").DegreePlan | null;
+  schedule: SchedulePlan | null;
   semesterID: string | null;
   index: import("@/lib/catalog-index").CatalogIndex;
-  onMove: (option: MoveOption) => void;
+  onMove: (option: MoveOption, nextSchedule?: SchedulePlan) => void;
 }) {
   const blocking = help.blockers.allBlockingCourses.slice(0, 4);
   return (
@@ -723,7 +722,7 @@ function EmptyGeneration({
         </div>
       ))}
       {!degree && blocking.length ? <p className="text-sm text-muted">Import a degree plan to get suggestions for moving a course to another semester.</p> : null}
-      {degree && semesterID && blocking.length ? <SemesterMoves showScheduleEffect plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
+      {degree && schedule && semesterID && blocking.length ? <SemesterMoves schedule={schedule} plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
     </div>
   );
 }

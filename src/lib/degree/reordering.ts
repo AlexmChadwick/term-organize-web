@@ -350,10 +350,8 @@ function distinctEntries(plan: DegreePlan, key: CourseKey): number {
 
 function entryMove(plan: DegreePlan, course: DegreePlanCourse, key: CourseKey, from: string, to: string): ReorderMove {
   const move: ReorderMove = { course: key, from, to };
-  if (distinctEntries(plan, key) > 1) {
-    move.entryID = course.id;
-    if (course.crn) move.crn = course.crn;
-  }
+  if (distinctEntries(plan, key) > 1) move.entryID = course.id;
+  if (course.crn?.trim()) move.crn = course.crn.trim();
   return move;
 }
 
