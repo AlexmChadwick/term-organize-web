@@ -18,6 +18,20 @@ describe("View Plan privacy", () => {
     expect(result.plan.completed).toHaveLength(1);
   });
 
+  it.each(["\r", "\n", "\r\n", "\v", "\f", "\u0085", "\u2028", "\u2029"])(
+    "separates private headers before normalizing lines split by %j",
+    (separator) => {
+      const text = ["Plan Name: Sample", "StudentID: ID-FIXTURE", "Program: CS", "Student: TEST ONLY"].join(separator);
+      const result = parseDegreePlanText(text);
+      expect(result.plan).toMatchObject({ name: "Sample", program: "CS" });
+      expect(result.skippedLines).toEqual([]);
+      expect(JSON.stringify(result)).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+      expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({
+        name: "Sample", program: "CS", studentName: "TEST ONLY", studentID: "ID-FIXTURE",
+      });
+    },
+  );
+
   it("requires independent consent for import and export", async () => {
     const { plan } = parseDegreePlanText(source, undefined, true);
     expect(plan).toMatchObject({ studentName: "TEST ONLY", studentID: "ID-FIXTURE" });

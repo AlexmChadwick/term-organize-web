@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import { PDFDocument } from "pdf-lib";
+import { textFromPDF } from "../src/lib/pdf-text";
 
 const NOTICE = "Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
 
@@ -39,7 +42,9 @@ test("rooms, settings, and the license", async ({ page }) => {
   await expect(page.getByText(/free/).first()).toBeVisible();
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Export JSON" })).toBeVisible();
+  const backup = page.getByRole("button", { name: "Export JSON" });
+  await expect(backup).toBeVisible();
+  await expect(backup).toHaveAccessibleDescription(/full backup.*student names and IDs.*checkbox does not apply/);
   await page.goto("/legal");
   await expect(page.getByText(NOTICE).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
@@ -155,6 +160,44 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
 });
 
+async function checkPlanDownload(page: Page, format: "PDF" | "text", name: string, includeStudent: boolean) {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export " + format }).click();
+  const downloaded = await pending;
+  expect(downloaded.suggestedFilename()).toBe(name + (format === "PDF" ? ".pdf" : ".txt"));
+  const path = await downloaded.path();
+  const bytes = await readFile(path);
+  if (format === "PDF") {
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getTitle()).toContain(name);
+    expect([doc.getTitle(), doc.getAuthor(), doc.getSubject(), doc.getKeywords(), doc.getCreator()].join()).not.toMatch(/ID-FIXTURE|TEST ONLY/);
+  }
+  const text = format === "PDF" ? await textFromPDF(bytes) : bytes.toString("utf8");
+  expect(text).toContain(name);
+  if (includeStudent) {
+    expect(text).toMatch(/Student:\s+TEST ONLY/);
+    expect(text).toMatch(/StudentID:\s+ID-FIXTURE/);
+  } else {
+    expect(text).not.toMatch(/Student|ID-FIXTURE|TEST ONLY/);
+  }
+  return path;
+}
+
+test("private headers after a carriage return stay out of saved plans and downloads", async ({ page }) => {
+  await page.goto("/degree");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "ID-FIXTURE.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\rStudentID: ID-FIXTURE\u2028Student: TEST ONLY\nCompleted Courses:\nCS 4973 (1 Hour) Seminar"),
+  });
+  await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+  const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+  expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample" }]);
+  expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+  await checkPlanDownload(page, "PDF", "Sample", false);
+  await checkPlanDownload(page, "text", "Sample", false);
+});
+
 test("student details need separate consent for each import and export", async ({ page }) => {
   await page.goto("/degree");
   const keep = page.getByLabel("Save student name and ID with the next imported plan");
@@ -172,11 +215,14 @@ test("student details need separate consent for each import and export", async (
   await expect(include).not.toBeChecked();
   await expect(keep).not.toBeChecked();
   await include.check();
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Export PDF" }).click();
-  const pdf = await (await download).path();
+  const pdf = await checkPlanDownload(page, "PDF", "Privacy", true);
   await expect(include).not.toBeChecked();
-  await file.setInputFiles(pdf!);
+  await checkPlanDownload(page, "PDF", "Privacy", false);
+  await include.check();
+  await checkPlanDownload(page, "text", "Privacy", true);
+  await expect(include).not.toBeChecked();
+  await checkPlanDownload(page, "text", "Privacy", false);
+  await file.setInputFiles(pdf);
   await page.getByRole("button", { name: "Update existing plan" }).click();
   await expect(include).toHaveCount(0);
   await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");

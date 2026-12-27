@@ -46,7 +46,8 @@ export function parseDegreePlanText(text: string, fileName?: string, includeStud
   type Section = "header" | "completed" | "term" | "between";
   let section: Section = "header";
 
-  for (const rawLine of text.split(/\r?\n/)) {
+  // Match Swift's .newlines before normalization can fold a header into another field.
+  for (const rawLine of text.split(/[\r\n\v\f\u0085\u2028\u2029]+/u)) {
     const line = normalizePlanLine(rawLine);
     if (!line || line === "-" || line === "•") continue;
     const printed = headerValue(line, "Printed:");
