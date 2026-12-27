@@ -65,22 +65,39 @@ function readBands(text: string, draft: PreferenceDraft) {
   draft.preferredTimes = [...new Set(draft.preferredTimes)].filter((band) => !draft.avoidedTimes.includes(band));
 }
 
-const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
-const START_CUE = /(?:no class(?:es)?|nothing|not|no|can't do classes) before|start(?:ing)? (?:after|at)|no earlier than|after/;
-const END_CUE = /(?:no class(?:es)?|nothing|not|no|can't do classes) after|(?:done|out|home|finished|finish|end) by|no later than|before/;
+const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{1,2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
+const BOUND_CLOCK = "(" + CLOCK.source + ")(?: (in the morning|in the afternoon|in the evening|at night)\\b)?";
+const NEGATED = /(?:no class(?:es)?|nothing|not|no|(?:can't|cannot|can not) (?:do )?class(?:es)?)/;
+const START_CUE = NEGATED.source + " before|start(?:ing)? (?:after|at)|no earlier than|after";
+const END_CUE = NEGATED.source + " after|(?:done|out|home|finished|finish|end) by|no later than|before";
 
 // Bare school-day hours like "done by 5" imply PM. Keep explicit 24-hour clocks intact.
-function scheduleClock(raw: string): string | undefined {
-  const clock = raw.toLowerCase().replace(/[\s.]/g, "");
-  if (minutesFromClockText(clock) == null) return undefined;
-  return /^[1-7](?::\d{2})?$/.test(clock) ? clock + "pm" : clock;
+function scheduleClock(raw: string, qualifier?: string): string | undefined {
+  let clock = raw.toLowerCase().replace(/[\s.]/g, "");
+  if (qualifier && /^\d{1,2}(?::\d{1,2})?$/.test(clock)) {
+    clock += qualifier === "in the morning" ? "am" : "pm";
+  } else if (/^[1-7]$/.test(clock)) {
+    clock += "pm";
+  }
+  return minutesFromClockText(clock) == null ? undefined : clock;
+}
+
+function rangeStart(first: string, last: string): string | undefined {
+  // Share the suffix in "6:15-6:45am" and "8-10pm", but keep "11-1pm" across noon.
+  const period = last.match(/[ap]\.?m\.?$/i)?.[0];
+  if (period && /^\d{1,2}(?::\d{1,2})?$/.test(first)) {
+    const shared = minutesFromClockText(first + period);
+    const end = minutesFromClockText(last);
+    if (shared != null && end != null && shared < end) return scheduleClock(first + period);
+  }
+  return scheduleClock(first);
 }
 
 function extractBounds(text: string, draft: PreferenceDraft): string {
   // Consume the whole cue once so "nothing after" cannot also match "after".
-  const bounds = new RegExp("\\b(?:(" + START_CUE.source + ")|" + END_CUE.source + ")\\s+(" + CLOCK.source + ")", "g");
-  return text.replace(bounds, (_, start: string | undefined, raw: string) => {
-    const clock = scheduleClock(raw);
+  const bounds = new RegExp("\\b(?:(" + START_CUE + ")|" + END_CUE + ")\\s+" + BOUND_CLOCK, "g");
+  return text.replace(bounds, (_, start: string | undefined, raw: string, qualifier?: string) => {
+    const clock = scheduleClock(raw, qualifier);
     if (clock) {
       if (start) draft.earliestStart ??= clock;
       else draft.latestEnd ??= clock;
@@ -171,11 +188,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   for (const match of description.matchAll(blockRe)) {
     const label = match[1]!.trim();
     const days = dayNumbers(match[2]!);
-    // In "8-10pm" the suffix applies to both hours, unlike "11-1pm".
-    const first = match[3]!;
-    const period = match[4]!.match(/[ap]\.?m\.?$/i)?.[0];
-    const sharePeriod = period && /^\d{1,2}(?::\d{2})?$/.test(first) && parseInt(first) < parseInt(match[4]!);
-    const start = scheduleClock(sharePeriod ? first + period : first);
+    const start = rangeStart(match[3]!, match[4]!);
     const end = scheduleClock(match[4]!);
     if (!days.length || !start || !end) continue;
     draft.blockedTimes.push({ label: label.replace(/^(i have|i've got)\s+/i, ""), days, start, end });

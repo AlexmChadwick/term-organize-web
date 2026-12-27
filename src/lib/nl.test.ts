@@ -6,7 +6,7 @@ import { emptyPreferences } from "./preferences";
 describe("natural language time bounds", () => {
   it.each([
     "no classes before", "nothing before", "not before", "start after", "starting at",
-    "no earlier than", "after", "I can’t do classes before",
+    "no earlier than", "after", "I can’t do classes before", "I cannot do classes before",
   ])("reads %s as only a start", (cue) => {
     const { preferences, draft, summary } = interpretPreferences(cue + " 10 AM");
     expect(preferences.earliestStart).toEqual({ minutes: 600, strength: "required" });
@@ -18,6 +18,7 @@ describe("natural language time bounds", () => {
 
   it.each([
     "nothing after", "no classes after", "not after", "no later than", "before",
+    "I can't do classes after", "I can’t do classes after", "I cannot do classes after",
     "done by", "out by", "home by", "finish by", "finished by", "end by",
   ])("reads %s as only an end", (cue) => {
     const { preferences, draft, summary } = interpretPreferences(cue + " 5pm");
@@ -36,7 +37,9 @@ describe("natural language time bounds", () => {
     ["after 07:30, no later than 16:00", 450, 960],
     ["start at noon, end by midnight", 720, 1440],
     ["after 12am, before 12pm", 0, 720],
-    ["after 1, done by 5:30", 780, 1050],
+    ["after 1, done by 5:30pm", 780, 1050],
+    ["After 7:00, done by 9:3", 420, 543],
+    ["after 1:30, done by 5:30", 90, 330],
   ] as const)("handles %s", (description, start, end) => {
     const { preferences } = interpretPreferences(description);
     expect(preferences.earliestStart?.minutes).toBe(start);
@@ -44,13 +47,29 @@ describe("natural language time bounds", () => {
     expect(preferences.timeOfDay).toEqual({});
   });
 
-  it.each(["25", "13pm", "0am", "24:01", "9:60", "9:3", "1260", "12345", "10abc", "soon"])(
+  it.each(["25", "13pm", "0am", "24:01", "9:60", "9:345", "1260", "12345", "10abc", "soon"])(
     "rejects invalid clock %s without reading a prefix", (clock) => {
       const { preferences } = interpretPreferences("after " + clock + ", done by " + clock);
       expect(preferences.earliestStart).toBeFalsy();
       expect(preferences.latestEnd).toBeFalsy();
     },
   );
+
+  it.each([
+    ["Ideally nothing before 10 in the morning", 600],
+    ["Ideally after 7 in the morning", 420],
+    ["Ideally after 2:30 in the afternoon", 870],
+    ["Ideally after 6 in the evening", 1080],
+    ["Ideally after 8 at night", 1200],
+  ] as const)("uses the clock qualifier without changing saved bands in %s", (text, minutes) => {
+    const base = emptyPreferences();
+    base.timeOfDay = { morning: "avoid" };
+    const { preferences, draft } = interpretPreferences(text, base);
+    expect(preferences.earliestStart).toEqual({ minutes, strength: "preferred" });
+    expect(preferences.timeOfDay).toEqual({ morning: "avoid" });
+    expect(draft.preferredTimes).toEqual([]);
+    expect(draft.avoidedTimes).toEqual([]);
+  });
 
   it.each(["after midnight", "after 24:00", "done by 12am", "thereafter 5pm"])("ignores %s", (text) => {
     expect(interpretPreferences(text).preferences).toEqual(emptyPreferences());
@@ -222,6 +241,10 @@ describe("independent wishes", () => {
   it.each([
     ["choir Tue 8-10pm", 1200, 1320],
     ["practice Tue 6-8am", 360, 480],
+    ["Practice Tue 6:15-6:45am", 375, 405],
+    ["Practice Tue 6:15-6:45pm", 1095, 1125],
+    ["Practice Tue 7:00-7:30", 420, 450],
+    ["Practice Tue 9:3-9:45 p.m.", 1263, 1305],
     ["club Tue 11-1pm", 660, 780],
     ["work Tue 1-5", 780, 1020],
     ["work Tue 14:00 to 17:00", 840, 1020],
