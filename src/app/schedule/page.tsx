@@ -25,7 +25,7 @@ import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { newId, type SchedulePlan } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
 
 export default function SchedulePage() {
   const app = useApp();
@@ -444,19 +444,22 @@ export default function SchedulePage() {
               Read that into preferences
             </Button>
             <div role="group" aria-label="Schedule presets" className="flex flex-wrap gap-1">
-              {SCHEDULE_PRESETS.map(({ id, label }) => (
-                <button
-                  key={id}
-                  className="chip"
-                  type="button"
-                  aria-pressed={presetApplied(id, prefs)}
-                  onClick={() => updatePlan(current().id, (item) => ({
-                    ...item,
-                    preferences: togglePreset(id, item.preferences ?? emptyPreferences()),
-                  }))}
-                >
-                  {label}
-                </button>
+              {SCHEDULE_PRESETS.map(({ id, label, detail }) => (
+                <Fragment key={id}>
+                  <button
+                    className="chip"
+                    type="button"
+                    aria-pressed={presetApplied(id, prefs)}
+                    aria-describedby={`preset-${id}-detail`}
+                    onClick={() => updatePlan(current().id, (item) => ({
+                      ...item,
+                      preferences: togglePreset(id, item.preferences ?? emptyPreferences()),
+                    }))}
+                  >
+                    {label}
+                  </button>
+                  <span id={`preset-${id}-detail`} hidden>{detail}</span>
+                </Fragment>
               ))}
             </div>
             <div className="flex flex-wrap gap-1">

@@ -3,10 +3,10 @@ import { Day } from "@/lib/models";
 import { TIME_BANDS, type SchedulePreferences } from "@/lib/preferences";
 
 export const SCHEDULE_PRESETS = [
-  { id: "morningPerson", label: "Morning person" },
-  { id: "nightOwl", label: "Night owl" },
-  { id: "longWeekends", label: "Long weekends" },
-  { id: "compactDays", label: "Compact days" },
+  { id: "morningPerson", label: "Morning person", detail: "Prefer classes before noon and avoid evenings." },
+  { id: "nightOwl", label: "Night owl", detail: "Avoid mornings and prefer afternoons and evenings." },
+  { id: "longWeekends", label: "Long weekends", detail: "Prefer Fridays off and as few days on campus as possible." },
+  { id: "compactDays", label: "Compact days", detail: "Prefer few days on campus and short gaps between classes." },
 ] as const;
 
 type Preset = (typeof SCHEDULE_PRESETS)[number]["id"];
