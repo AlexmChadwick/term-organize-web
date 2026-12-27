@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { decodeCatalogArchive, encodeCatalogArchive, loadBuiltCatalog, loadBundledCatalog, saveBuiltCatalog } from "./catalog-store";
+import { decodeCatalogArchive, encodeCatalogArchive, loadBestCatalog, loadBuiltCatalog, loadBundledCatalog, saveBuiltCatalog } from "./catalog-store";
 import type { CourseSection, TermCatalog } from "./models";
 
 const DIRTY = ["ok@northeastern.edu", "stu@husky.neu.edu", "ext@gmail.com", "trail@neu.edu.", "ok@neu.edu ext@gmail.com"];
@@ -75,4 +75,18 @@ it("ignores bundled and downloaded files whose embedded term differs from the fi
   writeFileSync(path.join(dir, "data", "built", "term-990006.json"), payload);
   expect(await loadBundledCatalog("990006")).toBeNull();
   expect(await loadBuiltCatalog("990006")).toBeNull();
+});
+
+it("uses the more complete restriction data on disk when section timestamps tie", async () => {
+  const code = "990007";
+  const bundled = dirtyCatalog(code);
+  const built = dirtyCatalog(code);
+  bundled.sections[0]!.restrictions = [];
+  built.sections[0]!.restrictions = null;
+  writeFileSync(path.join(dir, "data", "term-" + code + ".json.gz"), gzipSync(JSON.stringify(bundled)));
+  await saveBuiltCatalog(built);
+  expect((await loadBestCatalog(code))?.sections[0]?.restrictions).toEqual([]);
+  built.sectionsUpdatedAt += 1;
+  await saveBuiltCatalog(built);
+  expect((await loadBestCatalog(code))?.sections[0]?.restrictions).toBeNull();
 });

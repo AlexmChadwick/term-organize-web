@@ -54,6 +54,20 @@ describe("term catalog loading", () => {
     expect(idbSetCatalog).not.toHaveBeenCalled();
   });
 
+  it("installs completed CPS restrictions even when section timestamps and course detail counts tie", async () => {
+    const cached = catalog();
+    cached.sections[0]!.restrictions = null;
+    vi.mocked(idbGetCatalog).mockResolvedValue(cached);
+    const remote = catalog();
+    remote.sections[0]!.restrictions = [{ kind: "must", category: "Levels", values: ["CPS - Undergraduate Semester (UC)"] }];
+    vi.stubGlobal("fetch", async () => Response.json(remote));
+    const events = callbacks();
+    await loadCatalogForTerm(term, events);
+    expect(events.onCatalog).toHaveBeenCalledTimes(2);
+    expect(events.onCatalog).toHaveBeenLastCalledWith(remote);
+    expect(idbSetCatalog).toHaveBeenCalledExactlyOnceWith(term, remote);
+  });
+
   it("distinguishes a missing snapshot from an unavailable one and normalizes the build and detail pass", async () => {
     const events = callbacks();
     const first = catalog(term, false);

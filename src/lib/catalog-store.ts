@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { normalizeBundledCatalog } from "./catalog-normalize";
-import type { TermCatalog } from "./models";
+import { catalogIsNewer, type TermCatalog } from "./models";
 
 const memory = new Map<string, TermCatalog>();
 
@@ -68,20 +68,11 @@ export async function saveBuiltCatalog(catalog: TermCatalog): Promise<void> {
   memory.set(`built:${catalog.term.code}`, catalog);
 }
 
-function freshness(catalog: TermCatalog): [number, number] {
-  return [catalog.sectionsUpdatedAt ?? 0, catalog.courses.filter((course) => course.detailsLoaded).length];
-}
-
-/** The downloaded catalog when it is newer than the bundled snapshot, otherwise the snapshot. */
+/** Prefer the freshest and most complete snapshot. Exact ties favor the download. */
 export async function loadBestCatalog(term: string): Promise<TermCatalog | null> {
   const bundled = await loadBundledCatalog(term);
   const built = await loadBuiltCatalog(term);
-  if (bundled && built) {
-    const [builtAt, builtDetails] = freshness(built);
-    const [bundledAt, bundledDetails] = freshness(bundled);
-    if (builtAt > bundledAt || (builtAt === bundledAt && builtDetails >= bundledDetails)) return built;
-    return bundled;
-  }
+  if (bundled && built) return catalogIsNewer(bundled, built) ? bundled : built;
   return built ?? bundled;
 }
 

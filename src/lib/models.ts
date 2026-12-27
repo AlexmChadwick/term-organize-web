@@ -764,13 +764,16 @@ export function termApproximateWindow(termCode: string): { start: number; end: n
   return { start: first, end: lastDay + 86_400_000 - 1000 };
 }
 
-/** Higher sectionsUpdatedAt wins; equal times keep the catalog with more loaded details. */
+/** Detail fills keep the section timestamp. Prefer more complete data on ties. */
 export function catalogIsNewer(candidate: TermCatalog, baseline: TermCatalog): boolean {
-  const candidateDetails = candidate.courses.filter((course) => course.detailsLoaded).length;
-  const baselineDetails = baseline.courses.filter((course) => course.detailsLoaded).length;
   const candidateAt = candidate.sectionsUpdatedAt ?? 0;
   const baselineAt = baseline.sectionsUpdatedAt ?? 0;
-  return candidateAt > baselineAt || (candidateAt === baselineAt && candidateDetails > baselineDetails);
+  if (candidateAt !== baselineAt) return candidateAt > baselineAt;
+  const candidateDetails = candidate.courses.filter((course) => course.detailsLoaded).length;
+  const baselineDetails = baseline.courses.filter((course) => course.detailsLoaded).length;
+  if (candidateDetails !== baselineDetails) return candidateDetails > baselineDetails;
+  const knownRestrictions = (catalog: TermCatalog) => catalog.sections.filter((section) => section.restrictions != null).length;
+  return knownRestrictions(candidate) > knownRestrictions(baseline);
 }
 
 export function termIsViewOnly(term: Term): boolean {
