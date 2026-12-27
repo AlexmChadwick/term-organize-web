@@ -61,7 +61,7 @@ import {
   togglePreset,
 } from "@/lib/schedule/swift-fixtures";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
-import { emptyPlanFilters, emptyUserData, loadUserData, newId, saveUserData, type SchedulePlan } from "@/lib/user";
+import { emptyPlanFilters, emptyUserData, loadUserData, newId, readUserStorage, saveUserData, type SchedulePlan } from "@/lib/user";
 
 function pc(subject: string, number: string, sections: CourseSection[], options?: { required?: boolean; credits?: number }): ReturnType<typeof course> {
   return course(subject, number, sections, { credits: 4, required: options?.required ?? true, ...options });
@@ -456,7 +456,7 @@ describe("SchedulePreferencesCodingTests", () => {
     const preferences = fullyLoaded();
     const data = emptyUserData();
     data.plans = [makePlan("Plan B", "202730", preferences)];
-    saveUserData(data);
+    saveUserData(data, readUserStorage());
     const decoded = loadUserData();
     expect(decoded.plans).toHaveLength(1);
     expect(decoded.plans[0]?.preferences).toEqual(preferences);
@@ -468,8 +468,9 @@ describe("SchedulePreferencesCodingTests", () => {
     const first = makePlan("Fall", "202710", preferences);
     const other = makePlan("Other", "202710", null);
     data.plans = [first, other];
-    saveUserData(data);
-    const reloaded = loadUserData();
+    saveUserData(data, readUserStorage());
+    const original = readUserStorage();
+    const reloaded = original.data;
     expect(reloaded.plans.find((item) => item.id === first.id)?.preferences).toEqual(preferences);
     expect(reloaded.plans.find((item) => item.id === other.id)?.preferences ?? null).toBeNull();
     const source = reloaded.plans.find((item) => item.id === first.id);
@@ -486,7 +487,7 @@ describe("SchedulePreferencesCodingTests", () => {
       filters: { ...source!.filters },
     };
     reloaded.plans.push(copy);
-    saveUserData(reloaded);
+    saveUserData(reloaded, original);
     expect(loadUserData().plans.find((item) => item.id === copy.id)?.preferences).toEqual(preferences);
   });
 

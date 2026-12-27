@@ -159,7 +159,7 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
   return `${item.termCode}|${keyId(item.key)}`;
 }
 
-const STORAGE_KEY = "term-organize.user.v1";
+export const USER_STORAGE_KEY = "term-organize.user.v1";
 
 const local = userSchemas("local", newId);
 const recovery = userSchemas("recover", newId);
@@ -205,34 +205,53 @@ function recognized(raw: unknown): raw is Partial<UserData> {
     Object.keys(emptyUserData()).some((key) => key !== "version" && Object.hasOwn(raw, key));
 }
 
-export function readUserStorage(): { data: UserData; protected: boolean } {
+export interface UserStorage {
+  data: UserData;
+  protected: boolean;
+  /** Exact bytes loaded or written by this tab. Null means empty, undefined means unreadable. */
+  revision: string | null | undefined;
+}
+
+export function readUserStorage(): UserStorage {
+  let revision: string | null | undefined;
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored == null) return { data: emptyUserData(), protected: false };
-    const raw: unknown = JSON.parse(stored);
+    revision = localStorage.getItem(USER_STORAGE_KEY);
+    if (revision === null) return { data: emptyUserData(), protected: false, revision };
+    const raw: unknown = JSON.parse(revision);
     if (recognized(raw)) {
       const decoded = local.data.safeParse(raw);
-      if (decoded.success) return { data: decoded.data, protected: false };
-      return { data: mergeUserData(raw), protected: true };
+      if (decoded.success) return { data: decoded.data, protected: false, revision };
+      return { data: mergeUserData(raw), protected: true, revision };
     }
   } catch {
     // Even a temporary read failure must not lead to saving an empty profile.
   }
-  return { data: emptyUserData(), protected: true };
+  return { data: emptyUserData(), protected: true, revision };
 }
 
 export function loadUserData(): UserData {
   return readUserStorage().data;
 }
 
-/** Only an explicit replacement may overwrite a damaged or newer save. */
-export function saveUserData(data: UserData, replace = false): boolean {
+export function storageIsCurrent(snapshot: UserStorage): boolean {
   try {
-    if (!replace && readUserStorage().protected) return false;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(local.data.parse(data)));
-    return true;
+    return snapshot.revision !== undefined && localStorage.getItem(USER_STORAGE_KEY) === snapshot.revision;
   } catch {
     return false;
+  }
+}
+
+/** Even an explicit replacement must be based on what this tab last saw. */
+export function saveUserData(data: UserData, previous: UserStorage, replace = false): UserStorage | null {
+  if (previous.protected && !replace) return null;
+  try {
+    const revision = JSON.stringify(local.data.parse(data));
+    // A storage event from another tab may still be queued.
+    if (!storageIsCurrent(previous)) return null;
+    if (revision !== previous.revision) localStorage.setItem(USER_STORAGE_KEY, revision);
+    return { data, protected: false, revision };
+  } catch {
+    return null;
   }
 }
 

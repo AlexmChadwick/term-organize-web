@@ -106,3 +106,57 @@ test.describe("Settings backups", () => {
     });
   }
 });
+
+async function seedWatchlist(page: Page) {
+  const data = emptyUserData();
+  Object.assign(data.preferences, { selectedTermCode: termCode, showWeekends: true, watchlistIntervalMinutes: 1 });
+  data.watchlist = ["12345", "12346"].map((crn) => ({
+    crn, termCode, courseKey: { subject: "TEST", number: "1000" }, courseTitle: "Example",
+    sectionLabel: "Lecture", addedAt: 1, lastSeatsRemaining: 0, lastWaitlistRemaining: 0,
+    seatCapacity: 20, notifyOnWaitlist: false,
+  }));
+  await page.addInitScript(({ key, json }) => {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, json);
+  }, { key: storageKey, json: JSON.stringify(data) });
+}
+
+for (const action of ["import", "erase"]) {
+  test(`another tab cannot save stale changes after a confirmed ${action}`, async ({ page, context }) => {
+    await page.clock.install();
+    await seedWatchlist(page);
+    let checks = 0;
+    await context.route("**/api/banner/watch", (route) => {
+      checks++;
+      return route.fulfill({ json: { sections: [] } });
+    });
+    await page.goto("/settings");
+    await expect(page.getByLabel("Show Saturday")).toBeChecked();
+    const stale = await context.newPage();
+    await stale.goto("/settings");
+    await expect(stale.getByLabel("Show Saturday")).toBeChecked();
+
+    if (action === "import") {
+      page.once("dialog", (dialog) => dialog.accept());
+      const replacement = { ...emptyUserData(), searchHistory: ["replacement"] };
+      await page.locator('input[type="file"]').setInputFiles(backupFile(JSON.stringify(replacement)));
+      await expect(page.getByRole("status")).toHaveText("Imported your data.");
+    } else {
+      await page.getByRole("button", { name: "Erase local data" }).click();
+      await page.getByRole("button", { name: "Erase", exact: true }).click();
+      await expect(page.getByRole("status")).toHaveText("Cleared local data.");
+    }
+    const replacement = await stored(page);
+    expect(JSON.parse(replacement!)).toMatchObject({
+      watchlist: [], searchHistory: action === "import" ? ["replacement"] : [],
+    });
+    await expect(stale.getByRole("main").getByRole("alert")).toContainText("Data changed in another tab");
+    await page.clock.fastForward(61_000);
+    await stale.getByLabel("Calendar starts").fill("10");
+    await expect(stale.getByLabel("Calendar starts")).toHaveValue("10");
+    expect(await stored(stale)).toBe(replacement);
+    expect(checks).toBe(0);
+    await stale.reload();
+    await expect(stale.getByLabel("Show Saturday")).not.toBeChecked();
+    await expect(stale.getByText("Data changed in another tab", { exact: false })).toHaveCount(0);
+  });
+}

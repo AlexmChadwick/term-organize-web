@@ -23,7 +23,7 @@ const LINKS = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { storageFailed, terms, termCode, setTermCode, theme, setTheme, index } = useApp();
+  const { storageStatus, terms, termCode, setTermCode, theme, setTheme, index } = useApp();
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
@@ -62,10 +62,13 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="main">
-        {storageFailed && (
+        {(storageStatus === "failed" || storageStatus === "changed") && (
           <p role="alert" className="card p-3">
-            Changes are only in this tab. Browser storage is unavailable, full, damaged, or from a newer version.
-            Export your work in <Link href="/settings" className="underline">Settings</Link> before closing this tab.
+            {storageStatus === "changed"
+              ? "Data changed in another tab. Reload to use the latest save."
+              : "Browser storage is unavailable, full, damaged, or from a newer version."}{" "}
+            Changes are only in this tab. Automatic seat checks and push updates are paused.{" "}
+            Export your work in <Link href="/settings" className="underline">Settings</Link> before reloading or closing this tab.
           </p>
         )}
         {children}

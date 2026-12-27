@@ -17,8 +17,11 @@ import {
   newId,
   nextColorIndex,
   saveUserData,
+  storageIsCurrent,
+  USER_STORAGE_KEY,
   type SchedulePlan,
   type UserData,
+  type UserStorage,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
 import { syncClosedAlerts } from "@/lib/push-client";
@@ -38,7 +41,7 @@ interface AppContextValue {
   ready: boolean;
   user: UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
-  storageFailed: boolean;
+  storageStatus: "loading" | "saved" | "failed" | "changed";
   replaceUser: (user: UserData) => boolean;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
@@ -94,8 +97,8 @@ function applyTheme(theme: ThemeChoice) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
-  const [protectedSave, setProtectedSave] = useState(false);
-  const [storageFailed, setStorageFailed] = useState(false);
+  const storage = useRef<UserStorage | null>(null);
+  const [storageStatus, setStorageStatus] = useState<AppContextValue["storageStatus"]>("loading");
   const [user, setUser] = useState<UserData>(emptyUserData());
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -107,8 +110,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const termCode = initialTermCode(user.preferences.selectedTermCode);
 
   useEffect(() => {
-    const { data: stored, protected: protectedSave } = readUserStorage();
-    setProtectedSave(protectedSave);
+    storage.current = readUserStorage();
+    const stored = storage.current.data;
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
     setUser(stored);
     let savedTheme: ThemeChoice = "system";
@@ -124,12 +127,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== USER_STORAGE_KEY && event.key !== null) return;
+      if (storage.current && !storageIsCurrent(storage.current)) {
+        storage.current = null;
+        setStorageStatus("changed");
+      }
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  const persist = useCallback((next: UserData, replace = false) => {
+    if (!storage.current) return false;
+    const saved = saveUserData(next, storage.current, replace);
+    if (!saved) {
+      // Failed imports and erases leave the current profile unchanged.
+      if (!replace) setStorageStatus("failed");
+      return false;
+    }
+    storage.current = saved;
+    setStorageStatus("saved");
+    return true;
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
-    setStorageFailed(protectedSave || !saveUserData(user));
-  }, [user, ready, protectedSave]);
+    if (ready) persist(user);
+  }, [user, ready, persist]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -256,11 +280,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const replaceUser = useCallback((next: UserData) => {
-    if (!saveUserData(next, true)) return false;
-    setProtectedSave(false);
+    if (!persist(next, true)) return false;
     setUser(next);
     return true;
-  }, []);
+  }, [persist]);
 
   const setTheme = useCallback((next: ThemeChoice) => {
     setThemeState(next);
@@ -469,24 +492,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user.watchlist, user.preferences.notificationsEnabled]);
 
   useEffect(() => {
-    if (!ready || protectedSave || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
+    if (storageStatus !== "saved" || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
     const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
     const id = window.setInterval(() => {
       void refreshWatchlist();
     }, minutes * 60_000);
     return () => window.clearInterval(id);
-  }, [ready, protectedSave, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
+  }, [storageStatus, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
-    if (!ready || protectedSave || !user.preferences.backgroundRefreshEnabled) return;
+    if (storageStatus !== "saved" || !user.preferences.backgroundRefreshEnabled) return;
     void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [ready, protectedSave, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+  }, [storageStatus, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
 
   const value: AppContextValue = {
     ready,
     user,
     updateUser,
-    storageFailed,
+    storageStatus,
     replaceUser,
     theme,
     setTheme,

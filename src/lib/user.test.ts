@@ -64,9 +64,9 @@ describe("browser persistence", () => {
       expect(readUserStorage().protected).toBe(true);
       const user = loadUserData();
       expect(user).toEqual(emptyUserData());
-      expect(saveUserData(user)).toBe(false);
+      expect(saveUserData(user, readUserStorage())).toBeNull();
       expect(map.get(storageKey)).toBe(raw);
-      expect(saveUserData(fixture(), true)).toBe(true);
+      expect(saveUserData(fixture(), readUserStorage(), true)).not.toBeNull();
       expect(loadUserData()).toEqual(fixture());
     },
   );
@@ -84,7 +84,7 @@ describe("browser persistence", () => {
     });
     const map = install(raw);
     expect(loadUserData()).toEqual(good);
-    expect(saveUserData(good)).toBe(false);
+    expect(saveUserData(good, readUserStorage())).toBeNull();
     expect(map.get(storageKey)).toBe(raw);
   });
 
@@ -95,7 +95,7 @@ describe("browser persistence", () => {
     expect(user.plans[0]?.filters).toEqual(emptyPlanFilters());
     expect(user.preferences.calendarStartHour).toBe(8);
     user.searchHistory.push("edit");
-    expect(saveUserData(user)).toBe(true);
+    expect(saveUserData(user, readUserStorage())).not.toBeNull();
     expect(JSON.parse(map.get(storageKey)!)).toMatchObject({
       version: 1, extra: 2, preferences: { extra: 3, showWeekends: true }, plans: [{ extra: 4 }], searchHistory: ["edit"],
     });
@@ -123,7 +123,7 @@ describe("browser persistence", () => {
     expect(recovered.data[field].map((plan) => plan.name)).toEqual([first.name, "Another plan"]);
     expect(recovered.data[field][1]?.id).not.toBe(first.id);
     expect(importUserData(exportUserData(recovered.data))).toEqual(recovered.data);
-    expect(saveUserData(recovered.data)).toBe(false);
+    expect(saveUserData(recovered.data, recovered)).toBeNull();
     expect(map.get(storageKey)).toBe(raw);
   });
 
@@ -133,13 +133,27 @@ describe("browser persistence", () => {
     expect(importUserData(JSON.stringify(user))).toEqual(user);
   });
 
+  it("checks the last successful revision before writing, even before a storage event arrives", () => {
+    const map = install();
+    const first = readUserStorage();
+    const saved = saveUserData(fixture(), first)!;
+    expect(saveUserData(emptyUserData(), first)).toBeNull();
+    const imported = saveUserData(emptyUserData(), saved, true)!;
+    expect(saveUserData(fixture(), saved)).toBeNull();
+    expect(saveUserData(fixture(), saved, true)).toBeNull();
+    expect(map.get(storageKey)).toBe(imported.revision);
+    map.clear();
+    expect(saveUserData(fixture(), imported)).toBeNull();
+    expect(map.has(storageKey)).toBe(false);
+  });
+
   it("handles missing storage, read denial and quota errors", () => {
     const fail = () => { throw new Error("unavailable"); };
     for (const storage of [undefined, { getItem: fail }, { getItem: () => null, setItem: fail }]) {
       vi.stubGlobal("localStorage", storage);
       expect(readUserStorage().protected).toBe(storage == null || storage.getItem === fail);
       expect(loadUserData()).toEqual(emptyUserData());
-      expect(saveUserData(fixture())).toBe(false);
+      expect(saveUserData(fixture(), readUserStorage())).toBeNull();
     }
   });
 
@@ -156,12 +170,12 @@ describe("Settings JSON", () => {
   it("round trips all collections through storage and two portable transfers", () => {
     const expected = fixture();
     install();
-    expect(saveUserData(expected)).toBe(true);
+    expect(saveUserData(expected, readUserStorage())).not.toBeNull();
     const json = exportUserData(loadUserData());
     const imported = importUserData(json);
     expect(imported).toEqual(expected);
     expect(exportUserData(imported)).toBe(json);
-    expect(saveUserData(imported)).toBe(true);
+    expect(saveUserData(imported, readUserStorage())).not.toBeNull();
     expect(loadUserData()).toEqual(expected);
   });
 
@@ -179,7 +193,7 @@ describe("Settings JSON", () => {
       getItem: () => original,
       setItem: () => { throw new Error("full"); },
     });
-    expect(saveUserData(importUserData(exportUserData(emptyUserData())), true)).toBe(false);
+    expect(saveUserData(importUserData(exportUserData(emptyUserData())), readUserStorage(), true)).toBeNull();
     expect(loadUserData()).toEqual(fixture());
   });
 
@@ -190,7 +204,7 @@ describe("Settings JSON", () => {
     Object.assign(user.degreePlans[0]!, { studentName: "private", studentID: "private", importedFrom: "private" });
     Object.assign(user.watchlist[0]!, { extra: "private", courseKey: { ...key, extra: "private" } });
     install();
-    expect(saveUserData(user)).toBe(true);
+    expect(saveUserData(user, readUserStorage())).not.toBeNull();
     const local = loadUserData();
     expect(exportUserData(local)).not.toContain("private");
     expect(importUserData(JSON.stringify(local))).toEqual(fixture());
