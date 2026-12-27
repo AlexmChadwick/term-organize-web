@@ -186,22 +186,24 @@ async function checkPlanDownload(page: Page, format: "PDF" | "text", name: strin
 }
 
 test("keyboard import focuses the choices and announces the saved name, cancellation and errors", async ({ page }) => {
+  // Keep interception active across repeated keyboard opens of the native picker.
+  page.on("filechooser", async (picker) => {
+    await picker.setFiles({ name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from("Plan Name: Sample") });
+  });
   await page.goto("/degree");
   const file = page.getByLabel("Import PDF or text");
   const status = page.getByRole("status");
   const choices = page.getByRole("group", { name: "Import options" });
-  const choose = async (contents: string) => {
+  const chooseSample = async () => {
     await expect(file).toBeFocused();
-    const picker = page.waitForEvent("filechooser");
     await page.keyboard.press("Enter");
-    await (await picker).setFiles({ name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from(contents) });
   };
   await page.getByLabel("Save student name and ID").focus();
   await page.keyboard.press("Tab");
   await expect(page.locator("label").filter({ has: file })).toHaveCSS("outline-style", "solid");
-  await choose("Plan Name: Sample");
+  await chooseSample();
   await expect(status).toHaveText("Imported Sample.");
-  await choose("Plan Name: Sample");
+  await chooseSample();
   await expect(choices).toBeFocused();
   await expect(choices).toHaveAccessibleDescription(/Updating replaces its courses and student details/);
   await page.keyboard.press("Tab");
@@ -209,11 +211,12 @@ test("keyboard import focuses the choices and announces the saved name, cancella
   await page.keyboard.press("Enter");
   await expect(status).toHaveText("Imported Sample 2.");
   await expect(page.getByLabel("Plan name")).toHaveValue("Sample 2");
-  await choose("Plan Name: Sample");
+  await chooseSample();
   await expect(choices).toBeFocused();
   await page.getByRole("button", { name: "Cancel" }).press("Enter");
   await expect(status).toHaveText("Import canceled.");
-  await choose("Unrecognized file");
+  await expect(file).toBeFocused();
+  await file.setInputFiles({ name: "invalid.txt", mimeType: "text/plain", buffer: Buffer.from("Unrecognized file") });
   await expect(status).toHaveText(/doesn't look like a degree audit plan/);
 });
 
