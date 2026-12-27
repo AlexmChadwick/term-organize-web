@@ -276,6 +276,20 @@ describe("schedule credits in degree autofill", () => {
     expect(draft.terms[0]!.courses[0]).toMatchObject({ credits: 1, creditLow: 1, creditHigh: 3 });
   });
 
+  it("uses saved bounds consistently for an unset choice when all fresh credit fields disappear", () => {
+    const index = CatalogIndex.build(mergeCatalog({
+      existing: fall.catalog,
+      term: fall.catalog.term,
+      fresh: [{ ...base, courseReferenceNumber: "10001" }],
+    }));
+    const schedule = makeSchedule([{ ...row("8982", undefined, [1, 3]), pinnedCRN: "10001" }]);
+    const draft = newDegreePlanDraft("No new bounds", null, [schedule], () => index);
+    expect(draft.terms[0]!.courses[0]).toMatchObject({ credits: 1, creditLow: 1, creditHigh: 3 });
+    expect(new ResolvedPlan(schedule, index).credits).toEqual({ min: 1, max: 1 });
+    expect(schedulePreferencesContext(schedule, index)).toMatchObject({ requiredCredits: 1, totalCredits: 1 });
+    expect(schedule.courses[0]!.credits).toBeUndefined();
+  });
+
   it("imports a sole generated CRN with section bounds unless a manual pin wins", () => {
     const plan = makeSchedule([row("8982", undefined, [1, 8])]);
     plan.selectedCRNs = ["10003", "10002"];

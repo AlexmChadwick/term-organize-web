@@ -15,7 +15,7 @@ import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from ".
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
 import type { PlanCourse, SchedulePlan } from "./user";
 import { newId } from "./user";
-import { applyChosenCredits, courseCreditBounds, creditMark, defaultChosenCredits, sectionCreditBounds } from "./variable-credits";
+import { applyChosenCredits, courseCreditBounds, creditMark, defaultChosenCredits, savedCreditBounds, sectionCreditBounds } from "./variable-credits";
 
 export type PrerequisiteStatus = { kind: "met" } | { kind: "missing"; text: string } | { kind: "unknown" };
 
@@ -515,8 +515,7 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
       const mark = creditMark(row.key, pin);
       const course = index?.coursesByKey.get(keyId(row.key));
       const section = pin ? index?.sectionsByCRN.get(pin) : null;
-      const saved = row.creditLow != null && row.creditHigh != null ? { low: row.creditLow, high: row.creditHigh } : null;
-      const bounds = sectionCreditBounds(row.key, section) ?? courseCreditBounds(course) ?? saved;
+      const bounds = sectionCreditBounds(row.key, section) ?? courseCreditBounds(course) ?? savedCreditBounds(row);
       const choice = bounds
         ? applyChosenCredits({ credits: row.credits ?? defaultChosenCredits(bounds) }, bounds)
         : { credits: row.credits ?? 4 };

@@ -53,8 +53,14 @@ export function sectionCreditBounds(key: CourseKey, section?: SectionCredits | n
   });
 }
 
-type ScheduleCreditRow = { key: CourseKey; credits?: number | null; pinnedCRN?: string | null };
+type SavedRange = Pick<PlanCourse, "creditLow" | "creditHigh">;
+type ScheduleCreditRow = SavedRange & { key: CourseKey; credits?: number | null; pinnedCRN?: string | null };
 type PinnedSection = SectionCredits & { crn: string };
+
+export function savedCreditBounds(row: SavedRange): CreditBounds | null {
+  if (row.creditLow == null || row.creditHigh == null) return null;
+  return { low: row.creditLow, high: row.creditHigh };
+}
 
 /** Resolve a schedule choice without turning the current default into a saved edit. */
 export function scheduleCredits(
@@ -64,8 +70,10 @@ export function scheduleCredits(
 ): number | undefined {
   const pinned = section && section.crn === row.pinnedCRN?.trim() ? sectionCreditBounds(row.key, section) : null;
   const bounds = pinned ?? courseCreditBounds(course);
-  if (!bounds) return row.credits ?? (course ? 4 : undefined);
-  return row.credits == null ? defaultChosenCredits(bounds) : clampChosenCredits(row.credits, bounds.low, bounds.high);
+  if (bounds) return row.credits == null ? defaultChosenCredits(bounds) : clampChosenCredits(row.credits, bounds.low, bounds.high);
+  if (row.credits != null || !course) return row.credits ?? undefined;
+  const saved = savedCreditBounds(row);
+  return saved ? defaultChosenCredits(saved) : 4;
 }
 
 /** The survey and generator count each resolved choice to the nearest whole credit. */
