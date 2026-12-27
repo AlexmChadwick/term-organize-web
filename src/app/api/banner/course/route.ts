@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { refreshCourse } from "@/lib/banner-server";
-import { loadBundledCatalog } from "@/lib/catalog-store";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +12,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Provide term, subject, and number." }, { status: 400 });
   }
   try {
-    const catalog = await loadBundledCatalog(term);
-    const subjects = catalog?.subjects ?? [];
-    const live = await refreshCourse(term, subject, number, subjects);
+    const live = await refreshCourse(term, subject, number);
     return NextResponse.json(live);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Couldn't refresh this course.";

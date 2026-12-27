@@ -352,7 +352,7 @@ export function meetingFromBanner(mt: BannerMeeting): Meeting {
   });
 }
 
-function facultyToInstructor(f: {
+export function facultyToInstructor(f: {
   displayName?: string | null;
   emailAddress?: string | null;
   primaryIndicator?: boolean | null;

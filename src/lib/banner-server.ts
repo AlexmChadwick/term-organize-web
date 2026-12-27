@@ -8,10 +8,9 @@
  */
 
 import path from "node:path";
-import { catalogCodesContain, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, subjectLookup, type BannerSection } from "./banner";
+import { catalogCodesContain, facultyToInstructor, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, stubCourses, subjectLookup, type BannerSection } from "./banner";
 import { parseRestrictions, type SectionRestriction } from "./restrictions";
 import { listStoredTermCodes, loadBestCatalog, normalizeBundledCatalog, saveBuiltCatalog } from "./catalog-store";
-import { publishedInstructorEmail } from "./instructor-email";
 import type { CourseInfo } from "./course-info";
 import { OfferingHistory } from "./degree/reordering";
 import { decodeEntities } from "./html";
@@ -45,17 +44,12 @@ async function bannerFetch(url: string, init: RequestInit = {}, attempts = 4): P
         },
         cache: "no-store",
       });
-      if (res.status === 429 || res.status >= 500) {
-        last = new BannerHttpError(res.status);
-        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
-        continue;
-      }
       if (!res.ok) throw new BannerHttpError(res.status);
       return res;
     } catch (error) {
       last = error;
       if (error instanceof BannerHttpError && error.status < 500 && error.status !== 429) throw error;
-      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 400 * (i + 1)));
     }
   }
   throw last instanceof Error ? last : new Error("Couldn't reach Northeastern's registration system.");
@@ -217,7 +211,7 @@ const builds = new Map<string, Promise<TermCatalog>>();
 
 /**
  * Downloads every section of a term. Descriptions already stored for this term are kept.
- * Pass `refreshDetails` to drop them so the next detail pass reads this term's catalog pages.
+ * Pass `refreshDetails` to re-read details on the next pass. Keep course text until it succeeds.
  * Other terms' descriptions are not copied in.
  */
 export function buildTermCatalog(termCode: string, refreshDetails = false): Promise<TermCatalog> {
@@ -231,19 +225,10 @@ export function buildTermCatalog(termCode: string, refreshDetails = false): Prom
   return job;
 }
 
-function clearCourseDetails(catalog: TermCatalog): TermCatalog {
+function invalidateCourseDetails(catalog: TermCatalog): TermCatalog {
   return {
     ...catalog,
-    courses: catalog.courses.map((course) => ({
-      ...course,
-      description: "",
-      prereqs: null,
-      coreqs: null,
-      postreqs: [],
-      college: null,
-      department: null,
-      detailsLoaded: false,
-    })),
+    courses: catalog.courses.map((course) => ({ ...course, detailsLoaded: false })),
     sections: catalog.sections.map((section) => ({ ...section, description: null, prereqs: null, coreqs: null, restrictions: null })),
   };
 }
@@ -260,7 +245,7 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
   if (!sections.length && stored?.sections.length) throw new Error("Banner returned no sections for a previously populated term.");
   const term = listed.find((item) => item.code === termCode) ?? stored?.term ?? { code: termCode, bannerDescription: termCode };
   const catalog = normalizeBundledCatalog(mergeCatalog({
-    existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
+    existing: refreshDetails && stored ? invalidateCourseDetails(stored) : stored,
     fresh: sections,
     term,
     subjects,
@@ -289,10 +274,10 @@ function enqueueCatalogWrite<T>(termCode: string, job: () => Promise<T>): Promis
 /** Description, requisites, and catalog title for one section, from this term's Banner pages. */
 async function loadCourseDetailPatch(term: string, crn: string, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
   const [descriptionHTML, prereqHTML, coreqHTML, detailsHTML] = await Promise.all([
-    postForm("searchResults/getCourseDescription", term, crn).catch(() => ""),
-    postForm("searchResults/getSectionPrerequisites", term, crn).catch(() => ""),
-    postForm("searchResults/getCorequisites", term, crn).catch(() => ""),
-    postForm("searchResults/getSectionCatalogDetails", term, crn).catch(() => ""),
+    postForm("searchResults/getCourseDescription", term, crn),
+    postForm("searchResults/getSectionPrerequisites", term, crn),
+    postForm("searchResults/getCorequisites", term, crn),
+    postForm("searchResults/getSectionCatalogDetails", term, crn),
   ]);
   const patch: Partial<Course> = { detailsLoaded: true, description: parseDescription(descriptionHTML) };
   patch.prereqs = parsePrerequisites(prereqHTML, lookup);
@@ -301,8 +286,6 @@ async function loadCourseDetailPatch(term: string, crn: string, lookup: ReturnTy
   if (details.title && !specialTopics) patch.title = details.title;
   if (details.college) patch.college = details.college;
   if (details.department) patch.department = details.department;
-  if (details.minCredits != null) patch.minCredits = details.minCredits;
-  if (details.maxCredits != null) patch.maxCredits = details.maxCredits;
   return patch;
 }
 
@@ -345,25 +328,16 @@ const fillBudgetUsed = new Map<string, number>();
 const restrictionMemo = new Map<string, SectionRestriction[]>();
 const RESTRICTION_MEMO_MAX = 20_000;
 
-function rememberRestrictions(term: string, crn: string, restrictions: SectionRestriction[]): void {
+function restrictionKey(term: string, section: CourseSection): string {
+  return term + "|" + keyId(section) + "|" + section.crn;
+}
+
+function rememberRestrictions(term: string, section: CourseSection, restrictions: SectionRestriction[]): void {
   if (restrictionMemo.size >= RESTRICTION_MEMO_MAX) {
     const oldest = restrictionMemo.keys().next().value;
     if (oldest !== undefined) restrictionMemo.delete(oldest);
   }
-  restrictionMemo.set(`${term}|${crn}`, restrictions);
-}
-
-/** Fills known restrictions from the stored catalog and earlier reads. No Banner requests. */
-function seedRestrictions(term: string, sections: CourseSection[], stored: TermCatalog | null): void {
-  const known = new Map<string, SectionRestriction[]>();
-  for (const section of stored?.sections ?? []) {
-    if (section.restrictions != null) known.set(section.crn, section.restrictions);
-  }
-  for (const section of sections) {
-    if (section.restrictions != null) continue;
-    const found = restrictionMemo.get(`${term}|${section.crn}`) ?? known.get(section.crn);
-    if (found) section.restrictions = found;
-  }
+  restrictionMemo.set(restrictionKey(term, section), restrictions);
 }
 
 /**
@@ -388,7 +362,7 @@ async function loadSectionRestrictions(term: string, sections: CourseSection[], 
       const parsed = parseRestrictions(html);
       if (parsed == null) break;
       section.restrictions = parsed;
-      rememberRestrictions(term, section.crn, parsed);
+      rememberRestrictions(term, section, parsed);
     } catch {
       break;
     }
@@ -433,48 +407,43 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
   const subjects = catalog.subjects.length ? catalog.subjects : await fetchSubjects(termCode).catch(() => [] as Subject[]);
   const lookup = subjectLookup(subjects);
   if (!catalog.subjects.length && subjects.length) catalog.subjects = subjects;
-  const unknownBefore = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
+  const unknownCount = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
+  let filled = 0;
   await mapPool(batch, 4, async (course) => {
     const sections = catalog.sections.filter((section) => section.subject === course.subject && section.number === course.number);
     const crn = sections[0]?.crn;
     const detailsBefore = course.detailsLoaded;
-    const unknown = unknownBefore(sections);
-    try {
-      await fillCourse(course, sections, crn);
-    } finally {
-      const progressed = (!detailsBefore && course.detailsLoaded) || unknownBefore(sections) < unknown;
-      const done = course.detailsLoaded && unknownBefore(sections) === 0;
-      if (progressed || done) stalls.delete(keyId(course));
-      else stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
-    }
-  });
-  async function fillCourse(course: Course, sections: CourseSection[], crn: string | undefined) {
-    if (!crn) {
-      course.detailsLoaded = true;
-      return;
-    }
-    try {
-      if (!course.detailsLoaded) {
-        Object.assign(course, await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics));
+    const unknown = unknownCount(sections);
+    if (crn && !detailsBefore) {
+      try {
+        const patch = await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics);
         if (course.specialTopics) {
           for (const section of sections) {
             if (section.description != null) continue;
-            const html = await postForm("searchResults/getCourseDescription", termCode, section.crn).catch(() => "");
-            section.description = parseDescription(html);
+            section.description = section.crn === crn ? patch.description
+              : parseDescription(await postForm("searchResults/getCourseDescription", termCode, section.crn));
           }
         }
+        Object.assign(course, patch);
+      } catch {
+        // A failed fragment means the course is still pending. Other courses
+        // and this section's independent restriction lookup can still succeed.
       }
-      await loadSectionRestrictions(termCode, sections, budget);
-    } catch {
-      course.detailsLoaded = true;
     }
-  }
+    await loadSectionRestrictions(termCode, sections, budget);
+    if ((!detailsBefore && course.detailsLoaded) || unknownCount(sections) < unknown) {
+      filled += 1;
+      stalls.delete(keyId(course));
+    } else {
+      stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
+    }
+  });
   fillBudgetUsed.set(termCode, (fillBudgetUsed.get(termCode) ?? 0) + (budgetStart - budget.left));
   recomputePostreqs(catalog);
   await saveBuiltCatalog(catalog);
   const stillMissing = courseKeysMissingRestrictions(catalog);
   const remaining = catalog.courses.filter((course) => needsPass(course, stillMissing)).length;
-  return { filled: batch.length, remaining, catalog };
+  return { filled, remaining, catalog };
 }
 
 async function fetchOfferedCourses(term: string, courses: CourseKey[]): Promise<CourseKey[]> {
@@ -609,7 +578,9 @@ async function postForm(path: string, term: string, crn: string): Promise<string
     headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
     body: new URLSearchParams({ term, courseReferenceNumber: crn }),
   });
-  return res.text();
+  const html = await res.text();
+  if (!html.trim() || /<(?:!doctype|html|body)\b/i.test(html)) throw new Error("Banner did not return a course detail fragment.");
+  return html;
 }
 
 /** A single attempt with no retry, for reads that happen inside a user-facing GET. */
@@ -635,7 +606,7 @@ export interface LiveCourse {
 const cache = new Map<string, { at: number; value: LiveCourse }>();
 const inFlight = new Map<string, Promise<LiveCourse>>();
 
-export async function refreshCourse(term: string, subject: string, number: string, subjects: { code: string; name: string }[]): Promise<LiveCourse> {
+export async function refreshCourse(term: string, subject: string, number: string, subjects: Subject[] = []): Promise<LiveCourse> {
   const key = `${term}|${subject}|${number}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.value;
@@ -649,44 +620,59 @@ export async function refreshCourse(term: string, subject: string, number: strin
   return job;
 }
 
-async function refreshCourseOnce(term: string, subject: string, number: string, subjects: { code: string; name: string }[], key: string): Promise<LiveCourse> {
+const LIVE_FACULTY_CAP = 12;
+
+/** Faculty responses belong to one CRN, even when several sections share a course. */
+async function fillLiveInstructors(term: string, sections: CourseSection[]): Promise<void> {
+  const missing = sections.filter((section) => section.instructors == null);
+  await mapPool(missing.slice(0, LIVE_FACULTY_CAP), 4, async (section) => {
+    try {
+      const response = await bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: section.crn }), {}, 1);
+      const result = await response.json() as { fmt?: BannerSection["meetingsFaculty"] };
+      const seen = new Set<string>();
+      const instructors = (result.fmt ?? []).flatMap((meeting) => meeting.faculty ?? []).flatMap((faculty) => {
+        const instructor = facultyToInstructor(faculty);
+        if (!instructor || seen.has(instructor.name)) return [];
+        seen.add(instructor.name);
+        return [instructor];
+      });
+      section.instructors = instructors.sort((a, b) => Number(b.primary) - Number(a.primary));
+    } catch {
+      // Unknown faculty should not prevent a seat refresh.
+    }
+  });
+}
+
+async function refreshCourseOnce(term: string, subject: string, number: string, subjects: Subject[], key: string): Promise<LiveCourse> {
   const cookie = await openSession(term);
   const raw = await searchSections(cookie, term, { subject, number });
-  const sections = sectionsFromBanner(raw);
-  const lookup = subjectLookup(subjects);
-  const crn = sections[0]?.crn;
+  const stored = await loadBestCatalog(term).catch(() => null);
+  const previous = new Map(stored?.sections.filter((s) => s.subject === subject && s.number === number).map((s) => [s.crn, s]));
+  if (!raw.length && previous.size) throw new Error("Banner returned no sections for a previously offered course.");
+  const sections = sectionsFromBanner(raw, previous);
+  const lookup = subjectLookup(stored?.subjects.length ? stored.subjects : subjects);
+  const stub = stubCourses(raw).courses[0];
   const patch: Partial<Course> = {};
-  if (crn) {
-    const [detail, facultyRes] = await Promise.all([
-      loadCourseDetailPatch(term, crn, lookup, false),
-      bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: crn }))
-        .then((r) => r.json())
-        .catch(() => null),
+  if (stub) {
+    const known = stored?.courses.find((course) => course.subject === subject && course.number === number);
+    const [detail] = await Promise.all([
+      loadCourseDetailPatch(term, sections[0]!.crn, lookup, stub.specialTopics || !!known?.specialTopics).catch(() => null),
+      fillLiveInstructors(term, sections),
     ]);
-    Object.assign(patch, detail);
-    if (!patch.description) delete patch.description;
-    const faculty = facultyRes as { fmt?: { faculty?: { displayName?: string; emailAddress?: string; primaryIndicator?: boolean }[] }[] } | null;
-    if (faculty?.fmt) {
-      const seen = new Set<string>();
-      const instructors = faculty.fmt.flatMap((m) => m.faculty ?? []).flatMap((f) => {
-        const name = f.displayName?.trim();
-        if (!name || seen.has(name)) return [];
-        seen.add(name);
-        return [{ name: decodeEntities(decodeEntities(name)), primary: !!f.primaryIndicator, email: publishedInstructorEmail(f.emailAddress ?? "") ?? null }];
-      });
-      if (instructors.length) {
-        for (const section of sections) {
-          if (!section.instructors?.length) section.instructors = instructors;
-        }
-      }
+    // Section ranges take precedence over the generic catalog HTML.
+    if (raw.some((row) => row.creditHourLow != null || row.creditHourHigh != null || row.creditHours != null)) {
+      patch.minCredits = stub.minCredits;
+      patch.maxCredits = stub.maxCredits;
+      patch.defaultCredits = stub.defaultCredits;
     }
+    if (detail) Object.assign(patch, detail);
   }
-  // Live sections arrive without restrictions. Seed what the catalog or an earlier read knows,
-  // then fetch only the unknown ones (capped per call), so sections past the cap fill in later.
-  seedRestrictions(term, sections, await loadBestCatalog(term).catch(() => null));
+  for (const section of sections) {
+    section.restrictions ??= restrictionMemo.get(restrictionKey(term, section));
+  }
   await loadSectionRestrictions(term, sections);
   const value = { sections, coursePatch: patch };
-  cache.set(key, { at: Date.now(), value });
+  if (!stub || patch.detailsLoaded) cache.set(key, { at: Date.now(), value });
   return value;
 }
 

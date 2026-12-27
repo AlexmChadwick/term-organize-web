@@ -107,7 +107,7 @@ function mockBannerFetch(sectionsByCourse: Record<string, ReturnType<typeof bann
       return fakeResponse(restrictionsByCrn[crn] ?? "<p>Not all restrictions are listed for this section.</p>");
     }
     if (path.endsWith("/searchResults/getFacultyMeetingTimes")) return fakeResponse("{}");
-    return fakeResponse("");
+    return fakeResponse("<section>No information available.</section>");
   });
 }
 
@@ -402,5 +402,135 @@ describe("fillTermCourseDetails restrictions", () => {
     expect(second!.filled).toBe(0);
     expect(restrictionCrns()).toHaveLength(4);
     expect(store.saved.at(-1)!.sections.filter((section) => section.restrictions == null)).toHaveLength(2);
+  });
+});
+
+describe("Banner detail failures and live refreshes", () => {
+  beforeEach(() => {
+    calls = [];
+    store.catalogs.clear();
+    store.saved.length = 0;
+  });
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  const course = { subject: "ITC", number: "6000" };
+
+  function seed(term: string) {
+    const catalog = fixtureCatalog(
+      term,
+      [{ ...fixtureCourse("ITC", "6000", false), description: "Saved", prereqs: { s: "ITC", n: "5000" }, minCredits: 0, maxCredits: 6 }],
+      [fixtureSection("60001", "ITC", "6000", [])],
+    );
+    store.catalogs.set(term, catalog);
+    return catalog;
+  }
+
+  it.each([403, " ", "<html><body>Session expired</body></html>"])(
+    "keeps a failed fragment pending and retries without changing course credits (%s)", async (failure) => {
+      const term = "209935";
+      const original = seed(term);
+      const fallback = mockBannerFetch({}, {});
+      let failed = true;
+      vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+        if (url.endsWith("getSectionPrerequisites") && failed) {
+          return typeof failure === "number" ? errorResponse(failure) : fakeResponse(failure);
+        }
+        if (url.endsWith("getCourseDescription")) return fakeResponse("<section>Refreshed &amp; verified</section>");
+        if (url.endsWith("getSectionCatalogDetails")) return fakeResponse("Title: New<br>Credit Hours: 4");
+        return fallback(url, init);
+      });
+      const first = await fillTermCourseDetails(term);
+      expect(first).toMatchObject({ filled: 0, remaining: 1 });
+      expect(first?.catalog.courses[0]).toEqual(original.courses[0]);
+      failed = false;
+      const retry = await fillTermCourseDetails(term);
+      expect(retry).toMatchObject({ filled: 1, remaining: 0 });
+      expect(retry?.catalog.courses[0]).toMatchObject({
+        title: "New", description: "Refreshed & verified", detailsLoaded: true, prereqs: null, minCredits: 0, maxCredits: 6,
+      });
+      expect(original.courses[0]?.description).toBe("Saved");
+    },
+  );
+
+  it("retries a failed topic description while keeping successful sections and the generic title", async () => {
+    const term = "209934";
+    const catalog = seed(term);
+    Object.assign(catalog.courses[0]!, { specialTopics: true, title: "Special Topics" });
+    catalog.sections.push(fixtureSection("60002", "ITC", "6000", []));
+    const fallback = mockBannerFetch({}, {});
+    let failed = true;
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      if (url.endsWith("getSectionCatalogDetails")) return fakeResponse("Title: Only one topic");
+      if (url.endsWith("getCourseDescription")) {
+        const crn = (init.body as URLSearchParams).get("courseReferenceNumber");
+        return crn === "60002" && failed ? errorResponse(404) : fakeResponse("Topic " + crn);
+      }
+      return fallback(url, init);
+    });
+    expect(await fillTermCourseDetails(term)).toMatchObject({ remaining: 1 });
+    expect(store.saved[0]?.sections.map((s) => s.description)).toEqual(["Topic 60001", undefined]);
+    failed = false;
+    const retry = await fillTermCourseDetails(term);
+    expect(retry?.catalog.sections.map((s) => s.description)).toEqual(["Topic 60001", "Topic 60002"]);
+    expect(retry?.catalog.courses[0]).toMatchObject({ title: "Special Topics", detailsLoaded: true });
+  });
+
+  it("returns fresh seats with no destructive detail patch, then retries the missing fragment", async () => {
+    const term = "209930";
+    seed(term);
+    const fallback = mockBannerFetch({ "ITC 6000": [bannerSection("60001", "ITC", "6000")] }, {});
+    let failed = true;
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      if (url.endsWith("getCorequisites") && failed) return errorResponse(404);
+      if (url.endsWith("getCourseDescription")) return fakeResponse("Complete description");
+      return fallback(url, init);
+    });
+    const first = await refreshCourse(term, course.subject, course.number);
+    expect(first.sections[0]?.seatsRemaining).toBe(5);
+    expect(first.coursePatch).toEqual({});
+    failed = false;
+    const second = await refreshCourse(term, course.subject, course.number);
+    expect(second.coursePatch).toMatchObject({ description: "Complete description", detailsLoaded: true });
+    expect(second.coursePatch).not.toHaveProperty("minCredits");
+  });
+
+  it("keeps faculty and restrictions scoped to a CRN and aggregates live section credits", async () => {
+    const term = "209925";
+    const catalog = seed(term);
+    catalog.sections[0]!.instructors = [{ name: "Stored", primary: true }];
+    const rows = [
+      { ...bannerSection("60001", "ITC", "6000"), creditHourLow: 0, creditHours: 0 },
+      { ...bannerSection("60002", "ITC", "6000"), creditHourLow: 1, creditHourHigh: 6, creditHours: 4 },
+      bannerSection("60003", "ITC", "6000"),
+    ];
+    const fallback = mockBannerFetch({ "ITC 6000": rows }, { "60002": CPS_HTML, "60003": OPEN_HTML });
+    const requested: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      if (url.endsWith("getSectionCatalogDetails")) return fakeResponse("Credit Hours: 4");
+      if (url.includes("getFacultyMeetingTimes")) {
+        const crn = new URL(url).searchParams.get("courseReferenceNumber")!;
+        requested.push(crn);
+        if (crn === "60003") return errorResponse(500);
+        return Response.json({ fmt: [{ faculty: [
+          { displayName: " A &amp;amp; B " }, { displayName: "A & B" }, { displayName: "Lead", primaryIndicator: true },
+        ] }] });
+      }
+      return fallback(url, init);
+    });
+    const live = await refreshCourse(term, course.subject, course.number);
+    expect(requested).toEqual(["60002", "60003"]);
+    expect(live.sections.map((s) => s.instructors?.map((i) => i.name))).toEqual([["Stored"], ["Lead", "A & B"], undefined]);
+    expect(live.sections.map((s) => sectionIsCpsOnly(s.restrictions))).toEqual([false, true, false]);
+    expect(live.coursePatch).toMatchObject({ minCredits: 0, maxCredits: 6, defaultCredits: 0 });
+  });
+
+  it("rejects a transient empty search for a known course without caching the result", async () => {
+    const term = "209924";
+    seed(term);
+    vi.stubGlobal("fetch", mockBannerFetch({}, {}));
+    await expect(refreshCourse(term, "ITC", "6000")).rejects.toThrow(/no sections/);
+    vi.stubGlobal("fetch", mockBannerFetch({ "ITC 6000": [bannerSection("60001", "ITC", "6000")] }, {}));
+    expect((await refreshCourse(term, "ITC", "6000")).sections).toHaveLength(1);
   });
 });
