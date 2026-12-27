@@ -4,7 +4,7 @@ import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
@@ -697,6 +697,7 @@ function CourseList({
     <ul className="mt-2 grid gap-2">
       {courses.map((course) => {
         const note = course.key && duplicates.has(keyId(course.key)) ? duplicateRowNote(plan, course, termName) : null;
+        const creditWarning = importCreditWarning(course);
         return (
           <li key={course.id} className="flex flex-wrap items-center gap-2 text-sm">
             {course.key ? (
@@ -711,8 +712,15 @@ function CourseList({
             {rowIsVariable(course) ? (
               <CreditStepper credits={course.credits} low={course.creditLow!} high={course.creditHigh!} onChange={(value) => onCredits(course.id, value)} />
             ) : (
-              <TextInput className="w-20 py-1" value={String(course.credits)} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, credits: Number(event.target.value) || 0 } : item)))} />
+              <TextInput
+                className="w-20 py-1"
+                value={String(course.credits)}
+                onChange={(event) => onChange(courses.map((item) => item.id === course.id
+                  ? { ...item, credits: Number(event.target.value) || 0, creditsFromImport: undefined, creditLow: undefined, creditHigh: undefined }
+                  : item))}
+              />
             )}
+            {creditWarning ? <p className="basis-full text-xs text-warn">{creditWarning}</p> : null}
             {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
             {note ? <p className="basis-full text-xs text-warn">{note}</p> : null}
             <button type="button" className="text-muted" onClick={() => onRemoveRow(course.id)}>

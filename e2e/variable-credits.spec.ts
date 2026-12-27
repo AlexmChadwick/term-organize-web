@@ -1,5 +1,24 @@
 import { expect, test } from "@playwright/test";
 
+test("View Plan preserves fractional planned hours after loading the catalog and reloading", async ({ page }) => {
+  await page.goto("/degree");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "hours.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Hours\nSpring 2027 (1.5 Hours)\nARTD 3000 (1.5 Hours) Studio"),
+  });
+  const total = page.getByText("0 completed · 1.5 planned · 1.5 total credits");
+  const warning = page.getByText(/Kept 1\.5 imported credits.*1 to 4/);
+  await expect(total).toBeVisible();
+  await expect(warning).toBeVisible();
+  await page.reload();
+  await expect(warning).toBeVisible();
+  await expect(total).toBeVisible();
+  await page.getByRole("spinbutton", { name: "Credits: 1.5 (1 to 4)" }).fill("3");
+  await expect(warning).toHaveCount(0);
+  await expect(page.getByText("0 completed · 3 planned · 3 total credits")).toBeVisible();
+});
+
 test("variable-credit rows keep a chosen value in light and dark", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop screenshots only");
   await page.addInitScript(() => {

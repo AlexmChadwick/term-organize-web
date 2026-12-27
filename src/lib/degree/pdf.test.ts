@@ -7,6 +7,9 @@ import { PDFDocument } from "pdf-lib";
 import { degreePlanText, parseDegreePlanText } from "@/lib/degree-format";
 import { renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { textFromPDF } from "@/lib/pdf-text";
+import { mergeUserData } from "@/lib/user";
+import { refreshCreditsFromCatalog, setDegreeRowCredits } from "@/lib/credit-sync";
+import { importCreditWarning } from "@/lib/variable-credits";
 
 describe("View Plan privacy", () => {
   const source = "Student: TEST ONLY\nStudent ID: ID-FIXTURE\nPlan Name: Sample\nCompleted Courses:\nCS 4973 (1 Hour) Seminar";
@@ -81,6 +84,34 @@ describe("View Plan re-import", () => {
     expect(plannedCredits(imported)).toBe(6);
   });
 
+  it("keeps printed planned hours through import, storage and later catalog refreshes", () => {
+    const incoming = parseDegreePlanText([
+      "Plan Name: Sample",
+      "Fall 2026 (9.5 Hours)",
+      "CS 4973 (1.5 Hours) Seminar",
+      "CS 4973 (6 Hours) Seminar",
+      "CS 4973 (2 Hours) Seminar",
+    ].join("\n")).plan;
+    const catalog = { termCode: "202710", course: () => ({ minCredits: 1, maxCredits: 4 }) };
+    for (const atImport of [catalog, undefined]) {
+      const plan = preparePlanImport(incoming, undefined, atImport);
+      expect(plannedCredits(plan)).toBe(9.5);
+      const saved = mergeUserData(JSON.parse(JSON.stringify({ degreePlans: [plan] })));
+      const refreshed = refreshCreditsFromCatalog(saved, catalog.termCode, catalog.course);
+      const loaded = refreshed.degreePlans[0];
+      const rows = loaded.terms[0].courses;
+      expect(rows.map((row) => row.credits)).toEqual([1.5, 6, 2]);
+      expect(importCreditWarning(rows[0])).toContain("1.5 imported credits");
+      expect(importCreditWarning(rows[1])).toContain("1 to 4");
+      expect(importCreditWarning(rows[2])).toBeNull();
+      expect(plannedCredits(loaded)).toBe(9.5);
+      expect(runDegreeAudit(loaded, requirements()).plannedHours).toBe(9.5);
+      const edited = setDegreeRowCredits(refreshed, plan.id, rows[0].id, 3).degreePlans[0];
+      expect(importCreditWarning(edited.terms[0].courses[0])).toBeNull();
+      expect(plannedCredits(edited)).toBe(11);
+    }
+  });
+
   it("does not assign a deleted semester's row, CRN or substitution to the surviving semester", () => {
     const req = requirements();
     const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
@@ -92,7 +123,7 @@ describe("View Plan re-import", () => {
     const incoming = parseDegreePlanText(degreePlanText(original)).plan;
     incoming.terms.shift();
     const updated = preparePlanImport(incoming, original);
-    expect(updated.terms).toEqual(incoming.terms);
+    expect(updated.terms).toMatchObject(incoming.terms);
     expect(updated.terms[0].courses[0].crn).toBeUndefined();
     const audit = runDegreeAudit(updated, req);
     expect(audit.unmatchedSubstitutions).toEqual(original.substitutions);

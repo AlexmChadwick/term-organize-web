@@ -55,8 +55,10 @@ export function preparePlanImport(
     plan.concentrationID = existing.concentrationID;
     plan.substitutions = existing.substitutions;
     plan.courseEquivalences = existing.courseEquivalences;
-    plan.completed = restoreRows(plan.completed, existing.completed);
   }
+  const printed = (row: DegreePlanCourse) => ({ ...row, creditsFromImport: true });
+  const completed = existing ? restoreRows(incoming.completed, existing.completed) : incoming.completed;
+  plan.completed = completed.map(printed);
   // Section order cannot identify a surviving copy of a repeated semester.
   const section = (term: DegreePlanTerm) => `${term.season} ${term.year}`;
   const oldTerms = Map.groupBy(existing?.terms ?? [], section);
@@ -65,10 +67,12 @@ export function preparePlanImport(
     const key = section(term);
     const matches = oldTerms.get(key);
     const old = matches?.length === 1 && newTerms.get(key)?.length === 1 ? matches[0] : undefined;
-    let courses = old ? restoreRows(term.courses, old.courses) : term.courses;
-    if (catalog && planTermMatches(term, { code: catalog.termCode, bannerDescription: "" })) {
-      courses = courses.map((row) => row.key ? refreshRowCredits(row, catalog.course(row.key)) : row);
-    }
+    const rows = old ? restoreRows(term.courses, old.courses) : term.courses;
+    const termCatalog = catalog && planTermMatches(term, { code: catalog.termCode, bannerDescription: "" }) ? catalog : null;
+    const courses = rows.map((row) => {
+      const course = row.key && termCatalog?.course(row.key);
+      return refreshRowCredits(printed(row), course);
+    });
     return { ...term, id: old?.id ?? term.id, courses };
   });
   return plan;
