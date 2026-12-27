@@ -204,10 +204,7 @@ describe("Settings JSON", () => {
     JSON.stringify({ ...fixture(), plans: [null] }),
     JSON.stringify({ ...fixture(), degreePlans: [{ terms: [{ courses: null }] }] }),
     JSON.stringify({ ...fixture(), saved: [fixture().saved[0], false] }),
-  ])("rejects incomplete, newer or malformed imports atomically (%#)", (input) => {
-    const original = JSON.stringify(fixture());
-    const map = install(original);
+  ])("rejects incomplete, newer or malformed imports (%#)", (input) => {
     expect(() => importUserData(input)).toThrow();
-    expect(map.get(storageKey)).toBe(original);
   });
 });

@@ -9,29 +9,44 @@ import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, exportUserData, importUserData } from "@/lib/user";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 export default function SettingsPage() {
   const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const prefs = user.preferences;
 
   function download() {
-    let json: string;
     try {
-      json = exportUserData(user);
+      const blob = new Blob([exportUserData(user)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "term-organize-data.json";
+        link.click();
+        setNotice("Started downloading your JSON backup.");
+      } finally {
+        URL.revokeObjectURL(url);
+      }
     } catch {
       setNotice("Could not export this data. Keep this tab open.");
-      return;
     }
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "term-organize-data.json";
-    link.click();
-    URL.revokeObjectURL(url);
+  }
+
+  async function importBackup(file: File) {
+    try {
+      const parsed = importUserData(await file.text());
+      if (!window.confirm("Replace all local data with this backup? Export first to keep a copy.")) {
+        setNotice("Import canceled. Your data is unchanged.");
+        return;
+      }
+      setNotice(replaceUser(parsed) ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
+    } catch {
+      setNotice("Invalid or unsupported Term Organize backup. Your data is unchanged.");
+    }
   }
 
   return (
@@ -90,26 +105,20 @@ export default function SettingsPage() {
           <Button type="button" onClick={download}>
             Export JSON
           </Button>
-          <label className="btn ghost cursor-pointer">
+          <Button variant="ghost" type="button" onClick={() => fileInput.current?.click()}>
             Import JSON
-            <input
-              className="hidden"
-              type="file"
-              accept="application/json,.json"
-              onChange={async (event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file) return;
-                try {
-                  const parsed = importUserData(await file.text());
-                  if (!window.confirm("Replace all local data with this backup? Export first to keep a copy.")) return;
-                  setNotice(replaceUser(parsed) ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
-                } catch {
-                  setNotice("Invalid or unsupported Term Organize backup. Your data is unchanged.");
-                }
-              }}
-            />
-          </label>
+          </Button>
+          <input
+            ref={fileInput}
+            hidden
+            type="file"
+            accept="application/json,.json"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void importBackup(file);
+            }}
+          />
           <Button variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
             Erase local data
           </Button>
@@ -131,7 +140,7 @@ export default function SettingsPage() {
             </div>
           </Modal>
         </div>
-        {notice ? <p className="text-sm">{notice}</p> : null}
+        <p role="status" className="text-sm">{notice}</p>
       </section>
       <section className="card grid gap-2 p-5 text-sm">
         <h2 className="font-semibold">About</h2>
@@ -153,5 +162,5 @@ export default function SettingsPage() {
 function clampHour(value: string, min: number, max: number): number {
   const number = Number(value);
   if (Number.isNaN(number)) return min;
-  return Math.min(max, Math.max(min, number));
+  return Math.min(max, Math.max(min, Math.round(number)));
 }
