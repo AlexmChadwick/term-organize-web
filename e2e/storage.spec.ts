@@ -22,6 +22,7 @@ async function denyWrites(page: Page) {
       if (name === key) throw new DOMException("Full", "QuotaExceededError");
       write.call(this, name, value);
     };
+    window.addEventListener("restoreWrites", () => { Storage.prototype.setItem = write; }, { once: true });
   }, storageKey);
 }
 
@@ -109,7 +110,9 @@ test.describe("Settings backups", () => {
 
 async function seedWatchlist(page: Page) {
   const data = emptyUserData();
-  Object.assign(data.preferences, { selectedTermCode: termCode, showWeekends: true, watchlistIntervalMinutes: 1 });
+  Object.assign(data.preferences, {
+    selectedTermCode: termCode, showWeekends: true, watchlistIntervalMinutes: 1, notificationsEnabled: true,
+  });
   data.watchlist = ["12345", "12346"].map((crn) => ({
     crn, termCode, courseKey: { subject: "TEST", number: "1000" }, courseTitle: "Example",
     sectionLabel: "Lecture", addedAt: 1, lastSeatsRemaining: 0, lastWaitlistRemaining: 0,
@@ -119,6 +122,47 @@ async function seedWatchlist(page: Page) {
     if (localStorage.getItem(key) === null) localStorage.setItem(key, json);
   }, { key: storageKey, json: JSON.stringify(data) });
 }
+
+test("a subscribed browser pauses timers and uploads until the edited watchlist saves", async ({ page }) => {
+  await page.clock.install();
+  await seedWatchlist(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(PushManager.prototype, "getSubscription", {
+      value: async () => ({ toJSON: () => ({ endpoint: "https://example.invalid/push" }) }),
+    });
+  });
+  const uploads: string[][] = [];
+  let checks = 0;
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true } }));
+  await page.route("**/api/push/subscribe", (route) => {
+    uploads.push(route.request().postDataJSON().watchlist.map((row: { crn: string }) => row.crn));
+    return route.fulfill({ json: {} });
+  });
+  await page.route("**/api/banner/watch", (route) => {
+    checks++;
+    return route.fulfill({ json: { sections: [] } });
+  });
+  await page.goto("/watchlist");
+  await expect(page.getByLabel("Also alert when this browser is closed")).toBeChecked();
+  await expect.poll(() => uploads).toEqual([["12345", "12346"]]);
+  const original = await stored(page);
+  await denyWrites(page);
+  await page.getByRole("button", { name: "Remove" }).first().click();
+  const warning = page.getByRole("main").getByRole("alert");
+  await expect(warning).toContainText("Changes are only in this tab");
+  await page.clock.fastForward(61_000);
+  expect(await stored(page)).toBe(original);
+  expect(checks).toBe(0);
+  expect(uploads).toEqual([["12345", "12346"]]);
+
+  await page.evaluate(() => window.dispatchEvent(new Event("restoreWrites")));
+  await page.getByLabel("Browser notifications").uncheck();
+  await expect(warning).toHaveCount(0);
+  await expect.poll(() => uploads).toEqual([["12345", "12346"], ["12346"]]);
+  expect(JSON.parse((await stored(page))!).watchlist).toEqual([expect.objectContaining({ crn: "12346" })]);
+  await page.clock.fastForward(61_000);
+  await expect.poll(() => checks).toBe(1);
+});
 
 for (const action of ["import", "erase"]) {
   test(`another tab cannot save stale changes after a confirmed ${action}`, async ({ page, context }) => {

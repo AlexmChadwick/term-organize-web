@@ -25,7 +25,7 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 }
 
 /** Turns on Web Push and stores the watched sections on this server. Returns an error string, or null. */
-export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, canSync: () => boolean): Promise<string | null> {
   const res = await fetch("/api/push/vapid");
   const body = (await res.json().catch(() => null)) as { configured?: boolean; publicKey?: string | null } | null;
   if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
@@ -40,12 +40,13 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     }));
+  if (!canSync()) return "The watchlist changed or could not be saved. Try again after saving.";
   return syncSubscription(subscription, watchlist, intervalMinutes);
 }
 
-export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
+export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, canSync: () => boolean): Promise<void> {
   const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
+  if (!subscription || !canSync()) return;
   await syncSubscription(subscription, watchlist, intervalMinutes);
 }
 

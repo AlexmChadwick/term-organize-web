@@ -65,6 +65,7 @@ interface AppContextValue {
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
+  canSyncWatchlist: () => boolean;
   refreshWatchlist: () => Promise<string | null>;
 }
 
@@ -428,6 +429,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const userRef = useRef(user);
   userRef.current = user;
 
+  // The status from the last render can still say "saved" during a failed write.
+  // Check the exact saved profile and recheck after asynchronous subscription lookups.
+  const canSyncWatchlist = useCallback(() => {
+    const saved = storage.current;
+    return storageStatus === "saved" && saved?.data === userRef.current &&
+      saved.data.watchlist === user.watchlist &&
+      saved.data.preferences.watchlistIntervalMinutes === user.preferences.watchlistIntervalMinutes &&
+      storageIsCurrent(saved);
+  }, [storageStatus, user.watchlist, user.preferences.watchlistIntervalMinutes]);
+
   const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
     setIndex((prev) => {
       if (!prev) return prev;
@@ -492,18 +503,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user.watchlist, user.preferences.notificationsEnabled]);
 
   useEffect(() => {
-    if (storageStatus !== "saved" || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
+    if (!user.preferences.autoRefreshSeats || !user.watchlist.length || !canSyncWatchlist()) return;
     const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
     const id = window.setInterval(() => {
-      void refreshWatchlist();
+      if (canSyncWatchlist()) void refreshWatchlist();
     }, minutes * 60_000);
     return () => window.clearInterval(id);
-  }, [storageStatus, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
+  }, [canSyncWatchlist, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
-    if (storageStatus !== "saved" || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [storageStatus, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+    if (!user.preferences.backgroundRefreshEnabled || !canSyncWatchlist()) return;
+    let cancelled = false;
+    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes, () => !cancelled && canSyncWatchlist());
+    return () => { cancelled = true; };
+  }, [canSyncWatchlist, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
 
   const value: AppContextValue = {
     ready,
@@ -533,6 +546,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     unwatch,
     isWatched,
     applyLive,
+    canSyncWatchlist,
     refreshWatchlist,
   };
 
