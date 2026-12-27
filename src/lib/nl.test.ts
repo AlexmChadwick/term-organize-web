@@ -251,6 +251,49 @@ describe("combined schedule requests", () => {
   });
 });
 
+describe("blocked time feedback", () => {
+  it.each(["8pm-6pm", "8am-6am", "9am-9am", "25:00-18:00", "5pm-17:75"])(
+    "reports the rejected choir range %s without claiming it was added", (range) => {
+      const { preferences, summary, draft } = interpretPreferences("Choir Tue " + range);
+      expect(preferences.blockedTimes).toEqual([]);
+      expect(summary).toEqual([`Skipped invalid time range for Choir (${range.replace("-", " to ")}).`]);
+      expect(draft.notes).toEqual(summary);
+    },
+  );
+
+  it("counts only accepted blocks and distinguishes saved and repeated times from invalid ranges", () => {
+    const base = interpretPreferences("Choir Tue 6-8pm").preferences;
+    const text = "choir Tue 6-8pm, Work Wed 1-5pm, Work Wed 1-5pm, Practice Fri 8pm-6pm";
+    const { preferences, summary } = interpretPreferences(text, base);
+    expect(preferences.blockedTimes.map((block) => block.label)).toEqual(["Choir", "Work"]);
+    expect(summary).toEqual([
+      "1 blocked time",
+      "Skipped duplicate time for choir.",
+      "Skipped duplicate time for Work.",
+      "Skipped invalid time range for Practice (8pm to 6pm).",
+    ]);
+    expect(interpretPreferences("Choir Tue 6-8pm", base).summary).toEqual(["Skipped duplicate time for Choir."]);
+  });
+
+  it("summarizes only the times that fit both the description and schedule caps", () => {
+    const batch = (name: string) => Array.from({ length: 9 }, (_, i) => name + i + " Mon 9-10am").join(", ");
+    const first = interpretPreferences(batch("Club"));
+    expect(first.preferences.blockedTimes).toHaveLength(8);
+    expect(first.summary).toEqual(["8 blocked times", "Only the first 8 ranges were read."]);
+    const second = interpretPreferences(batch("Work"), first.preferences);
+    const third = interpretPreferences(batch("Practice"), second.preferences);
+    expect(third.preferences.blockedTimes).toHaveLength(20);
+    expect(third.summary).toEqual([
+      "4 blocked times",
+      "Only the first 8 ranges were read.",
+      "Skipped extra times because the schedule is at its limit.",
+    ]);
+    const full = interpretPreferences("Choir Tue 6-8pm", third.preferences);
+    expect(full.preferences).toEqual(third.preferences);
+    expect(full.summary).toEqual(["Skipped extra times because the schedule is at its limit."]);
+  });
+});
+
 describe("independent wishes", () => {
   it.each([
     ["prefer early mornings", { earlyMorning: "prefer" }],

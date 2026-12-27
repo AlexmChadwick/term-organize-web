@@ -231,9 +231,9 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   for (const match of description.matchAll(blockRe)) {
     const label = match[1]!.trim();
     const days = dayNumbers(match[2]!);
-    const start = rangeStart(match[3]!, match[4]!);
-    const end = scheduleClock(match[4]!);
-    if (!days.length || !start || !end) continue;
+    // Keep unreadable clocks for validation so the summary can name the skipped range.
+    const start = rangeStart(match[3]!, match[4]!) ?? match[3]!;
+    const end = scheduleClock(match[4]!) ?? match[4]!;
     draft.blockedTimes.push({ label: label.replace(/^(i have|i've got)\s+/i, ""), days, start, end });
   }
 
@@ -245,7 +245,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   }, globalText);
   draft.timeLimitsAreFlexible = grounded.timeLimitsAreFlexible;
   draft.daysOffAreRequired = grounded.daysOffAreRequired;
-  const { preferences, appliedStart, appliedEnd, conflict } = mergeDraft(grounded, base);
+  const { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes } = mergeDraft(grounded, base);
 
   const summary: string[] = [];
   if (draft.preferredTimes.length) summary.push(`Prefer ${draft.preferredTimes.join(", ")}`);
@@ -258,7 +258,8 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   }
   if (conflict) summary.push(appliedStart ? "Time limits conflict. Skipped the end time." : "Time limits conflict. Kept the saved times.");
   if (draft.daysOff.length) summary.push("Days off noted");
-  if (draft.blockedTimes.length) summary.push(`${draft.blockedTimes.length} blocked time${draft.blockedTimes.length === 1 ? "" : "s"}`);
+  if (addedBlocks) summary.push(`${addedBlocks} blocked time${addedBlocks === 1 ? "" : "s"}`);
+  summary.push(...blockNotes);
   if (draft.format) summary.push(draft.format === "inPerson" ? "In person" : draft.format === "online" ? "Online" : "Hybrid");
   if (draft.wantsLunchBreak) summary.push("Lunch break");
   if (draft.maxClassesPerDay) summary.push(`Up to ${draft.maxClassesPerDay} classes a day`);
@@ -452,19 +453,28 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences) 
     p.minimumBreakStrength = "preferred";
   }
   if (draft.wantsLunchBreak === true && p.lunch == null) p.lunch = { start: 11 * 60 + 30, end: 14 * 60, minutes: 30 };
-  for (const block of (draft.blockedTimes ?? []).slice(0, MAX_DRAFT_BLOCKED_TIMES)) {
+  const savedBlocks = p.blockedTimes.length;
+  const blockNotes: string[] = [];
+  const blocks = draft.blockedTimes ?? [];
+  for (const block of blocks.slice(0, MAX_DRAFT_BLOCKED_TIMES)) {
     const start = minutesFromClockText(block.start);
     let end = minutesFromClockText(block.end);
-    if (start == null || end == null) continue;
-    if (end <= start && end < 12 * 60 && end + 12 * 60 <= 24 * 60) end += 12 * 60;
+    // Swift repairs ambiguous ends such as 11:00 to 01:00. Never shift an explicit AM.
+    if (start != null && end != null && end < start && end < 12 * 60 && !/[ap]\.?m\.?$/i.test(block.end)) end += 12 * 60;
     const days = weekdayMask(block.days);
-    if (days === 0 || end <= start || start < 0 || end > 24 * 60) continue;
-    const label = block.label.trim().toLowerCase();
-    const duplicate = p.blockedTimes.some((existing) => existing.label.toLowerCase() === label && existing.days === days && existing.start === start && existing.end === end);
-    if (duplicate) continue;
+    if (!days || start == null || end == null || end <= start) {
+      blockNotes.push(`Skipped invalid time range for ${block.label} (${block.start} to ${block.end}).`);
+      continue;
+    }
+    const label = block.label.trim() || "Blocked time";
+    const duplicate = p.blockedTimes.some((existing) => existing.label.toLowerCase() === label.toLowerCase() && existing.days === days && existing.start === start && existing.end === end);
+    if (duplicate) {
+      blockNotes.push(`Skipped duplicate time for ${label}.`);
+      continue;
+    }
     p.blockedTimes.push({
       id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `block-${p.blockedTimes.length + 1}`,
-      label: block.label,
+      label,
       days,
       start,
       end,
@@ -475,7 +485,11 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences) 
   if (draft.format) p.format = draft.format;
   if (draft.seats === "openSeatsOnly") p.seats = "openOnly";
   if (draft.seats === "waitlistOK") p.seats = "waitlistOK";
-  return { preferences: normalizePreferences(p), appliedStart, appliedEnd, conflict };
+  const preferences = normalizePreferences(p);
+  const addedBlocks = preferences.blockedTimes.length - savedBlocks;
+  if (blocks.length > MAX_DRAFT_BLOCKED_TIMES) blockNotes.push(`Only the first ${MAX_DRAFT_BLOCKED_TIMES} ranges were read.`);
+  if (preferences.blockedTimes.length < p.blockedTimes.length) blockNotes.push("Skipped extra times because the schedule is at its limit.");
+  return { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes };
 }
 
 const GROUND_CUES = {
