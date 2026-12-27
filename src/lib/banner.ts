@@ -11,6 +11,7 @@
  * to TypeScript for the web app.
  */
 
+import { normalizeMeeting } from "./catalog-normalize";
 import { decodeEntities, plainText, tableRows } from "./html";
 import { publishedInstructorEmail } from "./instructor-email";
 import type { AttributeInfo, Campus, Course, CourseKey, CourseSection, Instructor, Meeting, Requisite, Subject, Term, TermCatalog } from "./models";
@@ -319,44 +320,36 @@ function blank(s?: string | null): string | undefined {
 }
 
 export function bannerDateISO(banner: string): string | null {
-  const parts = banner.split("/");
-  if (parts.length !== 3) return null;
-  const m = Number(parts[0]);
-  const d = Number(parts[1]);
-  const y = Number(parts[2]);
-  if (!m || !d || !y) return null;
-  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  if (typeof banner !== "string" || !/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(banner)) return null;
+  const [month, day, year] = banner.split("/").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date.toISOString().slice(0, 10);
 }
+
+function bannerMinutes(value?: string | null): number | null {
+  if (typeof value !== "string" || !/^\d{1,4}$/.test(value)) return null;
+  const hhmm = Number(value);
+  return hhmm < 2400 && hhmm % 100 < 60 ? minutesFromHHMM(hhmm) : null;
+}
+
+const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
 export function meetingFromBanner(mt: BannerMeeting): Meeting {
-  const start = mt.beginTime != null && mt.beginTime !== "" ? minutesFromHHMM(Number(mt.beginTime)) : null;
-  const end = mt.endTime != null && mt.endTime !== "" ? minutesFromHHMM(Number(mt.endTime)) : null;
-  const roomRaw = mt.room?.trim();
-  const room = roomRaw && roomRaw.toUpperCase() !== "ROOM" ? roomRaw : undefined;
-  const kind = mt.meetingType === "FNEX" ? "Final Exam" : decodeEntities(mt.meetingTypeDescription ?? "Class");
-  let days = 0;
-  if (mt.sunday) days |= 1 << 0;
-  if (mt.monday) days |= 1 << 1;
-  if (mt.tuesday) days |= 1 << 2;
-  if (mt.wednesday) days |= 1 << 3;
-  if (mt.thursday) days |= 1 << 4;
-  if (mt.friday) days |= 1 << 5;
-  if (mt.saturday) days |= 1 << 6;
-  return {
-    days: days & 0x7f,
-    start: Number.isFinite(start as number) ? start : null,
-    end: Number.isFinite(end as number) ? end : null,
-    buildingCode: blank(mt.building) ?? null,
-    building: blank(mt.buildingDescription ? decodeEntities(mt.buildingDescription) : undefined) ?? null,
-    room: room ?? null,
-    campusCode: blank(mt.campus) ?? null,
-    kind,
+  const days = weekdays.reduce((mask, day, i) => mt[day] === true ? mask | (1 << i) : mask, 0);
+  return normalizeMeeting({
+    days,
+    start: bannerMinutes(mt.beginTime),
+    end: bannerMinutes(mt.endTime),
+    buildingCode: mt.building,
+    building: typeof mt.buildingDescription === "string" ? decodeEntities(mt.buildingDescription) : null,
+    room: mt.room,
+    campusCode: mt.campus,
+    kind: mt.meetingType === "FNEX" ? "Final Exam" : decodeEntities(mt.meetingTypeDescription ?? "Class"),
     startDate: mt.startDate ? bannerDateISO(mt.startDate) : null,
     endDate: mt.endDate ? bannerDateISO(mt.endDate) : null,
-  };
+  });
 }
-
-// Fix dayMask misuse: I passed a bitmask not indices. Correct below in a helper.
 
 function facultyToInstructor(f: {
   displayName?: string | null;
