@@ -632,7 +632,8 @@ export function instructorLabel(s: CourseSection): string {
 export function scheduleSummary(s: CourseSection): string {
   const weekly = weeklyMeetings(s);
   if (weekly.length === 0) return sectionIsOnline(s) ? "Asynchronous / online" : "Times TBA";
-  return weekly.map((m) => `${dayCompactLabel(m.days)} ${meetingTimeLabel(m)}`).join(" · ");
+  const times = weekly.map((m) => `${dayCompactLabel(m.days)} ${meetingTimeLabel(m)}`);
+  return [...new Set(times)].join(" · ");
 }
 
 export function seatsLabel(s: CourseSection): string {

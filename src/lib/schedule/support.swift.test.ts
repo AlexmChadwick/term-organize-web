@@ -1,11 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { sectionsToICS } from "@/lib/ics";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
-import { Day, creditsLabel, keyId, parseCourseKey, scheduleSummary, withAsciiHyphens } from "@/lib/models";
+import { COURSE_PALETTE, Day, creditsLabel, keyId, parseCourseKey, scheduleSummary, withAsciiHyphens } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
-import { registrationText, scheduleImage } from "@/lib/schedule/export";
+import { registrationText, scheduleImage, shareImage } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
 import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
 import {
@@ -521,6 +521,111 @@ describe("registration export", () => {
 describe("schedule picture", () => {
   const term = { code: "202710", bannerDescription: "Fall 2026 Semester" };
 
+  // Capture the canvas calls before encoding, including the real label positions and paint.
+  async function draw(resolved: ResolvedPlan) {
+    const labels: { text: string; x: number; y: number; ink: string; maxWidth: number }[] = [];
+    const fills: string[] = [];
+    const context = {
+      fillStyle: "",
+      scale: vi.fn(),
+      fillRect() { fills.push(this.fillStyle); },
+      fillText(text: string, x: number, y: number, maxWidth: number) {
+        labels.push({ text, x, y, ink: this.fillStyle, maxWidth });
+      },
+    };
+    const canvas = { getContext: () => context, toBlob: (callback: BlobCallback) => callback(null) };
+    vi.stubGlobal("document", { createElement: () => canvas });
+    try {
+      await shareImage(resolved, term);
+      return { labels, fills };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it("paints simultaneous classes side by side and folds same-room weekly repeats only in the grid", async () => {
+    const first = section("12345", "CS", "3000", [1], 14, 15, { startDate: "2026-09-14", endDate: "2026-09-14" });
+    first.meetings.push({ ...first.meetings[0], startDate: "2026-09-21", endDate: "2026-09-21" });
+    const second = section("23456", "MATH", "2331", [1], 14, 15);
+    const item = plan(["CS 3000", "MATH 2331"], ["12345", "23456"]);
+    const resolved = new ResolvedPlan(item, indexOf([], [first, second]));
+    expect(sectionsToICS(resolved.selectedSections, item.name, "plan").match(/BEGIN:VEVENT/g)).toHaveLength(3);
+    const { labels, fills } = await draw(resolved);
+    expect(fills.filter((fill) => fill.startsWith("rgba"))).toEqual([COURSE_PALETTE[0].fill, COURSE_PALETTE[1].fill]);
+    expect(labels.filter(({ text }) => text === "M 2:00 - 3:00 PM · WVH 210")).toHaveLength(2);
+    const titles = labels.filter(({ text }) => text === "CS 3000" || text === "MATH 2331");
+    expect(titles).toHaveLength(2);
+    expect(titles[0].y).toBe(titles[1].y);
+    expect(titles[0].x + titles[0].maxWidth).toBeLessThan(titles[1].x);
+    const times = labels.filter(({ text, x }) => text === "2:00 PM" && x > 60);
+    expect(times.map(({ x }) => x)).toEqual(titles.map(({ x }) => x));
+    expect(times[0].x + times[0].maxWidth).toBeLessThan(times[1].x);
+  });
+
+  it("keeps different rooms, reuses columns and resets width for the next group and day", () => {
+    const lecture = section("12345", "CS", "3000", [1, 2], 9, 10);
+    const meeting = lecture.meetings[0];
+    lecture.meetings.push(
+      { ...meeting, days: Day.monday, room: "211" },
+      { ...meeting, days: Day.monday, start: 570, end: 660 },
+      { ...meeting, days: Day.monday, start: 600, end: 660 },
+      { ...meeting, days: Day.monday, start: 660, end: 720 },
+    );
+    const resolved = new ResolvedPlan(plan(["CS 3000"], ["12345"]), indexOf([], [lecture]));
+    const image = scheduleImage(resolved, term);
+    expect(image.blocks.map(({ column, columns }) => [column, columns])).toEqual([
+      [0, 3], [1, 3], [2, 3], [0, 3], [0, 1], [0, 1],
+    ]);
+  });
+
+  it("keeps both 12px labels above 4.5 to 1 contrast on every composited palette fill", async () => {
+    const rgb = (hex: string) => hex.slice(1).match(/../g)!.map((part) => parseInt(part, 16));
+    function luminance(channels: number[]) {
+      const [r, g, b] = channels.map((value) => {
+        const s = value / 255;
+        return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+
+    const index = indexOf([], [section("12345", "CS", "3000", [1], 14, 15)]);
+    for (const [colorIndex, color] of COURSE_PALETTE.entries()) {
+      const item = plan(["CS 3000"], ["12345"]);
+      item.courses[0].colorIndex = colorIndex;
+      const { labels, fills } = await draw(new ResolvedPlan(item, index));
+      const fill = fills.find((style) => style.startsWith("rgba"))!;
+      expect(fill).toBe(color.fill);
+      const rgba = fill.match(/[\d.]+/g)!.map(Number);
+      const background = rgb(fills[0]).map((base, i) => Math.round(base * (1 - rgba[3]) + rgba[i] * rgba[3]));
+      const block = labels.filter(({ text, x }) => x > 60 && (text === "CS 3000" || text === "2:00 PM"));
+      expect(block).toHaveLength(2);
+      for (const { ink } of block) {
+        const ratio = (luminance(background) + 0.05) / (luminance(rgb(ink)) + 0.05);
+        expect(ratio, color.name).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("fits an afternoon-only grid to a four-hour span and caps late evenings at midnight", () => {
+    const item = plan(["CS 3000"], ["12345"]);
+    for (const [start, end, lower, upper] of [[14.5, 15.5, 14, 18], [14, 19.5, 14, 20], [22, 23, 22, 24]]) {
+      const index = indexOf([], [section("12345", "CS", "3000", [1], start, end)]);
+      expect(scheduleImage(new ResolvedPlan(item, index), term)).toMatchObject({ startHour: lower, endHour: upper });
+    }
+  });
+
+  it("draws the default weekday grid above untimed rows and ends at the legend", async () => {
+    const online = section("12345", "CS", "3000", [], 0, 0, { campus: "Online" });
+    const resolved = new ResolvedPlan(plan(["CS 3000"], ["12345"]), indexOf([], [online]));
+    expect(scheduleImage(resolved, term)).toMatchObject({ startHour: 8, endHour: 18, blocks: [] });
+    const { labels } = await draw(resolved);
+    const text = labels.map((label) => label.text);
+    expect(text).toEqual(expect.arrayContaining(["Mon", "Fri", "8:00 AM", "6:00 PM"]));
+    expect(text.at(-1)).toBe("Asynchronous / online");
+    expect(text.join(" ")).not.toMatch(/unofficial|Made with/i);
+    expect(labels.at(-1)!.y).toBeGreaterThan(labels.find((label) => label.text === "6:00 PM")!.y);
+  });
+
   it("uses ASCII hyphens in the timed legend and one resolved credit total in the subtitle", () => {
     const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8, defaultCredits: 4 };
     const lecture = section("12345", "CS", "3000", [1, 3], 11.5, 13);
@@ -575,7 +680,8 @@ describe("schedule picture", () => {
     expect(image.filename).toBe("Plan A - Fall 2026.png");
     expect(image.subtitle).toContain("Fall 2026 · 4 credits");
     expect(image.days).toEqual([0, 1, 2, 3, 4, 5, 6]);
-    expect(image.endHour).toBe(20);
+    expect(image.startHour).toBe(18);
+    expect(image.endHour).toBe(22);
     expect(image.blocks).toEqual([expect.objectContaining({ day: 6, code: "CS 3000" })]);
     expect(image.rows.map((row) => row.lines[1])).toEqual([
       "Lecture 01 · CRN 00123", "Lecture 01 · CRN 23456", "Lecture 01 · CRN 34567",

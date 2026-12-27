@@ -7,10 +7,11 @@
 
 import { calendarName, scheduleFileName } from "../ics";
 import {
-  DAY_SHORT, courseColorAt, creditsLabel, dayIndices, instructorLabel, keyId,
+  DAY_SHORT, courseColorAt, creditsLabel, instructorLabel, keyId,
   meetingIsOnline, meetingLocation, scheduleSummary, sectionIsOnline, termName,
   termShortName, timeLabel, weeklyMeetings, withAsciiHyphens, type CourseSection, type Term,
 } from "../models";
+import { placeColumns, weeklyBlocks } from "./calendar-layout";
 import type { ResolvedPlan } from "./plan-edits";
 
 export function registrationText(sections: CourseSection[]): string {
@@ -38,15 +39,15 @@ export function scheduleImage(resolved: ResolvedPlan, term: Term) {
       legendDetails(section),
     ];
     if (section.instructors?.length) lines.push(instructorLabel(section));
-    const blocks = weeklyMeetings(section).flatMap(({ days, start, end }) =>
-      start == null || end == null ? [] : dayIndices(days).map((day) => ({ day, start, end, code, color })),
-    );
+    const blocks = weeklyBlocks(section).map((block) => ({ ...block, code, color }));
     return { lines: lines.map(withAsciiHyphens), color, blocks };
   }));
-  const blocks = rows.flatMap((row) => row.blocks);
+  const blocks = placeColumns(rows.flatMap((row) => row.blocks));
   const weekends = blocks.some(({ day }) => day === 0 || day === 6);
-  const startHour = Math.floor(Math.min(...blocks.map((b) => b.start), 8 * 60) / 60);
-  const endHour = Math.ceil(Math.max(...blocks.map((b) => b.end), 17 * 60) / 60);
+  const startHour = blocks.length ? Math.max(0, Math.floor(Math.min(...blocks.map((b) => b.start)) / 60)) : 8;
+  const endHour = blocks.length
+    ? Math.min(24, Math.max(startHour + 4, Math.ceil(Math.max(...blocks.map((b) => b.end)) / 60)))
+    : 18;
   return {
     title: withAsciiHyphens(resolved.plan.name.trim() || "Schedule"),
     subtitle: withAsciiHyphens(`${termName(term)} · ${creditsLabel(resolved.credits.min, resolved.credits.max)}`),
@@ -59,12 +60,12 @@ export function scheduleImage(resolved: ResolvedPlan, term: Term) {
 export async function shareImage(resolved: ResolvedPlan, term: Term) {
   const { title, subtitle, filename, rows, blocks, days, startHour, endHour } = scheduleImage(resolved, term);
   if (!rows.length) return;
-  const columnWidth = 104;
+  const columnWidth = Math.max(104, ...blocks.map((block) => block.columns * 72));
   const width = 84 + days.length * columnWidth;
   const hourHeight = 40;
   const top = 92;
-  const legendTop = blocks.length ? top + (endHour - startHour) * hourHeight + 24 : 76;
-  const height = legendTop + rows.length * 84 + 36;
+  const legendTop = top + (endHour - startHour) * hourHeight + 24;
+  const height = legendTop + rows.length * 84;
   const canvas = document.createElement("canvas");
   canvas.width = width * 3;
   canvas.height = height * 3;
@@ -80,26 +81,25 @@ export async function shareImage(resolved: ResolvedPlan, term: Term) {
   ctx.fillStyle = "#6e6164";
   ctx.fillText(subtitle, 16, 54, width - 32);
 
-  if (blocks.length) {
-    ctx.font = "12px sans-serif";
-    days.forEach((day, i) => ctx.fillText(DAY_SHORT[day], 68 + i * columnWidth, top - 10));
-    for (let hour = startHour; hour <= endHour; hour++) {
-      const y = top + (hour - startHour) * hourHeight;
-      ctx.fillStyle = "#6e6164";
-      ctx.fillText(timeLabel(hour * 60), 8, y + 4, 50);
-      ctx.fillStyle = "#eae3df";
-      ctx.fillRect(64, y, width - 80, 1);
-    }
-    for (const block of blocks) {
-      const x = 64 + days.indexOf(block.day) * columnWidth;
-      const y = top + (block.start / 60 - startHour) * hourHeight;
-      const h = Math.max(1, (block.end - block.start) * hourHeight / 60);
-      ctx.fillStyle = block.color.fill;
-      ctx.fillRect(x, y, columnWidth - 4, h);
-      ctx.fillStyle = block.color.text;
-      if (h >= 15) ctx.fillText(block.code, x + 4, y + 13, columnWidth - 12);
-      if (h >= 30) ctx.fillText(timeLabel(block.start), x + 4, y + 27);
-    }
+  ctx.font = "12px sans-serif";
+  days.forEach((day, i) => ctx.fillText(DAY_SHORT[day], 68 + i * columnWidth, top - 10));
+  for (let hour = startHour; hour <= endHour; hour++) {
+    const y = top + (hour - startHour) * hourHeight;
+    ctx.fillStyle = "#6e6164";
+    ctx.fillText(timeLabel(hour * 60), 8, y + 4, 50);
+    ctx.fillStyle = "#eae3df";
+    ctx.fillRect(64, y, width - 80, 1);
+  }
+  for (const block of blocks) {
+    const laneWidth = columnWidth / block.columns;
+    const x = 64 + days.indexOf(block.day) * columnWidth + block.column * laneWidth;
+    const y = top + (block.start / 60 - startHour) * hourHeight;
+    const h = Math.max(1, (block.end - block.start) * hourHeight / 60);
+    ctx.fillStyle = block.color.fill;
+    ctx.fillRect(x, y, laneWidth - 4, h);
+    ctx.fillStyle = "#1c1416";
+    if (h >= 15) ctx.fillText(block.code, x + 4, y + 13, laneWidth - 12);
+    if (h >= 30) ctx.fillText(timeLabel(block.start), x + 4, y + 27, laneWidth - 12);
   }
 
   rows.forEach(({ lines, color }, i) => {
@@ -112,9 +112,6 @@ export async function shareImage(resolved: ResolvedPlan, term: Term) {
       ctx.fillText(line, 30, y + 13 + j * 17, width - 46);
     });
   });
-  ctx.font = "12px sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText("Made with Term Organize · unofficial", width / 2, height - 16);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) return;
   const url = URL.createObjectURL(blob);
