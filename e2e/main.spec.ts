@@ -63,7 +63,7 @@ test("schedule generator and natural-language preferences", async ({ page }) => 
   await expect(page.getByText(/\d+ schedules? fit\.|don't share a conflict-free week|No section/)).toBeVisible();
 });
 
-async function mockAuditCatalog(page: Page) {
+async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
   const indexHtml = `<a href="/undergraduate/computer-information-science/computer-science/bscs/">Computer Science, BSCS</a>`;
   const programHtml = `
 <html><body>
@@ -79,6 +79,7 @@ async function mockAuditCatalog(page: Page) {
 </body></html>`;
   await page.route("**/api/catalog-site**", async (route) => {
     const target = new URL(route.request().url()).searchParams.get("url") ?? "";
+    if (!target.includes("azindex")) await waitForProgram;
     const body = target.includes("azindex") ? indexHtml : programHtml;
     await route.fulfill({ status: 200, contentType: "text/html", body });
   });
@@ -228,6 +229,90 @@ test("student details need separate consent for each import and export", async (
   await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
 });
 
+test("a late program response keeps the latest imported courses and discarded student headers private", async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  await mockAuditCatalog(page, gate.promise);
+  await page.goto("/degree");
+  const file = page.locator('input[type="file"]');
+  const sample = (code: string) => ({
+    name: "sample.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(`Plan Name: Sample\nProgram: CS\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\n${code} (4 Hours) Sample`),
+  });
+  await page.getByLabel("Save student name and ID").check();
+  await file.setInputFiles(sample("CS 3000"));
+  const consent = page.getByLabel("Include student name and ID");
+  await expect(consent).toBeVisible();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await expect(page.getByText(/Reading Computer Science/)).toBeVisible();
+  await file.setInputFiles(sample("CS 4500"));
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  await expect(consent).toHaveCount(0);
+  gate.resolve();
+  await expect(page.getByRole("heading", { name: "Substitutions, petitions, and waivers" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "CS 4500" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "CS 3000" })).toHaveCount(0);
+  await expect(consent).toHaveCount(0);
+  const saved = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+  expect(saved).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+  expect(JSON.parse(saved!).degreePlans).toMatchObject([{
+    program: "CS", catalogProgramTitle: "Computer Science, BSCS", completed: [{ label: "CS 4500" }],
+  }]);
+});
+
+test("the audit is scoped to the saved plan and catalog year", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByLabel("Plan name").fill("First");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const rule = page.getByRole("listitem").filter({ has: page.getByText("CS 4500", { exact: true }) });
+  await expect(rule).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "second.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Second\nProgram: EE\nCompleted Courses:\nEECE 2150 (4 Hours) Circuits"),
+  });
+  await expect(page.getByLabel("Plan name")).toHaveValue("Second");
+  await expect(rule).toHaveCount(0);
+  await page.getByRole("button", { name: "First", exact: true }).click();
+  await expect(rule).toBeVisible();
+  await page.getByLabel("Catalog year").selectOption({ index: 1 });
+  await expect(rule).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Computer Science, BSCS" })).toHaveCount(0);
+});
+
+test("a missing substitution row stays visible after reimport and reload without a catalog", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  const file = page.locator('input[type="file"]');
+  const semester = "Fall 2026 (4 Hours)\nCS 4973 (4 Hours) Seminar\n";
+  const sample = (copies: number) => ({
+    name: "copies.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Copies\nProgram: CS\n" + semester.repeat(copies)),
+  });
+  await file.setInputFiles(sample(2));
+  await expect(page.getByRole("link", { name: "CS 4973 (2)" })).toBeVisible();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await page.getByRole("combobox", { name: "Requirement" }).selectOption({ label: "CS 4500" });
+  await page.getByRole("combobox", { name: "Change" }).selectOption({ label: "Count a course" });
+  await page.getByLabel("Plan row").selectOption({ index: 0 });
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  await file.setInputFiles(sample(1));
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  const missing = page.getByText(/CS 4500.*CS 4973 \(row missing\)/);
+  await expect(missing).toBeVisible();
+  await page.reload();
+  await expect(missing).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Requirement" })).toHaveCount(0);
+  await page.getByRole("listitem").filter({ has: missing }).getByRole("button", { name: "Remove" }).click();
+  await expect(missing).toHaveCount(0);
+});
+
 test("waivers and course substitutions update only the selected audit requirements", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
@@ -261,7 +346,7 @@ test("waivers and course substitutions update only the selected audit requiremen
 
   await requirement.selectOption({ label: "CS 3000" });
   await change.selectOption({ label: "Count a course" });
-  await page.getByLabel("Plan row").selectOption({ label: "CS 3200 · completed" });
+  await page.getByLabel("Plan row").selectOption({ label: "CS 3200 · completed · 4 credits" });
   await page.getByLabel("Note", { exact: true }).fill("Substitution example");
   await add.click();
   await expect(algorithms).toContainText("complete");
