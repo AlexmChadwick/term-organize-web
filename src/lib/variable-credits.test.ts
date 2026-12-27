@@ -346,7 +346,7 @@ describe("Swift CreditSpan", () => {
     const label = `Credits: ${credits} (0.25 to 0.75)`;
     expect(html).toContain(`<span>${label}</span>`);
     expect(html).toContain(`aria-label="${label}"`);
-    expect(html).toContain(`value="${credits}"`);
+    expect(html).toContain(`<option value="${credits}" selected="">${credits}</option>`);
   });
 
   it("clamps totals and generator inputs before refresh without writing the schedule", () => {

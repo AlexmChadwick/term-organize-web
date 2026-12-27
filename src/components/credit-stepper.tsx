@@ -2,7 +2,7 @@
 
 import { clampChosenCredits, creditChoices, creditsCaption } from "@/lib/variable-credits";
 
-/** Native whole-number stepper for one variable-credit row. */
+/** A whole-number stepper, or a choice of endpoints when no whole number fits. */
 export function CreditStepper({
   credits,
   low,
@@ -15,18 +15,27 @@ export function CreditStepper({
   onChange: (credits: number) => void;
 }) {
   const caption = creditsCaption(credits, low, high);
+  const choices = creditChoices(low, high);
+  const value = clampChosenCredits(credits, low, high);
   return (
     <label className="inline-flex items-center gap-2 text-sm text-muted">
       <span>{caption}</span>
-      <input
-        className="field w-20 py-1"
-        type="number"
-        inputMode="numeric"
-        {...creditChoices(low, high)}
-        value={clampChosenCredits(credits, low, high)}
-        aria-label={caption}
-        onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
-      />
+      {choices.step === 1 ? (
+        <input
+          className="field w-20 py-1"
+          type="number"
+          inputMode="numeric"
+          {...choices}
+          value={value}
+          aria-label={caption}
+          onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
+        />
+      ) : (
+        <select className="select w-24 py-1" value={value} aria-label={caption} onChange={(event) => onChange(Number(event.target.value))}>
+          <option value={choices.min}>{choices.min}</option>
+          <option value={choices.max}>{choices.max}</option>
+        </select>
+      )}
     </label>
   );
 }
