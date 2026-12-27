@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { sectionsToICS } from "@/lib/ics";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
-import { Day, keyId, parseCourseKey, scheduleSummary } from "@/lib/models";
+import { Day, creditsLabel, keyId, parseCourseKey, scheduleSummary, withAsciiHyphens } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import { registrationText, scheduleImage } from "@/lib/schedule/export";
@@ -520,6 +520,48 @@ describe("registration export", () => {
 
 describe("schedule picture", () => {
   const term = { code: "202710", bannerDescription: "Fall 2026 Semester" };
+
+  it("uses ASCII hyphens in the timed legend and one resolved credit total in the subtitle", () => {
+    const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8, defaultCredits: 4 };
+    const lecture = section("12345", "CS", "3000", [1, 3], 11.5, 13);
+    const item = plan(["CS 3000"], ["12345"]);
+    const resolved = new ResolvedPlan(item, indexOf([course], [lecture]));
+    const image = scheduleImage(resolved, term);
+    expect(image.rows[0].lines[2]).toBe("MW 11:30 AM - 1:00 PM · WVH 210");
+    expect(image.subtitle).toBe("Fall 2026 · 4 credits");
+    expect(withAsciiHyphens(creditsLabel(1, 8))).toBe("1-8 credits");
+    const text = [image.title, image.subtitle, ...image.rows[0].lines].join("\n");
+    for (const code of [0x2013, 0x2014, 0x2212]) expect(text).not.toContain(String.fromCodePoint(code));
+  });
+
+  it.each([
+    [undefined, 3],
+    [1, 2],
+    [2.6, 3],
+    [8, 4],
+  ])("resolves stored credits %s against the narrower pinned section", (credits, expected) => {
+    const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8, defaultCredits: 5 };
+    const pin = { ...section("12345", "CS", "3000", [1], 10, 11), creditLow: 2, creditHigh: 4, creditHours: 3 };
+    const lab = { ...section("23456", "CS", "3000", [3], 14, 16), creditHours: 0 };
+    const item = plan(["CS 3000"], ["23456", "12345"]);
+    item.courses[0].pinnedCRN = "12345";
+    item.courses[0].credits = credits;
+    const resolved = new ResolvedPlan(item, indexOf([course], [lab, pin]));
+    expect(resolved.credits).toEqual({ min: expected, max: expected });
+    expect(scheduleImage(resolved, term).subtitle).toBe(`Fall 2026 · ${expected} credits`);
+    expect(item.courses[0].credits).toBe(credits);
+  });
+
+  it("uses course defaults for a stale pin and skips unselected optional and unlisted courses", () => {
+    const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8, defaultCredits: 3 };
+    const stale = { ...section("12345", "MATH", "2331", [1], 10, 11), creditHours: 1 };
+    const item = plan(["CS 3000", "CS 5000", "CS 6000"], ["12345"]);
+    item.courses[0].pinnedCRN = "12345";
+    item.courses[1].isRequired = false;
+    item.courses[2].credits = 9;
+    const index = indexOf([course, catalogCourse("CS", "5000")], [stale]);
+    expect(new ResolvedPlan(item, index).credits).toEqual({ min: 3, max: 3 });
+  });
 
   it("shows the weekly weekend grid and every chosen section in the legend", () => {
     const saturday = section("00123", "CS", "3000", [6], 18, 20, { instructors: ["Instructor"] });

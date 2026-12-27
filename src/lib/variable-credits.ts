@@ -8,7 +8,7 @@
  * default. The student picks a whole number in that range on each row.
  */
 
-import type { CourseKey } from "@/lib/models";
+import type { Course, CourseKey, CourseSection } from "@/lib/models";
 import { keyId } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse } from "@/lib/user";
@@ -42,14 +42,26 @@ export function defaultChosenCredits(bounds: CreditBounds): number {
   return clampChosenCredits(bounds.low, bounds.low, bounds.high);
 }
 
-/** Whole number inside low through high. */
+/** Nearest whole number in range, or the closer endpoint if no whole number fits. */
 export function clampChosenCredits(value: number, low: number, high: number): number {
   const least = Math.ceil(low);
   const most = Math.floor(high);
   const fallback = Number.isFinite(least) ? least : 0;
   if (!Number.isFinite(value)) return fallback;
-  if (most < least) return least;
+  if (most < least) return Math.abs(value - low) <= Math.abs(high - value) ? low : high;
   return Math.min(most, Math.max(least, Math.round(value)));
+}
+
+/** Resolve one schedule row without changing its stored choice. */
+export function resolvedScheduleCredits(stored: number | undefined, course: Course, pin?: CourseSection): number {
+  const bounds = pin && (pin.creditLow != null || pin.creditHigh != null || pin.creditHours != null)
+    ? bannerCreditBounds({ creditHourLow: pin.creditLow, creditHourHigh: pin.creditHigh, creditHours: pin.creditHours })
+    : { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits };
+  const low = Math.min(bounds.low, bounds.high);
+  const high = Math.max(bounds.low, bounds.high);
+  return stored != null && Number.isFinite(stored)
+    ? clampChosenCredits(stored, low, high)
+    : defaultChosenCredits({ low, high, creditHours: bounds.creditHours });
 }
 
 export function creditsCaption(credits: number, low: number, high: number): string {

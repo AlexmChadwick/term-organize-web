@@ -231,6 +231,11 @@ export function creditNumber(value: number): string {
   return value % 1 === 0 ? String(Math.trunc(value)) : value.toFixed(1);
 }
 
+/** Use ASCII hyphens in shared images while keeping the app's display typography. */
+export function withAsciiHyphens(label: string): string {
+  return label.replace(/\p{Dash}/gu, "-");
+}
+
 export function creditsLabel(min: number, max: number): string {
   const text = min === max ? creditNumber(min) : `${creditNumber(min)}\u2013${creditNumber(max)}`;
   return `${text} ${max === 1 && min === 1 ? "credit" : "credits"}`;

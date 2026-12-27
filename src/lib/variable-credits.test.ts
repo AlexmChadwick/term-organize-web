@@ -26,6 +26,12 @@ describe("variable credits", () => {
     expect(creditsCaption(4, 1, 8)).toBe("Credits: 4 (1 to 8)");
   });
 
+  it("keeps fixed fractional credits and the nearer endpoint when no whole number fits", () => {
+    expect(clampChosenCredits(1, 0.5, 0.5)).toBe(0.5);
+    expect(clampChosenCredits(1.4, 1.25, 1.75)).toBe(1.25);
+    expect(clampChosenCredits(1.7, 1.25, 1.75)).toBe(1.75);
+  });
+
   it("counts each duplicate at its own chosen value", () => {
     const plan = emptyPlan("Readings");
     const first = { ...course("CS 8982", 1, "Readings"), creditLow: 1, creditHigh: 8 };

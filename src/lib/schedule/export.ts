@@ -9,7 +9,7 @@ import { calendarName, scheduleFileName } from "../ics";
 import {
   DAY_SHORT, courseColorAt, creditsLabel, dayIndices, instructorLabel, keyId,
   meetingIsOnline, meetingLocation, scheduleSummary, sectionIsOnline, termName,
-  termShortName, timeLabel, weeklyMeetings, type CourseSection, type Term,
+  termShortName, timeLabel, weeklyMeetings, withAsciiHyphens, type CourseSection, type Term,
 } from "../models";
 import type { ResolvedPlan } from "./plan-edits";
 
@@ -29,7 +29,7 @@ function legendDetails(section: CourseSection): string {
 
 export function scheduleImage(resolved: ResolvedPlan, term: Term) {
   const rows = resolved.entries.flatMap((entry) => entry.selected.map((section) => {
-    const code = keyId(section);
+    const code = withAsciiHyphens(keyId(section));
     const color = courseColorAt(entry.planCourse.colorIndex);
     const sectionTitle = [section.classType, section.sectionNumber].filter(Boolean).join(" ");
     const lines = [
@@ -41,15 +41,15 @@ export function scheduleImage(resolved: ResolvedPlan, term: Term) {
     const blocks = weeklyMeetings(section).flatMap(({ days, start, end }) =>
       start == null || end == null ? [] : dayIndices(days).map((day) => ({ day, start, end, code, color })),
     );
-    return { lines, color, blocks };
+    return { lines: lines.map(withAsciiHyphens), color, blocks };
   }));
   const blocks = rows.flatMap((row) => row.blocks);
   const weekends = blocks.some(({ day }) => day === 0 || day === 6);
   const startHour = Math.floor(Math.min(...blocks.map((b) => b.start), 8 * 60) / 60);
   const endHour = Math.ceil(Math.max(...blocks.map((b) => b.end), 17 * 60) / 60);
   return {
-    title: resolved.plan.name.trim() || "Schedule",
-    subtitle: `${termName(term)} · ${creditsLabel(resolved.credits.min, resolved.credits.max)}`,
+    title: withAsciiHyphens(resolved.plan.name.trim() || "Schedule"),
+    subtitle: withAsciiHyphens(`${termName(term)} · ${creditsLabel(resolved.credits.min, resolved.credits.max)}`),
     filename: scheduleFileName(calendarName(resolved.plan.name, termShortName(term)), "png"),
     rows, blocks, startHour, endHour,
     days: weekends ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5],

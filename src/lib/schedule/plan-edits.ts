@@ -38,6 +38,7 @@ import { sectionIsFull } from "@/lib/schedule/preference-rules";
 import { canPlacePlanCourse } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
+import { resolvedScheduleCredits } from "@/lib/variable-credits";
 
 const APOSTROPHE = "\u2019";
 const DOT = "\u00b7";
@@ -200,21 +201,19 @@ export class ResolvedPlan {
       entry.selected.filter(sectionIsFull).map((section) => ({ entry, section })),
     );
     this.missingCourses = entries.filter((entry) => entry.isMissing || entry.hasNoSections).map((entry) => entry.key);
-    let low = 0;
-    let high = 0;
+    let total = 0;
     for (const entry of entries) {
       if (!entry.countsTowardsCredits) continue;
-      const chosen = entry.planCourse.credits;
-      if (typeof chosen === "number") {
-        low += chosen;
-        high += chosen;
+      const { credits, pinnedCRN } = entry.planCourse;
+      if (!entry.course) {
+        // Keep saved totals while the catalog loads. Skip unlisted courses once loaded.
+        if (!this.hasCatalog && credits != null && Number.isFinite(credits)) total += credits;
         continue;
       }
-      if (!entry.course) continue;
-      low += entry.course.minCredits;
-      high += entry.course.maxCredits;
+      const pin = entry.allSections.find((section) => section.crn === pinnedCRN);
+      total += resolvedScheduleCredits(credits, entry.course, pin);
     }
-    this.credits = { min: low, max: high };
+    this.credits = { min: total, max: total };
   }
 
   get isOverCreditLimit(): boolean {
