@@ -5,7 +5,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { idbGetCatalog, idbSetCatalog } from "./idb";
-import type { Instructor, TermCatalog } from "./models";
+import { catalogIsNewer, termName, type Instructor, type TermCatalog } from "./models";
 
 const ALLOWED = /^[^\s@]+@(?:northeastern\.edu|neu\.edu)$/i;
 
@@ -117,6 +117,33 @@ describe("IndexedDB catalog cache", () => {
   ])("treats corrupt or incompatible record %# as a miss", async (record) => {
     installStub(new Map([["202730", record]]));
     expect(await idbGetCatalog("202730")).toBeNull();
+  });
+
+  it("allows an equally fresh snapshot to replace a matching term with no description", async () => {
+    const previous = dirtyCatalog();
+    const remote = dirtyCatalog();
+    expect(catalogIsNewer(remote, previous)).toBe(false);
+    installStub(new Map([["202730", { ...previous, term: { code: previous.term.code } }]]));
+    expect(await idbGetCatalog("202730")).toBeNull();
+    await idbSetCatalog("202730", remote);
+    expect(termName((await idbGetCatalog("202730"))!.term)).toBe("Spring 2027");
+  });
+
+  it.each([
+    { sectionNumber: undefined }, { partOfTerm: null }, { honors: 0 }, { seatCapacity: NaN },
+    { seatsRemaining: "1" }, { enrollment: undefined }, { waitlistCount: false },
+    { waitlistCapacity: undefined }, { waitlistRemaining: Infinity }, { instructionMethod: {} },
+    { instructors: [{ name: "Example" }] }, { meetings: [{ kind: "Class" }] },
+    { meetings: [{ kind: "Class", days: 128 }] }, { meetings: [{ kind: "Class", days: 2, start: "9" }] },
+    { meetings: [{ kind: "Class", days: 2, room: {} }] },
+  ])("rejects a malformed section or meeting on read and write (%#)", async (patch) => {
+    const bad = dirtyCatalog();
+    Object.assign(bad.sections[0]!, patch);
+    const records = installStub(new Map([["202730", bad]]));
+    expect(await idbGetCatalog("202730")).toBeNull();
+    records.clear();
+    await idbSetCatalog("202730", bad);
+    expect(records.size).toBe(0);
   });
 
   it("preserves additive fields and refuses to overwrite with a mismatched term", async () => {

@@ -6,7 +6,7 @@
  */
 
 import { normalizeBundledCatalog } from "./catalog-normalize";
-import type { TermCatalog } from "./models";
+import type { CourseSection, Meeting, TermCatalog } from "./models";
 
 const DB_NAME = "term-organize";
 const STORE = "catalogs";
@@ -31,26 +31,48 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+const string = (value: unknown) => typeof value === "string";
+const strings = (value: unknown) => Array.isArray(value) && value.every(string);
+const optionalString = (value: unknown) => value == null || string(value);
+const optionalNumber = (value: unknown) => value == null || Number.isFinite(value);
+
+function validMeeting(meeting: Meeting): boolean {
+  return string(meeting?.kind) && Number.isInteger(meeting.days) && meeting.days >= 0 && meeting.days <= 127 &&
+    optionalNumber(meeting.start) && optionalNumber(meeting.end) &&
+    [meeting.buildingCode, meeting.building, meeting.room, meeting.campusCode, meeting.startDate, meeting.endDate]
+      .every(optionalString);
+}
+
+function validSection(section: CourseSection): boolean {
+  return string(section?.crn) && string(section.subject) && string(section.number) &&
+    string(section.title) && string(section.campus) && string(section.classType) &&
+    string(section.sectionNumber) && string(section.partOfTerm) && typeof section.honors === "boolean" &&
+    [section.seatCapacity, section.seatsRemaining, section.enrollment,
+      section.waitlistCapacity, section.waitlistCount, section.waitlistRemaining].every(Number.isInteger) &&
+    optionalString(section.instructionMethod) && optionalString(section.description) &&
+    [section.creditLow, section.creditHigh, section.creditHours].every(optionalNumber) &&
+    strings(section.attributes) && strings(section.crossListCRNs) &&
+    Array.isArray(section.meetings) && section.meetings.every(validMeeting) &&
+    (section.instructors == null || (Array.isArray(section.instructors) && section.instructors.every((person) =>
+      string(person?.name) && typeof person.primary === "boolean" && optionalString(person.email)))) &&
+    (section.restrictions == null || (Array.isArray(section.restrictions) && section.restrictions.every((rule) =>
+      (rule?.kind === "must" || rule?.kind === "cannot") && string(rule.category) && strings(rule.values))));
+}
+
 // A cache miss is recoverable. Never index a partial snapshot or a different term.
 function checkedCatalog(term: string, catalog: TermCatalog): TermCatalog | null {
-  const string = (value: unknown) => typeof value === "string";
-  const strings = (value: unknown) => Array.isArray(value) && value.every(string);
-  const validInstructors = (people: TermCatalog["sections"][number]["instructors"]) =>
-    people == null || (Array.isArray(people) && people.every((person) =>
-      string(person?.name) && (person.email == null || string(person.email))));
   if (catalog?.version !== 1 || catalog.term?.code !== term ||
+      !string(catalog.term.bannerDescription) ||
       !Number.isFinite(catalog.generatedAt) || !Number.isFinite(catalog.sectionsUpdatedAt) ||
       ![catalog.attributes, catalog.subjects, catalog.campuses].every((rows) =>
         Array.isArray(rows) && rows.every((row) => string(row?.code) && string(row.name))) ||
       !Array.isArray(catalog.courses) || !catalog.courses.every((course) =>
         string(course?.subject) && string(course.number) && string(course.title) &&
-        string(course.description) && strings(course.attributes) && Array.isArray(course.postreqs)) ||
-      !Array.isArray(catalog.sections) || !catalog.sections.every((section) =>
-        string(section?.crn) && string(section.subject) && string(section.number) &&
-        string(section.title) && string(section.campus) && string(section.classType) &&
-        strings(section.attributes) && strings(section.crossListCRNs) &&
-        Array.isArray(section.meetings) && section.meetings.every((meeting) => string(meeting?.kind)) &&
-        validInstructors(section.instructors))) {
+        string(course.description) && strings(course.attributes) &&
+        Number.isFinite(course.minCredits) && Number.isFinite(course.maxCredits) && optionalNumber(course.defaultCredits) &&
+        typeof course.specialTopics === "boolean" && typeof course.detailsLoaded === "boolean" &&
+        Array.isArray(course.postreqs) && course.postreqs.every((key) => string(key?.subject) && string(key.number))) ||
+      !Array.isArray(catalog.sections) || !catalog.sections.every(validSection)) {
     return null;
   }
   return normalizeBundledCatalog(catalog);
