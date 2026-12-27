@@ -58,17 +58,10 @@ export default function SchedulePage() {
     return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
   }, [index, query]);
 
-  const selected = useMemo(() => {
-    if (!index || !active) return [] as CourseSection[];
-    return active.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, active]);
-
-  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
-
   const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
+  const selected = resolved?.selectedSections ?? [];
+
+  const canExport = useMemo(() => !!resolved && exportableEventCount(resolved.selectedSections) > 0, [resolved]);
 
   const notices = useMemo(() => {
     if (!resolved) return [];
@@ -86,10 +79,7 @@ export default function SchedulePage() {
   }
 
   function colorFor(section: CourseSection) {
-    const course =
-      active?.courses.find((item) => item.pinnedCRN === section.crn) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number);
+    const course = resolved?.entries.find((entry) => entry.selected.includes(section))?.planCourse;
     return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
   }
 
@@ -287,7 +277,7 @@ export default function SchedulePage() {
               {(active?.courses ?? []).map((course, courseIndex) => {
                 const listed = index.course(course.key);
                 const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+                const chosen = resolved?.entries[courseIndex]?.selected[0];
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
@@ -322,13 +312,16 @@ export default function SchedulePage() {
                       Section
                       <select
                         className="select"
-                        value={chosen?.crn ?? ""}
+                        value={course.pinnedCRN ?? chosen?.crn ?? ""}
                         onChange={(event) => {
                           const crn = event.target.value;
                           updatePlan(active!.id, (item) => selectSectionOnPlan(item, courseIndex, crn, sections));
                         }}
                       >
                         <option value="">Not chosen</option>
+                        {course.pinnedCRN && !sections.some((section) => section.crn === course.pinnedCRN) ? (
+                          <option value={course.pinnedCRN} disabled>CRN {course.pinnedCRN} unavailable</option>
+                        ) : null}
                         {sections.map((section) => (
                           <option key={section.crn} value={section.crn}>
                             {sectionChoice(section)}
@@ -336,6 +329,7 @@ export default function SchedulePage() {
                         ))}
                       </select>
                     </label>
+                    {course.pinnedCRN && !chosen ? <p className="text-sm text-muted">Pinned for future searches. Omitted from this week.</p> : null}
                   </li>
                 );
               })}

@@ -7,7 +7,7 @@
  */
 
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { keyId, sameKey } from "@/lib/models";
+import { sameKey } from "@/lib/models";
 import type { PlanCourse, SchedulePlan } from "@/lib/user";
 import { nextColorIndex } from "@/lib/user";
 
@@ -29,6 +29,7 @@ export function placePlanCourse(
   pinnedCRN?: string | null,
   chosen?: { credits: number; creditLow?: number | null; creditHigh?: number | null },
 ): SchedulePlan {
+  pinnedCRN = pinnedCRN?.trim();
   if (!canPlacePlanCourse(plan.courses, key, pinnedCRN)) return plan;
   const course: PlanCourse = {
     key,
@@ -76,8 +77,10 @@ export function selectSectionOnPlan(
 
 /** "Use this section": pin the open entry, or add another entry when the CRN is new. */
 export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string): SchedulePlan {
-  if (plan.courses.some((course) => course.pinnedCRN === crn)) return plan;
   const same = plan.courses.filter((course) => sameKey(course.key, key));
+  if (same.some((course) => course.pinnedCRN === crn)) {
+    return plan.selectedCRNs.includes(crn) ? plan : { ...plan, selectedCRNs: [...plan.selectedCRNs, crn] };
+  }
   if (same.length === 1 && !same[0]!.pinnedCRN) {
     const index = plan.courses.indexOf(same[0]!);
     return selectSectionOnPlan(plan, index, crn);
@@ -140,29 +143,24 @@ export function ensureManualPins(
   return { ...plan, courses, manualPinsMigrated: true };
 }
 
-/** Keeps every pin. Generated CRNs fill only entries that have no pin. */
+/** Pins constrain future searches. Only rows in this generated week go on the calendar. */
 export function applyGeneratedCRNs(
   plan: SchedulePlan,
   generated: readonly string[],
   sectionByCrn: (crn: string) => Pick<CourseSection, "subject" | "number"> | null | undefined,
 ): SchedulePlan {
-  const locks = plan.courses.flatMap((course) => (course.pinnedCRN ? [course.pinnedCRN] : []));
-  const lockSet = new Set(locks);
-  const unlocked = plan.courses.filter((course) => !course.pinnedCRN);
-  const selected = [...locks];
-  const taken = new Map<string, number>();
-  for (const crn of generated) {
-    if (lockSet.has(crn)) continue;
+  const available = [...plan.courses];
+  const selectedCRNs: string[] = [];
+  for (const crn of new Set(generated)) {
     const section = sectionByCrn(crn);
     if (!section) continue;
-    const id = keyId({ subject: section.subject, number: section.number });
-    const slots = unlocked.filter((course) => keyId(course.key) === id).length;
-    const used = taken.get(id) ?? 0;
-    if (used >= slots) continue;
-    selected.push(crn);
-    taken.set(id, used + 1);
+    let row = available.findIndex((course) => sameKey(course.key, section) && course.pinnedCRN === crn);
+    if (row < 0) row = available.findIndex((course) => sameKey(course.key, section) && !course.pinnedCRN);
+    if (row < 0) continue;
+    available.splice(row, 1);
+    selectedCRNs.push(crn);
   }
-  return { ...plan, selectedCRNs: selected };
+  return { ...plan, selectedCRNs, manualPinsMigrated: true };
 }
 
 /**

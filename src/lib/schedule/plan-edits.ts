@@ -157,25 +157,17 @@ export class ResolvedPlan {
       const siblingPins = new Set(
         plan.courses.flatMap((course) => (course !== planCourse && course.pinnedCRN && sameKey(course.key, planCourse.key) ? [course.pinnedCRN] : [])),
       );
-      const selected = plan.selectedCRNs.flatMap((crn) => {
+      const repeatedOpenRow = !planCourse.pinnedCRN && plan.courses.some(
+        (course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key),
+      );
+      const selected: CourseSection[] = [];
+      for (const crn of plan.selectedCRNs) {
         const section = bySection.get(crn);
-        if (!section || !sameKey({ subject: section.subject, number: section.number }, planCourse.key)) return [];
-        if (planCourse.pinnedCRN) {
-          if (crn !== planCourse.pinnedCRN) return [];
-        } else if (siblingPins.has(crn) || claimed.has(crn)) {
-          return [];
-        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key))) {
-          return [];
-        }
+        if (!section || !sameKey(section, planCourse.key) || claimed.has(crn)) continue;
+        if (planCourse.pinnedCRN ? crn !== planCourse.pinnedCRN : siblingPins.has(crn)) continue;
         claimed.add(crn);
-        return [section];
-      });
-      if (planCourse.pinnedCRN && !claimed.has(planCourse.pinnedCRN)) {
-        const section = bySection.get(planCourse.pinnedCRN);
-        if (section) {
-          claimed.add(planCourse.pinnedCRN);
-          selected.push(section);
-        }
+        selected.push(section);
+        if (repeatedOpenRow) break;
       }
       const course = index?.course(planCourse.key) ?? null;
       const catalogAvailable = index != null;

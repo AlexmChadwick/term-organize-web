@@ -214,9 +214,17 @@ export function mergeUserData(raw: unknown): UserData {
   }
   base.saved = arrayOf(o.saved);
   base.recents = arrayOf(o.recents);
-  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
-    plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
-  );
+  base.plans = arrayOf<SchedulePlan>(o.plans).flatMap((plan) => {
+    if (!plan || !Array.isArray(plan.courses)) return [];
+    const courses = plan.courses.map((course) => {
+      const pin = typeof course.pinnedCRN === "string" ? course.pinnedCRN.trim() : "";
+      return migratePlanCourse({ ...course, pinnedCRN: pin || undefined });
+    });
+    const selected = arrayOf<unknown>(plan.selectedCRNs).flatMap((crn) =>
+      typeof crn === "string" && crn.trim() ? [crn.trim()] : [],
+    );
+    return [{ ...plan, courses, selectedCRNs: [...new Set(selected)] }];
+  });
   base.watchlist = arrayOf(o.watchlist);
   base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
   base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {

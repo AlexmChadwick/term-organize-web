@@ -11,7 +11,7 @@ import { duplicateKeys, entriesCountSeparately, prerequisiteStatus, termCreditTo
 import { courseAttributes } from "@/lib/degree/nupath";
 import { applyReorderSuggestion } from "@/lib/degree/reordering";
 import { CourseEquivalences } from "@/lib/equivalences";
-import type { CourseKey, Requisite } from "@/lib/models";
+import type { CourseKey, CourseSection, Requisite } from "@/lib/models";
 import { Day, keyId, parseCourseKey } from "@/lib/models";
 import type { ProgramRequirements } from "@/lib/requirements";
 import { analyzeBlockers, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
@@ -29,7 +29,7 @@ import {
 } from "@/lib/schedule/pins";
 import { ResolvedPlan } from "@/lib/schedule/plan-edits";
 import { course, generate, section } from "@/lib/schedule/swift-fixtures";
-import { emptyPlanFilters, newId, type PlanCourse, type SchedulePlan } from "@/lib/user";
+import { emptyPlanFilters, mergeUserData, newId, type PlanCourse, type SchedulePlan } from "@/lib/user";
 
 function schedule(courses: PlanCourse[], selected: string[] = []): SchedulePlan {
   const now = 0;
@@ -59,6 +59,50 @@ const topics = [
   section("333", "CS", "5976", [3], 10, 11, { seats: 30 }),
 ];
 
+function topicsIndex(sections: CourseSection[] = topics) {
+  const catalogCourses = [
+    {
+      subject: "CS",
+      number: "5976",
+      title: "Special Topics",
+      description: "",
+      minCredits: 4,
+      maxCredits: 4,
+      attributes: [],
+      prereqs: null,
+      coreqs: null,
+      postreqs: [],
+      specialTopics: true,
+      detailsLoaded: true,
+    },
+  ];
+  return CatalogIndex.build({
+    version: 1,
+    term: { code: "202710", bannerDescription: "Fall 2026" },
+    generatedAt: 0,
+    sectionsUpdatedAt: 0,
+    courses: catalogCourses,
+    sections,
+    subjects: [],
+    attributes: [],
+    campuses: [],
+  });
+}
+
+function generateWeek(plan: SchedulePlan, index: CatalogIndex) {
+  const sectionByCrn = (crn: string) => index.sectionByCRN(crn);
+  const migrated = ensureManualPins(plan, sectionByCrn);
+  const inputs = courseInputsFor(migrated.courses, {
+    course: (key) => index.course(key),
+    sectionsFor: (key) => index.sectionsOf(key),
+    sectionByCrn,
+  });
+  const week = generateSchedules(inputs, migrated.filters).schedules[0]!;
+  const applied = applyGeneratedCRNs(migrated, week.crns, sectionByCrn);
+  expect(applied.selectedCRNs).toEqual(week.crns);
+  return new ResolvedPlan(applied, index);
+}
+
 describe("CRN pins", () => {
   it("identifies a section by term and CRN", () => {
     expect(sectionIdentity("202710", "111")).toBe("202710:111");
@@ -78,7 +122,7 @@ describe("CRN pins", () => {
     expect(generateSchedules(inputs, { freeDays: 0, includeHonors: true, includeOnline: true, hideFullSections: false, minSeats: 0 }).schedules[0]?.crns).toEqual(["111"]);
   });
 
-  it("regeneration keeps pins and only fills entries that have none", () => {
+  it("a mismatched generated section cannot replace a row lock or select the omitted pin", () => {
     const plan = schedule([entry("CS", "5976", "111"), entry("MATH", "2331")], ["111"]);
     const next = applyGeneratedCRNs(plan, ["333", "B2"], (crn) => {
       if (crn === "333") return { subject: "CS", number: "5976" };
@@ -86,7 +130,7 @@ describe("CRN pins", () => {
       return null;
     });
     expect(next.courses[0]!.pinnedCRN).toBe("111");
-    expect(next.selectedCRNs).toEqual(["111", "B2"]);
+    expect(next.selectedCRNs).toEqual(["B2"]);
   });
 
   it("auto-pick does not trade a pin for a section with more seats", () => {
@@ -306,35 +350,57 @@ describe("CRN pins", () => {
 });
 
 describe("resolved pins", () => {
+  it("keeps an optional full pin locked but off the generated calendar", () => {
+    const full = section("111", "CS", "5976", [1], 10, 11, { seats: 0 });
+    const index = topicsIndex([full, topics[1]!]);
+    const plan = schedule([
+      { ...entry("CS", "5976", "111"), isRequired: false },
+      entry("CS", "5976", "222"),
+    ], ["111", "222"]);
+    plan.filters.hideFullSections = true;
+    const resolved = generateWeek(plan, index);
+    expect(resolved.plan.courses).toEqual(plan.courses);
+    expect(resolved.plan.selectedCRNs).toEqual(["222"]);
+    expect(resolved.selectedSections.map((item) => item.crn)).toEqual(["222"]);
+    expect(resolved.fullSections).toEqual([]);
+    expect(resolved.credits).toEqual({ min: 4, max: 4 });
+    const restored = pinSectionOnPlan(resolved.plan, full, "111");
+    expect(restored.selectedCRNs).toEqual(["222", "111"]);
+    expect(restored.courses).toHaveLength(2);
+  });
+
+  it.each([
+    { raw: " 111 ", pin: "111", expected: "111" },
+    { raw: "  ", pin: undefined, expected: "222" },
+  ])("normalizes a saved pin '$raw' and selections before generation and calendar resolution", ({ raw, pin, expected }) => {
+    const saved = schedule([entry("CS", "5976", raw)], [" 111 ", " ", "111"]);
+    if (!pin) saved.filters.minSeats = 2;
+    const plan = mergeUserData({ plans: [saved] }).plans[0]!;
+    expect(plan.courses[0]?.pinnedCRN).toBe(pin);
+    expect(plan.selectedCRNs).toEqual(["111"]);
+    const index = topicsIndex(topics.slice(0, 2));
+    const resolved = generateWeek(plan, index);
+    expect(resolved.plan.courses[0]?.pinnedCRN).toBe(pin);
+    expect(resolved.selectedSections.map((item) => item.crn)).toEqual([expected]);
+    expect(resolved.unlistedCRNs).toEqual([]);
+  });
+
+  it("resolves a reassigned CRN only on its current course", () => {
+    const plan = schedule([{ ...entry("A", "1", "111"), isRequired: false }, entry("CS", "5976")]);
+    const resolved = generateWeek(plan, topicsIndex([topics[0]!]));
+    expect(resolved.entries.map((item) => item.selected.map((section) => section.crn))).toEqual([[], ["111"]]);
+  });
+
+  it("shows each generated section once for repeated unpinned degree rows", () => {
+    const plan = schedule([entry("CS", "5976"), entry("CS", "5976")]);
+    const resolved = generateWeek(plan, topicsIndex(topics.slice(0, 2)));
+    expect(resolved.entries.map((item) => item.selected.length)).toEqual([1, 1]);
+    expect(resolved.selectedSections.map((item) => item.crn).sort()).toEqual(["111", "222"]);
+  });
+
   it("attaches each selected CRN to its own entry", () => {
     const plan = schedule([entry("CS", "5976", "111"), entry("CS", "5976", "222")], ["111", "222"]);
-    const catalogCourses = [
-      {
-        subject: "CS",
-        number: "5976",
-        title: "Special Topics",
-        description: "",
-        minCredits: 4,
-        maxCredits: 4,
-        attributes: [],
-        prereqs: null,
-        coreqs: null,
-        postreqs: [],
-        specialTopics: true,
-        detailsLoaded: true,
-      },
-    ];
-    const index = CatalogIndex.build({
-      version: 1,
-      term: { code: "202710", bannerDescription: "Fall 2026" },
-      generatedAt: 0,
-      sectionsUpdatedAt: 0,
-      courses: catalogCourses,
-      sections: [topics[0]!, topics[1]!],
-      subjects: [],
-      attributes: [],
-      campuses: [],
-    });
+    const index = topicsIndex();
     const resolved = new ResolvedPlan(plan, index);
     expect(resolved.entries.map((item) => item.selected.map((section) => section.crn))).toEqual([["111"], ["222"]]);
     expect(resolved.credits).toEqual({ min: 8, max: 8 });

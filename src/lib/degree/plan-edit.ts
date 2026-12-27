@@ -81,7 +81,7 @@ export function scheduleForDegreePlan(plans: SchedulePlan[], semester: DegreePla
   const entries: { key: CourseKey; crn: string | null; credits: number; creditLow?: number | null; creditHigh?: number | null }[] = [];
   for (const course of semester.courses) {
     if (!course.key) continue;
-    entries.push({ key: course.key, crn: course.crn ?? null, credits: course.credits, creditLow: course.creditLow, creditHigh: course.creditHigh });
+    entries.push({ key: course.key, crn: course.crn?.trim() || null, credits: course.credits, creditLow: course.creditLow, creditHigh: course.creditHigh });
   }
   if (entries.length === 0) return null;
   const wanted = entries.map((entry) => (entry.crn ? `${keyId(entry.key)}#${entry.crn}` : keyId(entry.key))).sort();
