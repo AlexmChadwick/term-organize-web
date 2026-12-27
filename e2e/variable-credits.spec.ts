@@ -1,4 +1,3 @@
-import { copyFileSync, mkdirSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 
 test("variable-credit rows keep a chosen value in light and dark", async ({ page }, testInfo) => {
@@ -68,15 +67,12 @@ test("variable-credit rows keep a chosen value in light and dark", async ({ page
   await expect(page.getByRole("spinbutton", { name: "Credits: 8 (1 to 8)" })).toBeVisible();
   await expect(semester.getByText("12 credits", { exact: true })).toBeVisible();
 
-  mkdirSync("/opt/cursor/artifacts/screenshots", { recursive: true });
   const light = testInfo.outputPath("variable-credits-light.png");
   await semester.screenshot({ path: light });
-  copyFileSync(light, "/opt/cursor/artifacts/screenshots/variable-credits-light.png");
 
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(page.getByRole("spinbutton", { name: "Credits: 8 (1 to 8)" })).toBeVisible();
   const dark = testInfo.outputPath("variable-credits-dark.png");
   await semester.screenshot({ path: dark });
-  copyFileSync(dark, "/opt/cursor/artifacts/screenshots/variable-credits-dark.png");
 });
