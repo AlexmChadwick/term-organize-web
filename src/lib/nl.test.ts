@@ -78,7 +78,36 @@ describe("natural language time bounds", () => {
   it.each(["after 10, done by 10", "after 10, done by 9"])("drops inconsistent ends in %s", (text) => {
     const { preferences, summary } = interpretPreferences(text);
     expect(preferences.latestEnd).toBeFalsy();
-    expect(summary).toEqual(["No classes before 10:00 AM"]);
+    expect(summary).toEqual(["No classes before 10:00 AM", "Time limits conflict. Skipped the end time."]);
+  });
+
+  it.each([
+    ["done by 5pm", "after 6pm"],
+    ["after 10am", "done by 10am"],
+    ["after 9, done by 5", "after 5pm"],
+    ["ideally after 9, ideally done by 5", "after 6pm, done by 4pm"],
+  ])("keeps the saved limits in %s when asked for %s", (saved, request) => {
+    const base = interpretPreferences(saved).preferences;
+    const { preferences, summary } = interpretPreferences(request, base);
+    expect(preferences).toEqual(base);
+    expect(summary).toEqual(["Time limits conflict. Kept the saved times."]);
+  });
+
+  it("applies independent wishes even when a new start conflicts with a saved end", () => {
+    const base = interpretPreferences("done by 5pm").preferences;
+    const { preferences, summary } = interpretPreferences("after 6pm, Fridays off", base);
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toEqual({ minutes: 1020, strength: "required" });
+    expect(preferences.daysOff).toBe(Day.friday);
+    expect(summary.join(" ")).toMatch(/conflict.*Days off/);
+  });
+
+  it("accepts a replacement pair entirely outside the saved window", () => {
+    const base = interpretPreferences("after 9, done by 5").preferences;
+    const { preferences, summary } = interpretPreferences("after 6pm, done by 8pm", base);
+    expect(preferences.earliestStart?.minutes).toBe(1080);
+    expect(preferences.latestEnd?.minutes).toBe(1200);
+    expect(summary).toEqual(["No classes before 6:00 PM", "Done by 8:00 PM"]);
   });
 
   it.each([

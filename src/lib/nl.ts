@@ -245,17 +245,18 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   }, globalText);
   draft.timeLimitsAreFlexible = grounded.timeLimitsAreFlexible;
   draft.daysOffAreRequired = grounded.daysOffAreRequired;
-  const preferences = applyDraft(grounded, base);
+  const { preferences, appliedStart, appliedEnd, conflict } = mergeDraft(grounded, base);
 
   const summary: string[] = [];
   if (draft.preferredTimes.length) summary.push(`Prefer ${draft.preferredTimes.join(", ")}`);
   if (draft.avoidedTimes.length) summary.push(`Avoid ${draft.avoidedTimes.join(", ")}`);
-  if (draft.earliestStart && preferences.earliestStart && minutesFromClockText(draft.earliestStart) !== 1440) {
+  if (appliedStart && preferences.earliestStart) {
     summary.push(`No classes before ${timeLabel(preferences.earliestStart.minutes)}`);
   }
-  if (draft.latestEnd && preferences.latestEnd && minutesFromClockText(draft.latestEnd)! > (preferences.earliestStart?.minutes ?? 0)) {
+  if (appliedEnd && preferences.latestEnd) {
     summary.push(`Done by ${timeLabel(preferences.latestEnd.minutes)}`);
   }
+  if (conflict) summary.push(appliedStart ? "Time limits conflict. Skipped the end time." : "Time limits conflict. Kept the saved times.");
   if (draft.daysOff.length) summary.push("Days off noted");
   if (draft.blockedTimes.length) summary.push(`${draft.blockedTimes.length} blocked time${draft.blockedTimes.length === 1 ? "" : "s"}`);
   if (draft.format) summary.push(draft.format === "inPerson" ? "In person" : draft.format === "online" ? "Online" : "Hybrid");
@@ -415,25 +416,27 @@ function weekdayMask(days: readonly string[]): number {
  * Times that can't be read, blocks without days, and values out of range are dropped.
  */
 export function applyDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences): SchedulePreferences {
-  let p: SchedulePreferences = {
-    ...base,
-    timeOfDay: { ...base.timeOfDay },
-    blockedTimes: base.blockedTimes.map((block) => ({ ...block })),
-    preferredInstructors: [...base.preferredInstructors],
-    avoidedInstructors: [...base.avoidedInstructors],
-    earliestStart: base.earliestStart ? { ...base.earliestStart } : base.earliestStart,
-    latestEnd: base.latestEnd ? { ...base.latestEnd } : base.latestEnd,
-    lunch: base.lunch ? { ...base.lunch } : base.lunch,
-    creditTarget: base.creditTarget ? { ...base.creditTarget } : base.creditTarget,
-  };
+  return mergeDraft(draft, base).preferences;
+}
+
+function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences) {
+  let p = normalizePreferences(base);
   for (const time of draft.preferredTimes ?? []) p = setBandPreference(p, time, "prefer");
   for (const time of draft.avoidedTimes ?? []) p = setBandPreference(p, time, "avoid");
 
   const strength = draft.timeLimitsAreFlexible === true ? "preferred" : "required";
-  const earliest = draft.earliestStart != null ? minutesFromClockText(draft.earliestStart) : null;
-  if (earliest != null && earliest < 24 * 60) p.earliestStart = { minutes: earliest, strength };
-  const latest = draft.latestEnd != null ? minutesFromClockText(draft.latestEnd) : null;
-  if (latest != null && latest > (p.earliestStart?.minutes ?? 0)) p.latestEnd = { minutes: latest, strength };
+  const start = draft.earliestStart != null ? minutesFromClockText(draft.earliestStart) : null;
+  const end = draft.latestEnd != null ? minutesFromClockText(draft.latestEnd) : null;
+  const earliest = start != null && start < 1440 ? start : null;
+  const latest = end != null && end > 0 ? end : null;
+  // Compare the proposed pair together so a valid replacement can move both ends.
+  // With no saved limits, keep Swift's valid start and discard a contradictory end.
+  const conflict = (earliest != null || latest != null) &&
+    (earliest ?? p.earliestStart?.minutes ?? 0) >= (latest ?? p.latestEnd?.minutes ?? 1440);
+  const appliedStart = earliest != null && (!conflict || (!p.earliestStart && !p.latestEnd));
+  const appliedEnd = latest != null && !conflict;
+  if (appliedStart) p.earliestStart = { minutes: earliest, strength };
+  if (appliedEnd) p.latestEnd = { minutes: latest, strength };
 
   if ((draft.daysOff ?? []).length) {
     p.daysOff = weekdayMask(draft.daysOff ?? []);
@@ -472,7 +475,7 @@ export function applyDraft(draft: SchedulePreferencesDraft, base: SchedulePrefer
   if (draft.format) p.format = draft.format;
   if (draft.seats === "openSeatsOnly") p.seats = "openOnly";
   if (draft.seats === "waitlistOK") p.seats = "waitlistOK";
-  return normalizePreferences(p);
+  return { preferences: normalizePreferences(p), appliedStart, appliedEnd, conflict };
 }
 
 const GROUND_CUES = {
