@@ -736,30 +736,46 @@ function CourseList({
     <ul className="mt-2 grid gap-2">
       {courses.map((course) => {
         const note = course.key && duplicates.has(keyId(course.key)) ? duplicateRowNote(plan, course, termName) : null;
+        const copy = courseCopyLabel(plan, course);
         const creditWarning = importCreditWarning(course);
+        const warningID = creditWarning ? `credit-warning-${course.id}` : undefined;
         return (
           <li key={course.id} className="flex flex-wrap items-center gap-2 text-sm">
             {course.key ? (
               <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
-                {courseCopyLabel(plan, course)}
+                {copy}
               </Link>
             ) : (
               <span className="font-semibold">{course.label}</span>
             )}
             {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
-            <TextInput className="max-w-[220px] py-1" value={course.title} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))} />
+            <TextInput
+              className="max-w-[220px] py-1"
+              aria-label={`Title for ${copy}`}
+              value={course.title}
+              onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))}
+            />
             {rowIsVariable(course) ? (
-              <CreditStepper credits={course.credits} low={course.creditLow!} high={course.creditHigh!} onChange={(value) => onCredits(course.id, value)} />
+              <CreditStepper
+                courseLabel={copy}
+                describedBy={warningID}
+                credits={course.credits}
+                low={course.creditLow!}
+                high={course.creditHigh!}
+                onChange={(value) => onCredits(course.id, value)}
+              />
             ) : (
               <TextInput
                 className="w-20 py-1"
+                aria-label={`Credits for ${copy}`}
+                aria-describedby={warningID}
                 value={String(course.credits)}
                 onChange={(event) => onChange(courses.map((item) => item.id === course.id
                   ? { ...item, credits: Number(event.target.value) || 0, creditsFromImport: undefined, creditLow: undefined, creditHigh: undefined }
                   : item))}
               />
             )}
-            {creditWarning ? <p className="basis-full text-xs text-warn">{creditWarning}</p> : null}
+            {creditWarning ? <p id={warningID} className="basis-full text-xs text-warn">{creditWarning}</p> : null}
             {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
             {note ? <p className="basis-full text-xs text-warn">{note}</p> : null}
             <button type="button" className="text-muted" onClick={() => onRemoveRow(course.id)}>
