@@ -1,6 +1,6 @@
 "use client";
 
-import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
+import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, TERM_CODE_PATTERN, type TermOption } from "@/lib/bundled-terms";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
@@ -297,6 +297,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setTermCode = useCallback((code: string) => {
+    if (!TERM_CODE_PATTERN.test(code)) return;
     setUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
   }, []);
 

@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
 import { z } from "zod";
+import { TERM_CODE_PATTERN } from "./bundled-terms";
 import { emptyPreferences } from "./preferences";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 
@@ -8,7 +9,7 @@ const text = z.string();
 const id = text.min(1);
 const number = z.number();
 const bool = z.boolean();
-const termCode = text.regex(/^\d{6}$/);
+const termCode = text.regex(TERM_CODE_PATTERN);
 const strength = z.enum(["preferred", "required"]);
 const credits = { creditLow: number.nullish(), creditHigh: number.nullish() };
 const now = () => Date.now() / 1000;

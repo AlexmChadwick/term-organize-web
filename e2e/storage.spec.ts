@@ -19,6 +19,14 @@ function backupFile(json: string) {
   return { name: "backup.json", mimeType: "application/json", buffer: Buffer.from(json) };
 }
 
+async function downloadBackup(page: Page) {
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  await expect(page.getByRole("status")).toHaveText(/Started downloading/);
+  const file = await download;
+  return JSON.parse(await readFile(await file.path(), "utf8"));
+}
+
 async function denyWrites(page: Page) {
   await page.evaluate((key) => {
     const write = Storage.prototype.setItem;
@@ -93,18 +101,37 @@ test.describe("Settings backups", () => {
     await expect(page.getByRole("status")).toBeAttached();
   });
 
+  for (const [kind, path] of [["section", "/section/20273/12345"], ["course", "/course/20X730/TEST/1000"]]) {
+    test(`an invalid ${kind} link preserves the selected term, saving and export`, async ({ page }) => {
+      const selectedTermCode = "202710";
+      await page.route("**/api/catalog/202710", (route) => route.fulfill({
+        json: { ...catalog, term: { code: selectedTermCode, bannerDescription: "Fall 2026 Semester" } },
+      }));
+      await page.locator("#term-select").selectOption(selectedTermCode);
+      await expect.poll(async () => JSON.parse((await stored(page))!).preferences.selectedTermCode).toBe(selectedTermCode);
+      await page.goto(path);
+      await expect(page.getByRole("alert")).toContainText(`Invalid ${kind} link`);
+      await expect(page.locator("#term-select")).toHaveValue(selectedTermCode);
+      await page.locator('a[href="/settings"]:visible').click();
+      await page.getByLabel("Show Saturday").check();
+      const expected = { selectedTermCode, showWeekends: true };
+      await expect.poll(async () => JSON.parse((await stored(page))!).preferences).toMatchObject(expected);
+      const data = await downloadBackup(page);
+      expect(data.preferences).toMatchObject(expected);
+      expect(data.recents).toEqual([]);
+      await page.reload();
+      await expect(page.getByLabel("Show Saturday")).toBeChecked();
+      await expect(page.locator("#term-select")).toHaveValue(selectedTermCode);
+    });
+  }
+
   test("fractional calendar hours still allow later edits, reload and export", async ({ page }) => {
     await page.getByLabel("Calendar starts").fill("8.5");
     await page.getByLabel("Calendar ends").fill("20.2");
     await page.getByLabel("Show Saturday").check();
     const expected = { calendarStartHour: 9, calendarEndHour: 20, showWeekends: true };
     await expect.poll(async () => JSON.parse((await stored(page))!).preferences).toMatchObject(expected);
-    const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Export JSON" }).click();
-    await expect(page.getByRole("status")).toHaveText(/Started downloading/);
-    const file = await download;
-    const json = await readFile(await file.path(), "utf8");
-    expect(JSON.parse(json).preferences).toMatchObject(expected);
+    expect((await downloadBackup(page)).preferences).toMatchObject(expected);
     await page.reload();
     await expect(page.getByLabel("Calendar starts")).toHaveValue("9");
     await expect(page.getByLabel("Calendar ends")).toHaveValue("20");
