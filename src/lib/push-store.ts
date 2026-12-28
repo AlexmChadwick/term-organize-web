@@ -8,8 +8,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
-import type { WatchItem } from "./user";
-import { reconcileWatchChecks } from "./watchlist";
+import { watchId, type WatchItem } from "./user";
+import { withWatchCheck } from "./watchlist";
 import path from "node:path";
 import { isPushRevision, normalizeSubscription, type PushSubscriptionRecord } from "./push-logic";
 
@@ -47,6 +47,10 @@ async function readStore(): Promise<PushStore> {
     throw new Error("Invalid push subscription store.");
   }
   const { subscriptions, removed = {} } = parsed;
+  // Existing checks predate versions. Issue their first version on read.
+  for (const record of subscriptions as PushSubscriptionRecord[]) {
+    for (const item of record.watchlist) item.checkVersion ??= 1;
+  }
   if (!removed || typeof removed !== "object" || Array.isArray(removed) ||
       !Object.entries(removed).every(([id, revision]) => /^[a-f0-9]{64}$/.test(id) && isPushRevision(revision))) {
     throw new Error("Invalid push removal history.");
@@ -95,22 +99,44 @@ export function upsertPushSubscription(record: PushSubscriptionRecord): Promise<
       return false;
     }
     delete removed[id];
-    if (!previous) {
-      all.push({ ...record, lastRunAt: 0 });
-      return record.watchlist;
-    }
-    const watchlist = reconcileWatchChecks(record.watchlist, previous.watchlist);
-    all[index] = { ...record, watchlist, lastRunAt: previous.lastRunAt };
+    const saved = new Map(previous?.watchlist.map(item => [watchId(item), item]));
+    const watchlist = record.watchlist.map(item => {
+      const check = saved.get(watchId(item));
+      return check?.addedAt === item.addedAt ? withWatchCheck(item, check) : { ...item, checkVersion: 1 };
+    });
+    all[previous ? index : all.length] = { ...record, watchlist, lastRunAt: previous?.lastRunAt ?? 0 };
     return watchlist;
   });
 }
 
+/** A check can update existing watches only, and only from the version observed before fetching. */
+export async function reconcilePushChecks(subscription: PushSubscriptionRecord, checks?: WatchItem[]) {
+  const snapshot = ({ subscriptions }: PushStore) => {
+    const record = subscriptions.find(item => item.endpoint === subscription.endpoint);
+    if (!record || !isDeepStrictEqual(record.keys, subscription.keys)) return false;
+    const accepted: string[] = [];
+    if (checks) {
+      const changes = new Map(checks.map(item => [watchId(item), item]));
+      record.watchlist = record.watchlist.map(item => {
+        const check = changes.get(watchId(item));
+        if (!check || check.addedAt !== item.addedAt || check.checkVersion !== item.checkVersion) return item;
+        accepted.push(watchId(item));
+        return { ...withWatchCheck(item, check), checkVersion: item.checkVersion! + 1 };
+      });
+    }
+    return { revision: record.revision ?? 0, watchlist: record.watchlist, accepted };
+  };
+  return checks ? updateSubscriptions(snapshot) : snapshot(await readStore());
+}
+
 /** Discard a pending check if the subscription changed or was removed during the fetch. */
-export function savePushCheck(start: PushSubscriptionRecord, watchlist: WatchItem[], now: number): Promise<boolean> {
+export function savePushCheck(start: PushSubscriptionRecord, watchlist: WatchItem[], now: number, checkedTerms: string[]): Promise<boolean> {
   return updateSubscriptions(({ subscriptions: all }) => {
     const current = all.find(item => item.endpoint === start.endpoint);
     if (!current || !isDeepStrictEqual(current, start)) return false;
-    current.watchlist = watchlist;
+    current.watchlist = watchlist.map(item => checkedTerms.includes(item.termCode)
+      ? { ...item, checkVersion: item.checkVersion! + 1 }
+      : item);
     current.lastRunAt = now;
     return true;
   });

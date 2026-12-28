@@ -80,6 +80,8 @@ export interface WatchItem {
   lastWaitlistRemaining: number;
   seatCapacity: number;
   missing?: boolean;
+  /** Version of the server check this browser observed for this watch creation. */
+  checkVersion?: number;
   lastCheckedAt?: number | null;
   notifyOnWaitlist: boolean;
   lastNotifiedAt?: number | null;

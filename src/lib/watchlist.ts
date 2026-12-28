@@ -61,23 +61,28 @@ export function sectionName(section: CourseSection): string {
   return number ? `${section.classType} ${number}` : section.classType;
 }
 
-/** Share check results only. The caller owns watch membership, labels and preferences. */
+/** Copy only the check fields. The caller owns membership, labels and preferences. */
+export function withWatchCheck(item: WatchItem, check: WatchItem): WatchItem {
+  return {
+    ...item,
+    checkVersion: check.checkVersion,
+    lastCheckedAt: check.lastCheckedAt,
+    lastNotifiedAt: check.lastNotifiedAt,
+    lastSeatsRemaining: check.lastSeatsRemaining,
+    lastWaitlistRemaining: check.lastWaitlistRemaining,
+    seatCapacity: check.seatCapacity,
+    missing: check.missing,
+  };
+}
+
 export function reconcileWatchChecks(items: WatchItem[], saved: WatchItem[]): WatchItem[] {
   const latest = new Map(saved.map(item => [watchId(item), item]));
   return items.map(item => {
     const check = latest.get(watchId(item));
-    if (!check || check.addedAt !== item.addedAt || (check.lastCheckedAt ?? 0) <= (item.lastCheckedAt ?? 0)) {
+    if (!check || check.addedAt !== item.addedAt || (check.checkVersion ?? 0) <= (item.checkVersion ?? 0)) {
       return item;
     }
-    return {
-      ...item,
-      lastCheckedAt: check.lastCheckedAt,
-      lastNotifiedAt: check.lastNotifiedAt,
-      lastSeatsRemaining: check.lastSeatsRemaining,
-      lastWaitlistRemaining: check.lastWaitlistRemaining,
-      seatCapacity: check.seatCapacity,
-      missing: check.missing,
-    };
+    return withWatchCheck(item, check);
   });
 }
 

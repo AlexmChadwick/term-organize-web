@@ -9,6 +9,7 @@ import { sendDuePushes } from "@/lib/push-sender";
 import { loadPushSubscriptions } from "@/lib/push-store";
 import { compareCurrentWatches } from "@/lib/watch-refresh";
 import { newWatchItem } from "@/lib/watchlist";
+import { POST as check } from "./check/route";
 import { POST as subscribe } from "./subscribe/route";
 import { POST as unsubscribe } from "./unsubscribe/route";
 
@@ -30,7 +31,6 @@ const closed = sectionsFromBanner([{
 }])[0]!;
 const open = { ...closed, seatsRemaining: 1 };
 const watch = newWatchItem(closed, term, 1);
-const local = [watch];
 let dir: string;
 
 function request(body: unknown) {
@@ -50,16 +50,19 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-it("does not repeat a background alert on return, but alerts after the seat closes and reopens", async () => {
+it.each([1_050_000, 930_000])("orders checks independently of browser time %i and alerts on reopen", async browserTime => {
+  const local = [newWatchItem(closed, term, browserTime)];
   const first = await subscribe(request({ subscription, watchlist: local, revision: 1 }));
   expect(first.status).toBe(200);
+  const original = await first.json();
+  expect(original.watchlist[0].checkVersion).toBe(1);
   vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
   expect(await sendDuePushes(1_000_000)).toBe(1);
   expect(webpush.sendNotification).toHaveBeenCalledExactlyOnceWith(subscription, expect.stringContaining("/section/202710/12345"));
 
-  const sync = await subscribe(request({ subscription, watchlist: local, revision: 2 }));
+  const sync = await check(request({ subscription, checks: original.watchlist }));
   const body = await sync.json();
-  expect(body).toMatchObject({ watchlist: [{ lastNotifiedAt: 1_000_000, lastSeatsRemaining: 1 }] });
+  expect(body).toMatchObject({ accepted: [], watchlist: [{ checkVersion: 2, lastNotifiedAt: 1_000_000, lastSeatsRemaining: 1 }] });
   expect(body).not.toHaveProperty("keys");
   const available = { [term]: { "CS 3000": [open] } };
   const unchanged = compareCurrentWatches(local, local, available, body.watchlist);
@@ -67,7 +70,9 @@ it("does not repeat a background alert on return, but alerts after the seat clos
   expect(unchanged.items[0]?.lastNotifiedAt).toBe(1_000_000);
   const full = compareCurrentWatches(unchanged.items, unchanged.items, { [term]: { "CS 3000": [closed] } }, body.watchlist);
   expect(full.alerts).toEqual([]);
-  const reopened = compareCurrentWatches(full.items, full.items, available, body.watchlist);
+  const saved = await (await check(request({ subscription, checks: full.items }))).json();
+  expect(saved).toMatchObject({ accepted: [term + "|12345"], watchlist: [{ checkVersion: 3, lastSeatsRemaining: 0 }] });
+  const reopened = compareCurrentWatches(full.items, full.items, available, saved.watchlist);
   expect(reopened.alerts).toMatchObject([{ kind: "seats", crn: "12345" }]);
 });
 
@@ -85,4 +90,14 @@ it("rejects stale revisions across both routes and keeps the subscription cap", 
   expect((await unsubscribe(request({ endpoint: subscription.endpoint, revision: 5 }))).status).toBe(200);
   expect((await sync(4)).status).toBe(409);
   expect(await loadPushSubscriptions()).toEqual([]);
+});
+
+it("only accepts checks for a known subscription and observed watch creation", async () => {
+  const initial = await subscribe(request({ subscription, watchlist: [{ ...watch, checkVersion: 99 }], revision: 1 }));
+  expect((await initial.json()).watchlist[0].checkVersion).toBe(1);
+  expect((await check(request({ subscription, checks: [watch] }))).status).toBe(400);
+  expect((await check(request({ subscription: { ...subscription, keys: { ...subscription.keys, auth: "other" } } }))).status).toBe(404);
+  const checks = [{ ...watch, checkVersion: 1, addedAt: 2, lastSeatsRemaining: 5 }];
+  const stale = await check(request({ subscription, checks }));
+  expect(await stale.json()).toMatchObject({ accepted: [], watchlist: [{ lastSeatsRemaining: 0, checkVersion: 1 }] });
 });

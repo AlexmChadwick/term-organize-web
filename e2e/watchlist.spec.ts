@@ -95,7 +95,7 @@ test("reopening the tab uses the background check before comparing availability"
     Object.defineProperty(window, "PushManager", { value: {} });
     Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
   }, watch);
-  const background = { ...watch, lastCheckedAt: 2, lastNotifiedAt: 2, lastSeatsRemaining: 1 };
+  const background = { ...watch, checkVersion: 2, lastCheckedAt: 2, lastNotifiedAt: 2, lastSeatsRemaining: 1 };
   await page.route("**/api/push/subscribe", route => {
     const [item] = route.request().postDataJSON().watchlist;
     return route.fulfill({ json: { ok: true, watchlist: [item.lastCheckedAt > 2 ? item : background] } });

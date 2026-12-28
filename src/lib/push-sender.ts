@@ -52,7 +52,7 @@ export async function sendDuePushes(now = Date.now()): Promise<number> {
 async function pushOne(record: PushSubscriptionRecord, now: number): Promise<number> {
   const { live } = await fetchWatchlist(record.watchlist, refreshWatched);
   const outcome = compareWatchlist(record.watchlist, live, now);
-  if (!(await savePushCheck(record, outcome.items, now))) return 0;
+  if (!(await savePushCheck(record, outcome.items, now, outcome.checkedTermCodes))) return 0;
   let sent = 0;
   for (const alert of outcome.alerts) {
     const payload = pushPayload(alert);
