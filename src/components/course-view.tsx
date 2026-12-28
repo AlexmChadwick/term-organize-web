@@ -157,7 +157,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
               </div>
             </>
           ) : (
-            <p className="mt-2 text-sm text-muted">None listed.</p>
+            <p className="mt-2 text-sm text-muted">{course.detailsLoaded ? "None listed." : "Prerequisites unavailable."}</p>
           )}
         </section>
         <section className="card p-5">

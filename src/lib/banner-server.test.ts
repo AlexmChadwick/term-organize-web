@@ -4,6 +4,9 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CatalogIndex } from "@/lib/catalog-index";
+import { emptyPlan, key } from "@/lib/degree/swift-fixtures";
+import { prerequisiteStatus } from "@/lib/degree-logic";
 import type { Course, CourseSection, TermCatalog } from "@/lib/models";
 import { sectionIsCpsOnly, type SectionRestriction } from "@/lib/restrictions";
 
@@ -86,7 +89,12 @@ function bannerSection(crn: string, subject: string, number: string) {
 }
 
 /** Routes the Banner endpoints banner-server uses; records every call. */
-function mockBannerFetch(sectionsByCourse: Record<string, ReturnType<typeof bannerSection>[]>, restrictionsByCrn: Record<string, string>, restrictionsStatus?: number) {
+function mockBannerFetch(
+  sectionsByCourse: Record<string, ReturnType<typeof bannerSection>[]>,
+  restrictionsByCrn: Record<string, string>,
+  restrictionsStatus?: number,
+  prerequisites?: () => Response,
+) {
   return vi.fn(async (input: unknown, init?: { body?: unknown }) => {
     const url = String(input);
     const rawBody = init?.body;
@@ -106,6 +114,7 @@ function mockBannerFetch(sectionsByCourse: Record<string, ReturnType<typeof bann
       if (restrictionsStatus) return errorResponse(restrictionsStatus);
       return fakeResponse(restrictionsByCrn[crn] ?? "<p>Not all restrictions are listed for this section.</p>");
     }
+    if (path.endsWith("/searchResults/getSectionPrerequisites") && prerequisites) return prerequisites();
     if (path.endsWith("/searchResults/getFacultyMeetingTimes")) return fakeResponse("{}");
     return fakeResponse("");
   });
@@ -174,6 +183,57 @@ function restrictionCrns(): string[] {
     .map((call) => new URLSearchParams(call.body).get("courseReferenceNumber") ?? "")
     .sort();
 }
+
+describe("prerequisite detail refresh", () => {
+  beforeEach(() => {
+    calls = [];
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    store.catalogs.clear();
+  });
+
+  it("keeps a known rule and its reverse link until a successful empty response", async () => {
+    const term = "202743";
+    const later = key("CS 3000");
+    const earlier = key("CS 1800");
+    const course = { ...fixtureCourse("CS", "3000", true), prereqs: { s: "CS", n: "1800" } };
+    const original = CatalogIndex.build(fixtureCatalog(term, [course], []));
+    const responses = [errorResponse(403), fakeResponse("<p>Your session has expired.</p>"), fakeResponse("")];
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection("91000", "CS", "3000")] }, {}, undefined, () => responses.shift()!,
+    ));
+    let current = original;
+    for (let i = 0; i < 2; i++) {
+      const live = await refreshCourse(term, "CS", "3000", []);
+      expect(live.coursePatch).not.toHaveProperty("prereqs");
+      expect(live.coursePatch).not.toHaveProperty("detailsLoaded");
+      current = current.replaceCourse(later, { ...current.course(later)!, ...live.coursePatch }, live.sections);
+      expect(current.dependentsOf(earlier)).toEqual([later]);
+      expect(prerequisiteStatus(later, 0, emptyPlan(), current)).toEqual({ kind: "missing", text: "CS 1800" });
+    }
+    const live = await refreshCourse(term, "CS", "3000", []);
+    expect(live.coursePatch).toMatchObject({ prereqs: null, detailsLoaded: true });
+    current = current.replaceCourse(later, { ...current.course(later)!, ...live.coursePatch }, live.sections);
+    expect(current.dependentsOf(earlier)).toEqual([]);
+    expect(prerequisiteStatus(later, 0, emptyPlan(), current)).toEqual({ kind: "met" });
+    expect(original.dependentsOf(earlier)).toEqual([later]);
+  });
+
+  it("keeps an unloaded course unknown and retries it in the next detail pass", async () => {
+    const term = "202744";
+    store.catalogs.set(term, fixtureCatalog(term, [fixtureCourse("CS", "3000", false)], [fixtureSection("91001", "CS", "3000", [])]));
+    const responses = [errorResponse(403), fakeResponse("<p>No prerequisite information available.</p>")];
+    vi.stubGlobal("fetch", mockBannerFetch({}, {}, undefined, () => responses.shift()!));
+    const failed = (await fillTermCourseDetails(term))!;
+    expect(failed.remaining).toBe(1);
+    const index = CatalogIndex.build(failed.catalog);
+    expect(prerequisiteStatus(key("CS 3000"), 0, emptyPlan(), index)).toEqual({ kind: "unknown" });
+    const retried = (await fillTermCourseDetails(term))!;
+    expect(retried.remaining).toBe(0);
+    expect(retried.catalog.courses[0]).toMatchObject({ prereqs: null, detailsLoaded: true });
+  });
+});
 
 describe("refreshCourse restrictions", () => {
   beforeEach(() => {

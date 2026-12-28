@@ -173,7 +173,7 @@ export function prerequisiteStatus(
     // Section stubs have null trees and CRNs can be reused across terms.
     if (section?.prereqs && sameKey(sectionKey(section), key)) return statusOf(section.prereqs, taken, counting);
   }
-  if (listed?.detailsLoaded) {
+  if (listed?.prereqs || listed?.detailsLoaded) {
     return statusOf(listed.prereqs, taken, counting);
   }
   if (lookup) {
