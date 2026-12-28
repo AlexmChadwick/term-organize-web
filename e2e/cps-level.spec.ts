@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { TermCatalog } from "../src/lib/models";
 
 const CPS_NOTE = "Restricted to CPS (College of Professional Studies) students";
 
@@ -82,7 +83,7 @@ async function courseNumbers(page: Page): Promise<number[]> {
   });
 }
 
-function cpsCatalog() {
+function cpsCatalog(): TermCatalog {
   const course = {
     subject: "ITC",
     number: "1000",
@@ -97,7 +98,7 @@ function cpsCatalog() {
     specialTopics: false,
     detailsLoaded: true,
   };
-  const restrictions = [{ kind: "must", category: "Levels", values: ["CPS - Undergraduate Semester (UC)"] }];
+  const restrictions = [{ kind: "must" as const, category: "Levels", values: ["CPS - Undergraduate Semester (UC)"] }];
   const section = {
     crn: "34087",
     subject: "ITC",
@@ -132,8 +133,7 @@ function cpsCatalog() {
   };
 }
 
-test("switching terms on a section follows the course and never reuses its CRN", async ({ page }) => {
-  const fall = cpsCatalog();
+async function mockTermSwitch(page: Page, fall: TermCatalog) {
   const spring = cpsCatalog();
   spring.term = { code: "202735", bannerDescription: "Spring 2027 CPS Quarter" };
   spring.courses[0]!.title = "Spring Computing";
@@ -146,6 +146,44 @@ test("switching terms on a section follows the course and never reuses its CRN",
   await page.addInitScript(() => {
     localStorage.setItem("term-organize.user.v1", JSON.stringify({ version: 1, preferences: { selectedTermCode: "202710" } }));
   });
+}
+
+test("returning to a term resumes restrictions from IndexedDB while the catalog GET is stale", async ({ page }) => {
+  const complete = cpsCatalog();
+  complete.sections.push({ ...complete.sections[0]!, crn: "34088", sectionNumber: "02" });
+  const partial = structuredClone(complete);
+  partial.sections[1]!.restrictions = null;
+  const stale = structuredClone(partial);
+  stale.sections[0]!.restrictions = null;
+  // Replay the original GET on both visits, as the browser can do for 60 seconds.
+  await mockTermSwitch(page, stale);
+  let passes = 0;
+  await page.route("**/api/catalog/202710/details", async (route) => {
+    passes += 1;
+    if (passes === 2) {
+      // Leave this pass in flight until the term change cancels it.
+      await page.waitForRequest("**/api/catalog/202735");
+      return route.abort();
+    }
+    const result = passes === 1 ? { catalog: partial, remaining: 1 } : { catalog: complete, remaining: 0 };
+    await route.fulfill({ json: result });
+  });
+
+  await page.goto("/search?q=ITC%201000");
+  const fall = page.getByRole("row", { name: /Computers and Society/ });
+  await expect(fall).toContainText("Some sections are CPS only");
+  await expect.poll(() => passes).toBe(2);
+  const picker = page.getByLabel("Term", { exact: true });
+  await picker.selectOption("202735");
+  await expect(page.getByRole("row", { name: /Spring Computing/ })).toBeVisible();
+  await picker.selectOption("202710");
+  await expect(fall).toContainText(CPS_NOTE);
+  await expect(page.getByText(/Loading this term's course descriptions/)).toHaveCount(0);
+  expect(passes).toBe(3);
+});
+
+test("switching terms on a section follows the course and never reuses its CRN", async ({ page }) => {
+  await mockTermSwitch(page, cpsCatalog());
   await page.goto("/section/202710/34087");
   await expect(page.getByRole("heading", { name: /Computers and Society/ })).toBeVisible();
   const picker = page.getByLabel("Term", { exact: true });

@@ -26,20 +26,21 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
   const url = "/api/catalog/" + term;
   let shown: TermCatalog | null = null;
   if (!rebuild) {
-    const cached = await idbGetCatalog(term);
+    shown = await idbGetCatalog(term);
     if (signal.aborted) return;
-    if (cached) onCatalog(cached);
+    if (shown) onCatalog(shown);
+    // A cached GET can predate detail passes already saved in IndexedDB.
+    // Resume from the best available snapshot even if the GET fails.
+    let remote: TermCatalog | null = null;
     try {
-      shown = await fetchCatalog(term, signal);
+      remote = await fetchCatalog(term, signal);
     } catch (error) {
-      if (signal.aborted || cached) return;
-      throw error;
+      if (signal.aborted) return;
+      if (!shown) throw error;
     }
     if (signal.aborted) return;
-    // A detail pass writes a full catalog. Never ask an older server copy
-    // to fill a newer browser snapshot.
-    if (cached && (!shown || catalogIsNewer(cached, shown))) return;
-    if (shown && (!cached || catalogIsNewer(shown, cached))) {
+    if (remote && (!shown || catalogIsNewer(remote, shown))) {
+      shown = remote;
       onCatalog(shown);
       await idbSetCatalog(term, shown);
     }
@@ -71,16 +72,13 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
         return;
       }
       const catalog = normalizeBundledCatalog(body.catalog, term);
-      if (catalogIsNewer(shown, catalog)) return;
+      if (catalogIsNewer(shown, catalog)) break;
       shown = catalog;
       onCatalog(catalog);
       await idbSetCatalog(term, catalog);
       if (signal.aborted) return;
       const remaining = body.remaining ?? 0;
-      if (remaining <= 0) {
-        onDetail(null);
-        return;
-      }
+      if (remaining <= 0) break;
       if (remaining >= previous) {
         onDetail("Some course descriptions could not be read from Banner.");
         return;
@@ -92,4 +90,5 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
       return;
     }
   }
+  if (!signal.aborted) onDetail(null);
 }

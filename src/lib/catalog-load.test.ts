@@ -54,6 +54,59 @@ describe("term catalog loading", () => {
     expect(idbSetCatalog).not.toHaveBeenCalled();
   });
 
+  it.each(["older", "404", "503", "network"])("resumes unfinished cached details after a stale or failed GET (%s)", async (result) => {
+    const cached = catalog(term, false, 4);
+    vi.mocked(idbGetCatalog).mockResolvedValue(cached);
+    const complete = catalog(term, true, 4);
+    const fetcher = vi.fn(async (url: string) => {
+      if (url.endsWith("/details")) return Response.json({ catalog: complete, remaining: 0 });
+      if (result === "network") throw new Error("offline");
+      if (result === "older") return Response.json(catalog(term, true, 1));
+      return new Response(null, { status: Number(result) });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const events = callbacks();
+    await loadCatalogForTerm(term, events);
+    expect(events.onBuilding).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenLastCalledWith("/api/catalog/202735/details", { method: "POST", signal: events.signal });
+    expect(events.onCatalog.mock.calls).toEqual([[cached], [complete]]);
+    expect(idbSetCatalog).toHaveBeenCalledExactlyOnceWith(term, complete);
+    expect(events.onDetail).toHaveBeenCalledExactlyOnceWith(null);
+  });
+
+  it("resumes unknown restrictions when the HTTP copy has fewer known restrictions at the same timestamp", async () => {
+    const complete = catalog();
+    complete.sections.push({ ...complete.sections[0]!, crn: "10002" });
+    const cached = structuredClone(complete);
+    cached.sections[1]!.restrictions = null;
+    const stale = structuredClone(cached);
+    stale.sections[0]!.restrictions = null;
+    vi.mocked(idbGetCatalog).mockResolvedValue(cached);
+    vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/details") ? { catalog: complete, remaining: 0 } : stale));
+    const events = callbacks();
+    await loadCatalogForTerm(term, events);
+    expect(events.onCatalog.mock.calls).toEqual([[cached], [complete]]);
+    expect(idbSetCatalog).toHaveBeenCalledExactlyOnceWith(term, complete);
+  });
+
+  it("clears progress without replacing the visible catalog when a later detail pass is older", async () => {
+    const cached = catalog(term, false);
+    cached.sections[0]!.restrictions = null;
+    const partial = catalog(term, true);
+    partial.sections[0]!.restrictions = null;
+    vi.mocked(idbGetCatalog).mockResolvedValue(cached);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json(cached))
+      .mockResolvedValueOnce(Response.json({ catalog: partial, remaining: 1 }))
+      .mockResolvedValueOnce(Response.json({ catalog: cached, remaining: 2 })));
+    const events = callbacks();
+    await loadCatalogForTerm(term, events);
+    expect(events.onDetail.mock.calls).toEqual([[expect.stringContaining("1 left")], [null]]);
+    expect(events.onCatalog.mock.calls).toEqual([[cached], [partial]]);
+    expect(idbSetCatalog).toHaveBeenCalledExactlyOnceWith(term, partial);
+  });
+
   it("installs completed CPS restrictions even when section timestamps and course detail counts tie", async () => {
     const cached = catalog();
     cached.sections[0]!.restrictions = null;
