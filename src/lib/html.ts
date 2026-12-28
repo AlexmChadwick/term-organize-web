@@ -59,13 +59,12 @@ export function decodeEntities(input: string): string {
     }
     const entity = input.slice(i + 1, i + semi);
     let replacement: string | undefined;
-    if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      const v = Number.parseInt(entity.slice(2), 16);
-      if (Number.isFinite(v)) replacement = String.fromCodePoint(v);
-    } else if (entity.startsWith("#")) {
-      const v = Number.parseInt(entity.slice(1), 10);
-      if (Number.isFinite(v)) replacement = String.fromCodePoint(v);
-    } else {
+    if (/^#(?:x[0-9a-f]+|[0-9]+)$/i.test(entity)) {
+      const hex = entity[1]?.toLowerCase() === "x";
+      const value = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+      replacement = value === 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)
+        ? "\ufffd" : String.fromCodePoint(value);
+    } else if (Object.hasOwn(NAMED, entity.toLowerCase())) {
       replacement = NAMED[entity.toLowerCase()];
     }
     if (replacement != null) {
@@ -78,9 +77,11 @@ export function decodeEntities(input: string): string {
   return output;
 }
 
+/** Extract display text. Decoded angle brackets are literal text for React children. */
 export function plainText(html: string): string {
   let s = html;
   s = s.replace(/<!--[\s\S]*?-->/g, "");
+  s = s.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, "");
   s = s.replace(/<br\s*\/?>/gi, "\n");
   s = s.replace(/<\/p>/gi, "\n");
   s = s.replace(/<[^>]*>/g, "");
