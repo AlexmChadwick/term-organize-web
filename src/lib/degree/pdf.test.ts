@@ -139,6 +139,46 @@ describe("View Plan re-import", () => {
     }
   });
 
+  it("keeps a substitution with its full topic after reversal and flags a lossy PDF match", async () => {
+    const req = requirements();
+    const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
+    const prefix = "Special Topics in Computer Science: ";
+    const logic = { ...course("CS 4973", 4, prefix + "Logic"), crn: "11111" };
+    const robotics = { ...course("CS 4973", 4, prefix + "Robotics"), crn: "22222" };
+    const plan = emptyPlan();
+    plan.terms = [term("fall", "fall", 2026, [logic, robotics])];
+    plan.substitutions = [substitution(rule.id, rule.label, { type: "countCourse", course: logic.key!, rowID: logic.id })];
+    const reversed = parseDegreePlanText([
+      "Plan Name: Plan", "Fall 2026 (8 Hours)",
+      "CS 4973 (4 Hours) " + robotics.title,
+      "CS 4973 (4 Hours) " + logic.title,
+    ].join("\n")).plan;
+    const updated = preparePlanImport(reversed, plan);
+    expect(updated.terms[0].courses).toMatchObject([robotics, logic]);
+    const audit = runDegreeAudit(updated, req);
+    expect(audit.unmatchedSubstitutions).toEqual([]);
+    expect(resultFor(audit, rule.id)?.used).toMatchObject([{ id: logic.id, bySubstitution: true }]);
+
+    const printed = parseDegreePlanText(await textFromPDF(await renderDegreePlanPDF(updated))).plan;
+    const lossy = preparePlanImport(printed, updated);
+    expect(lossy.terms[0].courses).toMatchObject(printed.terms[0].courses);
+    expect(lossy.terms[0].courses.every((row) => row.crn == null)).toBe(true);
+    const afterPDF = runDegreeAudit(lossy, req);
+    expect(afterPDF.unmatchedSubstitutions).toEqual(plan.substitutions);
+    expect(resultFor(afterPDF, rule.id)?.used).toEqual([]);
+  });
+
+  it("allows a unique shortened title but never matches two different full titles by prefix", () => {
+    const original = emptyPlan();
+    const title = "Special Topics in Computer Science: Logic";
+    const row = { ...course("CS 4973", 4, title), crn: "11111" };
+    original.completed = [row];
+    const printed = parseDegreePlanText(degreePlanText(original)).plan;
+    expect(preparePlanImport(printed, original).completed[0]).toMatchObject({ id: row.id, crn: row.crn });
+    printed.completed[0].title = title.replace("Logic", "Robotics");
+    expect(preparePlanImport(printed, original).completed[0].id).not.toBe(row.id);
+  });
+
   it("does not assign a deleted semester's row, CRN or substitution to the surviving semester", () => {
     const req = requirements();
     const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;

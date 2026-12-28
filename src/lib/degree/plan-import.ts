@@ -1,4 +1,4 @@
-import { courseLine, normalizePlanLine } from "@/lib/degree-format";
+import { exportCode, normalizePlanLine, TITLE_LENGTH } from "@/lib/degree-format";
 import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey } from "@/lib/models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
@@ -11,28 +11,42 @@ export function matchingPlan(plans: readonly DegreePlan[], incoming: DegreePlan)
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 }
 
-// View Plan has no row IDs. Match the printed rows within each section, in
-// order. If an identical copy disappeared, leave its substitutions unmatched
-// instead of silently applying them to a surviving copy.
+// View Plan has no row IDs. Compare full titles before considering its
+// 30-character export format, which can hide the topic of a course.
 function restoreRows(incoming: DegreePlanCourse[], previous: DegreePlanCourse[]): DegreePlanCourse[] {
-  // A single course with this title can change hours. For multiple copies
-  // distinguish them by the printed hours before pairing identical rows.
-  const signature = (row: DegreePlanCourse) => normalizePlanLine(courseLine({ ...row, credits: 0 }));
-  const oldRows = Map.groupBy(previous, signature);
-  const newRows = Map.groupBy(incoming, signature);
-  return incoming.map((row) => {
-    const key = signature(row);
-    let before = oldRows.get(key);
-    let after = newRows.get(key)!;
-    if (!before) return row;
-    if (before.length > 1 || after.length > 1) {
-      const sameHours = (other: DegreePlanCourse) => other.credits.toFixed(1) === row.credits.toFixed(1);
-      before = before.filter(sameHours);
-      after = after.filter(sameHours);
+  const signature = (row: DegreePlanCourse, title: string) => normalizePlanLine(`${exportCode(row)} | ${title}`);
+  const full = (row: DegreePlanCourse) => signature(row, row.title);
+  const printed = (row: DegreePlanCourse) => signature(row, row.title.slice(0, TITLE_LENGTH));
+  const oldRows = Map.groupBy(previous, full);
+  const newRows = Map.groupBy(incoming, full);
+  const oldPrinted = Map.groupBy(previous, printed);
+  const newPrinted = Map.groupBy(incoming, printed);
+
+  function match(row: DegreePlanCourse): DegreePlanCourse | undefined {
+    const key = full(row);
+    const before = oldRows.get(key);
+    const after = newRows.get(key)!;
+    if (before) {
+      if (before.length === 1 && after.length === 1) return before[0];
+      // Pair identical copies in order only when none has disappeared.
+      const sameHours = (other: DegreePlanCourse) => other.credits === row.credits;
+      const oldCopies = before.filter(sameHours);
+      const newCopies = after.filter(sameHours);
+      return oldCopies.length === newCopies.length ? oldCopies[newCopies.indexOf(row)] : undefined;
     }
-    if (before.length !== after.length) return row;
-    const old = before[after.indexOf(row)]!;
-    return { ...row, id: old.id, creditLow: old.creditLow, creditHigh: old.creditHigh, crn: old.crn };
+
+    const prefix = printed(row);
+    const candidates = oldPrinted.get(prefix);
+    if (candidates?.length !== 1 || newPrinted.get(prefix)?.length !== 1) return;
+    const old = candidates[0]!;
+    if (newRows.has(full(old))) return;
+    // At least one title must actually be the shortened form of the other.
+    if (key === prefix || full(old) === prefix) return old;
+  }
+
+  return incoming.map((row) => {
+    const old = match(row);
+    return old ? { ...row, id: old.id, creditLow: old.creditLow, creditHigh: old.creditHigh, crn: old.crn } : row;
   });
 }
 
