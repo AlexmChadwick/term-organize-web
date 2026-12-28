@@ -23,3 +23,52 @@ test("skip navigation and reach seat alerts from the keyboard", async ({ page, i
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
 });
+
+test("Settings import participates in Tab order and Escape restores focus after erase confirmation", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Export JSON" }).focus();
+  await page.keyboard.press("Tab");
+  const file = page.getByLabel("Import JSON");
+  await expect(file).toBeFocused();
+  await expect(page.locator("label", { has: file })).toHaveCSS("outline-style", "solid");
+  const picker = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await (await picker).setFiles({ name: "invalid.json", mimeType: "application/json", buffer: Buffer.from("{") });
+  await expect(page.getByRole("status").filter({ hasText: "That file is not a Term Organize export." })).toBeVisible();
+
+  await page.keyboard.press("Tab");
+  const erase = page.getByRole("button", { name: "Erase local data" });
+  await expect(erase).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Erase local data?" });
+  await expect(dialog).toHaveAccessibleDescription(/removes schedules/);
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(erase).toBeFocused();
+});
+
+test("seat alerts announce checks and move focus to the next section or Check now", async ({ page }) => {
+  await page.addInitScript(() => {
+    const watchlist = ["31308", "33214"].map((crn) => ({
+      crn, termCode: "202730", courseKey: { subject: "CS", number: "3000" }, courseTitle: "Algorithms and Data",
+      sectionLabel: "Lecture", lastSeatsRemaining: 4, seatCapacity: 20,
+    }));
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({ watchlist, preferences: { selectedTermCode: "202730" } }));
+  });
+  await page.route("**/api/banner/watch", (route) => route.fulfill({ json: { sections: [] } }));
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: false } }));
+  await page.goto("/watchlist");
+  const check = page.getByRole("button", { name: "Check now" });
+  const status = page.getByRole("main").getByRole("status");
+  await expect(status).toBeEmpty();
+  await expect(page.getByRole("checkbox", { name: /browser is closed/ })).toHaveAccessibleDescription(/VAPID keys/);
+  await expect(page.getByRole("link", { name: "Course page for CS 3000, CRN 31308" })).toBeVisible();
+  await check.press("Enter");
+  await expect(status).toHaveText("Checked. No new openings.");
+  await page.getByRole("button", { name: /Remove CS 3000, CRN 31308/ }).press("Enter");
+  await expect(status).toContainText("Removed CS 3000, CRN 31308");
+  await expect(page.getByRole("link", { name: "CS 3000 · CRN 33214" })).toBeFocused();
+  await page.getByRole("button", { name: /Remove CS 3000, CRN 33214/ }).press("Enter");
+  await expect(check).toBeFocused();
+  await expect(status).toContainText("Removed CS 3000, CRN 33214");
+});

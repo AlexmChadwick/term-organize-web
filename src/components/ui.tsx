@@ -2,13 +2,13 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { cn } from "@/lib/cn";
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
+import type { ComponentProps, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from "react";
 
 export function Button({
   variant = "solid",
   className,
   ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "solid" | "ghost" | "soft" }) {
+}: ComponentProps<"button"> & { variant?: "solid" | "ghost" | "soft" }) {
   return <button className={cn("btn", variant === "ghost" && "ghost", variant === "soft" && "soft", className)} {...props} />;
 }
 
@@ -24,16 +24,36 @@ export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectE
   return <select className={cn("select", className)} {...props} />;
 }
 
+export function FileInput({ label, accept, onFile }: { label: string; accept: string; onFile: (file: File) => void }) {
+  return (
+    <label className="btn ghost">
+      {label}
+      <input
+        className="sr-only"
+        type="file"
+        accept={accept}
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) onFile(file);
+        }}
+      />
+    </label>
+  );
+}
+
 export function Modal({
   open,
   onOpenChange,
   title,
+  description,
   trigger,
   children,
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   title: string;
+  description: string;
   trigger?: ReactNode;
   children: ReactNode;
 }) {
@@ -49,6 +69,7 @@ export function Modal({
               Close
             </Dialog.Close>
           </div>
+          <Dialog.Description className="text-sm text-muted">{description}</Dialog.Description>
           {children}
         </Dialog.Content>
       </Dialog.Portal>

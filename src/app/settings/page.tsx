@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { Button, Modal, Select, TextInput } from "@/components/ui";
+import { Button, FileInput, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, mergeUserData } from "@/lib/user";
@@ -12,10 +12,20 @@ import Link from "next/link";
 import { useState } from "react";
 
 export default function SettingsPage() {
-  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
+  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, catalogError, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
   const prefs = user.preferences;
+
+  async function importData(file: File) {
+    try {
+      const parsed = mergeUserData(JSON.parse(await file.text()));
+      replaceUser(parsed);
+      setNotice("Imported your data.");
+    } catch {
+      setNotice("That file is not a Term Organize export.");
+    }
+  }
 
   function download() {
     const blob = new Blob([JSON.stringify(user, null, 2)], { type: "application/json" });
@@ -78,6 +88,9 @@ export default function SettingsPage() {
         <Button variant="ghost" type="button" onClick={() => void rebuildTerm()} disabled={catalogStatus === "building"}>
           {catalogStatus === "building" ? "Downloading this term…" : "Rebuild this term from Banner"}
         </Button>
+        <p role="status" className={catalogError ? "text-sm text-bad" : "sr-only"}>
+          {catalogError ?? (catalogStatus === "building" ? "Downloading this term…" : catalogStatus === "ready" ? "Catalog ready." : null)}
+        </p>
       </section>
       <section className="card grid gap-3 p-5">
         <h2 className="font-semibold">Your data</h2>
@@ -86,31 +99,14 @@ export default function SettingsPage() {
           <Button type="button" onClick={download}>
             Export JSON
           </Button>
-          <label className="btn ghost cursor-pointer">
-            Import JSON
-            <input
-              className="hidden"
-              type="file"
-              accept="application/json,.json"
-              onChange={async (event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (!file) return;
-                try {
-                  const parsed = mergeUserData(JSON.parse(await file.text()));
-                  replaceUser(parsed);
-                  setNotice("Imported your data.");
-                } catch {
-                  setNotice("That file is not a Term Organize export.");
-                }
-              }}
-            />
-          </label>
-          <Button variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
-            Erase local data
-          </Button>
-          <Modal open={eraseOpen} onOpenChange={setEraseOpen} title="Erase local data?">
-            <p className="text-sm text-muted">This removes schedules, degree plans, saved courses, and seat alerts stored in this browser. An export file on your computer is left as it is.</p>
+          <FileInput label="Import JSON" accept="application/json,.json" onFile={importData} />
+          <Modal
+            open={eraseOpen}
+            onOpenChange={setEraseOpen}
+            trigger={<Button variant="ghost" type="button">Erase local data</Button>}
+            title="Erase local data?"
+            description="This removes schedules, degree plans, saved courses, and seat alerts stored in this browser. An export file on your computer is left as it is."
+          >
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <Button variant="ghost" type="button" onClick={() => setEraseOpen(false)}>
                 Cancel
@@ -128,7 +124,7 @@ export default function SettingsPage() {
             </div>
           </Modal>
         </div>
-        {notice ? <p className="text-sm">{notice}</p> : null}
+        <p role="status" className="text-sm empty:sr-only">{notice}</p>
       </section>
       <section className="card grid gap-2 p-5 text-sm">
         <h2 className="font-semibold">About</h2>
