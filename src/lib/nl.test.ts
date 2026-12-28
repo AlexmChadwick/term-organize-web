@@ -180,6 +180,12 @@ describe("days off", () => {
     }
   });
 
+  it("leaves a coordinated day-off request after a partial day intact", () => {
+    const { preferences } = interpretPreferences("No classes after 3pm on Fridays, Mondays and Wednesdays off");
+    expect(preferences.daysOff).toBe(Day.monday | Day.wednesday);
+    expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start: 900, end: 1440 }]);
+  });
+
   it.each([
     ["No classes on Fridays after 3pm", Day.friday, 900, 1440],
     ["No classes after 3pm on Fridays", Day.friday, 900, 1440],
@@ -282,6 +288,13 @@ describe("class format", () => {
 });
 
 describe("combined schedule requests", () => {
+  it("keeps a connected limit separate from the following commitment name", () => {
+    const { preferences } = interpretPreferences("No classes before 9am or after 5pm and Choir Tue 6-8pm");
+    expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "required" });
+    expect(preferences.latestEnd).toEqual({ minutes: 1020, strength: "required" });
+    expect(preferences.blockedTimes).toMatchObject([{ label: "Choir", days: Day.tuesday, start: 1080, end: 1200 }]);
+  });
+
   it("reads the Swift assistant example and preserves unrelated wishes on reapplication", () => {
     const text = "No classes before 10, choir Tuesdays 6-8pm, Fridays off";
     const base = emptyPreferences();

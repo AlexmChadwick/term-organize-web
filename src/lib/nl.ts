@@ -160,8 +160,9 @@ function dailyLimits(text: string) {
 const DAY = /\b(?:sun|mon|tue|wed|thu|fri|sat|tues|thurs?|(?:satur|sun|mon|tues|wednes|thurs|fri)days?|weekends?)\b/;
 const DAY_SEPARATOR = /(?:, *(?:(?:and|or|nor) )?| (?:and|or|nor|&) |\/| )/;
 const DAY_LIST = DAY.source + "(?:" + DAY_SEPARATOR.source + DAY.source + ")*";
-// Leave a following "Mondays off" or "Mondays free" for the day-off reader.
-const TRAILING_DAYS = DAY.source + "(?:" + DAY_SEPARATOR.source + DAY.source + "(?! (?:off|free)\\b))*";
+// Leave a following "Mondays off" or "Mondays and Wednesdays free" intact.
+const OFF_REQUEST = DAY_LIST + " (?:off|free)\\b";
+const TRAILING_DAYS = DAY.source + "(?:" + DAY_SEPARATOR.source + "(?!" + OFF_REQUEST + ")" + DAY.source + ")*";
 
 function dayNumbers(list: string): number[] {
   const days = new Set<number>();
@@ -182,14 +183,15 @@ function extractRanges(text: string, draft: PreferenceDraft): string {
   // the rejected commitment. No part of a range should become another wish.
   const candidate = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?)(?![\w:])/;
   const range = "(" + candidate.source + ") *(?:to|-|\\u2013|until) *(" + candidate.source + ")(?: (" + QUALIFIER.source + "))?";
-  const label = /(?:my |the )?([a-z][a-z0-9 ]{1,32}?) (?:is |meets |happens |on |from )?/;
+  // Stop the name at a connector so "and Choir Tue 6-8pm" leaves prior wishes intact.
+  const label = /(?:my |the )?((?=[a-z])(?:(?!\b(?:and|or|nor|but)\b)[a-z0-9 ]){2,33}?) (?:is |meets |happens |on |from )?/;
   const event = new RegExp("\\b(?:" + NEGATED + " (?:on )?|" + label.source + ")?(" + DAY_LIST + ") (?:class(?:es)? )?(?:from )?" + range, "gi");
   return text.replace(event, (_, name, list, first, last, period) => {
     const qualifier = period?.toLowerCase();
     const start = qualifier ? scheduleClock(first, qualifier) : rangeStart(first, last);
     const end = scheduleClock(last, qualifier);
     draft.blockedTimes.push({
-      label: name?.trim().replace(/^(?:i have|i've got|and)\s+/i, "") || "No classes",
+      label: name?.trim().replace(/^(?:i have|i've got)\s+/i, "") || "No classes",
       days: dayNumbers(list),
       start: start ?? first,
       end: end ?? last,
