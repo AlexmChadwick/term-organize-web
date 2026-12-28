@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Day } from "./models";
-import { interpretPreferences } from "./nl";
+import { confirmBlock, interpretPreferences } from "./nl";
 import { emptyPreferences } from "./preferences";
 import { filterReasonBit, preferenceRejectionBits } from "./schedule/preference-rules";
 import { course, generate, section } from "./schedule/swift-fixtures";
@@ -312,6 +312,54 @@ describe("combined schedule requests", () => {
 });
 
 describe("blocked time feedback", () => {
+  const restriction = "No classes on Fridays after 3pm";
+  const fridayLecture = section("1", "CS", "3000", [5], 16, 17);
+
+  it("enforces an active Friday block through midnight and skips an equivalent duplicate", () => {
+    const base = interpretPreferences(restriction).preferences;
+    const { preferences, offers, summary } = interpretPreferences(restriction, base);
+    expect(preferences).toEqual(base);
+    expect(offers).toEqual([]);
+    expect(summary).toEqual(["Skipped duplicate time for No classes."]);
+    expect(preferenceRejectionBits(section("2", "CS", "3000", [5], 14, 15), preferences)).toBe(0);
+    expect(preferenceRejectionBits(section("3", "CS", "3000", [1], 16, 17), preferences)).toBe(0);
+    expect(preferenceRejectionBits(fridayLecture, preferences)).toBe(filterReasonBit("blockedTime"));
+    expect(preferenceRejectionBits(section("4", "CS", "3000", [5], 23 + 50 / 60, 24), preferences)).toBe(filterReasonBit("blockedTime"));
+  });
+
+  it.each([
+    [false, "required", "Enable", "turned off"],
+    [true, "preferred", "Make required", "only preferred"],
+    [false, "preferred", "Enable and require", "turned off"],
+  ] as const)("requests confirmation for a saved block (enabled %s, %s)", (isEnabled, strength, action, state) => {
+    const base = interpretPreferences(restriction).preferences;
+    const block = base.blockedTimes[0]!;
+    block.isEnabled = isEnabled;
+    block.strength = strength;
+    const read = interpretPreferences(restriction, base);
+    expect(read.preferences).toEqual(base);
+    expect(read.summary).toEqual([`No classes (Fri, 3:00 PM to midnight) is ${state}. This restriction is not enforced until you confirm.`]);
+    expect(read.offers).toMatchObject([{ id: block.id, action }]);
+    expect(preferenceRejectionBits(fridayLecture, read.preferences)).toBe(0);
+    const accepted = confirmBlock(read, block.id);
+    expect(accepted.preferences.blockedTimes).toEqual([{ ...block, isEnabled: true, strength: "required" }]);
+    expect(accepted.summary).toEqual(["No classes (Fri, 3:00 PM to midnight) is now required."]);
+    expect(accepted.offers).toEqual([]);
+    expect(preferenceRejectionBits(fridayLecture, accepted.preferences)).toBe(filterReasonBit("blockedTime"));
+    expect(block).toMatchObject({ isEnabled, strength });
+  });
+
+  it("confirms one restriction at a time without duplicating offers", () => {
+    const text = "No classes on Fridays before 9am or after 3pm";
+    const base = interpretPreferences(text).preferences;
+    for (const block of base.blockedTimes) block.isEnabled = false;
+    const read = interpretPreferences(text + ", " + restriction, base);
+    expect(read.offers).toHaveLength(2);
+    const accepted = confirmBlock(read, read.offers[1]!.id);
+    expect(accepted.offers).toEqual([read.offers[0]]);
+    expect(accepted.preferences.blockedTimes.map((block) => block.isEnabled)).toEqual([false, true]);
+  });
+
   it.each(["8pm-6pm", "8am-6am", "9am-9am", "25:00-18:00", "5pm-17:75",
     "18:00-07:00", "08:00-06:00", "18:00-0700", "08:00-6:00", "10:00-11:005"])(
     "reports the rejected choir range %s without claiming it was added", (range) => {

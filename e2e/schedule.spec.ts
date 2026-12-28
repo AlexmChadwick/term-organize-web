@@ -61,6 +61,38 @@ test("keyboard feedback announces a conflict and survives generation", async ({ 
   await expect(feedback).toHaveText("Avoid Early morning, Morning · Up to 1 class a day · Up to 1 hour a day");
 });
 
+test("confirming a duplicate enables or strengthens the existing restriction", async ({ page }) => {
+  await addCourse(page, "CS 3000");
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("latestStart");
+  const enabled = page.getByLabel("Use this blocked time");
+  const strength = page.getByLabel("Classes during this time");
+  const feedback = page.getByRole("status", { name: "Preference feedback" });
+  const generate = page.getByRole("button", { name: "Generate schedules" });
+  await readWish(page, fridayRestriction);
+  await enabled.uncheck();
+  await readWish(page, fridayRestriction);
+  await expect(enabled).not.toBeChecked();
+  await expect(feedback).toContainText("turned off. This restriction is not enforced until you confirm.");
+  await generate.click();
+  await expect(page.getByText("CS 3000 41144", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^Enable No classes/ }).click();
+  await expect(enabled).toBeChecked();
+  await expect(page.getByRole("button", { name: "Use this week" })).toHaveCount(0);
+  await expect(feedback).toContainText("is now required.");
+  await strength.selectOption("preferred");
+  await readWish(page, fridayRestriction);
+  await expect(strength).toHaveValue("preferred");
+  await expect(feedback).toContainText("only preferred. This restriction is not enforced until you confirm.");
+  await page.getByRole("button", { name: /^Make required No classes/ }).press("Enter");
+  await expect(feedback).toContainText("is now required.");
+  await page.reload();
+  await expect(enabled).toHaveCount(1);
+  await expect(enabled).toBeChecked();
+  await expect(strength).toHaveValue("required");
+  await generate.click();
+  await expect(page.getByText("2 schedules fit.", { exact: true })).toBeVisible();
+});
+
 test("applying a Friday restriction discards the previous unpinned week", async ({ page }) => {
   const algorithms = await addCourse(page, "CS 3000");
   await page.getByRole("combobox", { name: "Sort" }).selectOption("latestStart");

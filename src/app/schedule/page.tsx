@@ -11,7 +11,7 @@ import { useApp } from "@/lib/app-state";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
-import { interpretPreferences } from "@/lib/nl";
+import { confirmBlock, interpretPreferences, type PreferenceRead } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
@@ -48,7 +48,7 @@ export default function SchedulePage() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
   const [moveMessage, setMoveMessage] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ planId: string; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<(PreferenceRead & { planId: string }) | null>(null);
   const [wish, setWish] = useState("");
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [picked, setPicked] = useState(0);
@@ -57,7 +57,7 @@ export default function SchedulePage() {
   if (generation && (!active || generation.index !== index || generation.key !== generationKey(active, sort))) {
     setGeneration(null);
   }
-  if (feedback && feedback.planId !== active?.id) setFeedback(null);
+  if (feedback && (feedback.planId !== active?.id || feedback.preferences !== active?.preferences)) setFeedback(null);
   const generating = generation?.outcome === null;
   const results = generation?.outcome?.result;
   const emptyHelp = generation?.outcome?.empty;
@@ -99,6 +99,12 @@ export default function SchedulePage() {
 
   function current() {
     return active ?? ensurePlan();
+  }
+
+  function saveRead(target: SchedulePlan, read: PreferenceRead) {
+    updatePlan(target.id, (item) => item.preferences === target.preferences ? { ...item, preferences: read.preferences } : item);
+    setMoveMessage(null);
+    setFeedback({ planId: target.id, preferences: read.preferences, summary: read.summary, offers: read.offers });
   }
 
   function applyNoticeFix(notice: ScheduleNotice) {
@@ -477,17 +483,19 @@ export default function SchedulePage() {
               type="button"
               onClick={() => {
                 const target = current();
-                const read = interpretPreferences(wish, target.preferences ?? emptyPreferences());
-                updatePlan(target.id, (item) => ({ ...item, preferences: read.preferences }));
-                setMoveMessage(null);
-                setFeedback({ planId: target.id, text: read.summary.join(" · ") });
+                saveRead(target, interpretPreferences(wish, target.preferences ?? emptyPreferences()));
               }}
             >
               Read that into preferences
             </Button>
             <p role="status" aria-label="Preference feedback" aria-live="polite" aria-atomic="true" className="text-sm text-muted">
-              {feedback?.text}
+              {feedback?.summary.join(" · ")}
             </p>
+            {feedback && active && feedback.offers.map((offer) => (
+              <Button key={offer.id} variant="soft" type="button" onClick={() => saveRead(active, confirmBlock(feedback, offer.id))}>
+                {offer.action} {offer.description}
+              </Button>
+            ))}
             <div className="flex flex-wrap gap-1">
               {TIME_BANDS.map((band) => (
                 <button key={band} className="chip" type="button" onClick={() => cycleBand(current().id, band)}>

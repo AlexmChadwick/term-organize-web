@@ -10,7 +10,7 @@
  * only keeps a field when the student's words mention it.
  */
 
-import { parseDayName, timeLabel } from "./models";
+import { DAY_SHORT, dayIndices, parseDayName, timeLabel } from "./models";
 import type { SchedulePreferences, TimeBand } from "./preferences";
 import { emptyPreferences, normalizePreferences, setBandPreference, TIME_BANDS, TIME_BAND_RANGE } from "./preferences";
 
@@ -250,7 +250,20 @@ function requestedFormat(text: string): PreferenceDraft["format"] {
   return formats.size === 1 ? [...formats][0] : undefined;
 }
 
-export function interpretPreferences(description: string, base: SchedulePreferences = emptyPreferences()): { preferences: SchedulePreferences; draft: PreferenceDraft; summary: string[] } {
+interface BlockOffer {
+  id: string;
+  description: string;
+  warning: string;
+  action: string;
+}
+
+export interface PreferenceRead {
+  preferences: SchedulePreferences;
+  summary: string[];
+  offers: BlockOffer[];
+}
+
+export function interpretPreferences(description: string, base: SchedulePreferences = emptyPreferences()): PreferenceRead & { draft: PreferenceDraft } {
   const draft = emptyDraft();
   const descriptionText = description.replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
   const remaining = extractRanges(descriptionText, draft);
@@ -283,7 +296,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   }, globalText);
   draft.timeLimitsAreFlexible = grounded.timeLimitsAreFlexible;
   draft.daysOffAreRequired = grounded.daysOffAreRequired;
-  const { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes } = mergeDraft(grounded, base, "description");
+  const { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes, offers } = mergeDraft(grounded, base, "description");
 
   const summary: string[] = [];
   const titles = (bands: TimeBand[]) => TIME_BANDS.filter((band) => bands.includes(band)).map((band) => TIME_BAND_RANGE[band].title).join(", ");
@@ -308,7 +321,21 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   if (draft.seats) summary.push(draft.seats === "openSeatsOnly" ? "Open seats only" : "Waitlist OK");
   if (!summary.length) summary.push("Nothing specific was recognized. Try “no classes before 10am, Fridays off, lunch break”.");
   draft.notes = summary;
-  return { preferences, draft, summary };
+  return { preferences, draft, summary, offers };
+}
+
+/** Only strengthen the specific saved block the user agreed to change. */
+export function confirmBlock(read: PreferenceRead, id: string): PreferenceRead {
+  const offer = read.offers.find((item) => item.id === id);
+  if (!offer) return read;
+  const blockedTimes = read.preferences.blockedTimes.map((block) =>
+    block.id === id ? { ...block, isEnabled: true, strength: "required" as const } : block,
+  );
+  return {
+    preferences: { ...read.preferences, blockedTimes },
+    summary: read.summary.map((note) => note === offer.warning ? `${offer.description} is now required.` : note),
+    offers: read.offers.filter((item) => item !== offer),
+  };
 }
 
 const WEEKDAY_INDEX: Record<string, number> = {
@@ -494,6 +521,7 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences, 
   if (draft.wantsLunchBreak === true && p.lunch == null) p.lunch = { start: 11 * 60 + 30, end: 14 * 60, minutes: 30 };
   const savedBlocks = p.blockedTimes.length;
   const blockNotes: string[] = [];
+  const offers: BlockOffer[] = [];
   const blocks = draft.blockedTimes ?? [];
   for (const block of blocks.slice(0, MAX_DRAFT_BLOCKED_TIMES)) {
     const start = minutesFromClockText(block.start);
@@ -508,9 +536,21 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences, 
       continue;
     }
     const label = block.label.trim() || "Blocked time";
-    const duplicate = p.blockedTimes.some((existing) => existing.label.toLowerCase() === label.toLowerCase() && existing.days === days && existing.start === start && existing.end === end);
+    const duplicate = p.blockedTimes.find((existing) =>
+      existing.label.toLowerCase() === label.toLowerCase() && existing.days === days && existing.start === start && existing.end === end,
+    );
     if (duplicate) {
-      blockNotes.push(`Skipped duplicate time for ${label}.`);
+      if (duplicate.isEnabled && duplicate.strength === "required") {
+        blockNotes.push(`Skipped duplicate time for ${label}.`);
+      } else if (!offers.some((offer) => offer.id === duplicate.id)) {
+        const weekdays = dayIndices(days).map((day) => DAY_SHORT[day]).join(", ");
+        const description = `${duplicate.label} (${weekdays}, ${timeLabel(start)} to ${end === 1440 ? "midnight" : timeLabel(end)})`;
+        const state = duplicate.isEnabled ? "only preferred" : "turned off";
+        const warning = `${description} is ${state}. This restriction is not enforced until you confirm.`;
+        const action = duplicate.isEnabled ? "Make required" : duplicate.strength === "required" ? "Enable" : "Enable and require";
+        offers.push({ id: duplicate.id, description, warning, action });
+        blockNotes.push(warning);
+      }
       continue;
     }
     p.blockedTimes.push({
@@ -530,7 +570,7 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences, 
   const addedBlocks = preferences.blockedTimes.length - savedBlocks;
   if (blocks.length > MAX_DRAFT_BLOCKED_TIMES) blockNotes.push(`Only the first ${MAX_DRAFT_BLOCKED_TIMES} ranges were read.`);
   if (preferences.blockedTimes.length < p.blockedTimes.length) blockNotes.push("Skipped extra times because the schedule is at its limit.");
-  return { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes };
+  return { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes, offers };
 }
 
 const GROUND_CUES = {
