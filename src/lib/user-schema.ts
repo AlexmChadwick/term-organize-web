@@ -74,10 +74,12 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     includeHonors: bool.default(true), includeOnline: bool.default(true), hideFullSections: bool.default(false),
     minSeats: number.default(0), campus: text.nullish(), courseCount: number.nullish(),
   });
+  const colorIndex = number.int().default(0);
   const plan = object({
     id, name: text, termCode,
     courses: rows(object({
-      key, isRequired: bool.default(true), excludedCRNs: collection(text), colorIndex: number.default(0),
+      key, isRequired: bool.default(true), excludedCRNs: collection(text),
+      colorIndex: recovering ? colorIndex.catch(0) : colorIndex,
       pinnedCRN: text.optional(), credits: number.optional(), ...credits,
     }).transform(migratePlanCourse)),
     selectedCRNs: collection(text), filters: filters.prefault({}),

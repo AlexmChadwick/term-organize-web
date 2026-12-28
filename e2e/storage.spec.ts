@@ -132,9 +132,11 @@ test.describe("Settings backups", () => {
   });
 
   const plan = { id: "duplicate", name: "Schedule", termCode, courses: [] };
+  const badColor = { ...plan, courses: [{ key: { subject: "TEST", number: "1000" }, colorIndex: 0.5 }] };
   const degree = { id: "duplicate", name: "Degree" };
   for (const [scenario, json, message, confirmations] of [
     ["invalid JSON", "{", /Invalid or unsupported/, 0],
+    ["fractional color index", JSON.stringify({ ...emptyUserData(), plans: [badColor] }), /Invalid or unsupported/, 0],
     ["duplicate schedules", JSON.stringify({ ...emptyUserData(), plans: [plan, plan] }), /Invalid or unsupported/, 0],
     ["duplicate degrees", JSON.stringify({ ...emptyUserData(), degreePlans: [degree, degree] }), /Invalid or unsupported/, 0],
     ["cancellation", JSON.stringify(emptyUserData()), /Import canceled/, 1],

@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { courseColorAt } from "./models";
 import { emptyPreferences } from "./preferences";
 import {
   emptyPlanFilters, emptyUserData, exportUserData, importUserData, loadUserData, mergeUserData,
@@ -99,6 +100,22 @@ describe("browser persistence", () => {
     expect(JSON.parse(map.get(storageKey)!)).toMatchObject({
       version: 1, extra: 2, preferences: { extra: 3, showWeekends: true }, plans: [{ extra: 4 }], searchHistory: ["edit"],
     });
+  });
+
+  it("rejects a fractional palette index and recovers the course without replacing the original", () => {
+    const user = fixture();
+    user.plans[0]!.courses[0]!.colorIndex = 0.5;
+    const raw = JSON.stringify(user);
+    expect(() => importUserData(raw)).toThrow();
+    const map = install(raw);
+    const recovered = readUserStorage();
+    expect(recovered.protected).toBe(true);
+    expect(recovered.data).toEqual(fixture());
+    const course = recovered.data.plans[0]!.courses[0]!;
+    expect(courseColorAt(course.colorIndex).stroke).toBeTruthy();
+    expect(importUserData(exportUserData(recovered.data))).toEqual(fixture());
+    expect(saveUserData(recovered.data, recovered)).toBeNull();
+    expect(map.get(storageKey)).toBe(raw);
   });
 
   it.each(["completed", "terms"] as const)("treats a legacy null %s list as empty without losing siblings", (field) => {
