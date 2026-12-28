@@ -676,15 +676,6 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
   return value;
 }
 
-export async function refreshCRNs(term: string, crns: string[]): Promise<CourseSection[]> {
-  if (!crns.length) return [];
-  const wanted = new Set(crns);
-  // Banner has no reliable CRN filter. Resolve the requested sections only
-  // after conversion so their cross-list peers are available.
-  const rows = await fetchAllSections(term);
-  return sectionsFromBanner(rows).filter((section) => wanted.has(section.crn));
-}
-
 export async function refreshWatched(term: string, courses: { subject: string; number: string }[]): Promise<CourseSection[]> {
   if (!courses.length) return [];
   const cookie = await openSession(term);

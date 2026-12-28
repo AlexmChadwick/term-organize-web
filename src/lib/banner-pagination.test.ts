@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeCatalog, type BannerSection } from "./banner";
-import { buildTermCatalog, fetchAllSections, fetchSectionAttributes, refreshCRNs, refreshWatched } from "./banner-server";
+import { buildTermCatalog, fetchAllSections, fetchSectionAttributes, refreshWatched } from "./banner-server";
 import type { TermCatalog } from "./models";
 
 const store = vi.hoisted(() => new Map<string, TermCatalog>());
@@ -141,13 +141,13 @@ describe("Banner section pagination", () => {
     expect(first).toMatchObject({ term: existing.term, campuses: existing.campuses, subjects: existing.subjects, sections: [{ seatsRemaining: 3 }] });
   });
 
-  it("finds a requested CRN on the last page and preserves cross-list links to earlier pages", async () => {
+  it("preserves cross-list links between the first and last pages of a term build", async () => {
     const data = rows(501);
     data[0]!.crossList = data[500]!.crossList = "X";
-    const { sessions } = installBanner(({ offset, size }) => ({ totalCount: data.length, data: data.slice(offset, offset + size) }));
-    expect(await refreshCRNs(term, [])).toEqual([]);
-    expect(sessions).toEqual([]);
-    expect(await refreshCRNs(term, ["10500", "10500"])).toMatchObject([{ crn: "10500", crossListCRNs: ["10000"] }]);
+    installBanner(({ offset, size }) => ({ totalCount: data.length, data: data.slice(offset, offset + size) }));
+    const { sections } = await buildTermCatalog(term);
+    expect(sections[0]).toMatchObject({ crn: "10000", crossListCRNs: ["10500"] });
+    expect(sections[500]).toMatchObject({ crn: "10500", crossListCRNs: ["10000"] });
   });
 
   it("filters prefix hits after pagination and resets the session between watched courses", async () => {
