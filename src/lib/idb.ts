@@ -69,6 +69,7 @@ function checkedCatalog(term: string, catalog: TermCatalog): TermCatalog | null 
       !Array.isArray(catalog.courses) || !catalog.courses.every((course) =>
         string(course?.subject) && string(course.number) && string(course.title) &&
         string(course.description) && strings(course.attributes) &&
+        optionalString(course.college) && optionalString(course.department) &&
         Number.isFinite(course.minCredits) && Number.isFinite(course.maxCredits) && optionalNumber(course.defaultCredits) &&
         typeof course.specialTopics === "boolean" && typeof course.detailsLoaded === "boolean" &&
         Array.isArray(course.postreqs) && course.postreqs.every((key) => string(key?.subject) && string(key.number))) ||

@@ -51,11 +51,31 @@ function catalogRecord({ code, seed }: { code: string; seed?: unknown }) {
   });
 }
 
-test("Schedule replaces an equally fresh cached term with no description", async ({ page }) => {
+async function seedCatalog(page: Page, seed: unknown) {
   // Open the same origin without starting the app until the bad record is in place.
   await page.route("**/seed", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html>" }));
   await page.goto("/seed");
-  await page.evaluate(catalogRecord, { code: termCode, seed: { ...catalog, term: { code: termCode } } });
+  await page.evaluate(catalogRecord, { code: termCode, seed });
+}
+
+test("Course repairs invalid cached college and department fields at the same timestamp", async ({ page }) => {
+  const course = {
+    subject: "TEST", number: "1000", title: "Example", description: "", minCredits: 4, maxCredits: 4,
+    attributes: [], postreqs: [], specialTopics: false, detailsLoaded: true, college: "Example College", department: "Testing",
+  };
+  const remote = { ...catalog, courses: [course] };
+  await seedCatalog(page, { ...catalog, courses: [{ ...course, college: {}, department: {} }] });
+  await page.route("**/api/catalog/202730", (route) => route.fulfill({ json: remote }));
+  await page.route("**/api/banner/course?*", (route) => route.abort());
+  await page.goto("/course/202730/TEST/1000");
+  await expect(page.getByRole("heading", { name: course.title, exact: true })).toBeVisible();
+  await expect(page.getByText(course.college, { exact: true })).toBeVisible();
+  await expect(page.getByText(course.department, { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(catalogRecord, { code: termCode })).toMatchObject(remote);
+});
+
+test("Schedule replaces an equally fresh cached term with no description", async ({ page }) => {
+  await seedCatalog(page, { ...catalog, term: { code: termCode } });
   await page.goto("/schedule");
   const term = page.getByRole("main").getByText("Spring 2027", { exact: true });
   await expect(term).toBeVisible();
