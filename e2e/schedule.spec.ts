@@ -18,9 +18,15 @@ async function addCourse(page: Page, code: string) {
   return row.getByRole("combobox", { name: "Section" });
 }
 
+const fridayRestriction = "No classes on Fridays after 3pm";
+
+async function readWish(page: Page, wish: string) {
+  await page.getByLabel("Describe the week").fill(wish);
+  await page.getByRole("button", { name: "Read that into preferences" }).press("Enter");
+}
+
 test("a Friday afternoon restriction lasts until midnight without changing global limits", async ({ page }) => {
-  await page.getByLabel("Describe the week").fill("No classes on Fridays after 3pm");
-  await page.getByRole("button", { name: "Read that into preferences" }).click();
+  await readWish(page, fridayRestriction);
   await expect(page.getByText("1 blocked time", { exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button", { name: "Fri blocked", exact: true })).toBeVisible();
@@ -29,6 +35,88 @@ test("a Friday afternoon restriction lasts until midnight without changing globa
   await expect(page.getByLabel("Classes during this time")).toHaveValue("required");
   await expect(page.getByLabel("No earlier than")).toHaveValue("");
   await expect(page.getByLabel("Done by")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Fri off", exact: true })).toHaveAttribute("aria-pressed", "false");
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans[0].preferences);
+  expect(stored.daysOff).toBe(0);
+  expect(stored.blockedTimes).toMatchObject([{ days: 32, start: 900, end: 1440, strength: "required", isEnabled: true }]);
+});
+
+test("keyboard feedback announces a conflict and survives generation", async ({ page }) => {
+  await addCourse(page, "CS 3000");
+  const feedback = page.getByRole("status", { name: "Preference feedback" });
+  await expect(feedback).toBeEmpty();
+  await expect(feedback).toHaveAttribute("aria-live", "polite");
+  await expect(feedback).toHaveAttribute("aria-atomic", "true");
+  await readWish(page, "done by 5pm");
+  await readWish(page, "after 6pm");
+  await expect(page.getByRole("button", { name: "Read that into preferences" })).toBeFocused();
+  const conflict = "Time limits conflict. Kept the saved times.";
+  await expect(feedback).toHaveText(conflict);
+  await page.getByRole("button", { name: "Generate schedules" }).click();
+  await expect(page.getByRole("button", { name: "Use this week" })).toBeVisible();
+  await expect(feedback).toHaveText(conflict);
+  await readWish(page, "Choir Tue 8pm-6pm");
+  await expect(feedback).toHaveText("Skipped invalid time range for Choir (8pm to 6pm).");
+  await readWish(page, "Max 1 class per day and 1 hour per day, no early classes");
+  await expect(feedback).toHaveText("Avoid Early morning, Morning · Up to 1 class a day · Up to 1 hour a day");
+});
+
+test("applying a Friday restriction discards the previous unpinned week", async ({ page }) => {
+  const algorithms = await addCourse(page, "CS 3000");
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("latestStart");
+  const generate = page.getByRole("button", { name: "Generate schedules" });
+  const use = page.getByRole("button", { name: "Use this week" });
+  await generate.click();
+  // CRN 41144 meets on Tuesday and Friday from 15:25 to 17:05.
+  await expect(page.getByText("CS 3000 41144", { exact: true })).toBeVisible();
+  await readWish(page, fridayRestriction);
+  await expect(use).toHaveCount(0);
+  await expect(page.getByText(/schedules fit/)).toHaveCount(0);
+  await expect(algorithms).toHaveValue("");
+  await generate.click();
+  await expect(page.getByText("CS 3000 31897", { exact: true })).toBeVisible();
+  await use.click();
+  await expect(algorithms).toHaveValue("31897");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(use).toHaveCount(0);
+});
+
+test("a late worker reply cannot restore a week after preferences change", async ({ page }) => {
+  const algorithms = await addCourse(page, "CS 3000");
+  await page.getByRole("combobox", { name: "Sort" }).selectOption("latestStart");
+  await page.evaluate(() => {
+    // Pause delivery of the first real search result until its replacement is visible.
+    let held = false;
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        this.addEventListener("message", (event) => {
+          const first = event.data?.result?.schedules?.[0];
+          if (held || !first) return;
+          held = true;
+          event.stopImmediatePropagation();
+          document.documentElement.dataset.held = first.crns.join(",");
+          window.addEventListener("release-week", () => {
+            this.dispatchEvent(new MessageEvent("message", { data: event.data }));
+          }, { once: true });
+        });
+      }
+    };
+  });
+  const generate = page.getByRole("button", { name: "Generate schedules" });
+  await generate.click();
+  await expect(page.locator("html")).toHaveAttribute("data-held", "41144");
+  await readWish(page, fridayRestriction);
+  await expect(generate).toBeEnabled();
+  await generate.click();
+  await expect(page.getByText("CS 3000 31897", { exact: true })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event("release-week")));
+  await page.getByRole("button", { name: "Use this week" }).click();
+  await expect(algorithms).toHaveValue("31897");
+  await expect(page.getByText("CS 3000 41144", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("status", { name: "Preference feedback" })).toHaveText("1 blocked time");
+  await page.getByLabel("Use this blocked time").uncheck();
+  await expect(page.getByRole("button", { name: "Use this week" })).toHaveCount(0);
 });
 
 test("apply an alternative generated week and keep the pinned section after reload", async ({ page }) => {
@@ -70,6 +158,10 @@ test("show the overlap for conflicting pins and clear it when a section changes"
   await generate.click();
   await expect(page.getByText("CS 3000 and CS 3200 always overlap")).toBeVisible();
   await expect(page.getByRole("button", { name: "Use this week" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Make optional" }).first()).toBeVisible();
+  await readWish(page, fridayRestriction);
+  await expect(page.getByText("CS 3000 and CS 3200 always overlap")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Make optional" })).toHaveCount(0);
 
   await databases.selectOption("31060");
   await expect(warning).toHaveCount(0);
