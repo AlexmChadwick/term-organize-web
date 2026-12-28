@@ -68,3 +68,23 @@ test("show the overlap for conflicting pins and clear it when a section changes"
   await expect(page.getByText("1 schedule fit.")).toBeVisible();
   await expect(page.getByText("CS 3000 33214 · CS 3200 31060")).toBeVisible();
 });
+
+test("the weekly schedule scrolls independently and its meetings have visible keyboard focus", async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
+  const section = await addCourse(page, "CS 3000");
+  await section.selectOption("33214");
+  const calendar = page.getByRole("region", { name: "Weekly schedule" });
+  await calendar.focus();
+  if (isMobile) {
+    await page.keyboard.press("ArrowRight");
+    await expect.poll(() => calendar.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => window.scrollX)).toBe(0);
+  }
+  for (const day of ["Tuesday", "Friday"]) {
+    await page.keyboard.press("Tab");
+    const meeting = calendar.getByRole("link", { name: new RegExp(day + " CS 3000") });
+    await expect(meeting).toBeFocused();
+    await expect(meeting).toHaveCSS("outline-style", "solid");
+    await expect(meeting).toBeInViewport({ ratio: 0.95 });
+  }
+});

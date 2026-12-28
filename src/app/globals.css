@@ -291,9 +291,9 @@ body:has(.modal-overlay) .bottom-nav { visibility: hidden; }
   font-size: 11px;
   line-height: 1.25;
   border: 1px solid transparent;
-  color: var(--block-ink-light, var(--block-ink));
+  color: var(--block-ink-light);
 }
-.dark .week-block { color: var(--block-ink-dark, var(--block-stroke)); }
+.dark .week-block { color: var(--block-ink-dark); }
 .hour-label { font-size: 10px; color: var(--muted); text-align: right; padding-right: 4px; }
 
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -357,7 +357,8 @@ a.url { overflow-wrap: normal; word-break: normal; }
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.main tr:focus-visible { outline-offset: -3px; }
+.main tr:focus-visible, .main .week-block:focus-visible { outline-offset: -3px; }
+.main .week-block:focus-visible { outline-color: currentColor; z-index: 1; }
 .main [role="row"][aria-selected="true"] {
   border-color: var(--accent);
   box-shadow: inset 4px 0 var(--accent);

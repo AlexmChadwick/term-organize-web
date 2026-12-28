@@ -1,6 +1,6 @@
 "use client";
 
-import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type CalendarBlock } from "@/components/bits";
+import { WeekCalendar, blocksFromSections, courseHref, readableInk, sectionHref, type CalendarBlock } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
@@ -370,7 +370,7 @@ export default function SchedulePage() {
               </div>
             ) : null}
           </div>
-          <section className="card overflow-x-auto p-3">
+          <section aria-label="Weekly schedule" tabIndex={0} className="card overflow-x-auto p-3">
             <WeekCalendar
               blocks={[...blocksFromSections(selected, colorFor, termCode), ...blocksFromBlocked(prefs.blockedTimes)]}
               startHour={hours.start}
@@ -532,7 +532,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Prefer these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First - press Enter"
               names={prefs.preferredInstructors}
               onChange={(preferredInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -543,7 +543,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Avoid these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First - press Enter"
               names={prefs.avoidedInstructors}
               onChange={(avoidedInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -956,11 +956,9 @@ async function shareImage(
         const x = 70 + column * 160;
         const y = top + 8 + ((meeting.start - startHour * 60) / span) * ((endHour - startHour) * 36);
         const h = Math.max(18, ((meeting.end - meeting.start) / span) * ((endHour - startHour) * 36));
-        ctx.fillStyle = color.stroke;
-        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = color.fill;
         ctx.fillRect(x, y, 150, h);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = color.text;
+        ctx.fillStyle = readableInk(color.text, color.fill, "#fffcf8");
         ctx.fillText(`${section.subject} ${section.number}`, x + 6, y + 14);
         ctx.fillText(timeLabel(meeting.start), x + 6, y + 28);
       }
