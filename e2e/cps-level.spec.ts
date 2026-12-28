@@ -1,4 +1,3 @@
-import { copyFileSync, mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 const CPS_NOTE = "Restricted to CPS (College of Professional Studies) students";
@@ -19,16 +18,13 @@ test("undergrad and grad filter combines with the other filters", async ({ page 
   await page.getByRole("radio", { name: "Grad", exact: true }).click();
   await expect.poll(async () => atLeast5000(page)).toBe(true);
 
-  mkdirSync("/opt/cursor/artifacts/screenshots", { recursive: true });
   const light = testInfo.outputPath("level-filter-light.png");
   await panel.screenshot({ path: light });
-  copyFileSync(light, "/opt/cursor/artifacts/screenshots/level-filter-light.png");
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(page.getByRole("radio", { name: "Grad", exact: true })).toBeChecked();
   const dark = testInfo.outputPath("level-filter-dark.png");
   await panel.screenshot({ path: dark });
-  copyFileSync(dark, "/opt/cursor/artifacts/screenshots/level-filter-dark.png");
 
   await page.reload();
   await page.getByRole("button", { name: /^Filters/ }).click();
@@ -59,16 +55,13 @@ test("a CPS-only course shows the restriction note", async ({ page }, testInfo) 
   await expect(details).toContainText(CPS_NOTE);
   await expect(details.getByRole("heading", { name: "Computers and Society" })).toBeVisible();
 
-  mkdirSync("/opt/cursor/artifacts/screenshots", { recursive: true });
   const light = testInfo.outputPath("cps-only-light.png");
   await option.screenshot({ path: light });
-  copyFileSync(light, "/opt/cursor/artifacts/screenshots/cps-only-light.png");
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await expect(option).toContainText(CPS_NOTE);
   const dark = testInfo.outputPath("cps-only-dark.png");
   await option.screenshot({ path: dark });
-  copyFileSync(dark, "/opt/cursor/artifacts/screenshots/cps-only-dark.png");
 });
 
 async function below5000(page: Page): Promise<boolean> {
