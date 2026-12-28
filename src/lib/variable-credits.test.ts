@@ -347,6 +347,27 @@ describe("schedule credits in degree autofill", () => {
     expect(draft.terms[0]!.courses[0]).toMatchObject({ credits: 1, creditLow: 1, creditHigh: 3 });
   });
 
+  it("uses the matched row's range offline so the control and audit agree across reloads", async () => {
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 503 }));
+    const schedules = [makeSchedule([row("8982", 4)], "202730")];
+    const catalogs = await autofillCatalogs(schedules, fall);
+    const draft = emptyPlan("Saved range");
+    const existing = { ...course("CS 8982", 2), creditLow: 1, creditHigh: 3 };
+    draft.terms = [term("spring", "spring", 2027, [existing])];
+    addScheduleCourses(draft, schedules, (code) => catalogs.get(code));
+    const saved = withData(draft, schedules);
+    for (const data of [saved, mergeUserData(JSON.parse(JSON.stringify(saved)))]) {
+      const plan = data.degreePlans[0]!;
+      const rows = plan.terms[0]!.courses;
+      expect(rows).toMatchObject([{ id: existing.id, credits: 3, creditLow: 1, creditHigh: 3 }]);
+      expect(data.plans[0]!.courses[0]!.credits).toBe(4);
+      expect(runDegreeAudit(plan, requirements()).plannedHours).toBe(3);
+      const { credits, creditLow, creditHigh } = rows[0]!;
+      const control = createElement(CreditStepper, { credits, low: creditLow!, high: creditHigh!, onChange: () => {} });
+      expect(renderToStaticMarkup(control)).toContain('value="3"');
+    }
+  });
+
   it("uses saved bounds consistently for an unset choice when all fresh credit fields disappear", () => {
     const index = CatalogIndex.build(mergeCatalog({
       existing: fall.catalog,

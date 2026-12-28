@@ -521,16 +521,18 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
     for (const row of plan.courses) {
       const pin = chosenCRN(row, plan, index);
       const mark = creditMark(row.key, pin);
+      const match = unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
+      const matched = match < 0 ? undefined : unmatched.splice(match, 1)[0];
+      if (matched && row.credits == null) continue;
       const course = index?.coursesByKey.get(keyId(row.key));
       const section = pin ? index?.sectionsByCRN.get(pin) : null;
-      const bounds = sectionCreditBounds(row.key, section) ?? courseCreditBounds(course) ?? savedCreditBounds(row);
+      const bounds = sectionCreditBounds(row.key, section) ?? courseCreditBounds(course)
+        ?? savedCreditBounds(row) ?? (matched && savedCreditBounds(matched));
       const choice = bounds
         ? applyChosenCredits({ credits: row.credits ?? defaultChosenCredits(bounds) }, bounds)
         : { credits: row.credits ?? 4 };
-      const match = unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
-      if (match >= 0) {
-        const [matched] = unmatched.splice(match, 1);
-        if (row.credits != null) Object.assign(matched!, choice);
+      if (matched) {
+        Object.assign(matched, choice);
         continue;
       }
       courses.push({
