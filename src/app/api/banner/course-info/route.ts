@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
 import { parseCourseKey, type CourseKey } from "@/lib/models";
-import type { DegreePlan } from "@/lib/requirements";
+import { catalogKey } from "@/lib/privacy";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -9,18 +9,16 @@ export const maxDuration = 300;
 const KEY_LIMIT = 80;
 
 function courseKey(value: unknown): CourseKey | null {
-  if (!value || typeof value !== "object") return null;
-  const record = value as { subject?: unknown; number?: unknown };
-  if (typeof record.subject !== "string" || typeof record.number !== "string") return null;
-  return parseCourseKey(`${record.subject} ${record.number}`);
+  return catalogKey(typeof value === "string" ? parseCourseKey(value) : value);
 }
 
-function asPlan(value: unknown): DegreePlan | null {
-  if (!value || typeof value !== "object") return null;
-  const plan = value as DegreePlan;
-  if (!Array.isArray(plan.completed) || !Array.isArray(plan.terms)) return null;
-  if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
-  return plan;
+function equivalencePairs(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((pair) => {
+    const course = courseKey(pair?.course);
+    const countsAs = courseKey(pair?.countsAs);
+    return course && countsAs ? [{ course, countsAs }] : [];
+  });
 }
 
 /** Catalog entries, NUpath attributes, and retired-course suggestions for courses the open term may not list. */
@@ -29,7 +27,7 @@ export async function POST(request: Request) {
     keys?: unknown;
     attributes?: unknown;
     suggest?: unknown;
-    plan?: unknown;
+    courseEquivalences?: unknown;
     catalogTitles?: unknown;
     alsoComparing?: unknown;
   };
@@ -42,7 +40,7 @@ export async function POST(request: Request) {
   const seen = new Set<string>();
   const rawKeys = Array.isArray(body.keys) ? body.keys : [];
   for (const item of rawKeys) {
-    const key = typeof item === "string" ? parseCourseKey(item) : courseKey(item);
+    const key = courseKey(item);
     if (!key) continue;
     const id = `${key.subject} ${key.number}`;
     if (seen.has(id)) continue;
@@ -61,7 +59,7 @@ export async function POST(request: Request) {
   const alsoComparing: CourseKey[] = [];
   if (Array.isArray(body.alsoComparing)) {
     for (const item of body.alsoComparing) {
-      const key = typeof item === "string" ? parseCourseKey(item) : courseKey(item);
+      const key = courseKey(item);
       if (key) alsoComparing.push(key);
       if (alsoComparing.length >= 200) break;
     }
@@ -72,13 +70,12 @@ export async function POST(request: Request) {
       keys,
       withAttributes: body.attributes === true,
       suggest: body.suggest === true,
-      plan: asPlan(body.plan),
+      plan: { completed: [], terms: [], courseEquivalences: equivalencePairs(body.courseEquivalences) },
       catalogTitles,
       alsoComparing,
     });
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Couldn't read Banner's course catalog.";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: "Couldn't read Banner's course catalog." }, { status: 502 });
   }
 }

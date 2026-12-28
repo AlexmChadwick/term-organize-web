@@ -31,6 +31,10 @@ import {
 } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
 
+export interface LookupPlan extends Pick<DegreePlan, "completed" | "terms"> {
+  courseEquivalences: { course: CourseKey; countsAs: CourseKey }[];
+}
+
 /** What one term's catalog says about a course, whether or not it has sections. */
 export interface CourseInfo {
   key: CourseKey;
@@ -438,7 +442,7 @@ export class CourseInfoStore {
   }
 
   /** Banner and cross-listed equivalences, plus the ones `plan` declares. */
-  equivalences(plan: DegreePlan | null): CourseEquivalences {
+  equivalences(plan: LookupPlan | null): CourseEquivalences {
     if (!plan) return this.derived;
     return this.derived.merging(equivalencesFromDeclarations(plan.courseEquivalences));
   }
@@ -497,7 +501,7 @@ export class CourseInfoStore {
    */
   equivalenceSuggestions(
     key: CourseKey,
-    plan: DegreePlan | null = null,
+    plan: LookupPlan | null = null,
     catalogTitles: Readonly<Record<string, string>> = {},
     alsoComparing: readonly CourseKey[] = [],
     limit = 3,
@@ -553,7 +557,7 @@ export class CourseInfoStore {
     this.version += 1;
   }
 
-  private titleOf(key: CourseKey, catalogTitles: Readonly<Record<string, string>>, plan: DegreePlan | null): string | null {
+  private titleOf(key: CourseKey, catalogTitles: Readonly<Record<string, string>>, plan: LookupPlan | null): string | null {
     const fromCatalog = nilIfBlank(catalogTitles[keyId(key)]);
     if (fromCatalog) return fromCatalog;
     const fromInfo = nilIfBlank(this.infos.get(keyId(key))?.title);

@@ -17,6 +17,7 @@ import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, 
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
+import { catalogKey } from "@/lib/privacy";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -62,10 +63,10 @@ export default function DegreePage() {
       const header = new TextDecoder().decode(bytes.slice(0, 5));
       const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf" || header.startsWith("%PDF");
       const text = isPdf ? await (await import("@/lib/pdf-text")).textFromPDF(bytes) : new TextDecoder().decode(bytes);
-      const parsed = parseDegreePlanText(text, file.name);
+      const parsed = parseDegreePlanText(text);
       parsed.plan.isPrimary = true;
       updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, parsed.plan], parsed.plan.id) }));
-      setNotice(parsed.skippedLines.length ? `Imported with ${parsed.skippedLines.length} skipped lines.` : "Imported the degree audit plan.");
+      setNotice(parsed.skippedLineCount ? `Imported with ${parsed.skippedLineCount} skipped lines.` : "Imported the degree audit plan.");
     } catch (error) {
       setNotice(error instanceof DegreeImportError ? error.message : "Could not read that file.");
     }
@@ -155,7 +156,7 @@ export default function DegreePage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Degree plan</h1>
-          <p className="text-muted">Import the degree audit’s View Plan PDF, edit it, and check it against the academic catalog.</p>
+          <p className="text-muted">Import a View Plan PDF or text file. Student headers and the original filename are discarded. Keep personal details out of plan names, titles, and notes.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={createPlan}>New plan</Button>
@@ -195,17 +196,17 @@ export default function DegreePage() {
           onChange={save}
           onDelete={() => updateUser((prev) => ({ ...prev, degreePlans: prev.degreePlans.filter((item) => item.id !== plan.id) }))}
           onExportText={() => {
-            const text = degreePlanText(plan, new Date(), true);
+            const text = degreePlanText(plan);
             const blob = new Blob([text], { type: "text/plain" });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
-            link.download = `${plan.name || "degree-plan"}.txt`;
+            link.download = "degree-plan.txt";
             link.click();
             URL.revokeObjectURL(url);
           }}
           onExportPDF={() => {
-            void renderDegreePlanPDF(plan, new Date(), true).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
+            void renderDegreePlanPDF(plan).then((bytes) => downloadBytes("degree-plan.pdf", bytes, "application/pdf"));
           }}
           onAutofill={() => {
             const draft = newDegreePlanDraft(plan.name, plan, user.plans, (term, key) => {
@@ -465,7 +466,7 @@ function PlanEditor({
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
   function addCourse(where: "completed" | number) {
-    const key = parseCourseKey(draft);
+    const key = catalogKey(parseCourseKey(draft));
     const place = key ? duplicateAddPlace(plan, key, where) : null;
     setAddNote(key && place ? { id: keyId(key), text: duplicateAddNote(place) } : null);
     const course = planCourseFromDraft(draft, (lookupKey) => {
@@ -762,7 +763,7 @@ function SubstitutionForm({
           const rule = rules.find((item) => item.id === ruleID);
           if (!rule) return;
           const keys = courseText.split(/[,;\n]/).flatMap((part) => {
-            const key = parseCourseKey(part.trim());
+            const key = catalogKey(parseCourseKey(part.trim()));
             return key ? [key] : [];
           });
           const selected = rows.find((row) => row.id === rowID) ?? rows[0];
@@ -811,8 +812,8 @@ function SubstitutionForm({
           variant="ghost"
           type="button"
           onClick={() => {
-            const course = parseCourseKey(equivFrom);
-            const countsAs = parseCourseKey(equivTo);
+            const course = catalogKey(parseCourseKey(equivFrom));
+            const countsAs = catalogKey(parseCourseKey(equivTo));
             if (!course || !countsAs) return;
             onChange({ ...plan, courseEquivalences: [...plan.courseEquivalences, { id: newId(), course, countsAs, note: "" }] });
             setEquivFrom("");

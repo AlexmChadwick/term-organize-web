@@ -20,9 +20,9 @@ const FIRST_BASELINE = 54;
 const LAST_BASELINE = 774;
 const INDENT_X = [36, 96, 126];
 
-export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date(), includeStudent = false): Promise<Uint8Array> {
+export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date()): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  doc.setTitle(`Degree Audit Plan – ${plan.name}`);
+  doc.setTitle("Degree Audit Plan");
   doc.setCreator("Term Organize");
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const header = await doc.embedFont(StandardFonts.HelveticaBoldOblique);
@@ -30,7 +30,7 @@ export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date
   const lines = [
     blank,
     blank,
-    ...headerLines(plan, printedAt, includeStudent).map((text) => ({ indent: 0, text, header: true })),
+    ...headerLines(plan, printedAt).map((text) => ({ indent: 0, text, header: true })),
     ...bodyLines(plan).map((line) => ({ indent: line.indent, text: line.text, header: false })),
     blank,
     blank,

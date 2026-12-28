@@ -18,11 +18,13 @@ import {
   DISMISSED_EQUIVALENCE_KEY,
   dismissPair,
   planCourseKeys,
+  uniquePlanKeys,
   type DegreeEquivalencePrompts,
   type EquivalenceSuggestion,
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
 import { keyId, offeringTermLabel } from "@/lib/models";
+import { catalogKey, privateText } from "./privacy";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
@@ -95,21 +97,27 @@ function needsCourse(id: string, now: number): boolean {
   return age > 5 * 60_000;
 }
 
+/** The cache signature is also the wire format. Never serialize a plan or editable titles. */
 export function factsSignature(request: CourseFactsRequest): string {
-  const titles: Record<string, string> = {};
-  if (request.plan) {
-    for (const course of [...request.plan.completed, ...request.plan.terms.flatMap((term) => term.courses)]) {
-      if (course.key && course.title.trim()) titles[keyId(course.key)] = course.title;
-    }
-  }
+  const plan = request.suggest || request.attributes ? request.plan : null;
+  const pairs = (plan?.courseEquivalences ?? []).flatMap((pair) => {
+    const course = catalogKey(pair.course);
+    const countsAs = catalogKey(pair.countsAs);
+    return course && countsAs ? [{ course, countsAs }] : [];
+  });
+  const comparing = request.suggest
+    ? [...(plan ? planCourseKeys(plan) : []), ...(request.alsoComparing ?? [])]
+    : [];
+  const titles = Object.entries(request.catalogTitles ?? {}).filter(
+    ([id, title]) => /^[a-z]{2,5} \d{3,4}[a-z]?$/i.test(id) && !privateText(title),
+  );
   return JSON.stringify({
-    keys: request.keys.map((key) => keyId(key)).sort(),
+    keys: uniquePlanKeys(request.keys.map(catalogKey)),
     attributes: request.attributes,
     suggest: request.suggest,
-    equiv: request.plan?.courseEquivalences ?? [],
-    catalogTitles: request.catalogTitles ?? {},
-    also: (request.alsoComparing ?? []).map((key) => keyId(key)).sort(),
-    titles,
+    courseEquivalences: pairs,
+    catalogTitles: request.suggest ? Object.fromEntries(titles) : {},
+    alsoComparing: uniquePlanKeys(comparing.map(catalogKey)),
   });
 }
 
@@ -223,14 +231,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
     const res = await fetch("/api/banner/course-info", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        keys: request.keys.map((key) => ({ subject: key.subject, number: key.number })),
-        attributes: request.attributes,
-        suggest: request.suggest,
-        plan: request.plan ?? null,
-        catalogTitles: request.catalogTitles ?? {},
-        alsoComparing: (request.alsoComparing ?? []).map((key) => ({ subject: key.subject, number: key.number })),
-      }),
+      body: signature,
     });
     if (!res.ok) throw new Error("Banner's course catalog did not answer.");
     const body = (await res.json()) as {

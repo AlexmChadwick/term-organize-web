@@ -9,6 +9,7 @@
  */
 
 import type { CourseKey } from "./models";
+import { publicLabel, studentIdentities } from "./privacy";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
@@ -24,10 +25,10 @@ export class DegreeImportError extends Error {
 
 export interface ParseResult {
   plan: DegreePlan;
-  skippedLines: string[];
+  skippedLineCount: number;
 }
 
-export function parseDegreePlanText(text: string, fileName?: string): ParseResult {
+export function parseDegreePlanText(text: string): ParseResult {
   const now = Date.now();
   const plan: DegreePlan = {
     id: newId(),
@@ -35,44 +36,36 @@ export function parseDegreePlanText(text: string, fileName?: string): ParseResul
     completed: [],
     terms: [],
     isPrimary: false,
-    importedFrom: fileName ?? null,
     createdAt: now,
     updatedAt: now,
     substitutions: [],
     courseEquivalences: [],
   };
-  const skipped: string[] = [];
+  let skippedLineCount = 0;
+  const lines = text.split(/\r\n?|\n/).map(normalizePlanLine);
+  const studentHeader = /^(?:student(?:\s*(?:name|id|number|email))?|nu\s*id|e-?mail)\s*:\s*(.*)$/i;
+  const identities = lines.flatMap((line) => line.match(studentHeader)?.[1] || []);
   let sawStructure = false;
   type Section = "header" | "completed" | "term" | "between";
   let section: Section = "header";
 
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = normalizePlanLine(rawLine);
+  for (const line of lines) {
     if (!line || line === "-" || line === "•") continue;
     const printed = headerValue(line, "Printed:");
     if (printed != null) {
       plan.printedAt = parsePrintedDate(printed) ?? undefined;
       continue;
     }
-    const studentId = headerValue(line, "StudentID:") ?? headerValue(line, "Student ID:");
-    if (studentId != null) {
-      plan.studentID = studentId.trim() || null;
-      continue;
-    }
-    const student = headerValue(line, "Student:");
-    if (student != null) {
-      plan.studentName = student.trim() || null;
-      continue;
-    }
+    if (studentHeader.test(line)) continue;
     const name = headerValue(line, "Degree Audit Plan Name:") ?? headerValue(line, "Plan Name:");
     if (name != null) {
-      plan.name = name;
+      plan.name = publicLabel(name, "Imported Plan", identities);
       sawStructure = true;
       continue;
     }
     const program = headerValue(line, "Program:");
     if (program != null) {
-      plan.program = program.trim() || null;
+      plan.program = publicLabel(program.trim(), "", identities) || null;
       continue;
     }
     if (line.toLowerCase().startsWith("completed courses")) {
@@ -93,6 +86,8 @@ export function parseDegreePlanText(text: string, fileName?: string): ParseResul
     }
     const course = parseCourseLine(line);
     if (course) {
+      course.label = publicLabel(course.label, "Course", identities);
+      course.title = publicLabel(course.title, "", identities);
       if (section === "term") plan.terms[plan.terms.length - 1]!.courses.push(course);
       else if (section === "between") {
         if (plan.terms.length === 0) plan.completed.push(course);
@@ -100,7 +95,7 @@ export function parseDegreePlanText(text: string, fileName?: string): ParseResul
       } else plan.completed.push(course);
       continue;
     }
-    skipped.push(line);
+    skippedLineCount++;
   }
 
   if (!sawStructure || (plan.completed.length === 0 && plan.terms.length === 0 && !plan.name)) {
@@ -111,7 +106,7 @@ export function parseDegreePlanText(text: string, fileName?: string): ParseResul
   }
   if (!plan.name) plan.name = "Imported Plan";
   sortPlanTerms(plan);
-  return { plan, skippedLines: skipped };
+  return { plan, skippedLineCount };
 }
 
 export function parseTermHeader(line: string): DegreePlanTerm | null {
@@ -216,8 +211,10 @@ export function exportCode(course: DegreePlanCourse): string {
   return subject + course.key.number;
 }
 
-export function courseLine(course: DegreePlanCourse): string {
-  return `${exportCode(course)} ${hoursLabel(course.credits)} ${course.title.slice(0, TITLE_LENGTH)}`;
+export function courseLine(course: DegreePlanCourse, identities: readonly string[] = []): string {
+  const label = publicLabel(exportCode(course), "Course", identities);
+  const title = publicLabel(course.title, "", identities);
+  return `${label} ${hoursLabel(course.credits)} ${title.slice(0, TITLE_LENGTH)}`;
 }
 
 export function termHeader(term: DegreePlanTerm): string {
@@ -250,31 +247,30 @@ export function printedLine(date: Date): string {
   return `Printed:  ${parts.month}/${parts.day}/${parts.year} ${parts.hour}:${parts.minute}`;
 }
 
-export function headerLines(plan: DegreePlan, printedAt = new Date(), includeStudent = false): string[] {
-  const header = [printedLine(printedAt)];
-  if (includeStudent) {
-    header.push(`Student:  ${plan.studentName ?? ""}`);
-    header.push(`StudentID:  ${plan.studentID ?? ""}`);
-  }
-  header.push(`Degree Audit Plan Name:\t${plan.name}`);
-  header.push(`Program:\t\t${plan.program ?? ""}`);
-  return header;
+export function headerLines(plan: DegreePlan, printedAt = new Date()): string[] {
+  const identities = studentIdentities(plan);
+  return [
+    printedLine(printedAt),
+    `Degree Audit Plan Name:\t${publicLabel(plan.name, "Degree Plan", identities)}`,
+    `Program:\t\t${publicLabel(plan.program ?? "", "", identities)}`,
+  ];
 }
 
 /** Indent 1 is a section or separator; indent 2 is a course. */
 export function bodyLines(plan: DegreePlan): { indent: number; text: string }[] {
+  const identities = studentIdentities(plan);
   const lines: { indent: number; text: string }[] = [{ indent: 1, text: "Completed Courses:  " }];
-  for (const course of plan.completed) lines.push({ indent: 2, text: courseLine(course) });
+  for (const course of plan.completed) lines.push({ indent: 2, text: courseLine(course, identities) });
   for (const term of plan.terms) {
     lines.push({ indent: 1, text: DEGREE_SEPARATOR });
     lines.push({ indent: 1, text: termHeader(term) });
-    for (const course of term.courses) lines.push({ indent: 2, text: courseLine(course) });
+    for (const course of term.courses) lines.push({ indent: 2, text: courseLine(course, identities) });
   }
   return lines;
 }
 
-export function degreePlanText(plan: DegreePlan, printedAt = new Date(), includeStudent = false): string {
-  const header = headerLines(plan, printedAt, includeStudent);
+export function degreePlanText(plan: DegreePlan, printedAt = new Date()): string {
+  const header = headerLines(plan, printedAt);
   const body = bodyLines(plan).map((line) => `${"  ".repeat(line.indent)}${line.text}`);
   return [...header, ...body].join("\n");
 }

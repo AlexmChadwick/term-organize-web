@@ -105,12 +105,13 @@ function draftPlan(name: string): DegreePlan {
 
 describe("DegreePlanTests", () => {
   it("parsesTheExport", () => {
-    const result = parseDegreePlanText(sampleExport, "view-plan.pdf");
+    const result = parseDegreePlanText(sampleExport);
     const plan = result.plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
-    expect(plan.studentName).toBe("SAMPLE STUDENT");
-    expect(plan.importedFrom).toBe("view-plan.pdf");
+    expect(plan).not.toHaveProperty("studentName");
+    expect(plan).not.toHaveProperty("studentID");
+    expect(plan).not.toHaveProperty("importedFrom");
     expect(plan.printedAt != null).toBe(true);
     expect(plan.completed).toHaveLength(6);
     expect(plan.completed[1]!.credits).toBe(1);
@@ -121,7 +122,7 @@ describe("DegreePlanTests", () => {
     expect(plan.terms[0]!.courses).toHaveLength(3);
     expect(termCredits(plan.terms[0]!)).toBe(9);
     expect(plan.terms[2]!.courses).toEqual([]);
-    expect(result.skippedLines).toEqual([]);
+    expect(result.skippedLineCount).toBe(0);
   });
 
   it("parsesRawPaddedLines", () => {
@@ -164,7 +165,8 @@ describe("DegreePlanTests", () => {
     const plan = parseDegreePlanText(text).plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
-    expect(plan.studentName).toBe("SAMPLE STUDENT");
+    expect(plan).not.toHaveProperty("studentName");
+    expect(plan).not.toHaveProperty("studentID");
     expect(plan.completed.map((course) => course.label)).toEqual(["ENGW 3302", "CS 1800"]);
     expect(plan.completed[1]!.title).toBe("Discrete Structures");
     expect(plan.terms).toHaveLength(1);
@@ -179,7 +181,7 @@ describe("DegreePlanTests", () => {
     expect(termHeader(plan.terms[0]!)).toBe("Spring  2027 (9.0 Hours) ");
     expect(termHeader(plan.terms[1]!)).toBe("Summer Session A 2027 (4.0 Hours) ");
     expect(DEGREE_SEPARATOR).toHaveLength(115);
-    const text = degreePlanText(plan, new Date(), false);
+    const text = degreePlanText(plan, new Date());
     expect(text.includes("StudentID")).toBe(false);
     expect(text).toContain("Degree Audit Plan Name:\tNew Plan");
     expect(text).toContain("Program:\t\tCS-B-CSCI-BSCS");
@@ -187,13 +189,13 @@ describe("DegreePlanTests", () => {
 
   it("pdfRoundTrip", async () => {
     const original = parseDegreePlanText(sampleExport).plan;
-    const pdf = await renderDegreePlanPDF(original, new Date(), true);
+    const pdf = await renderDegreePlanPDF(original, new Date());
     const text = await textFromPDF(pdf);
     expect(text.length).toBeGreaterThan(0);
     const parsed = parseDegreePlanText(text).plan;
     expect(parsed.name).toBe(original.name);
     expect(parsed.program).toBe(original.program);
-    expect(parsed.studentName).toBe(original.studentName);
+    expect(text).not.toMatch(/Student:|StudentID:|SAMPLE STUDENT|000000000/);
     expect(parsed.completed.map((course) => course.label)).toEqual(original.completed.map((course) => course.label));
     expect(parsed.completed.map((course) => course.credits)).toEqual(original.completed.map((course) => course.credits));
     expect(parsed.terms.map(termName)).toEqual(original.terms.map(termName));
@@ -211,7 +213,7 @@ describe("DegreePlanTests", () => {
       title: `Course ${index}`,
       credits: 4,
     }));
-    const pdf = await renderDegreePlanPDF(plan, new Date(), false);
+    const pdf = await renderDegreePlanPDF(plan, new Date());
     const text = await textFromPDF(pdf);
     expect(text.length).toBeGreaterThan(0);
     const parsed = parseDegreePlanText(text).plan;

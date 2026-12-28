@@ -7,6 +7,7 @@
  * Web port of Logic/DegreePlan/DegreePlanLogic.swift.
  */
 
+import { catalogKey, publicLabel } from "./privacy";
 import type { CatalogIndex } from "./catalog-index";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
@@ -275,9 +276,9 @@ export function planCourseFromDraft(
   draft: string,
   lookup: (key: CourseKey) => { title: string; credits: number; creditLow?: number | null; creditHigh?: number | null } | null,
 ): DegreePlanCourse {
-  const key = parseCourseKey(draft);
+  const key = catalogKey(parseCourseKey(draft));
   const choice = key ? lookup(key) : null;
-  const fallback = key ? keyId(key) : draft.trim();
+  const fallback = key ? keyId(key) : publicLabel(draft.trim(), "Course");
   return {
     id: newId(),
     key,
@@ -464,8 +465,6 @@ export function newDegreePlanDraft(
   };
   if (source) {
     draft.program = source.program;
-    draft.studentName = source.studentName;
-    draft.studentID = source.studentID;
     draft.catalogYear = source.catalogYear;
     draft.catalogProgramPath = source.catalogProgramPath;
     draft.catalogProgramTitle = source.catalogProgramTitle;
