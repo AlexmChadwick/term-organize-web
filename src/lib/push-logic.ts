@@ -7,6 +7,7 @@
 
 import type { WatchAlert } from "./watchlist";
 import type { WatchItem } from "./user";
+import { isWatchItem } from "./watch-validation";
 
 export interface PushSubscriptionKeys {
   p256dh: string;
@@ -41,8 +42,9 @@ export function pushPayload(alert: WatchAlert): PushNotificationPayload {
   };
 }
 
-export function normalizeSubscription(input: unknown, watchlist: WatchItem[], intervalMinutes: number, now = Date.now()): PushSubscriptionRecord | null {
+export function normalizeSubscription(input: unknown, watchlist: unknown, intervalMinutes: number, now = Date.now()): PushSubscriptionRecord | null {
   if (!input || typeof input !== "object") return null;
+  if (!Array.isArray(watchlist) || !watchlist.every(isWatchItem) || !Number.isFinite(intervalMinutes)) return null;
   const body = input as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
   if (typeof body.endpoint !== "string" || !body.endpoint.startsWith("https://")) return null;
   const p256dh = body.keys?.p256dh;

@@ -1,13 +1,14 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { loadPushSubscriptions, removePushSubscription, savePushCheck, upsertPushSubscription } from "./push-store";
 import type { PushSubscriptionRecord } from "./push-logic";
+import { normalizeSubscription } from "./push-logic";
+import { mergeUserData } from "./user";
 
-let file: string;
-vi.mock("node:fs/promises", () => ({
-  mkdir: async () => {},
-  readFile: async () => file,
-  writeFile: async (_path: string, contents: string) => { file = contents; },
-}));
+vi.mock("node:fs/promises", { spy: true });
 
 const watch = {
   termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" },
@@ -20,9 +21,57 @@ const initial: PushSubscriptionRecord = {
   watchlist: [watch], intervalMinutes: 15, lastRunAt: 0,
 };
 const opened = { ...watch, lastCheckedAt: 2, lastNotifiedAt: 2, lastSeatsRemaining: 1 };
+const otherEndpoint = { ...initial, endpoint: "https://push.example/two" };
+
+let dir: string;
+let file: string;
 
 beforeEach(() => {
-  file = JSON.stringify({ subscriptions: [initial] });
+  dir = mkdtempSync(path.join(tmpdir(), "push-store-"));
+  vi.spyOn(process, "cwd").mockReturnValue(dir);
+  file = path.join(dir, "data", "built", "push-subscriptions.json");
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ subscriptions: [initial] }));
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+it("initializes a private file only when the store is absent", async () => {
+  rmSync(file);
+  expect(await loadPushSubscriptions()).toEqual([]);
+  await upsertPushSubscription(initial);
+  expect(await loadPushSubscriptions()).toEqual([initial]);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+});
+
+it("skips malformed local watches and rejects incomplete subscription updates", () => {
+  const watchlist = [watch, { ...watch, termCode: "bad" }, { ...watch, courseKey: null }, { ...watch, crn: 12345 }];
+  expect(mergeUserData({ watchlist }).watchlist).toEqual([watch]);
+  expect(normalizeSubscription(initial, watchlist, 15)).toBeNull();
+  expect(normalizeSubscription(initial, undefined, 15)).toBeNull();
+});
+
+it.each(["{", "null", "{}", '{"subscriptions":{}}', '{"subscriptions":[null]}',
+  JSON.stringify({ subscriptions: [initial, { ...otherEndpoint, watchlist: [{}] }] }),
+])("leaves invalid store contents untouched (%#)", async contents => {
+  writeFileSync(file, contents);
+  await expect(upsertPushSubscription(otherEndpoint)).rejects.toThrow();
+  expect(readFileSync(file, "utf8")).toBe(contents);
+});
+
+it.each(["readFile", "writeFile", "rename"] as const)("preserves all records and recovers after a %s failure", async operation => {
+  await upsertPushSubscription(otherEndpoint);
+  const before = readFileSync(file);
+  vi.mocked(fs[operation]).mockRejectedValueOnce(Object.assign(new Error("I/O error"), { code: "EIO" }));
+  await expect(upsertPushSubscription({ ...initial, watchlist: [] })).rejects.toThrow("I/O error");
+  expect(readFileSync(file)).toEqual(before);
+  expect(readdirSync(path.dirname(file))).toEqual([path.basename(file)]);
+  await upsertPushSubscription({ ...initial, watchlist: [] });
+  expect(await loadPushSubscriptions()).toEqual([{ ...initial, watchlist: [] }, otherEndpoint]);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
 });
 
 it("discards late results after a watch is removed or a browser unsubscribes", async () => {
@@ -35,14 +84,13 @@ it("discards late results after a watch is removed or a browser unsubscribes", a
 });
 
 it("commits a transition once and preserves concurrent subscriptions", async () => {
-  const other = { ...initial, endpoint: "https://push.example/two" };
   const results = await Promise.all([
     savePushCheck(initial, [opened], 2),
-    upsertPushSubscription(other),
+    upsertPushSubscription(otherEndpoint),
     savePushCheck(initial, [opened], 3),
   ]);
   expect(results).toEqual([true, undefined, false]);
-  expect(await loadPushSubscriptions()).toEqual([{ ...initial, watchlist: [opened], lastRunAt: 2 }, other]);
+  expect(await loadPushSubscriptions()).toEqual([{ ...initial, watchlist: [opened], lastRunAt: 2 }, otherEndpoint]);
 });
 
 it("retains newer background counts only for the same term and watch", async () => {

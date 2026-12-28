@@ -5,20 +5,48 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { watchId, type WatchItem } from "./user";
 import path from "node:path";
-import type { PushSubscriptionRecord } from "./push-logic";
+import { normalizeSubscription, type PushSubscriptionRecord } from "./push-logic";
 
-const filePath = path.join(process.cwd(), "data", "built", "push-subscriptions.json");
+function storePath() {
+  return path.join(process.cwd(), "data", "built", "push-subscriptions.json");
+}
+
+function isStoredRecord(record: PushSubscriptionRecord): boolean {
+  return !!record && Number.isFinite(record.lastRunAt)
+    && record.intervalMinutes >= 1 && record.intervalMinutes <= 120
+    && normalizeSubscription(record, record.watchlist, record.intervalMinutes) !== null;
+}
 
 export async function loadPushSubscriptions(): Promise<PushSubscriptionRecord[]> {
+  let contents: string;
   try {
-    const parsed = JSON.parse(await readFile(filePath, "utf8")) as { subscriptions?: PushSubscriptionRecord[] };
-    return Array.isArray(parsed.subscriptions) ? parsed.subscriptions : [];
-  } catch {
-    return [];
+    contents = await readFile(storePath(), "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  }
+  const parsed = JSON.parse(contents);
+  if (!Array.isArray(parsed?.subscriptions) || !parsed.subscriptions.every(isStoredRecord)) {
+    throw new Error("Invalid push subscription store.");
+  }
+  return parsed.subscriptions;
+}
+
+async function replaceStore(subscriptions: PushSubscriptionRecord[]) {
+  const filePath = storePath();
+  const temporary = `${filePath}.${randomUUID()}.tmp`;
+  await mkdir(path.dirname(filePath), { recursive: true });
+  try {
+    await writeFile(temporary, JSON.stringify({ subscriptions }), { flag: "wx", mode: 0o600 });
+    await rename(temporary, filePath);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
   }
 }
 
@@ -30,8 +58,7 @@ function updateSubscriptions(change: (records: PushSubscriptionRecord[]) => bool
   const result = (state.__termOrganizePushWrite ?? Promise.resolve()).then(async () => {
     const subscriptions = await loadPushSubscriptions();
     if (!change(subscriptions)) return false;
-    await mkdir(path.dirname(filePath), { recursive: true });
-    await writeFile(filePath, JSON.stringify({ subscriptions }));
+    await replaceStore(subscriptions);
     return true;
   });
   state.__termOrganizePushWrite = result.then(() => undefined, () => undefined);

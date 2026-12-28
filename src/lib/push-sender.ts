@@ -79,6 +79,6 @@ const globalTimer = globalThis as { __termOrganizePushTimer?: ReturnType<typeof 
 export function ensurePushSender(): void {
   if (globalTimer.__termOrganizePushTimer || !vapidConfig()) return;
   globalTimer.__termOrganizePushTimer = setInterval(() => {
-    void sendDuePushes();
+    void sendDuePushes().catch(() => console.error("Could not finish background seat checks."));
   }, 60_000);
 }
