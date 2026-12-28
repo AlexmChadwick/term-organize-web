@@ -7,7 +7,7 @@ import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { SemesterMoves } from "@/components/semester-moves";
-import { Button, Select, TextInput } from "@/components/ui";
+import { Button, FileInput, Select, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
@@ -23,13 +23,14 @@ import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
 
 export default function DegreePage() {
-  const { user, updateUser, index, termCode } = useApp();
+  const { ready, user, updateUser, index, termCode } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
+  const newPlan = useRef<HTMLButtonElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [requirements, setRequirements] = useState<ProgramRequirements | null>(null);
   const [programs, setPrograms] = useState<CatalogProgram[]>([]);
@@ -47,6 +48,7 @@ export default function DegreePage() {
   }
 
   function createPlan() {
+    setNotice(null);
     const draft = newDegreePlanDraft("My degree plan", null, user.plans, (term, key) => {
       if (!index || index.catalog.term.code !== term) return null;
       const course = index.course(key);
@@ -57,6 +59,7 @@ export default function DegreePage() {
   }
 
   async function onFile(file: File) {
+    setNotice("Reading degree plan…");
     try {
       const bytes = await file.arrayBuffer();
       const header = new TextDecoder().decode(bytes.slice(0, 5));
@@ -148,6 +151,8 @@ export default function DegreePage() {
     setNotice(change.message);
   }
 
+  if (!ready) return <p role="status" className="text-muted">Loading degree plans…</p>;
+
   const visiblePrograms = programs.filter((program) => program.title.toLowerCase().includes(programQuery.toLowerCase()));
 
   return (
@@ -158,28 +163,16 @@ export default function DegreePage() {
           <p className="text-muted">Import the degree audit’s View Plan PDF, edit it, and check it against the academic catalog.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={createPlan}>New plan</Button>
-          <label className="btn ghost cursor-pointer">
-            Import PDF or text
-            <input
-              className="hidden"
-              type="file"
-              accept="application/pdf,text/plain,.pdf,.txt"
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void onFile(file);
-                event.target.value = "";
-              }}
-            />
-          </label>
+          <Button ref={newPlan} type="button" onClick={createPlan}>New plan</Button>
+          <FileInput label="Import PDF or text" accept="application/pdf,text/plain,.pdf,.txt" onFile={onFile} />
         </div>
       </header>
-      {notice ? <p className="text-sm text-muted">{notice}</p> : null}
+      <p role="status" className="text-sm text-muted empty:sr-only">{notice}</p>
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
-          {user.degreePlans.map((item) => (
-            <button key={item.id} className={`chip ${item.id === plan?.id ? "border-accent text-accent" : ""}`} type="button" onClick={() => updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree(prev.degreePlans, item.id) }))}>
-              {item.name}
+          {user.degreePlans.map((item, position) => (
+            <button key={item.id} className="chip" aria-pressed={item.id === plan?.id} type="button" onClick={() => updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree(prev.degreePlans, item.id) }))}>
+              {item.name.trim() || `Plan ${position + 1}`}
             </button>
           ))}
         </div>
@@ -193,7 +186,11 @@ export default function DegreePage() {
           duplicates={duplicates}
           termCode={termCode}
           onChange={save}
-          onDelete={() => updateUser((prev) => ({ ...prev, degreePlans: prev.degreePlans.filter((item) => item.id !== plan.id) }))}
+          onDelete={() => {
+            newPlan.current?.focus();
+            updateUser((prev) => ({ ...prev, degreePlans: prev.degreePlans.filter((item) => item.id !== plan.id) }));
+            setNotice("Deleted the degree plan.");
+          }}
           onExportText={() => {
             const text = degreePlanText(plan, new Date(), true);
             const blob = new Blob([text], { type: "text/plain" });
@@ -254,7 +251,7 @@ export default function DegreePage() {
                   const current = currentEdition(html) ?? estimatedEditions().current;
                   const archived = archivedEditions(html);
                   setEditions({ current, archived, fetchedAt: Date.now(), isEstimated: archived.length === 0 });
-                  setLoading(null);
+                  setLoading("Catalog years loaded.");
                 })
                 .catch((error: Error) => setLoading(error.message));
             }}
@@ -272,8 +269,9 @@ export default function DegreePage() {
                 .then(async (res) => {
                   const html = await res.text();
                   if (!res.ok) throw new Error("Could not read the program index.");
-                  setPrograms(programsFromIndex(html));
-                  setLoading(null);
+                  const programs = programsFromIndex(html);
+                  setPrograms(programs);
+                  setLoading(programs.length ? null : "No programs found.");
                 })
                 .catch((error: Error) => setLoading(error.message));
             }}
@@ -281,7 +279,7 @@ export default function DegreePage() {
             Load programs
           </Button>
         </div>
-        {loading ? <p className="text-sm text-muted">{loading}</p> : null}
+        <p role="status" className="text-sm text-muted empty:sr-only">{loading}</p>
         <label className="label">
           Catalog year
           <Select
@@ -329,7 +327,7 @@ export default function DegreePage() {
                         }
                         setRequirements(parsed);
                         save({ ...plan, catalogYear: year.startYear, catalogProgramPath: program.path, catalogProgramTitle: program.title, program: plan.program || program.title });
-                        setLoading(null);
+                        setLoading(`Loaded requirements for ${program.title}.`);
                       })
                       .catch((error: Error) => setLoading(error.message));
                   }}
@@ -340,14 +338,13 @@ export default function DegreePage() {
             ))}
           </ul>
         ) : null}
-        {programs.length ? (
-          <p className="text-sm text-muted">
-            {visiblePrograms.length === programs.length
+        <p role="status" className="text-sm text-muted empty:sr-only">
+          {!programs.length ? null : !visiblePrograms.length
+            ? "No program title matches that."
+            : visiblePrograms.length === programs.length
               ? `${programs.length.toLocaleString()} programs`
               : `${visiblePrograms.length.toLocaleString()} of ${programs.length.toLocaleString()} programs`}
-          </p>
-        ) : null}
-        {programQuery.trim() && programs.length > 0 && !visiblePrograms.length ? <p className="text-sm text-muted">No program title matches that.</p> : null}
+        </p>
         {requirements ? (
           <div className="grid gap-3">
             <p className="text-sm text-muted">
@@ -378,12 +375,12 @@ export default function DegreePage() {
                 {audit.noteChecks.map((check) => (
                   <li key={check.id} className="text-sm">
                     <span className={check.status === "complete" || check.status === "waived" ? "text-good" : check.status === "missing" ? "text-bad" : "text-warn"}>{check.status}</span> {check.title}
-                    {check.detail ? <span className="text-muted"> — {check.detail}</span> : null}
+                    {check.detail ? <span className="text-muted"> - {check.detail}</span> : null}
                   </li>
                 ))}
                 {ruleResults(audit).map((rule) => (
                   <li key={rule.id} className="rounded-xl border border-line p-3 text-sm">
-                    <div className="flex justify-between gap-2">
+                    <div className="flex flex-wrap justify-between gap-2">
                       <strong>{rule.rule.label.replace(/:$/, "")}</strong>
                       <span className={rule.status === "complete" || rule.status === "waived" ? "text-good" : rule.status === "missing" ? "text-bad" : "text-warn"}>{rule.status}</span>
                     </div>
@@ -459,6 +456,8 @@ function PlanEditor({
   onConfirmEquivalence: (prompt: DegreeEquivalencePrompt) => void;
   onDismissEquivalence: (prompt: DegreeEquivalencePrompt) => void;
 }) {
+  const addSemester = useRef<HTMLButtonElement>(null);
+  const addButtons = useRef<(HTMLButtonElement | null)[]>([]);
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
@@ -477,12 +476,14 @@ function PlanEditor({
     else onChange({ ...plan, terms: plan.terms.map((term, index) => (index === where ? { ...term, courses: [...term.courses, course] } : term)) });
   }
 
-  function removeRow(courseId: string) {
+  function removeRow(courseId: string, listIndex: number) {
+    addButtons.current[listIndex]?.focus();
     onChange(removePlanCourseRow(plan, courseId));
   }
 
   return (
-    <section className="card grid gap-4 p-5">
+    <section className="card grid gap-4 p-4 sm:p-5">
+      <h2 className="sr-only">Edit plan</h2>
       <div className="grid gap-3 md:grid-cols-2">
         <label className="label">
           Plan name
@@ -493,7 +494,7 @@ function PlanEditor({
           <TextInput value={plan.program ?? ""} onChange={(event) => onChange({ ...plan, program: event.target.value })} placeholder="CS-B-CSCI-BSCS" />
         </label>
       </div>
-      <p className="text-sm">
+      <p role="status" className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
       </p>
       {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
@@ -504,9 +505,10 @@ function PlanEditor({
         <Button variant="ghost" type="button" onClick={onDelete}>Delete plan</Button>
       </div>
       <div className="flex flex-wrap gap-2">
-        <TextInput className="max-w-xs" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="CS 2500" />
-        <Button variant="soft" type="button" onClick={() => addCourse("completed")}>Add completed</Button>
+        <TextInput aria-label="Course to add" className="max-w-xs" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="CS 2500" />
+        <Button ref={(button) => { addButtons.current[0] = button; }} variant="soft" type="button" onClick={() => addCourse("completed")}>Add completed</Button>
         <Button
+          ref={addSemester}
           variant="ghost"
           type="button"
           onClick={() =>
@@ -519,7 +521,7 @@ function PlanEditor({
           Add semester
         </Button>
       </div>
-      {addMessage ? <p className="text-sm text-muted">{addMessage}</p> : null}
+      <p role="status" className="text-sm text-muted empty:sr-only">{addMessage}</p>
       {prompts.length ? (
         <div className="grid gap-2">
           <h3 className="font-semibold">Course equivalences</h3>
@@ -530,28 +532,44 @@ function PlanEditor({
       ) : null}
       <div>
         <h3 className="font-semibold">Completed</h3>
-        <CourseList plan={plan} courses={plan.completed} duplicates={duplicates} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, completed: courses })} />
+        <CourseList plan={plan} courses={plan.completed} duplicates={duplicates} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={(id) => removeRow(id, 0)} onChange={(courses) => onChange({ ...plan, completed: courses })} />
       </div>
       {plan.terms.map((term, termIndex) => (
-        <div key={term.id} className="rounded-2xl border border-line p-3">
+        <div key={term.id} role="group" aria-label={`Semester ${termIndex + 1}, ${PLAN_SEASON_SHORT[term.season]} ${term.year}`} className="rounded-2xl border border-line p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Select value={term.season} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, season: event.target.value as PlanSeason } : item)) })}>
+            <Select aria-label={`Season for semester ${termIndex + 1}`} value={term.season} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, season: event.target.value as PlanSeason } : item)) })}>
               {SEASONS.map((season) => (
                 <option key={season} value={season}>
                   {PLAN_SEASON_SHORT[season]}
                 </option>
               ))}
             </Select>
-            <TextInput className="w-28" value={String(term.year)} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, year: Number(event.target.value) || item.year } : item)) })} />
+            <TextInput aria-label={`Year for semester ${termIndex + 1}`} className="max-w-28" value={String(term.year)} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, year: Number(event.target.value) || item.year } : item)) })} />
             <span className="text-sm text-muted">{termCreditTotal(term.courses)} credits</span>
-            <Button className="tiny" variant="ghost" type="button" onClick={() => addCourse(termIndex)}>
+            <Button
+              ref={(button) => { addButtons.current[termIndex + 1] = button; }}
+              className="tiny"
+              variant="ghost"
+              type="button"
+              aria-label={`Add course to semester ${termIndex + 1}, ${PLAN_SEASON_SHORT[term.season]} ${term.year}`}
+              onClick={() => addCourse(termIndex)}
+            >
               Add course
             </Button>
-            <Button className="tiny" variant="ghost" type="button" onClick={() => onChange({ ...plan, terms: plan.terms.filter((item) => item.id !== term.id) })}>
+            <Button
+              className="tiny"
+              variant="ghost"
+              type="button"
+              aria-label={`Remove semester ${termIndex + 1}, ${PLAN_SEASON_SHORT[term.season]} ${term.year}`}
+              onClick={() => {
+                addSemester.current?.focus();
+                onChange({ ...plan, terms: plan.terms.filter((item) => item.id !== term.id) });
+              }}
+            >
               Remove semester
             </Button>
           </div>
-          <CourseList plan={plan} courses={term.courses} duplicates={duplicates} termName={`${PLAN_SEASON_SHORT[term.season]} ${term.year}`} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, courses } : item)) })} />
+          <CourseList plan={plan} courses={term.courses} duplicates={duplicates} termName={`${PLAN_SEASON_SHORT[term.season]} ${term.year}`} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={(id) => removeRow(id, termIndex + 1)} onChange={(courses) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, courses } : item)) })} />
           <ul className="mt-2 text-sm">
             {term.courses.map((course) => {
               if (!course.key) return null;
@@ -647,26 +665,28 @@ function CourseList({
   return (
     <ul className="mt-2 grid gap-2">
       {courses.map((course) => {
+        const label = courseCopyLabel(plan, course);
+        const row = `${label}, ${termName ?? "completed"}`;
         const note = course.key && duplicates.has(keyId(course.key)) ? duplicateRowNote(plan, course, termName) : null;
         return (
           <li key={course.id} className="flex flex-wrap items-center gap-2 text-sm">
             {course.key ? (
               <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
-                {courseCopyLabel(plan, course)}
+                {label}
               </Link>
             ) : (
               <span className="font-semibold">{course.label}</span>
             )}
             {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
-            <TextInput className="max-w-[220px] py-1" value={course.title} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))} />
+            <TextInput aria-label={`Title for ${row}`} className="max-w-[220px] py-1" value={course.title} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))} />
             {rowIsVariable(course) ? (
-              <CreditStepper credits={course.credits} low={course.creditLow!} high={course.creditHigh!} onChange={(value) => onCredits(course.id, value)} />
+              <CreditStepper courseLabel={row} credits={course.credits} low={course.creditLow!} high={course.creditHigh!} onChange={(value) => onCredits(course.id, value)} />
             ) : (
-              <TextInput className="w-20 py-1" value={String(course.credits)} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, credits: Number(event.target.value) || 0 } : item)))} />
+              <TextInput aria-label={`Credits for ${row}`} className="max-w-20 py-1" value={String(course.credits)} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, credits: Number(event.target.value) || 0 } : item)))} />
             )}
             {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
             {note ? <p className="basis-full text-xs text-warn">{note}</p> : null}
-            <button type="button" className="text-muted" onClick={() => onRemoveRow(course.id)}>
+            <button type="button" aria-label={`Remove ${row}`} className="text-muted" onClick={() => onRemoveRow(course.id)}>
               Remove
             </button>
           </li>
@@ -789,13 +809,13 @@ function SubstitutionForm({
       </Button>
       <ul className="text-sm">
         {plan.substitutions.map((item) => (
-          <li key={item.id} className="flex justify-between gap-2">
+          <li key={item.id} className="flex flex-wrap justify-between gap-2">
             <span>
               {item.change.type} · {item.ruleTitle}
               {item.change.type === "countCourse" ? ` · ${keyId(item.change.course)}` : ""}
               {item.note ? ` · ${item.note}` : ""}
             </span>
-            <button type="button" className="text-muted" onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
+            <button type="button" aria-label={`Remove ${item.change.type === "waive" ? "waiver" : "substitution"} for ${item.ruleTitle}`} className="text-muted" onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
               Remove
             </button>
           </li>
@@ -804,9 +824,9 @@ function SubstitutionForm({
       <h3 className="font-semibold">Equivalences</h3>
       <p className="text-sm text-muted">A renumbered course can count as the one in the catalog. Older terms use the same declaration when the snapshot does not list both numbers.</p>
       <div className="flex flex-wrap gap-2">
-        <TextInput className="max-w-[140px]" value={equivFrom} onChange={(event) => setEquivFrom(event.target.value)} placeholder="CS 2500" />
+        <TextInput aria-label="Original course" className="max-w-[140px]" value={equivFrom} onChange={(event) => setEquivFrom(event.target.value)} placeholder="CS 2500" />
         <span className="self-center text-sm">counts as</span>
-        <TextInput className="max-w-[140px]" value={equivTo} onChange={(event) => setEquivTo(event.target.value)} placeholder="CS 2510" />
+        <TextInput aria-label="Equivalent course" className="max-w-[140px]" value={equivTo} onChange={(event) => setEquivTo(event.target.value)} placeholder="CS 2510" />
         <Button
           variant="ghost"
           type="button"
@@ -826,7 +846,7 @@ function SubstitutionForm({
         {plan.courseEquivalences.map((item) => (
           <li key={item.id}>
             {keyId(item.course)} counts as {keyId(item.countsAs)}{" "}
-            <button type="button" className="text-muted" onClick={() => onChange({ ...plan, courseEquivalences: plan.courseEquivalences.filter((entry) => entry.id !== item.id) })}>
+            <button type="button" aria-label={`Remove equivalence for ${keyId(item.course)} and ${keyId(item.countsAs)}`} className="text-muted" onClick={() => onChange({ ...plan, courseEquivalences: plan.courseEquivalences.filter((entry) => entry.id !== item.id) })}>
               Remove
             </button>
           </li>
@@ -853,7 +873,7 @@ function EquivalencePrompt({
         <Button className="tiny" type="button" onClick={() => onConfirm(prompt)} aria-label={`Confirm that ${keyId(prompt.course)} counts as ${keyId(prompt.countsAs)}`}>
           Confirm
         </Button>
-        <Button className="tiny" variant="ghost" type="button" onClick={() => onDismiss(prompt)} aria-label="Dismiss this suggestion">
+        <Button className="tiny" variant="ghost" type="button" onClick={() => onDismiss(prompt)} aria-label={`Dismiss suggestion for ${keyId(prompt.course)} and ${keyId(prompt.countsAs)}`}>
           Dismiss
         </Button>
       </div>

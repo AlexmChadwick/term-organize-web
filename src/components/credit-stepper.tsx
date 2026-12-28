@@ -4,11 +4,13 @@ import { clampChosenCredits, creditsCaption } from "@/lib/variable-credits";
 
 /** Native whole-number stepper for one variable-credit row. */
 export function CreditStepper({
+  courseLabel,
   credits,
   low,
   high,
   onChange,
 }: {
+  courseLabel?: string;
   credits: number;
   low: number;
   high: number;
@@ -16,17 +18,17 @@ export function CreditStepper({
 }) {
   const caption = creditsCaption(credits, low, high);
   return (
-    <label className="inline-flex items-center gap-2 text-sm text-muted">
+    <label className="inline-flex max-w-full flex-wrap items-center gap-2 text-sm text-muted">
       <span>{caption}</span>
       <input
-        className="field w-20 py-1"
+        className="field max-w-20 py-1"
         type="number"
         inputMode="numeric"
         min={Math.ceil(low)}
         max={Math.floor(high)}
         step={1}
         value={credits}
-        aria-label={caption}
+        aria-label={courseLabel ? `${caption} for ${courseLabel}` : caption}
         onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
       />
     </label>

@@ -65,7 +65,8 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
   const dark = testInfo.outputPath("degree-duplicates-dark.png");
   await editor.screenshot({ path: dark });
 
-  await page.getByRole("button", { name: "Remove", exact: true }).first().click();
+  await page.getByRole("button", { name: "Remove CS 4973, Fall 2026", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Add course to semester 1, Fall 2026" })).toBeFocused();
   await expect(page.getByRole("link", { name: "CS 4973", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 4973 (2)", exact: true })).toHaveCount(0);
   await expect(page.getByText(header)).toHaveCount(0);
@@ -86,15 +87,15 @@ test("completed and planned copies keep independent credits and renumber after r
   const original = row("CS 3000");
   const copy = row("CS 3000 (2)");
   // A row added before the catalog loads can start with just the course code as its title.
-  await original.getByRole("textbox").first().fill("Algorithms and Data");
-  const copyTitle = copy.getByRole("textbox").first();
+  await original.getByRole("textbox", { name: "Title for CS 3000, completed" }).fill("Algorithms and Data");
+  const copyTitle = copy.getByRole("textbox", { name: /Title for CS 3000 \(2\), Fall/ });
   await copyTitle.fill("Different title");
   await expect(page.getByText(header)).toHaveCount(0);
   await copyTitle.fill("Algorithms and Data");
   await expect(page.getByText(header)).toBeVisible();
   await expect(original).toContainText("Also planned in Fall");
   await expect(copy).toContainText("Already in your completed courses.");
-  await copy.getByRole("textbox").last().fill("3");
+  await copy.getByRole("textbox", { name: /Credits for CS 3000 \(2\), Fall/ }).fill("3");
   await expect(page.getByText("4 completed · 3 planned · 7 total credits")).toBeVisible();
 
   await page.reload();

@@ -72,3 +72,34 @@ test("seat alerts announce checks and move focus to the next section or Check no
   await expect(check).toBeFocused();
   await expect(status).toContainText("Removed CS 3000, CRN 33214");
 });
+
+test("Degree labels imported files, semester controls and plan selection", async ({ page }) => {
+  await page.goto("/degree");
+  const create = page.getByRole("button", { name: "New plan" });
+  await create.focus();
+  await page.keyboard.press("Tab");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeFocused();
+  await file.setInputFiles({ name: "invalid.pdf", mimeType: "application/pdf", buffer: Buffer.from("invalid") });
+  await expect(page.getByRole("status").filter({ hasText: "Could not read that file." })).toBeVisible();
+
+  await create.press("Enter");
+  await page.getByLabel("Plan name").fill("First plan");
+  await expect(page.getByRole("textbox", { name: "Course to add" })).toBeVisible();
+  const add = page.getByRole("button", { name: "Add semester" });
+  await add.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "Season for semester 1" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("textbox", { name: "Year for semester 1" })).toBeFocused();
+  await page.getByRole("button", { name: /Remove semester 1/ }).press("Enter");
+  await expect(add).toBeFocused();
+
+  await create.press("Enter");
+  const first = page.getByRole("button", { name: "First plan" });
+  await expect(first).toHaveAttribute("aria-pressed", "false");
+  await first.press("Enter");
+  await expect(first).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Delete plan" }).press("Enter");
+  await expect(create).toBeFocused();
+});
