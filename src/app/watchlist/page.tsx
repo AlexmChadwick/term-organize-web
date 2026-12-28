@@ -4,7 +4,7 @@ import { courseHref, sectionHref } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
-import { currentSubscription, disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
+import { currentSubscription, disableClosedAlerts, enableClosedAlerts, pendingRemoval, pushConfigured } from "@/lib/push-client";
 import { watchlistDetail, watchlistStatus } from "@/lib/watchlist";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -14,12 +14,51 @@ export default function WatchlistPage() {
   const [status, setStatus] = useState<string | null>(null);
   const [pushReady, setPushReady] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(true);
+  const [retryRemoval, setRetryRemoval] = useState(false);
   useEffect(() => {
+    let cancelled = false;
     void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
-    void currentSubscription()
-      .then((subscription) => setSubscribed(!!subscription))
-      .catch(() => setSubscribed(false));
+    void currentSubscription().catch(() => null).then(subscription => {
+      if (cancelled) return;
+      const pending = !!pendingRemoval();
+      setSubscribed(!!subscription || pending);
+      setRetryRemoval(pending);
+      setPushBusy(false);
+    });
+    return () => { cancelled = true; };
   }, []);
+
+  async function changeClosedAlerts(enabled: boolean) {
+    setPushBusy(true);
+    try {
+      if (!enabled) {
+        setStatus("Turning off closed-browser alerts…");
+        const { browserRemoved, serverRemoved } = await disableClosedAlerts();
+        if (!browserRemoved || !serverRemoved) {
+          setStatus(null);
+          setRetryRemoval(true);
+          return;
+        }
+        setRetryRemoval(false);
+        setSubscribed(false);
+        updateUser(prev => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+        setStatus("Closed-browser alerts are off.");
+        return;
+      }
+      setStatus("Asking this browser for push…");
+      const error = await enableClosedAlerts();
+      if (error) {
+        setStatus(error);
+        return;
+      }
+      setSubscribed(true);
+      updateUser(prev => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
+      setStatus("This browser will get a seat alert even when it is closed.");
+    } finally {
+      setPushBusy(false);
+    }
+  }
   const items = user.watchlist.filter((item) => item.termCode === termCode);
   const others = user.watchlist.filter((item) => item.termCode !== termCode);
 
@@ -62,31 +101,18 @@ export default function WatchlistPage() {
         <input
           type="checkbox"
           checked={subscribed}
-          disabled={!pushReady}
-          onChange={(event) => {
-            const enabled = event.target.checked;
-            if (!enabled) {
-              updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
-              setSubscribed(false);
-              void disableClosedAlerts();
-              setStatus("Closed-browser alerts are off.");
-              return;
-            }
-            setStatus("Asking this browser for push…");
-            void enableClosedAlerts().then((error) => {
-              if (error) {
-                setStatus(error);
-                return;
-              }
-              setSubscribed(true);
-              updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
-              setStatus("This browser will get a seat alert even when it is closed.");
-            });
-          }}
+          disabled={pushBusy || (!pushReady && !subscribed)}
+          onChange={(event) => void changeClosedAlerts(event.target.checked)}
         />
         Also alert when this browser is closed
       </label>
       <p aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{status}</p>
+      {retryRemoval ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm">Could not confirm removal. Closed-browser alerts may still be active.</p>
+          <Button type="button" disabled={pushBusy} onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
+        </div>
+      ) : null}
       {!pushReady ? (
         <p className="text-sm text-muted">
           Closed-browser alerts need VAPID keys on the server. Generate a pair with <code>npx web-push generate-vapid-keys</code> and set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT. See the README.

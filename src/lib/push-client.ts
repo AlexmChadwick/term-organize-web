@@ -154,25 +154,58 @@ export async function syncClosedAlerts(revision: number) {
     const current = await requestChecks(subscription);
     if (!current || current.revision >= revision) return null;
     const { watchRevision, watchlist, preferences } = loadUserData();
-    if (revision !== watchRevision || !preferences.backgroundRefreshEnabled) return null;
+    if (revision !== watchRevision || !preferences.backgroundRefreshEnabled || pendingRemoval()) return null;
     return syncSubscription(subscription, watchlist, preferences.watchlistIntervalMinutes, revision, current.revision);
   }).catch(() => null);
 }
 
-export async function disableClosedAlerts(): Promise<void> {
+const removalKey = "term-organize.pending-unsubscribe";
+
+export function pendingRemoval(): string | null {
+  const endpoint = localStorage.getItem(removalKey);
+  return endpoint?.startsWith("https://") ? endpoint : null;
+}
+
+interface RemovalResult {
+  browserRemoved: boolean;
+  serverRemoved: boolean;
+}
+
+async function removeFromServer(endpoint: string, revision: number): Promise<boolean> {
+  const res = await fetch("/api/push/unsubscribe", {
+    method: "POST",
+    signal: AbortSignal.timeout(syncTimeout),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ endpoint, revision }),
+  });
+  return res.ok && (await res.json())?.ok === true;
+}
+
+export async function disableClosedAlerts(): Promise<RemovalResult> {
   const revision = nextRevision();
-  await queueUpdate(async () => {
-    const subscription = await currentSubscription();
-    if (!subscription) return;
-    const endpoint = subscription.endpoint;
-    await subscription.unsubscribe().catch(() => undefined);
-    await fetch("/api/push/unsubscribe", {
-      method: "POST",
-      signal: AbortSignal.timeout(syncTimeout),
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ endpoint, revision }),
-    });
-  }).catch(() => undefined);
+  return queueUpdate(async () => {
+    const registration = await activeRegistration();
+    // A timeout or failed lookup cannot confirm that the browser is unsubscribed.
+    const lookup = registration
+      ? await bounded(registration.pushManager.getSubscription().then(subscription => ({ subscription }))).catch(() => null)
+      : null;
+    const subscription = lookup?.subscription;
+    const endpoint = pendingRemoval() ?? subscription?.endpoint;
+    if (!endpoint) return { browserRemoved: subscription === null, serverRemoved: false };
+    // Persist only the endpoint, outside exported user data, before the browser
+    // can lose it. A reload can then retry a failed server removal.
+    localStorage.setItem(removalKey, endpoint);
+    const [browserRemoved, serverRemoved] = await Promise.all([
+      subscription?.endpoint === endpoint
+        ? bounded(Promise.resolve().then(() => subscription.unsubscribe())).then(removed => removed === true).catch(() => false)
+        : subscription === null,
+      removeFromServer(endpoint, revision).catch(() => false),
+    ]);
+    if (serverRemoved && (browserRemoved || (subscription && subscription.endpoint !== endpoint))) {
+      localStorage.removeItem(removalKey);
+    }
+    return { browserRemoved, serverRemoved };
+  }).catch(() => ({ browserRemoved: false, serverRemoved: false }));
 }
 
 async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number, revision: number, baseRevision: number) {

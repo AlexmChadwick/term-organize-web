@@ -211,3 +211,47 @@ test("a second tab cannot restore a removed watch during a check or after reload
   expect(edits.length).toBeGreaterThan(0);
   expect(edits.every(edit => Array.isArray(edit) && edit.length === 0)).toBe(true);
 });
+
+test("closed-browser removal stays retryable after a server failure and reload", async ({ page }) => {
+  await page.addInitScript(() => {
+    const subscription = {
+      endpoint: "https://push.example/retry",
+      unsubscribe: async () => {
+        localStorage.setItem("test-unsubscribed", "true");
+        return true;
+      },
+    };
+    const registration = {
+      active: {},
+      pushManager: { getSubscription: async () => localStorage.getItem("test-unsubscribed") ? null : subscription },
+    };
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => registration, getRegistration: async () => registration,
+    } });
+    Object.defineProperty(window, "PushManager", { value: {} });
+  });
+  const attempts: string[] = [];
+  await page.route("**/api/push/vapid", route => route.fulfill({ json: { configured: true } }));
+  await page.route("**/api/push/unsubscribe", route => {
+    attempts.push(route.request().postDataJSON().endpoint);
+    return attempts.length === 1
+      ? route.fulfill({ status: 503, json: { error: "Unavailable" } })
+      : route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/watchlist");
+  const toggle = page.getByRole("checkbox", { name: "Also alert when this browser is closed" });
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  const retry = page.getByRole("button", { name: "Retry removal" });
+  await expect(retry).toBeVisible();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByText("Closed-browser alerts are off.")).toHaveCount(0);
+  await page.reload();
+  await expect(retry).toBeVisible();
+  await retry.click();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(attempts).toEqual(["https://push.example/retry", "https://push.example/retry"]);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).preferences.backgroundRefreshEnabled)).toBe(false);
+});

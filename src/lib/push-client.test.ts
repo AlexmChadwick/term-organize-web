@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkClosedAlerts, disableClosedAlerts, nextRevision, syncClosedAlerts } from "./push-client";
+import { checkClosedAlerts, disableClosedAlerts, nextRevision, pendingRemoval, syncClosedAlerts } from "./push-client";
 
 const watch = {
   termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" },
@@ -11,7 +11,7 @@ const endpoint = "https://push.example/one";
 const subscription = {
   endpoint, toJSON: () => ({ endpoint }), unsubscribe: vi.fn(async () => true),
 };
-const getSubscription = vi.fn(async () => subscription);
+const getSubscription = vi.fn(async (): Promise<typeof subscription | null> => subscription);
 
 let storage: Map<string, string>;
 beforeEach(() => {
@@ -45,7 +45,7 @@ it("orders edits and unsubscribe before asynchronous lookup and delivery", async
     }
     sent.push(body);
     if (sent.length === 1) await blocked;
-    return Response.json({ watchlist: body.watchlist });
+    return Response.json({ ok: true, watchlist: body.watchlist });
   }));
   const first = nextRevision();
   storage.set("term-organize.user.v1", JSON.stringify({ watchRevision: first, watchlist: [watch] }));
@@ -58,7 +58,7 @@ it("orders edits and unsubscribe before asynchronous lookup and delivery", async
   expect(getSubscription).toHaveBeenCalledTimes(1);
   expect(subscription.unsubscribe).not.toHaveBeenCalled();
   finish();
-  expect(await Promise.all([populated, empty, removed])).toEqual([[watch], [], undefined]);
+  expect(await Promise.all([populated, empty, removed])).toEqual([[watch], [], { browserRemoved: true, serverRemoved: true }]);
   expect(sent).toMatchObject([
     { subscription: { endpoint }, watchlist: [watch], baseRevision: 1 },
     { subscription: { endpoint }, watchlist: [], baseRevision: first },
@@ -94,4 +94,39 @@ it("discards a queued membership edit superseded in another tab", async () => {
   expect(await syncClosedAlerts(2)).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith("/api/push/check", expect.anything());
+});
+
+it.each([
+  { browser: "reject", status: 503, browserRemoved: false, serverRemoved: false },
+  { browser: "false", status: 200, browserRemoved: false, serverRemoved: true },
+  { browser: "true", status: 409, browserRemoved: true, serverRemoved: false },
+  { browser: "true", status: 503, browserRemoved: true, serverRemoved: false },
+])("reports browser $browser and server $status separately", async ({ browser, status, browserRemoved, serverRemoved }) => {
+  if (browser === "reject") subscription.unsubscribe.mockRejectedValueOnce(new Error("Blocked"));
+  else subscription.unsubscribe.mockResolvedValueOnce(browser === "true");
+  const fetch = vi.fn(async () => Response.json({ ok: true }, { status }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved, serverRemoved });
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(pendingRemoval()).toBe(endpoint);
+});
+
+it("retries the saved endpoint without a browser subscription after a network failure", async () => {
+  const fetch = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: true, serverRemoved: false });
+  expect(pendingRemoval()).toBe(endpoint);
+  getSubscription.mockResolvedValueOnce(null);
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: true, serverRemoved: true });
+  expect(subscription.unsubscribe).toHaveBeenCalledOnce();
+  expect(JSON.parse(fetch.mock.calls[1]![1].body)).toMatchObject({ endpoint });
+  expect(pendingRemoval()).toBeNull();
+});
+
+it("does not report removal when the browser lookup fails or the server does not confirm", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: false })));
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: true, serverRemoved: false });
+  getSubscription.mockRejectedValueOnce(new Error("Unknown"));
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: false, serverRemoved: false });
+  expect(pendingRemoval()).toBe(endpoint);
 });
