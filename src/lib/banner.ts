@@ -47,48 +47,38 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
   const rows = tableRows(html);
   if (!rows || rows.length === 0) return null;
 
-  type Item = { leaf: Requisite } | { node: Condition };
-  type Condition = { isAnd: boolean; items: Item[] };
-  const root: Condition = { isAnd: false, items: [] };
-  const stack: Condition[] = [root];
+  // Each parenthesized group is a list of alternatives. AND extends the
+  // current run, while OR starts a new one before any opening parentheses.
+  type Group = { or: { and: Requisite[] }[] };
+  const root: Group = { or: [] };
+  const stack = [root];
   let current = root;
-
-  const build = (node: Condition): Requisite | null => {
-    const built: Requisite[] = [];
-    for (const item of node.items) {
-      if ("leaf" in item) built.push(item.leaf);
-      else {
-        const child = build(item.node);
-        if (child) built.push(child);
-      }
-    }
-    if (built.length === 0) return null;
-    return node.isAnd ? { and: built } : { or: built };
-  };
 
   for (const cells of rows) {
     const cell = (i: number) => (i < cells.length ? cells[i]!.trim() : "");
     if (cells.length < 6) continue;
-    const andOr = cell(0).toLowerCase();
-    if (andOr === "and") current.isAnd = true;
-    else if (andOr === "or") current.isAnd = false;
+    const add = (item: Requisite) => {
+      const run = current.or.at(-1);
+      if (run && cell(0).toLowerCase() === "and") run.and.push(item);
+      else current.or.push({ and: [item] });
+    };
     const opens = cell(1).match(/\(/g)?.length ?? (cell(1) ? 1 : 0);
     for (let i = 0; i < opens; i++) {
-      const child: Condition = { isAnd: false, items: [] };
-      current.items.push({ node: child });
+      const child: Group = { or: [] };
+      add(child);
       stack.push(child);
       current = child;
     }
     const testName = cell(2);
     if (testName) {
       const score = cell(3) ? Number(cell(3)) : NaN;
-      current.items.push({ leaf: { test: testName, ...(Number.isFinite(score) ? { score } : {}) } });
+      add({ test: testName, ...(Number.isFinite(score) ? { score } : {}) });
     }
     // Swift models course completion only. Level and minimum grade are not leaves.
     const subjectName = cell(4);
     const number = cell(5);
     if (subjectName && number) {
-      current.items.push({ leaf: reqCourse({ subject: subjects.code(subjectName), number }) });
+      add(reqCourse({ subject: subjects.code(subjectName), number }));
     }
     const closes = cell(8).match(/\)/g)?.length ?? (cell(8) ? 1 : 0);
     for (let i = 0; i < closes && stack.length > 1; i++) {
@@ -96,8 +86,7 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
       current = stack[stack.length - 1]!;
     }
   }
-  const built = build(root);
-  return built ? simplifyRequisite(built) : null;
+  return simplifyRequisite(root);
 }
 
 export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null {

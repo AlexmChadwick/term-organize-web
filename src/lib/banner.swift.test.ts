@@ -10,8 +10,10 @@ const subjects = subjectLookup([
   { code: "EECE", name: "Electrical and Comp Engineerng" },
 ]);
 
-function row(andOr = "", open = false, test = "", score = "", subject = "", number = "", close = false): string {
-  return `<tr><td>${andOr}</td><td>${open ? "(" : ""}</td><td>${test}</td><td>${score}</td><td>${subject}</td><td>${number}</td><td>Undergraduate</td><td>D-</td><td>${close ? ")" : ""}</td></tr>`;
+function row(andOr = "", open: boolean | string = false, test = "", score = "", subject = "", number = "", close: boolean | string = false): string {
+  const left = typeof open === "string" ? open : open ? "(" : "";
+  const right = typeof close === "string" ? close : close ? ")" : "";
+  return `<tr><td>${andOr}</td><td>${left}</td><td>${test}</td><td>${score}</td><td>${subject}</td><td>${number}</td><td>Undergraduate</td><td>D-</td><td>${right}</td></tr>`;
 }
 
 function table(rows: string[]): string {
@@ -48,7 +50,7 @@ describe("BannerParserTests", () => {
 
   it("keeps nested alternatives distinct when parentheses share a cell", () => {
     const html = table([
-      row("", true, "", "", "CS", "2100").replace("(", "(("),
+      row("", "((", "", "", "CS", "2100"),
       row("Or", false, "Placement", "75.5", "", "", true),
       row("And", false, "", "", "CS", "1800", true).replace("D-", "B+"),
       row("Or", false, "", "", "DS", "2500"),
@@ -65,6 +67,26 @@ describe("BannerParserTests", () => {
     expect(requisiteSatisfied(tree, new Set(["CS 1800"]), true)).toBe(true);
     expect(requisiteSatisfied(tree, new Set(["CS 1800", "CS 2100"]))).toBe(true);
     expect(requisiteSatisfied(tree, new Set(["DS 2500"]))).toBe(true);
+  });
+
+  it("evaluates AND before OR inside repeated parentheses unless a subgroup overrides it", () => {
+    const a = (open = "((") => row("", open, "", "", "CS", "1000");
+    const b = (op: string, open = "", close = "") => row(op, open, "", "", "CS", "2000", close);
+    const c = (op: string, close = "))") => row(op, "", "", "", "CS", "3000", close);
+    const parse = (...rows: string[]) => parsePrerequisites(table(rows), subjects)!;
+    const andOr = parse(a(), b("And"), c("Or"));
+    const orAnd = parse(a(), b("Or"), c("And"));
+    const rightGroup = parse(a(), b("And", "("), c("Or", ")))"));
+    const leftGroup = parse(a("((("), b("Or", "", ")"), c("And"));
+
+    for (let mask = 0; mask < 8; mask++) {
+      const taken = new Set(["CS 1000", "CS 2000", "CS 3000"].filter((_, i) => mask & (1 << i)));
+      const [x, y, z] = [taken.has("CS 1000"), taken.has("CS 2000"), taken.has("CS 3000")];
+      expect(requisiteSatisfied(andOr, taken)).toBe((x && y) || z);
+      expect(requisiteSatisfied(orAnd, taken)).toBe(x || (y && z));
+      expect(requisiteSatisfied(rightGroup, taken)).toBe(x && (y || z));
+      expect(requisiteSatisfied(leftGroup, taken)).toBe((x || y) && z);
+    }
   });
 
   it("requires all corequisites across both Banner table layouts", () => {
