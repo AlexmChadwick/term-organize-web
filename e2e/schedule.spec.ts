@@ -79,6 +79,7 @@ test("the weekly schedule scrolls independently and its meetings have visible ke
   const calendar = page.getByRole("region", { name: "Weekly schedule" });
   await calendar.focus();
   if (isMobile) {
+    expect(await page.getByRole("main").evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
     await page.keyboard.press("ArrowRight");
     await expect.poll(() => calendar.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
     expect(await page.evaluate(() => window.scrollX)).toBe(0);

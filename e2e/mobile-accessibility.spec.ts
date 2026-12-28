@@ -1,8 +1,23 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+test.beforeEach(async ({ page, isMobile }) => {
+  if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
+});
+
+async function expectLayoutFits(page: Page) {
+  // The shell clips overflow, so the document width alone can miss offscreen controls.
+  const overflow = await page.locator("html, .app-shell, .topbar, main").evaluateAll((elements) =>
+    elements.filter((element) => element.scrollWidth > element.clientWidth + 1).map((element) => element.tagName)
+  );
+  expect(overflow).toEqual([]);
+  const home = await page.getByRole("link", { name: "Term Organize home" }).boundingBox();
+  const term = await page.getByRole("combobox", { name: "Term", exact: true }).boundingBox();
+  expect(home!.x + home!.width).toBeLessThanOrEqual(term!.x);
+}
 
 test("skip navigation and reach seat alerts from the keyboard", async ({ page, isMobile }) => {
-  if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
   await page.goto("/settings");
+  await expectLayoutFits(page);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -42,6 +57,7 @@ test("Settings import participates in Tab order and Escape restores focus after 
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Erase local data?" });
   await expect(dialog).toHaveAccessibleDescription(/removes schedules/);
+  await expect(dialog).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(erase).toBeFocused();
@@ -50,7 +66,7 @@ test("Settings import participates in Tab order and Escape restores focus after 
 test("seat alerts announce checks and move focus to the next section or Check now", async ({ page }) => {
   await page.addInitScript(() => {
     const watchlist = ["31308", "33214"].map((crn) => ({
-      crn, termCode: "202730", courseKey: { subject: "CS", number: "3000" }, courseTitle: "Algorithms and Data",
+      crn, termCode: "202730", courseKey: { subject: "CS", number: "3000" }, courseTitle: "Algorithms".repeat(12),
       sectionLabel: "Lecture", lastSeatsRemaining: 4, seatCapacity: 20,
     }));
     localStorage.setItem("term-organize.user.v1", JSON.stringify({ watchlist, preferences: { selectedTermCode: "202730" } }));
@@ -63,6 +79,7 @@ test("seat alerts announce checks and move focus to the next section or Check no
   await expect(status).toBeEmpty();
   await expect(page.getByRole("checkbox", { name: /browser is closed/ })).toHaveAccessibleDescription(/VAPID keys/);
   await expect(page.getByRole("link", { name: "Course page for CS 3000, CRN 31308" })).toBeVisible();
+  await expectLayoutFits(page);
   await check.press("Enter");
   await expect(status).toHaveText("Checked. No new openings.");
   await page.getByRole("button", { name: /Remove CS 3000, CRN 31308/ }).press("Enter");
@@ -96,6 +113,8 @@ test("Degree labels imported files, semester controls and plan selection", async
   await expect(add).toBeFocused();
 
   await create.press("Enter");
+  await page.getByLabel("Plan name").fill("Study".repeat(20));
+  await expectLayoutFits(page);
   const first = page.getByRole("button", { name: "First plan" });
   await expect(first).toHaveAttribute("aria-pressed", "false");
   await first.press("Enter");
