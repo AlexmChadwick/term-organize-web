@@ -68,7 +68,7 @@ test("audit headers stay out of course requests, logs, local storage and downloa
   expect(text).toContain("Algorithms");
   expect(text).not.toMatch(sensitive);
   await page.goto("/settings");
-  await page.waitForFunction((key) => localStorage.getItem(key)?.includes("Algorithms"), storageKey);
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
   const backup = await downloadText(page, "Export JSON");
   expect(JSON.parse(backup).degreePlans[0].completed[0].title).toBe("Algorithms");
   expect(backup).not.toMatch(sensitive);
@@ -100,4 +100,25 @@ test("an old search URL is removed from history and omitted from subsequent refe
   await expect(page.getByPlaceholder("fundies, orgo, CS 3000, 12345")).toHaveValue("privacyfixture@example.invalid");
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(sensitive);
   expect(referrers.join("\n")).not.toMatch(sensitive);
+});
+
+test("opening Settings removes legacy identity fields before the first export", async ({ page }) => {
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, JSON.stringify({
+      preferences: { selectedTermCode: "202730" },
+      degreePlans: [{
+        id: "audit", name: "Year two", studentName: "PrivacyFixture", studentID: "000000000",
+        importedFrom: "PrivacyFixture.pdf", completed: [], terms: [],
+      }],
+      searchHistory: ["CS 3000", "privacyfixture@example.invalid"],
+    }));
+  }, storageKey);
+  await page.goto("/settings");
+  const backup = await downloadText(page, "Export JSON");
+  const stored = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
+  for (const data of [stored, backup]) {
+    expect(data).not.toMatch(sensitive);
+    expect(JSON.parse(data).degreePlans[0].name).toBe("Year two");
+    expect(JSON.parse(data).searchHistory).toEqual(["CS 3000"]);
+  }
 });

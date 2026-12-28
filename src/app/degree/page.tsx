@@ -29,7 +29,7 @@ import { useMemo, useState } from "react";
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
 
 export default function DegreePage() {
-  const { user, updateUser, index, termCode } = useApp();
+  const { user, updateUser, index, termCode, ready } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
   const [notice, setNotice] = useState<string | null>(null);
   const [requirements, setRequirements] = useState<ProgramRequirements | null>(null);
@@ -159,12 +159,13 @@ export default function DegreePage() {
           <p className="text-muted">Import a View Plan PDF or text file. Student headers and the original filename are discarded. Keep personal details out of plan names, titles, and notes.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={createPlan}>New plan</Button>
+          <Button type="button" disabled={!ready} onClick={createPlan}>New plan</Button>
           <label className="btn ghost cursor-pointer">
             Import PDF or text
             <input
               className="hidden"
               type="file"
+              disabled={!ready}
               accept="application/pdf,text/plain,.pdf,.txt"
               onChange={(event) => {
                 const file = event.target.files?.[0];

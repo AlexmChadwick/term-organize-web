@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 export default function SettingsPage() {
-  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
+  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm, ready } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
   const prefs = user.preferences;
@@ -79,7 +79,7 @@ export default function SettingsPage() {
         <h2 className="font-semibold">Your data</h2>
         <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. Student headers and source filenames are omitted. Review custom labels and notes before sharing. If you turn on closed-browser seat alerts, this server also keeps that push subscription and the sections you watch. iCloud sync is part of the iOS and Mac apps.</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={download}>
+          <Button type="button" disabled={!ready} onClick={download}>
             Export JSON
           </Button>
           <label className="btn ghost cursor-pointer">
@@ -87,6 +87,7 @@ export default function SettingsPage() {
             <input
               className="hidden"
               type="file"
+              disabled={!ready}
               accept="application/json,.json"
               onChange={async (event) => {
                 const file = event.target.files?.[0];
@@ -102,7 +103,7 @@ export default function SettingsPage() {
               }}
             />
           </label>
-          <Button variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
+          <Button variant="ghost" type="button" disabled={!ready} onClick={() => setEraseOpen(true)}>
             Erase local data
           </Button>
           <Modal open={eraseOpen} onOpenChange={setEraseOpen} title="Erase local data?">
