@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { sectionsFromBanner, stubCourses, type BannerSection } from "../src/lib/banner";
+import { course, emptyPlan, term } from "../src/lib/degree/swift-fixtures";
+import type { DegreePlan } from "../src/lib/requirements";
 import { emptyPlanFilters, type PlanCourse, type SchedulePlan } from "../src/lib/user";
 
 const key = { subject: "CS", number: "8982" };
@@ -24,10 +26,11 @@ function schedule(termCode: string, choice: Partial<PlanCourse> = {}): ScheduleP
   };
 }
 
-async function seed(page: Page, plans: SchedulePlan[]) {
+async function seed(page: Page, plans: SchedulePlan[], degreePlans: DegreePlan[] = [], selectedTermCode = "202710") {
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: {} }));
   await page.addInitScript((data) => {
     if (!localStorage.getItem("term-organize.user.v1")) localStorage.setItem("term-organize.user.v1", JSON.stringify(data));
-  }, { version: 1, preferences: { selectedTermCode: "202710" }, plans });
+  }, { version: 1, preferences: { selectedTermCode }, plans, degreePlans });
 }
 
 test("changing and clearing a pin updates the credit stepper without reloading", async ({ page }) => {
@@ -83,4 +86,60 @@ test("new and existing degree plans use the schedule's own term and generated se
   await expect(page.getByText("Updated matching semesters from your primary schedules.")).toBeVisible();
   await expect(total).toBeVisible();
   await expect(page.getByRole("link", { name: /CS 8982/ })).toHaveCount(2);
+});
+
+test("an ended schedule causes no request, missing catalog warning or degree edit", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-27T12:00:00-05:00"));
+  await catalogFor(page, "202730", []);
+  let requests = 0;
+  await page.route("**/api/catalog/202710", (route) => {
+    requests++;
+    return route.fulfill({ status: 503 });
+  });
+  const plan = emptyPlan("Existing");
+  plan.completed = [course("CS 8982", 0)];
+  await seed(page, [schedule("202710", { credits: 4 })], [plan], "202730");
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "Autofill from schedules" }).press("Enter");
+  await expect(page.getByRole("status")).toHaveText("No current or upcoming primary schedules have courses to add.");
+  expect(requests).toBe(0);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).degreePlans)).toEqual([plan]);
+});
+
+test("keyboard autofill announces unavailable catalogs and keeps saved credits consistent on reload", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-27T12:00:00-05:00"));
+  await catalogFor(page, "202710", []);
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/catalog/202730", async (route) => {
+    await pending.promise;
+    await route.fulfill({ status: 503 });
+  });
+  const plan = emptyPlan("Saved range");
+  plan.terms = [term("spring", "spring", 2027, [{ ...course("CS 8982", 2), creditLow: 1, creditHigh: 3 }])];
+  await seed(page, [schedule("202730", { credits: 4 })], [plan]);
+  await page.goto("/degree");
+  const status = page.getByRole("status");
+  const action = page.getByRole("button", { name: "Autofill from schedules" });
+  await expect(status).toHaveAttribute("aria-live", "polite");
+  await expect(status).toBeEmpty();
+  await action.press("Enter");
+  await expect(action).toBeFocused();
+  await expect(action).toHaveAttribute("aria-busy", "true");
+  await expect(action).toBeDisabled();
+  await expect(status).toContainText("Loading schedule catalogs");
+  pending.resolve();
+  await expect(status).toContainText("Some catalogs were unavailable. Check the credits");
+  await expect(action).toHaveAttribute("aria-busy", "false");
+  await expect(action).toBeFocused();
+
+  const verifyCredits = async () => {
+    await expect(page.getByText("0 completed · 3 planned · 3 total credits")).toBeVisible();
+    await expect(page.getByRole("spinbutton", { name: "Credits: 3 (1 to 3)" })).toHaveValue("3");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+    expect(saved.degreePlans[0].terms[0].courses[0]).toMatchObject({ credits: 3, creditLow: 1, creditHigh: 3 });
+    expect(saved.plans[0].courses[0].credits).toBe(4);
+  };
+  await verifyCredits();
+  await page.reload();
+  await verifyCredits();
 });

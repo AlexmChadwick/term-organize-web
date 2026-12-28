@@ -75,7 +75,7 @@ export default function DegreePage() {
       });
       const missing = eligible.some((item) => !catalogs.has(item.termCode));
       setNotice(missing
-        ? "Some catalogs were unavailable. Check the credits for courses added from saved schedules."
+        ? "Some catalogs were unavailable. Check the credits for courses from saved schedules."
         : planId ? "Updated matching semesters from your primary schedules." : null);
     } catch {
       setNotice("Could not load your schedules. Try again.");
@@ -186,7 +186,7 @@ export default function DegreePage() {
           <p className="text-muted">Import the degree audit’s View Plan PDF, edit it, and check it against the academic catalog.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={filling} onClick={() => void fillFromSchedules()}>New plan</Button>
+          <Button type="button" aria-busy={filling} aria-disabled={filling} onClick={filling ? undefined : () => void fillFromSchedules()}>New plan</Button>
           <label className="btn ghost cursor-pointer">
             Import PDF or text
             <input
@@ -202,7 +202,7 @@ export default function DegreePage() {
           </label>
         </div>
       </header>
-      {notice ? <p className="text-sm text-muted">{notice}</p> : null}
+      <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{notice}</p>
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (
@@ -520,7 +520,7 @@ function PlanEditor({
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" type="button" onClick={onExportPDF}>Export PDF</Button>
         <Button variant="ghost" type="button" onClick={onExportText}>Export text</Button>
-        <Button variant="soft" type="button" disabled={!onAutofill} onClick={onAutofill}>Autofill from schedules</Button>
+        <Button variant="soft" type="button" aria-busy={!onAutofill} aria-disabled={!onAutofill} onClick={onAutofill}>Autofill from schedules</Button>
         <Button variant="ghost" type="button" onClick={onDelete}>Delete plan</Button>
       </div>
       <div className="flex flex-wrap gap-2">
