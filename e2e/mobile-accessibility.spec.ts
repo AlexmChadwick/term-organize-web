@@ -41,12 +41,13 @@ test("skip navigation and reach seat alerts from the keyboard", async ({ page, i
 
 test("Settings import participates in Tab order and Escape restores focus after erase confirmation", async ({ page }) => {
   await page.goto("/settings");
+  // Enable Chromium's file chooser interception before tabbing to the input.
+  const picker = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Export JSON" }).focus();
   await page.keyboard.press("Tab");
   const file = page.getByLabel("Import JSON");
   await expect(file).toBeFocused();
   await expect(page.locator("label", { has: file })).toHaveCSS("outline-style", "solid");
-  const picker = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");
   await (await picker).setFiles({ name: "invalid.json", mimeType: "application/json", buffer: Buffer.from("{") });
   await expect(page.getByRole("status").filter({ hasText: "That file is not a Term Organize export." })).toBeVisible();
