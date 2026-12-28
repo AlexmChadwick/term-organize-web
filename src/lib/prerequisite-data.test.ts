@@ -558,6 +558,21 @@ describe("PrerequisiteCheckTests", () => {
     expectStatus(check("101"), "met");
   });
 
+  it("normalizes the section subject for CS 4973 even when course subjects already use codes", async () => {
+    const catalog = (await loadBundledCatalog("202710"))!;
+    const topics = key("CS 4973");
+    const section = catalog.sections.find((item) => item.crn === "17236")!;
+    const listed = CatalogIndex.build({
+      ...catalog,
+      courses: [catalogCourse("CS 4973", "", requisite("CS 3000"))],
+      sections: [section],
+    });
+    const student = plan(["CS 310M"], ["CS 4973"]);
+    expectStatus(prerequisiteStatus(topics, 0, student, listed), "CS 3000");
+    expectStatus(prerequisiteStatus(topics, 0, student, listed, undefined, undefined, section.crn), "met");
+    expect(referencedCourses(section.prereqs!).map(keyId)).toContain("Computer Science - MMC 310M");
+  });
+
   it("equivalencesApplyToPlannedCourses", () => {
     const needsRenumbered = reqCourse(cs2100);
     const student = plan(["CS 2510"], ["CS 3386"]);
