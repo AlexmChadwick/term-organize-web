@@ -241,6 +241,26 @@ describe("DegreeNUpathTests", () => {
     expect(item(nupathCheck(audit), "EX")?.courses).toEqual(["CS 4535"]);
   });
 
+  it("requires credit for a co-op alternative but accepts a designated zero-credit co-op", () => {
+    const plan = emptyPlan("Experience");
+    const checkExperience = (status: NoteCheck["status"], detail: string) => {
+      const audit = runDegreeAudit(plan, requirements(), undefined, attributes());
+      expect(countedChecks(audit).find((check) => check.kind.type === "coop")).toMatchObject({ status, detail });
+      expect(item(nupathCheck(audit), "EX")?.status).toBe(status);
+    };
+
+    plan.completed = [course("CS 4535", 0)];
+    checkExperience("missing", "No co-op in the plan");
+    const retake = course("CS 4535", 4);
+    plan.terms = [term("spring", "spring", 2027, [retake])];
+    checkExperience("planned", "No co-op in the plan · CS 4535 (EX) planned");
+    plan.terms = [];
+    plan.completed.push(retake);
+    checkExperience("complete", "No co-op in the plan · CS 4535 (EX) completed");
+    plan.completed = [course("COOP 3946", 0)];
+    checkExperience("complete", "COOP 3946 completed");
+  });
+
   it("matchingIsOptimal", () => {
     const gen = new SeededGenerator(2016);
     const areas = NUPATH_REQUIREMENTS.filter((requirement) => requirement.isLimited).map((requirement) => requirement.path);

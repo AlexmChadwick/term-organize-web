@@ -908,7 +908,7 @@ class AuditEngine {
       const path = satisfiedThroughCoop(note);
       if (path) {
         const course = this.sortedPool()
-          .filter((use) => this.nupaths(use)?.has(path))
+          .filter((use) => use.credits > 0 && this.nupaths(use)?.has(path))
           .sort((a, b) => (courseUseIsCompleted(a) ? 0 : 1) - (courseUseIsCompleted(b) ? 0 : 1) || a.order - b.order)[0];
         if (course) {
           status = courseUseIsCompleted(course) ? "complete" : "planned";
