@@ -97,8 +97,9 @@ function generateWeek(plan: SchedulePlan, index: CatalogIndex) {
     sectionsFor: (key) => index.sectionsOf(key),
     sectionByCrn,
   });
-  const week = generateSchedules(inputs, migrated.filters).schedules[0]!;
-  const applied = applyGeneratedCRNs(migrated, week.crns, sectionByCrn);
+  const week = structuredClone(generateSchedules(inputs, migrated.filters).schedules[0]!);
+  expect(week.rowIndices).toHaveLength(week.crns.length);
+  const applied = applyGeneratedCRNs(migrated, week.crns, sectionByCrn, week.rowIndices);
   expect(applied.selectedCRNs).toEqual(week.crns);
   return new ResolvedPlan(applied, index);
 }
@@ -382,6 +383,53 @@ describe("CRN pins", () => {
 });
 
 describe("resolved pins", () => {
+  it.each([0, 1])("keeps the only section on required open row %i through application and reload", (required) => {
+    const rows = [0, 1].map((i) => ({ ...entry("CS", "5976"), isRequired: i === required, credits: 4 }));
+    const index = topicsIndex([topics[0]!]);
+    const applied = generateWeek(schedule(rows), index);
+    const saved = mergeUserData(JSON.parse(JSON.stringify({ plans: [applied.plan] }))).plans[0]!;
+    const legacy = schedule(rows, ["111"]);
+    for (const resolved of [applied, new ResolvedPlan(saved, index), new ResolvedPlan(legacy, index)]) {
+      expect(resolved.entries[required]!.selected.map((item) => item.crn)).toEqual(["111"]);
+      expect(resolved.entries[1 - required]!.selected).toEqual([]);
+      expect(resolved.credits).toEqual({ min: 4, max: 4 });
+      expect(resolved.coursesWithoutSection.every((row) => !row.planCourse.isRequired)).toBe(true);
+    }
+    expect(saved.courses.every((row) => !row.pinnedCRN)).toBe(true);
+    const migrated = ensureManualPins({ ...legacy, manualPinsMigrated: false }, (crn) => index.sectionByCRN(crn));
+    expect(migrated.courses[required]!.pinnedCRN).toBe("111");
+  });
+
+  it("preserves the picked optional row even when both open rows could take the same CRN", () => {
+    const rows = [2, 4].map((credits) => ({ ...entry("CS", "5976"), isRequired: false, credits }));
+    const index = topicsIndex([topics[0]!]);
+    const plan = schedule(rows);
+    const inputs = courseInputsFor(rows, { course: () => null, sectionsFor: () => [topics[0]!] });
+    const weeks = structuredClone(generateSchedules(inputs, plan.filters).schedules);
+    expect(weeks.map((week) => week.rowIndices)).toEqual([[1], [0]]);
+    for (const week of weeks) {
+      const picked = week.rowIndices![0]!;
+      const applied = applyGeneratedCRNs(plan, week.crns, (crn) => index.sectionByCRN(crn), week.rowIndices);
+      const reloaded = mergeUserData(JSON.parse(JSON.stringify({ plans: [applied] }))).plans[0]!;
+      const resolved = new ResolvedPlan(reloaded, index);
+      expect(resolved.entries[picked]!.selected).toEqual([topics[0]]);
+      expect(resolved.credits.min).toBe(rows[picked]!.credits);
+    }
+  });
+
+  it("matches eligible rows with different exclusions and rejects a stale indexed week", () => {
+    const rows = [entry("CS", "5976"), { ...entry("CS", "5976"), excludedCRNs: ["222"] }];
+    const index = topicsIndex(topics.slice(0, 2));
+    const legacy = schedule(rows, ["111", "222"]);
+    for (const resolved of [generateWeek(legacy, index), new ResolvedPlan(legacy, index)]) {
+      expect(resolved.entries.map((row) => row.selected[0]?.crn)).toEqual(["222", "111"]);
+    }
+    const lookup = (crn: string) => index.sectionByCRN(crn);
+    expect(applyGeneratedCRNs(legacy, ["111", "222"], lookup, [0, 1])).toBe(legacy);
+    expect(applyGeneratedCRNs(legacy, ["111"], lookup, [1])).toBe(legacy);
+    expect(applyGeneratedCRNs(legacy, ["999"], lookup)).toBe(legacy);
+  });
+
   it("keeps an optional full pin locked but off the generated calendar", () => {
     const full = section("111", "CS", "5976", [1], 10, 11, { seats: 0 });
     const index = topicsIndex([full, topics[1]!]);

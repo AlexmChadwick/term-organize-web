@@ -35,7 +35,7 @@ import {
   type ScheduleRelaxation,
 } from "@/lib/schedule/generator";
 import { sectionIsFull } from "@/lib/schedule/preference-rules";
-import { canPlacePlanCourse } from "@/lib/schedule/pins";
+import { canPlacePlanCourse, selectionOwners } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
 
@@ -150,25 +150,11 @@ export class ResolvedPlan {
         if (section) bySection.set(crn, section);
       }
     }
-    const claimed = new Set<string>();
+    const owners = selectionOwners(plan.courses, plan.selectedCRNs, (crn) => bySection.get(crn));
     const entries: ResolvedEntry[] = [];
-    for (const planCourse of plan.courses) {
+    for (const [rowIndex, planCourse] of plan.courses.entries()) {
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const siblingPins = new Set(
-        plan.courses.flatMap((course) => (course !== planCourse && course.pinnedCRN && sameKey(course.key, planCourse.key) ? [course.pinnedCRN] : [])),
-      );
-      const repeatedOpenRow = !planCourse.pinnedCRN && plan.courses.some(
-        (course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key),
-      );
-      const selected: CourseSection[] = [];
-      for (const crn of plan.selectedCRNs) {
-        const section = bySection.get(crn);
-        if (!section || !sameKey(section, planCourse.key) || claimed.has(crn)) continue;
-        if (planCourse.pinnedCRN ? crn !== planCourse.pinnedCRN : siblingPins.has(crn)) continue;
-        claimed.add(crn);
-        selected.push(section);
-        if (repeatedOpenRow) break;
-      }
+      const selected = [...bySection.values()].filter((section) => owners.get(section.crn) === rowIndex);
       const course = index?.course(planCourse.key) ?? null;
       const catalogAvailable = index != null;
       entries.push({
@@ -185,7 +171,7 @@ export class ResolvedPlan {
       });
     }
     this.entries = entries;
-    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn));
+    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !owners.has(crn));
     this.unlistedCRNs = unclaimed.filter((crn) => !bySection.has(crn));
     this.orphanedCRNs = unclaimed.filter((crn) => bySection.has(crn));
     const sections = entries.flatMap((entry) => entry.selected);
@@ -374,6 +360,9 @@ export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan): Sc
   const stale = new Set(crns);
   return {
     ...plan,
+    courses: plan.courses.map((row) => row.generatedCRN && stale.has(row.generatedCRN)
+      ? { ...row, generatedCRN: undefined }
+      : row),
     selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn)),
   };
 }

@@ -109,28 +109,86 @@ export function removePlanEntry(
   };
 }
 
+type SectionLookup = (crn: string) => CourseKey | null | undefined;
+
+/** Resolve saved choices by course and row, even when several open rows share a number. */
+export function selectionOwners(
+  courses: readonly PlanCourse[],
+  crns: readonly string[],
+  sectionByCrn: SectionLookup,
+): Map<string, number> {
+  const owners = new Map<string, number>();
+  const available = new Map<string, CourseKey>();
+  for (const crn of crns) {
+    const section = sectionByCrn(crn);
+    if (section) available.set(crn, section);
+  }
+
+  // Explicit pins have priority over generated choices, but only on the current course.
+  for (const field of ["pinnedCRN", "generatedCRN"] as const) {
+    courses.forEach((row, index) => {
+      const crn = row[field];
+      if (!crn) return;
+      const section = available.get(crn);
+      if (!section || !sameKey(section, row.key)) return;
+      if (field === "generatedCRN" && (row.pinnedCRN || row.excludedCRNs.includes(crn))) return;
+      owners.set(crn, index);
+      available.delete(crn);
+    });
+  }
+  if (!available.size) return owners;
+
+  // Older saves only have a CRN list. Let a constrained row reuse a match if
+  // the earlier row can take another section, without displacing required rows.
+  const assigned = new Set(owners.values());
+  const candidates = courses.map((row, index) => {
+    if (row.pinnedCRN || assigned.has(index)) return [];
+    return [...available].flatMap(([crn, section]) =>
+      sameKey(section, row.key) && !row.excludedCRNs.includes(crn) ? [crn] : [],
+    );
+  });
+  function match(index: number, seen: Set<string>): boolean {
+    const choices = candidates[index]!;
+    const free = choices.find((crn) => !owners.has(crn));
+    if (free) {
+      owners.set(free, index);
+      return true;
+    }
+    for (const crn of choices) {
+      if (seen.has(crn)) continue;
+      seen.add(crn);
+      if (match(owners.get(crn)!, seen)) {
+        owners.set(crn, index);
+        return true;
+      }
+    }
+    return false;
+  }
+  for (const required of [true, false]) {
+    courses.forEach((row, index) => {
+      if (row.isRequired === required) match(index, new Set());
+    });
+  }
+  return owners;
+}
+
 /**
  * Older plans stored a manual choice only in `selectedCRNs`. Attach each of
  * those CRNs to its own entry once, then leave later generated choices unpinned.
  */
-export function ensureManualPins(
-  plan: SchedulePlan,
-  sectionByCrn: (crn: string) => Pick<CourseSection, "subject" | "number"> | null | undefined,
-): SchedulePlan {
+export function ensureManualPins(plan: SchedulePlan, sectionByCrn: SectionLookup): SchedulePlan {
   if (plan.manualPinsMigrated) return plan;
-  const courses = plan.courses.map((course) => ({ ...course }));
-  const used = new Set<number>();
+  const courses = [...plan.courses];
+  const owners = selectionOwners(courses, plan.selectedCRNs, sectionByCrn);
+  for (const [crn, index] of owners) {
+    const row = courses[index]!;
+    if (!row.pinnedCRN && !row.generatedCRN) courses[index] = { ...row, pinnedCRN: crn };
+  }
   for (const crn of plan.selectedCRNs) {
+    if (owners.has(crn) || courses.some((course) => course.pinnedCRN === crn)) continue;
     const section = sectionByCrn(crn);
     if (!section) continue;
     const key = { subject: section.subject, number: section.number };
-    if (courses.some((course) => course.pinnedCRN === crn)) continue;
-    const open = courses.findIndex((course, index) => !used.has(index) && !course.pinnedCRN && sameKey(course.key, key));
-    if (open >= 0) {
-      courses[open] = { ...courses[open]!, pinnedCRN: crn };
-      used.add(open);
-      continue;
-    }
     if (!canPlacePlanCourse(courses, key, crn)) continue;
     courses.push({
       key,
@@ -147,20 +205,34 @@ export function ensureManualPins(
 export function applyGeneratedCRNs(
   plan: SchedulePlan,
   generated: readonly string[],
-  sectionByCrn: (crn: string) => Pick<CourseSection, "subject" | "number"> | null | undefined,
+  sectionByCrn: SectionLookup,
+  rowIndices?: readonly number[],
 ): SchedulePlan {
-  const available = [...plan.courses];
-  const selectedCRNs: string[] = [];
-  for (const crn of new Set(generated)) {
-    const section = sectionByCrn(crn);
-    if (!section) continue;
-    let row = available.findIndex((course) => sameKey(course.key, section) && course.pinnedCRN === crn);
-    if (row < 0) row = available.findIndex((course) => sameKey(course.key, section) && !course.pinnedCRN);
-    if (row < 0) continue;
-    available.splice(row, 1);
-    selectedCRNs.push(crn);
+  const rows = plan.courses.map((row) => row.generatedCRN ? { ...row, generatedCRN: undefined } : row);
+  const byRow = new Map<number, string>();
+  if (rowIndices) {
+    // A worker result is a single edit. Reject it in full if any pick has gone stale.
+    if (rowIndices.length !== generated.length || new Set(generated).size !== generated.length) return plan;
+    for (const [offset, index] of rowIndices.entries()) {
+      const row = rows[index];
+      const crn = generated[offset]!;
+      const section = sectionByCrn(crn);
+      if (!row || !section || byRow.has(index) || !sameKey(row.key, section) || row.excludedCRNs.includes(crn)) return plan;
+      if (row.pinnedCRN ? row.pinnedCRN !== crn : rows.some((r) => sameKey(r.key, row.key) && r.pinnedCRN === crn)) return plan;
+      byRow.set(index, crn);
+    }
+    if (rows.some((row, index) => row.isRequired && !byRow.has(index))) return plan;
+  } else {
+    for (const [crn, index] of selectionOwners(rows, generated, sectionByCrn)) byRow.set(index, crn);
   }
-  return { ...plan, selectedCRNs, manualPinsMigrated: true };
+  if (!byRow.size) return plan;
+  const courses = rows.map((row, index) => {
+    const crn = byRow.get(index);
+    return crn && !row.pinnedCRN ? { ...row, generatedCRN: crn } : row;
+  });
+  const selected = new Set(byRow.values());
+  const selectedCRNs = [...new Set(generated)].filter((crn) => selected.has(crn));
+  return { ...plan, courses, selectedCRNs, manualPinsMigrated: true };
 }
 
 /**

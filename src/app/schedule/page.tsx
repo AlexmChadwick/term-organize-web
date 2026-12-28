@@ -607,7 +607,7 @@ export default function SchedulePage() {
                 rank={Math.min(picked, results.schedules.length - 1)}
                 total={results.schedules.length}
                 onPick={setPicked}
-                onUse={(crns) => updatePlan(current().id, (item) => applyGeneratedCRNs(item, crns, (crn) => index.sectionByCRN(crn)))}
+                onUse={(week) => updatePlan(current().id, (item) => applyGeneratedCRNs(item, week.crns, (crn) => index.sectionByCRN(crn), week.rowIndices))}
               />
             ) : null}
           </section>
@@ -655,7 +655,7 @@ function ScheduleOption({
   rank: number;
   total: number;
   onPick: (index: number) => void;
-  onUse: (crns: string[]) => void;
+  onUse: (schedule: ScheduleGenerationResult["schedules"][number]) => void;
 }) {
   return (
     <div className="rounded-2xl border border-line p-3">
@@ -682,7 +682,7 @@ function ScheduleOption({
         <Button className="tiny" type="button" onClick={() => onPick(Math.min(total - 1, rank + 1))} disabled={rank >= total - 1}>
           Next
         </Button>
-        <Button className="tiny" type="button" onClick={() => onUse(schedule.crns)}>
+        <Button className="tiny" type="button" onClick={() => onUse(schedule)}>
           Use this week
         </Button>
         <Button className="tiny" variant="ghost" type="button" onClick={() => copyCrns(schedule.sections)}>

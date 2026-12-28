@@ -33,6 +33,8 @@ export interface PlanCourse {
   colorIndex: number;
   /** Manual section choice. Identity is this CRN in the plan's term. */
   pinnedCRN?: string;
+  /** Applied week on an open row. This does not constrain the next search. */
+  generatedCRN?: string;
   /** Chosen credits for a variable-credit course. Each row has its own value. */
   credits?: number;
   creditLow?: number | null;
@@ -216,13 +218,18 @@ export function mergeUserData(raw: unknown): UserData {
   base.recents = arrayOf(o.recents);
   base.plans = arrayOf<SchedulePlan>(o.plans).flatMap((plan) => {
     if (!plan || !Array.isArray(plan.courses)) return [];
-    const courses = plan.courses.map((course) => {
-      const pin = typeof course.pinnedCRN === "string" ? course.pinnedCRN.trim() : "";
-      return migratePlanCourse({ ...course, pinnedCRN: pin || undefined });
-    });
     const selected = arrayOf<unknown>(plan.selectedCRNs).flatMap((crn) =>
       typeof crn === "string" && crn.trim() ? [crn.trim()] : [],
     );
+    const courses = plan.courses.map((course) => {
+      const pin = typeof course.pinnedCRN === "string" ? course.pinnedCRN.trim() : "";
+      const generated = typeof course.generatedCRN === "string" ? course.generatedCRN.trim() : "";
+      return migratePlanCourse({
+        ...course,
+        pinnedCRN: pin || undefined,
+        generatedCRN: !pin && selected.includes(generated) ? generated : undefined,
+      });
+    });
     return [{ ...plan, courses, selectedCRNs: [...new Set(selected)] }];
   });
   base.watchlist = arrayOf(o.watchlist);

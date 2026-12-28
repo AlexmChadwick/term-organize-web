@@ -283,6 +283,8 @@ export function courseInputsFor(
 
 export class GeneratedSchedule {
   crns: string[];
+  /** Original plan positions, parallel to crns. Absent for arbitrary measured sections. */
+  rowIndices?: number[];
   sections: CourseSection[];
   daysOnCampus: number;
   classDays: number;
@@ -299,6 +301,7 @@ export class GeneratedSchedule {
 
   constructor(fields: {
     crns: string[];
+    rowIndices?: number[];
     sections: CourseSection[];
     daysOnCampus: number;
     classDays: number;
@@ -312,6 +315,7 @@ export class GeneratedSchedule {
     reasons?: ScheduleReason[];
   }) {
     this.crns = fields.crns;
+    this.rowIndices = fields.rowIndices;
     this.sections = fields.sections;
     this.daysOnCampus = fields.daysOnCampus;
     this.classDays = fields.classDays;
@@ -1084,6 +1088,7 @@ function run(
     schedules.push(
       new GeneratedSchedule({
         crns: chosen.map((section) => section.crn),
+        rowIndices: picked.map((item) => item.course),
         sections: chosen,
         daysOnCampus: m.campusDays,
         classDays: m.classDays,
