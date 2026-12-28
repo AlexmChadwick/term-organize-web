@@ -4,7 +4,7 @@ import { courseHref, sectionHref } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
-import { disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
+import { currentSubscription, disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
 import { watchlistDetail, watchlistStatus } from "@/lib/watchlist";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -15,10 +15,8 @@ export default function WatchlistPage() {
   const [pushReady, setPushReady] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   useEffect(() => {
-    void pushConfigured().then(setPushReady);
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-    void navigator.serviceWorker.ready
-      .then((registration) => registration.pushManager.getSubscription())
+    void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
+    void currentSubscription()
       .then((subscription) => setSubscribed(!!subscription))
       .catch(() => setSubscribed(false));
   }, []);

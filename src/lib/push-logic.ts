@@ -20,6 +20,12 @@ export interface PushSubscriptionRecord {
   watchlist: WatchItem[];
   intervalMinutes: number;
   lastRunAt: number;
+  /** Absent only on records written before browser updates were ordered. */
+  revision?: number;
+}
+
+export function isPushRevision(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 export interface PushNotificationPayload {

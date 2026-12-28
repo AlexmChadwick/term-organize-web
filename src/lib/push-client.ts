@@ -2,13 +2,14 @@
 
 import type { WatchItem } from "@/lib/user";
 import type { WatchAlert } from "@/lib/watchlist";
-import { pushPayload } from "./push-logic";
+import { isPushRevision, pushPayload } from "./push-logic";
+import { isWatchItem } from "./watch-validation";
 
 export async function displayWatchAlert(alert: WatchAlert): Promise<void> {
   const { title, body, url } = pushPayload(alert);
   // ready may never resolve if registration failed. Only use an active worker.
-  const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
-  if (registration?.active) {
+  const registration = await activeRegistration();
+  if (registration) {
     await registration.showNotification(title, { body, data: { url } });
     return;
   }
@@ -36,55 +37,110 @@ function urlBase64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-async function currentSubscription(): Promise<PushSubscription | null> {
-  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
-  const registration = await navigator.serviceWorker.ready;
-  return registration.pushManager.getSubscription();
+const syncTimeout = 5_000;
+
+async function bounded<T>(job: Promise<T>): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      job,
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), syncTimeout); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function activeRegistration() {
+  if (!navigator.serviceWorker?.getRegistration) return null;
+  const registration = await bounded(navigator.serviceWorker.getRegistration()).catch(() => null);
+  return registration?.active ? registration : null;
+}
+
+export async function currentSubscription(): Promise<PushSubscription | null> {
+  if (!("PushManager" in window)) return null;
+  const registration = await activeRegistration();
+  return registration ? bounded(registration.pushManager.getSubscription()) : null;
+}
+
+// The site has one worker subscription. Queue before even looking it up, since
+// two getSubscription calls can finish in the opposite order to the edits.
+let updates = Promise.resolve();
+let lastRevision = 0;
+const revisionKey = "term-organize.push-revision";
+
+function nextRevision() {
+  lastRevision = Math.max(Date.now(), lastRevision + 1);
+  try {
+    const saved = Number(localStorage.getItem(revisionKey));
+    if (isPushRevision(saved)) lastRevision = Math.max(lastRevision, saved + 1);
+    localStorage.setItem(revisionKey, String(lastRevision));
+  } catch {
+    // Storage may be unavailable. Still order all changes in this tab.
+  }
+  return lastRevision;
+}
+
+function queueUpdate<T>(change: (revision: number) => Promise<T>): Promise<T> {
+  const revision = nextRevision();
+  const result = updates.then(() => change(revision));
+  updates = result.then(() => undefined, () => undefined);
+  return result;
 }
 
 /** Turns on Web Push and stores the watched sections on this server. Returns an error string, or null. */
 export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
-  const res = await fetch("/api/push/vapid");
-  const body = (await res.json().catch(() => null)) as { configured?: boolean; publicKey?: string | null } | null;
-  if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
-  if (typeof Notification === "undefined") return "This browser cannot show notifications.";
-  const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
-  if (permission !== "granted") return "Notifications are blocked in this browser.";
-  const registration = await navigator.serviceWorker.ready;
-  const existing = await registration.pushManager.getSubscription();
-  const subscription =
-    existing ??
-    (await registration.pushManager.subscribe({
+  const failed = "Could not save the push subscription.";
+  return queueUpdate(async revision => {
+    const res = await fetch("/api/push/vapid", { signal: AbortSignal.timeout(syncTimeout) });
+    const body = (await res.json()) as { configured?: boolean; publicKey?: string | null } | null;
+    if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
+    if (typeof Notification === "undefined") return "This browser cannot show notifications.";
+    const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    if (permission !== "granted") return "Notifications are blocked in this browser.";
+    const registration = await activeRegistration();
+    if (!registration) return "The notification worker is not active. Try again later.";
+    const existing = await registration.pushManager.getSubscription();
+    const subscription = existing ?? await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
-    }));
-  return syncSubscription(subscription, watchlist, intervalMinutes);
+    });
+    const saved = await syncSubscription(subscription, watchlist, intervalMinutes, revision);
+    return saved ? null : failed;
+  }).catch(() => failed);
 }
 
-export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
-  const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
-  await syncSubscription(subscription, watchlist, intervalMinutes);
+export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<WatchItem[] | null> {
+  if (!navigator.serviceWorker || !("PushManager" in window)) return null;
+  return bounded(queueUpdate(async revision => {
+    const subscription = await currentSubscription();
+    return subscription ? syncSubscription(subscription, watchlist, intervalMinutes, revision) : null;
+  })).catch(() => null);
 }
 
 export async function disableClosedAlerts(): Promise<void> {
-  const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
-  const endpoint = subscription.endpoint;
-  await subscription.unsubscribe().catch(() => undefined);
-  await fetch("/api/push/unsubscribe", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint }),
+  await queueUpdate(async revision => {
+    const subscription = await currentSubscription();
+    if (!subscription) return;
+    const endpoint = subscription.endpoint;
+    await subscription.unsubscribe().catch(() => undefined);
+    await fetch("/api/push/unsubscribe", {
+      method: "POST",
+      signal: AbortSignal.timeout(syncTimeout),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ endpoint, revision }),
+    });
   }).catch(() => undefined);
 }
 
-async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number, revision: number) {
   const res = await fetch("/api/push/subscribe", {
     method: "POST",
+    signal: AbortSignal.timeout(syncTimeout),
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist, intervalMinutes }),
+    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist, intervalMinutes, revision }),
   });
-  if (!res.ok) return "Could not save the push subscription.";
-  return null;
+  if (!res.ok) return null;
+  const body = await res.json();
+  return Array.isArray(body?.watchlist) && body.watchlist.every(isWatchItem) ? body.watchlist as WatchItem[] : null;
 }

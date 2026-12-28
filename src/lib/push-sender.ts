@@ -65,7 +65,7 @@ async function pushOne(record: PushSubscriptionRecord, now: number): Promise<num
     } catch (error) {
       const status = typeof error === "object" && error && "statusCode" in error ? Number(error.statusCode) : 0;
       if (status === 404 || status === 410) {
-        await removePushSubscription(record.endpoint);
+        await removePushSubscription(record.endpoint, record.revision ?? 0);
         break;
       }
     }
