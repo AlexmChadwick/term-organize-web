@@ -100,10 +100,17 @@ describe("user storage and backups", () => {
 
 describe("text and search privacy", () => {
   it.each([address, "sample @ example.invalid", "Sample [at] example [dot] invalid", "sample%40example.invalid",
+    "sample (at) example.invalid", "sample%2540example.invalid", "000_000_000",
     "Student Name: Sample Person", "Student ID: 1234", "NUID 1234", "000 000 000", "000-00-0000",
     "０００００００００", "000\u200b000000", "(000) 000-0000"])("drops identifying text %s", (value) => {
     expect(privateText(value)).toBe(true);
     expect(catalogQuery(value)).toBe("");
+  });
+
+  it("preserves ordinary notes and course titles", () => {
+    for (const value of ["Meet at noon. Bring notes.", "Student Affairs", "CS 3000 (4.0 Hours)"]) {
+      expect(privateText(value)).toBe(false);
+    }
   });
 
   it("keeps arbitrary searches local while retaining recognized catalog queries", () => {

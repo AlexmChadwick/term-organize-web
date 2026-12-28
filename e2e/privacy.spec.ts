@@ -90,3 +90,14 @@ test("schedule exports use catalog data and keep private plan labels out of file
   await page.getByRole("button", { name: "Share image" }).click();
   expect((await image).suggestedFilename()).not.toMatch(sensitive);
 });
+
+test("an old search URL is removed from history and omitted from subsequent referrers", async ({ page }) => {
+  const referrers: string[] = [];
+  page.on("request", (request) => referrers.push(request.headers().referer ?? ""));
+  const response = await page.goto("/search?q=privacyfixture%40example.invalid");
+  expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
+  await expect(page).toHaveURL(/\/search$/);
+  await expect(page.getByPlaceholder("fundies, orgo, CS 3000, 12345")).toHaveValue("privacyfixture@example.invalid");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(sensitive);
+  expect(referrers.join("\n")).not.toMatch(sensitive);
+});

@@ -9,9 +9,10 @@ function normalized(text: string): string {
 /** Drop the entire field before truncation or filename conversion can hide a match. */
 export function privateText(text: string, identities: readonly string[] = []): boolean {
   const value = normalized(text);
-  return /@|%40|\b(?:student[ _-]*(?:name|id|number|email)\b|nu[ _-]*id\b|student\s*:|email\s*:)/.test(value)
-    || /\bat\b\s*\]?\)?\s*[\w.-]+\s*(?:\[|\()?dot\b\s*(?:\]|\))?\s*\w+/.test(value)
-    || /(?:\d[ .()-]*){8}\d/.test(value)
+  const address = value.replace(/[[(]\s*(at|dot)\s*[\])]/g, " $1 ");
+  return /@|%(?:25)*40|\b(?:student[ _-]*(?:name|id|number|email)\b|nu[ _-]*id\b|student\s*:|email\s*:)/.test(value)
+    || /\bat\s+[\w-]+(?:\.|\s+dot\s+)\w+/.test(address)
+    || /(?:\p{Nd}[ ._()\p{Pd}]*){8}\p{Nd}/u.test(value)
     || identities.some((identity) => identity.length >= 2 && value.includes(normalized(identity)));
 }
 
