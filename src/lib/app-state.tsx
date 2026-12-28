@@ -65,7 +65,9 @@ interface AppContextValue {
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
-  refreshWatchlist: () => Promise<string | null>;
+  refreshWatchlist: () => Promise<void>;
+  watchCheckStatus: string;
+  checkingWatches: boolean;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -426,7 +428,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return pushChecks.current;
   }, []);
 
-  const pendingCheck = useRef<Promise<string | null> | null>(null);
+  const [watchCheckStatus, setWatchCheckStatus] = useState("");
+  const [checkingWatches, setCheckingWatches] = useState(false);
+  const pendingCheck = useRef<Promise<void> | null>(null);
   const refreshWatchlist = useCallback(() => {
     if (pendingCheck.current) return pendingCheck.current;
     const start = userRef.current.watchlist;
@@ -463,9 +467,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const messages = [];
       if (count) messages.push(`${count} seat alert${count === 1 ? "" : "s"}.`);
       if (failedTerms.length) messages.push(`Could not check ${failedTerms.join(", ")}. Try again later.`);
-      return messages.join(" ") || null;
+      setWatchCheckStatus(messages.join(" ") || "Checked. No new openings.");
     };
-    pendingCheck.current = check().finally(() => { pendingCheck.current = null; });
+    setCheckingWatches(true);
+    pendingCheck.current = check().finally(() => {
+      pendingCheck.current = null;
+      setCheckingWatches(false);
+    });
     return pendingCheck.current;
   }, [syncWatches]);
 
@@ -511,6 +519,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     isWatched,
     applyLive,
     refreshWatchlist,
+    watchCheckStatus,
+    checkingWatches,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -118,3 +118,37 @@ test("reopening the tab uses the background check before comparing availability"
   await expect(page.getByRole("status")).toHaveText("1 seat alert.");
   await expect.poll(notifications).toBe(1);
 });
+
+test("automatic failures replace manual success and identical summaries stay quiet", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(watch => {
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({
+      preferences: {
+        selectedTermCode: watch.termCode, autoRefreshSeats: true, watchlistIntervalMinutes: 1,
+        backgroundRefreshEnabled: false,
+      },
+      watchlist: [watch],
+    }));
+  }, watch);
+  let requests = 0;
+  await page.route("**/api/banner/watch", route => ++requests === 1
+    ? route.fulfill({ json: { sections: [{ ...section, seatsRemaining: 0 }] } })
+    : route.fulfill({ status: 503, json: {} }));
+  await page.goto("/watchlist");
+  await expect(page.getByText("Full", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Check now" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toHaveText("Checked. No new openings.");
+  await page.clock.fastForward(60_000);
+  await expect(status).toHaveText("Could not check 202730. Try again later.");
+  await status.evaluate(node => {
+    new MutationObserver(() => node.setAttribute("data-repeated", "yes"))
+      .observe(node, { childList: true, characterData: true, subtree: true });
+  });
+  const response = page.waitForResponse("**/api/banner/watch");
+  await page.clock.fastForward(60_000);
+  await response;
+  await expect(page.getByRole("button", { name: "Check now" })).toBeEnabled();
+  expect(requests).toBe(3);
+  await expect(status).not.toHaveAttribute("data-repeated");
+});

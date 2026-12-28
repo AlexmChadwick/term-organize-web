@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 export default function WatchlistPage() {
-  const { user, updateUser, unwatch, refreshWatchlist, termCode } = useApp();
+  const { user, updateUser, unwatch, refreshWatchlist, watchCheckStatus, checkingWatches, termCode } = useApp();
   const [status, setStatus] = useState<string | null>(null);
   const [pushReady, setPushReady] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
@@ -34,15 +34,13 @@ export default function WatchlistPage() {
         </div>
         <Button
           type="button"
-          onClick={() => {
-            setStatus("Checking Banner…");
-            void refreshWatchlist().then((message) => setStatus(message ?? "Checked. No new openings."));
-          }}
+          disabled={checkingWatches}
+          onClick={() => void refreshWatchlist()}
         >
-          Check now
+          {checkingWatches ? "Checking Banner…" : "Check now"}
         </Button>
       </header>
-      <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{status}</p>
+      <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{watchCheckStatus}</p>
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"
@@ -88,6 +86,7 @@ export default function WatchlistPage() {
         />
         Also alert when this browser is closed
       </label>
+      <p aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{status}</p>
       {!pushReady ? (
         <p className="text-sm text-muted">
           Closed-browser alerts need VAPID keys on the server. Generate a pair with <code>npx web-push generate-vapid-keys</code> and set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT. See the README.
