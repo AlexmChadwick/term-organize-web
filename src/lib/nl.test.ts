@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest";
 import { Day } from "./models";
 import { interpretPreferences } from "./nl";
 import { emptyPreferences } from "./preferences";
+import { filterReasonBit, preferenceRejectionBits } from "./schedule/preference-rules";
+import { section } from "./schedule/swift-fixtures";
 
 describe("natural language time bounds", () => {
   it.each([
     "no classes before", "nothing before", "not before", "start after", "starting at",
     "no earlier than", "after", "I can’t do classes before", "I cannot do classes before",
+    "I can't take classes before", "I can't have classes before",
   ])("reads %s as only a start", (cue) => {
     const { preferences, draft, summary } = interpretPreferences(cue + " 10 AM");
     expect(preferences.earliestStart).toEqual({ minutes: 600, strength: "required" });
@@ -19,6 +22,7 @@ describe("natural language time bounds", () => {
   it.each([
     "nothing after", "no classes after", "not after", "no later than", "before",
     "I can't do classes after", "I can’t do classes after", "I cannot do classes after",
+    "I can't take classes after", "I can't have classes after",
     "done by", "out by", "home by", "finish by", "finished by", "end by",
   ])("reads %s as only an end", (cue) => {
     const { preferences, draft, summary } = interpretPreferences(cue + " 5pm");
@@ -31,6 +35,8 @@ describe("natural language time bounds", () => {
 
   it.each([
     ["no classes before 10, done by 5", 600, 1020],
+    ["No classes before 9am or after 5pm", 540, 1020],
+    ["I cannot take classes after 5pm and before 9am", 540, 1020],
     ["nothing after 5 and after 9", 540, 1020],
     ["AFTER 9:15 a.m. but NOTHING AFTER 5:45 P.M.", 555, 1065],
     ["after 930, before 1800", 570, 1080],
@@ -127,8 +133,47 @@ describe("natural language time bounds", () => {
 
 describe("days off", () => {
   it.each([
+    "No classes on Fridays before 9am or after 3pm",
+    "No classes before 9am or after 3pm on Fridays",
+    "I can't have classes on Fridays before 9am, or after 3pm",
+  ])("keeps both restrictions local in %s", (text) => {
+    const base = interpretPreferences("after 8am, done by 6pm").preferences;
+    const { preferences, summary } = interpretPreferences(text, base);
+    expect(preferences).toEqual({
+      ...base,
+      blockedTimes: [
+        expect.objectContaining({ days: Day.friday, start: 0, end: 540, strength: "required", isEnabled: true }),
+        expect.objectContaining({ days: Day.friday, start: 900, end: 1440, strength: "required", isEnabled: true }),
+      ],
+    });
+    expect(summary).toEqual(["2 blocked times"]);
+  });
+
+  it.each([
+    "No classes after 3pm on Fridays, Mondays off",
+    "No classes after 3pm on Fridays and Mondays free",
+    "No classes on Fridays after 3pm, Mondays off",
+  ])("stops at an independent day off in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.daysOff).toBe(Day.monday);
+    expect(preferences.daysOffStrength).toBe("preferred");
+    expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start: 900, end: 1440 }]);
+  });
+
+  it.each(["I need Mondays and Fridays off", "I need Mondays, and Fridays free"])("requires all days in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.daysOff).toBe(Day.monday | Day.friday);
+    expect(preferences.daysOffStrength).toBe("required");
+    for (const day of [1, 5]) {
+      expect(preferenceRejectionBits(section("1", "CS", "3000", [day], 16, 17), preferences)).toBe(filterReasonBit("prefDayOff"));
+    }
+  });
+
+  it.each([
     ["No classes on Fridays after 3pm", Day.friday, 900, 1440],
     ["No classes after 3pm on Fridays", Day.friday, 900, 1440],
+    ["No classes on Mon or Wed after 3pm", Day.monday | Day.wednesday, 900, 1440],
+    ["No classes on Mon nor Wed after 3pm", Day.monday | Day.wednesday, 900, 1440],
     ["No Friday classes before 10", Day.friday, 0, 600],
     ["Nothing on Tue and Thu before 7 in the morning", Day.tuesday | Day.thursday, 0, 420],
     ["I can't do classes before 9:30 on Mon, Wed, and Fri", Day.monday | Day.wednesday | Day.friday, 0, 570],
@@ -164,6 +209,9 @@ describe("days off", () => {
 
   it.each([
     ["Mondays and Fridays off", Day.monday | Day.friday, "preferred"],
+    ["I need Fridays off", Day.friday, "required"],
+    ["No classes on Mon or Wed", Day.monday | Day.wednesday, "required"],
+    ["No classes on Mon nor Wed", Day.monday | Day.wednesday, "required"],
     ["no classes on Mon, Wed, and Fri", Day.monday | Day.wednesday | Day.friday, "required"],
     ["nothing on Tue & Thu", Day.tuesday | Day.thursday, "required"],
     ["I work Fridays so I need them off", Day.friday, "required"],
@@ -206,6 +254,7 @@ describe("class format", () => {
   });
 
   it.each(["No online or hybrid classes", "avoid virtual and hybrid", "neither remote nor hybrid",
+    "No online classes, or hybrid classes", "No online sections, or hybrid sections", "I can't take online or hybrid classes",
     "without online, hybrid, or in-person classes", "I don't want online classes or hybrid sections",
     "no online classes", "avoid hybrid", "I don't want in person", "virtualization",
     "zooming", "remotely", "fewer days on campus", "online or in person", ""])(
@@ -295,6 +344,29 @@ describe("blocked time feedback", () => {
 });
 
 describe("independent wishes", () => {
+  it.each([
+    "No morning classes, or afternoons",
+    "No morning sections, or afternoons",
+    "I can't do mornings or afternoons",
+    "I cannot do mornings or afternoons",
+  ])("carries avoidance through the list in %s", (text) => {
+    const base = emptyPreferences();
+    base.timeOfDay = { morning: "avoid", afternoon: "prefer", night: "prefer" };
+    const { preferences, draft, summary } = interpretPreferences(text, base);
+    expect(preferences.timeOfDay).toEqual({ earlyMorning: "avoid", morning: "avoid", afternoon: "avoid", night: "prefer" });
+    expect(draft.preferredTimes).toEqual([]);
+    expect(summary).toEqual(["Avoid Early morning, Morning, Afternoon"]);
+  });
+
+  it("distinguishes early classes from an earliest start", () => {
+    const { preferences, summary } = interpretPreferences("No early classes");
+    expect(preferences.timeOfDay).toEqual({ earlyMorning: "avoid", morning: "avoid" });
+    expect(summary).toEqual(["Avoid Early morning, Morning"]);
+    expect(interpretPreferences("prefer early mornings").summary).toEqual(["Prefer Early morning"]);
+    expect(interpretPreferences("no earlier than 9am").summary).toEqual(["No classes before 9:00 AM"]);
+    expect(interpretPreferences("no early classrooms").preferences).toEqual(emptyPreferences());
+  });
+
   it.each([
     ["prefer early mornings", { earlyMorning: "prefer" }],
     ["prefer mornings", { morning: "prefer" }],

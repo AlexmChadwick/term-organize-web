@@ -12,7 +12,7 @@
 
 import { parseDayName, timeLabel } from "./models";
 import type { SchedulePreferences, TimeBand } from "./preferences";
-import { emptyPreferences, normalizePreferences, setBandPreference } from "./preferences";
+import { emptyPreferences, normalizePreferences, setBandPreference, TIME_BANDS, TIME_BAND_RANGE } from "./preferences";
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
@@ -41,7 +41,7 @@ export function emptyDraft(): PreferenceDraft {
 
 const BAND_CUES: [TimeBand, RegExp][] = [
   ["earlyMorning", /\b(?:early mornings?|[78] ?am|dawn)\b/],
-  ["morning", /\b(?:(?<!early )mornings?|(?:9|10|11) ?am)\b/],
+  ["morning", /\b(?:(?<!early )mornings?|early class(?:es)?|(?:9|10|11) ?am)\b/],
   ["midday", /\b(?:midday|noon|lunchtime|(?:12|1) ?pm)\b/],
   ["afternoon", /\b(?:afternoons?|after lunch|[234] ?pm)\b/],
   ["evening", /\b(?:evenings?|[56] ?pm)\b/],
@@ -55,7 +55,8 @@ function* cueContexts(text: string, cues: RegExp) {
   let prefix = "";
   for (const match of text.matchAll(cues)) {
     const gap = text.slice(end, match.index);
-    if (!end || !/^(?:class(?:es)? |sections? )?(?:,|,? *(?:and|or|nor|&|\/))$/.test(gap.trim())) {
+    const connector = gap.trim().replace(/^(?:class(?:es)?|sections?)\b */, "");
+    if (!end || !/^(?:,|,? *(?:and|or|nor|&|\/))$/.test(connector)) {
       prefix = gap.split(/[,;.\n]|\b(?:and|or|but)\b/).at(-1)!;
     }
     yield { word: match[0], prefix };
@@ -63,11 +64,13 @@ function* cueContexts(text: string, cues: RegExp) {
   }
 }
 
+const INABILITY = /\b(?:can't|cannot|can not)\b/;
+
 function readBands(text: string, draft: PreferenceDraft) {
   const cues = new RegExp(BAND_CUES.map(([, pattern]) => pattern.source).join("|"), "g");
   for (const { word, prefix } of cueContexts(text, cues)) {
     const part = prefix + word;
-    const avoid = /\b(avoid|no|not|don't|dont|hate|without|skip|neither)\b/.test(part);
+    const avoid = INABILITY.test(prefix) || /\b(avoid|no|not|don't|dont|hate|without|skip|neither)\b/.test(part);
     const prefer = /\b(prefer|like|love|only|want|classes in|mornings|afternoons|in the morning|in the afternoon)\b/.test(part);
     if (!avoid && !prefer) continue;
     const [band] = BAND_CUES.find(([, pattern]) => pattern.test(word))!;
@@ -81,10 +84,11 @@ function readBands(text: string, draft: PreferenceDraft) {
 }
 
 const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{1,2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
-const BOUND_CLOCK = "(" + CLOCK.source + ")(?: (in the morning|in the afternoon|in the evening|at night)\\b)?";
-const NEGATED = /(?:no class(?:es)?|nothing|not|no|(?:can't|cannot|can not) (?:do )?class(?:es)?)/;
-const START_CUE = NEGATED.source + " before|start(?:ing)? (?:after|at)|no earlier than|after";
-const END_CUE = NEGATED.source + " after|(?:done|out|home|finished|finish|end) by|no later than|before";
+const QUALIFIER = /(?:in the morning|in the afternoon|in the evening|at night)\b/;
+const BOUND_CLOCK = "(" + CLOCK.source + ")(?: (" + QUALIFIER.source + "))?";
+const NEGATED = "(?:no class(?:es)?|nothing|not|no|" + INABILITY.source + " (?:do |take |have )?class(?:es)?)";
+const START_CUE = NEGATED + " before|start(?:ing)? (?:after|at)|no earlier than|after";
+const END_CUE = NEGATED + " after|(?:done|out|home|finished|finish|end) by|no later than|before";
 
 // Bare school-day hours like "done by 5" imply PM. Keep explicit 24-hour clocks intact.
 function scheduleClock(raw: string, qualifier?: string): string | undefined {
@@ -144,7 +148,10 @@ function dailyLimits(text: string) {
 }
 
 const DAY = /\b(?:sun|mon|tue|wed|thu|fri|sat|tues|thurs?|(?:satur|sun|mon|tues|wednes|thurs|fri)days?|weekends?)\b/;
-const DAY_LIST = DAY.source + "(?:(?:, *(?:and )?| and | & |/| )" + DAY.source + ")*";
+const DAY_SEPARATOR = /(?:, *(?:(?:and|or|nor) )?| (?:and|or|nor|&) |\/| )/;
+const DAY_LIST = DAY.source + "(?:" + DAY_SEPARATOR.source + DAY.source + ")*";
+// Leave a following "Mondays off" or "Mondays free" for the day-off reader.
+const TRAILING_DAYS = DAY.source + "(?:" + DAY_SEPARATOR.source + DAY.source + "(?! (?:off|free)\\b))*";
 
 function dayNumbers(list: string): number[] {
   const days = new Set<number>();
@@ -160,21 +167,32 @@ function dayNumbers(list: string): number[] {
   return [...days].sort();
 }
 
-function extractDayBounds(text: string, draft: PreferenceDraft): string {
-  // "No classes on Friday after 3" and "No classes after 3 on Friday" both
-  // describe a partial day. Consume it before looking for whole days or global limits.
+function extractExclusions(text: string, draft: PreferenceDraft): string {
+  // A second, opposite bound shares the first one's negation and weekday list.
+  // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
   const days = "(?:(?:on )?(" + DAY_LIST + ") (?:class(?:es)? )?)?";
-  const bounds = new RegExp("\\b" + NEGATED.source + " " + days + "(before|after) " + BOUND_CLOCK + "(?: on (" + DAY_LIST + "))?", "g");
-  return text.replace(bounds, (match, leading, direction, raw, qualifier, trailing) => {
+  const clock = CLOCK.source + "(?: " + QUALIFIER.source + ")?";
+  const join = ",? (?:and|or|nor) ";
+  const before = "before " + clock;
+  const after = "after " + clock;
+  const pair = "(" + before + "(?:" + join + after + ")?|" + after + "(?:" + join + before + ")?)";
+  const bounds = new RegExp("\\b(" + NEGATED + ") " + days + pair + "(?: on (" + TRAILING_DAYS + "))?", "g");
+  return text.replace(bounds, (_, cue, leading, limits: string, trailing) => {
     const list = leading ?? trailing;
-    if (!list) return match;
-    const clock = scheduleClock(raw, qualifier) ?? raw;
-    draft.blockedTimes.push({
-      label: "No classes",
-      days: dayNumbers(list),
-      start: direction === "before" ? "00:00" : clock,
-      end: direction === "before" ? clock : "midnight",
-    });
+    const parts = limits.matchAll(new RegExp("(before|after) " + BOUND_CLOCK, "g"));
+    if (!list) {
+      // Keep global limits in place for clause strength and first-mention order.
+      return Array.from(parts, ([bound]) => cue + " " + bound).join(" or ");
+    }
+    for (const [, side, time, period] of parts) {
+      const clock = scheduleClock(time, period) ?? time;
+      draft.blockedTimes.push({
+        label: "No classes",
+        days: dayNumbers(list),
+        start: side === "before" ? "00:00" : clock,
+        end: side === "before" ? clock : "midnight",
+      });
+    }
     return ",";
   });
 }
@@ -191,7 +209,7 @@ function requestedFormat(text: string): PreferenceDraft["format"] {
   const formats = new Set<NonNullable<PreferenceDraft["format"]>>();
   const cues = new RegExp("\\b(?:" + GROUND_CUES.format.join("|") + ")\\b", "g");
   for (const { word, prefix } of cueContexts(text, cues)) {
-    if (/\b(?:no|not|avoid|without|don't want|dont want|hate|skip|neither)(?: any)? $/.test(prefix)) continue;
+    if (INABILITY.test(prefix) || /\b(?:no|not|avoid|without|don't want|dont want|hate|skip|neither)(?: any)? $/.test(prefix)) continue;
     if (word === "on campus" && /\bdays $/.test(prefix)) continue;
     if (word === "hybrid") formats.add("hybrid");
     else if (/^(online|remote|virtual|zoom)$/.test(word)) formats.add("online");
@@ -204,7 +222,7 @@ function requestedFormat(text: string): PreferenceDraft["format"] {
 export function interpretPreferences(description: string, base: SchedulePreferences = emptyPreferences()): { preferences: SchedulePreferences; draft: PreferenceDraft; summary: string[] } {
   const draft = emptyDraft();
   const descriptionText = description.toLowerCase().replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
-  const globalText = extractDayBounds(descriptionText, draft);
+  const globalText = extractExclusions(descriptionText, draft);
   const text = extractBounds(" " + globalText + " ", draft);
   readBands(text, draft);
   draft.daysOff = requestedDaysOff(text);
@@ -248,8 +266,9 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   const { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes } = mergeDraft(grounded, base);
 
   const summary: string[] = [];
-  if (draft.preferredTimes.length) summary.push(`Prefer ${draft.preferredTimes.join(", ")}`);
-  if (draft.avoidedTimes.length) summary.push(`Avoid ${draft.avoidedTimes.join(", ")}`);
+  const titles = (bands: TimeBand[]) => TIME_BANDS.filter((band) => bands.includes(band)).map((band) => TIME_BAND_RANGE[band].title).join(", ");
+  if (draft.preferredTimes.length) summary.push("Prefer " + titles(draft.preferredTimes));
+  if (draft.avoidedTimes.length) summary.push("Avoid " + titles(draft.avoidedTimes));
   if (appliedStart && preferences.earliestStart) {
     summary.push(`No classes before ${timeLabel(preferences.earliestStart.minutes)}`);
   }
@@ -511,7 +530,9 @@ function mentionsCue(text: string, cues: readonly string[]): boolean {
 }
 
 function draftClauses(text: string): string[] {
-  let parts = [text];
+  // Keep "I need" and "off" together through a coordinated list of days.
+  const joinedDays = text.replace(new RegExp(DAY_LIST, "g"), (list) => list.replace(/,| and /g, " "));
+  let parts = [joinedDays];
   for (const separator of [",", ";", ".", "\n", " and ", " but "]) {
     parts = parts.flatMap((part) => part.split(separator));
   }
@@ -601,7 +622,7 @@ export function assistantFailureMessage(failure: AssistantFailure): string {
     case "timedOut":
       return "Apple Intelligence took too long. Try a shorter description, or fill in the survey yourself.";
     case "nothingFound":
-      return "Couldn’t find any schedule wishes in that. Try mentioning times, days or commitments, like “no classes before 10” or “work Tuesdays 1–5”.";
+      return "Couldn’t find any schedule wishes in that. Try mentioning times, days or commitments, like “no classes before 10” or “work Tuesdays 1-5”.";
     case "failed":
       return "Something went wrong reading that. Try again, or fill in the survey yourself.";
   }
