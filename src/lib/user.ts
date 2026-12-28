@@ -13,6 +13,9 @@ import { COURSE_PALETTE, keyId, sameKey } from "./models";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan } from "./requirements";
+import { studentIdentities } from "./privacy";
+import { catalogQuery } from "./search";
+import { stored, storedFields } from "./user-fields";
 
 export interface SavedCourse {
   termCode: string;
@@ -166,7 +169,16 @@ export function loadUserData(): UserData {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return emptyUserData();
-    return mergeUserData(JSON.parse(raw));
+    const data = mergeUserData(JSON.parse(raw));
+    const clean = JSON.stringify(data);
+    if (clean !== raw) {
+      try {
+        localStorage.setItem(STORAGE_KEY, clean);
+      } catch {
+        // A read-only browser can still use the filtered copy.
+      }
+    }
+    return data;
   } catch {
     return emptyUserData();
   }
@@ -174,7 +186,11 @@ export function loadUserData(): UserData {
 
 export function saveUserData(data: UserData): void {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  localStorage.setItem(STORAGE_KEY, serializeUserData(data));
+}
+
+export function serializeUserData(data: UserData, space?: number): string {
+  return JSON.stringify(mergeUserData(data), null, space);
 }
 
 /**
@@ -183,13 +199,14 @@ export function saveUserData(data: UserData): void {
  * (the entry is skipped). Missing substitutions and equivalences become empty lists.
  * A missing catalog year stays unset.
  */
-export function decodeDegreePlan(raw: unknown): DegreePlan | null {
+export function decodeDegreePlan(raw: unknown, identities: readonly string[] = []): DegreePlan | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const plan = { ...(raw as DegreePlan) };
-  if (plan.completed != null && !Array.isArray(plan.completed)) return null;
-  if (plan.terms != null && !Array.isArray(plan.terms)) return null;
-  if (plan.catalogYear != null && typeof plan.catalogYear !== "number") return null;
-  if (typeof plan.name !== "string") plan.name = "Degree Plan";
+  const source = raw as DegreePlan;
+  if (source.completed != null && !Array.isArray(source.completed)) return null;
+  if (source.terms != null && !Array.isArray(source.terms)) return null;
+  if (source.catalogYear != null && typeof source.catalogYear !== "number") return null;
+  const plan = storedFields(source, stored.degree, identities);
+  if (!plan.name) plan.name = "Degree Plan";
   if (typeof plan.id !== "string") plan.id = newId();
   if (!Array.isArray(plan.completed)) plan.completed = [];
   if (!Array.isArray(plan.terms)) plan.terms = [];
@@ -198,8 +215,17 @@ export function decodeDegreePlan(raw: unknown): DegreePlan | null {
   if (typeof plan.updatedAt !== "number") plan.updatedAt = Date.now() / 1000;
   if (!Array.isArray(plan.substitutions)) plan.substitutions = [];
   if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
-  plan.completed = plan.completed.map((course) => migrateDegreeCourse(course));
-  plan.terms = plan.terms.map((term) => ({ ...term, courses: term.courses.map((course) => migrateDegreeCourse(course)) }));
+  const rows = (courses: DegreePlan["completed"]) => courses.map((course) =>
+    migrateDegreeCourse({ ...course, id: course.id || newId(), title: course.title ?? "", label: course.label || "Course" }),
+  );
+  plan.completed = rows(plan.completed);
+  plan.terms = plan.terms.filter((term) => term.season && Array.isArray(term.courses))
+    .map((term) => ({ ...term, id: term.id || newId(), courses: rows(term.courses) }));
+  plan.courseEquivalences = plan.courseEquivalences.filter((pair) => pair.course && pair.countsAs);
+  plan.substitutions = plan.substitutions.filter(({ change }) =>
+    change?.type === "waive" || (change?.type === "countCourse" && change.course)
+      || (change?.type === "replace" && change.replacement?.courses),
+  );
   return plan;
 }
 
@@ -208,22 +234,36 @@ export function mergeUserData(raw: unknown): UserData {
   const base = emptyUserData();
   if (!raw || typeof raw !== "object") return base;
   const o = raw as Partial<UserData>;
+  const identities = [...studentIdentities(o), ...arrayOf(o.degreePlans).flatMap(studentIdentities)];
   base.version = typeof o.version === "number" ? o.version : 1;
   if (o.preferences && typeof o.preferences === "object") {
-    base.preferences = { ...base.preferences, ...o.preferences };
+    base.preferences = { ...base.preferences, ...storedFields(o.preferences, stored.preferences, identities) };
   }
-  base.saved = arrayOf(o.saved);
-  base.recents = arrayOf(o.recents);
-  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
-    plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
-  );
-  base.watchlist = arrayOf(o.watchlist);
-  base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
-  base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {
-    const decoded = decodeDegreePlan(plan);
+  base.saved = arrayOf<SavedCourse>(o.saved).map((item) => storedFields(item, stored.saved, identities))
+    .filter((item) => item?.termCode && item.key);
+  base.recents = arrayOf<RecentCourse>(o.recents).map((item) => storedFields(item, stored.recent, identities))
+    .filter((item) => item?.termCode && item.key);
+  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) => storedFields(plan, stored.schedule, identities))
+    .filter((plan) => plan?.termCode && Array.isArray(plan.courses))
+    .map((plan) => ({
+      ...plan, id: plan.id || newId(), name: plan.name || "My schedule",
+      filters: { ...emptyPlanFilters(), ...plan.filters },
+      courses: plan.courses.filter((course) => course.key).map((course) =>
+        migratePlanCourse({ ...course, excludedCRNs: course.excludedCRNs ?? [] })),
+      selectedCRNs: plan.selectedCRNs ?? [], favoriteCombinations: plan.favoriteCombinations ?? [],
+    }));
+  base.watchlist = cleanWatchlist(o.watchlist, identities);
+  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item)).filter(Boolean).slice(0, 12);
+  base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
+    const decoded = decodeDegreePlan(plan, identities);
     return decoded ? [decoded] : [];
   });
   return base;
+}
+
+export function cleanWatchlist(items: unknown, identities: readonly string[] = []): WatchItem[] {
+  return arrayOf<WatchItem>(items).map((item) => storedFields(item, stored.watch, identities))
+    .filter((item) => item?.termCode && item.crn && item.courseKey);
 }
 
 function arrayOf<T>(value: unknown): T[] {

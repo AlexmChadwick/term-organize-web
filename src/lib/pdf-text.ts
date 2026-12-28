@@ -23,7 +23,7 @@ interface PdfDocument {
 
 interface PdfjsModule {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument: (src: { data: Uint8Array; standardFontDataUrl?: string }) => { promise: Promise<PdfDocument> };
+  getDocument: (src: { data: Uint8Array; standardFontDataUrl?: string; verbosity: number }) => { promise: Promise<PdfDocument> };
 }
 
 export async function textFromPDF(data: ArrayBuffer | Uint8Array): Promise<string> {
@@ -31,7 +31,7 @@ export async function textFromPDF(data: ArrayBuffer | Uint8Array): Promise<strin
   const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array(data);
   const standardFontDataUrl =
     typeof window === "undefined" ? `${process.cwd()}/node_modules/pdfjs-dist/standard_fonts/` : `${window.location.origin}/standard_fonts/`;
-  const doc = await pdfjs.getDocument({ data: bytes, standardFontDataUrl }).promise;
+  const doc = await pdfjs.getDocument({ data: bytes, standardFontDataUrl, verbosity: 0 }).promise;
   try {
     const pages: string[] = [];
     for (let number = 1; number <= doc.numPages; number++) {

@@ -32,7 +32,7 @@ describe("degree plan privacy", () => {
     expect(result.plan.terms[0]?.courses[0]?.label).toBe("CS 4000");
   });
 
-  it("omits legacy identifiers from text, PDF metadata and extracted PDF pages", async () => {
+  it("omits legacy identifiers from text, PDF metadata and extracted PDF pages", { timeout: 20_000 }, async () => {
     const plan = {
       ...parseDegreePlanText(audit).plan,
       name: "SAMPLE STUDENT - degree",

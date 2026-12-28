@@ -22,6 +22,8 @@ import {
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
+import { decodeDismissed, DISMISSED_EQUIVALENCE_KEY } from "./degree/suggestions";
+import { catalogQuery } from "./search";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -60,6 +62,8 @@ interface AppContextValue {
   isSaved: (key: CourseKey) => boolean;
   rememberCourse: (key: CourseKey) => void;
   rememberSearch: (query: string) => void;
+  pendingSearch: string;
+  setPendingSearch: (query: string) => void;
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
@@ -95,6 +99,7 @@ function applyTheme(theme: ThemeChoice) {
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
+  const [pendingSearch, setPendingSearch] = useState("");
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
   const [user, setUserState] = useState<UserData>(emptyUserData());
@@ -119,7 +124,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
     readyRef.current = true;
     setUser(stored);
-    const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) ?? "system";
+    const themeValue = localStorage.getItem(THEME_KEY);
+    const savedTheme = themeValue === "dark" || themeValue === "light" ? themeValue : "system";
+    if (themeValue && themeValue !== savedTheme) localStorage.removeItem(THEME_KEY);
+    const dismissed = localStorage.getItem(DISMISSED_EQUIVALENCE_KEY);
+    if (dismissed) {
+      const pairs = [...decodeDismissed(dismissed)].join("\n");
+      if (pairs !== dismissed) localStorage.setItem(DISMISSED_EQUIVALENCE_KEY, pairs);
+    }
     setThemeState(savedTheme);
     applyTheme(savedTheme);
     setReady(true);
@@ -367,7 +379,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const rememberSearch = useCallback((query: string) => {
-    const text = query.trim();
+    const text = catalogQuery(query);
     if (text.length < 2) return;
     setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
   }, []);
@@ -493,6 +505,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     isSaved,
     rememberCourse,
     rememberSearch,
+    pendingSearch,
+    setPendingSearch,
     watchSection,
     unwatch,
     isWatched,

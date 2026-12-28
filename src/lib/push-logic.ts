@@ -6,7 +6,8 @@
  */
 
 import type { WatchAlert } from "./watchlist";
-import type { WatchItem } from "./user";
+import { isTermCode, isCRN } from "./privacy";
+import { cleanWatchlist, type WatchItem } from "./user";
 
 export interface PushSubscriptionKeys {
   p256dh: string;
@@ -37,7 +38,7 @@ export function pushPayload(alert: WatchAlert): PushNotificationPayload {
   return {
     title: alert.title,
     body: alert.body,
-    url: `/section/${alert.termCode}/${encodeURIComponent(alert.crn)}`,
+    url: isTermCode(alert.termCode) && isCRN(alert.crn) ? `/section/${alert.termCode}/${alert.crn}` : "/watchlist",
   };
 }
 
@@ -51,7 +52,7 @@ export function normalizeSubscription(input: unknown, watchlist: WatchItem[], in
   return {
     endpoint: body.endpoint,
     keys: { p256dh, auth },
-    watchlist,
+    watchlist: cleanWatchlist(watchlist),
     intervalMinutes: Math.min(120, Math.max(1, intervalMinutes || 15)),
     lastRunAt: now,
   };

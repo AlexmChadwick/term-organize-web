@@ -9,7 +9,7 @@ function normalized(text: string): string {
 /** Drop the entire field before truncation or filename conversion can hide a match. */
 export function privateText(text: string, identities: readonly string[] = []): boolean {
   const value = normalized(text);
-  return /@|%40|\b(?:student[ _-]*(?:name|id|number|email)|nu[ _-]*id|student\s*:|email\s*:)/.test(value)
+  return /@|%40|\b(?:student[ _-]*(?:name|id|number|email)\b|nu[ _-]*id\b|student\s*:|email\s*:)/.test(value)
     || /\bat\b\s*\]?\)?\s*[\w.-]+\s*(?:\[|\()?dot\b\s*(?:\]|\))?\s*\w+/.test(value)
     || /(?:\d[ .()-]*){8}\d/.test(value)
     || identities.some((identity) => identity.length >= 2 && value.includes(normalized(identity)));
@@ -37,6 +37,18 @@ export function catalogKey(value: unknown): CourseKey | null {
   return { subject, number };
 }
 
-export function isCRN(value: unknown): value is string {
+export function isCRN(value: unknown): boolean {
   return typeof value === "string" && /^\d{5}$/.test(value);
+}
+
+export function isTermCode(value: unknown): value is string {
+  return typeof value === "string" && /^\d{6}$/.test(value);
+}
+
+/** UUIDs can contain runs of digits. Other IDs must be short, non-personal tokens. */
+export function isPlanId(value: unknown, identities: readonly string[] = []): value is string {
+  return typeof value === "string" && (
+    /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value)
+    || (/^[\w-]{1,80}$/.test(value) && !privateText(value, identities))
+  );
 }
