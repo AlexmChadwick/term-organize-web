@@ -94,7 +94,10 @@ describe("watchlist refresh", () => {
     expect(result.missingIDs).toEqual([]);
   });
 
-  const row = { subject: "CS", courseNumber: "3000", courseReferenceNumber: "12345" };
+  const row = {
+    subject: "CS", courseNumber: "3000", courseReferenceNumber: "12345",
+    seatsAvailable: 2, waitCount: 0, waitAvailable: 0,
+  };
   function mockPage(page: unknown) {
     return vi.spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response("", { headers: { "Set-Cookie": "session=test" } }))
@@ -102,6 +105,37 @@ describe("watchlist refresh", () => {
   }
 
   afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    { seatsAvailable: undefined },
+    { seatsAvailable: null, crossListAvailable: null },
+    { crossListAvailable: "0" },
+    { waitCount: undefined },
+    { waitAvailable: null },
+    { waitAvailable: 0.5 },
+  ])("preserves open seats across unknown raw availability %j", async invalid => {
+    const baseline = [{ ...watch, lastSeatsRemaining: 2 }];
+    mockPage({ totalCount: 1, data: [{ ...row, ...invalid }] });
+    const failed = await fetchWatchlist(baseline, refreshWatched);
+    expect(failed.failedTerms).toEqual([term]);
+    const unchanged = compareWatchlist(baseline, failed.live, 2);
+    expect(unchanged.items).toEqual(baseline);
+    mockPage({ totalCount: 1, data: [row] });
+    const back = await fetchWatchlist(unchanged.items, refreshWatched);
+    expect(back.failedTerms).toEqual([]);
+    expect(compareWatchlist(unchanged.items, back.live, 3).alerts).toEqual([]);
+  });
+
+  it.each([{ seatsAvailable: 0 }, { crossListAvailable: 0 }])("accepts a real zero and a cross-list reopening %j", async zero => {
+    const baseline = [{ ...watch, lastSeatsRemaining: 2 }];
+    mockPage({ totalCount: 1, data: [{ ...row, ...zero }] });
+    const full = await fetchWatchlist(baseline, refreshWatched);
+    const checked = compareWatchlist(baseline, full.live, 2);
+    expect(checked.items[0]?.lastSeatsRemaining).toBe(0);
+    mockPage({ totalCount: 1, data: [{ ...row, seatsAvailable: null, crossListAvailable: 2 }] });
+    const back = await fetchWatchlist(checked.items, refreshWatched);
+    expect(compareWatchlist(checked.items, back.live, 3).alerts).toMatchObject([{ kind: "seats" }]);
+  });
 
   it.each([
     { success: false, totalCount: 0, data: [] },

@@ -697,6 +697,11 @@ export async function refreshWatched(term: string, courses: { subject: string; n
           ("term" in row && row.term !== term)) {
         throw new Error("Banner returned ambiguous section identifiers.");
       }
+      // The catalog converter defaults absent counts to zero. A seat check
+      // needs actual counts before it can change a comparison baseline.
+      if (![row.crossListAvailable ?? row.seatsAvailable, row.waitCount, row.waitAvailable].every(Number.isSafeInteger)) {
+        throw new Error("Banner returned incomplete availability.");
+      }
       seen.add(row.courseReferenceNumber);
     }
     all.push(...sectionsFromBanner(page.data));

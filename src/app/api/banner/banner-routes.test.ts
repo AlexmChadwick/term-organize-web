@@ -25,7 +25,10 @@ function mockBanner(searchFaculty: typeof FACULTY = FACULTY) {
     if (url.includes("searchResults/searchResults")) {
       return json({
         totalCount: 1,
-        data: [{ courseReferenceNumber: "12345", subject: "CS", courseNumber: "1000", courseTitle: "Test", meetingsFaculty: [{ faculty: searchFaculty, meetingTime: null }] }],
+        data: [{
+          courseReferenceNumber: "12345", subject: "CS", courseNumber: "1000", courseTitle: "Test",
+          seatsAvailable: 0, waitCount: 0, waitAvailable: 0, meetingsFaculty: [{ faculty: searchFaculty, meetingTime: null }],
+        }],
       });
     }
     if (url.includes("getFacultyMeetingTimes")) return json({ fmt: [{ faculty: FACULTY }] });
