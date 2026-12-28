@@ -10,7 +10,7 @@
  * SearchNEU contributors, AGPL-3.0, modified for this app.
  *
  * CourseKey identity is `subject + " " + number`. Use `keyId` / `sameKey` in sets
- * and maps — object identity is not value identity.
+ * and maps. Object identity is not value identity.
  */
 
 export interface CourseKey {
@@ -216,10 +216,10 @@ export function timeLabel(minutes: number, includePeriod = true): string {
   return includePeriod ? `${base} ${period}` : base;
 }
 
-/** `10:30 \u2013 11:35 AM` (en dash). */
+/** `10:30 to 11:35 AM`. */
 export function rangeLabel(start: number, end: number): string {
   const samePeriod = start / 60 < 12 === end / 60 < 12;
-  return `${timeLabel(start, !samePeriod)} \u2013 ${timeLabel(end)}`;
+  return `${timeLabel(start, !samePeriod)} to ${timeLabel(end)}`;
 }
 
 export function hourAxisLabel(hour: number): string {
@@ -233,7 +233,7 @@ export function creditNumber(value: number): string {
 
 export function creditsLabel(min: number | null, max: number | null): string {
   if (min == null || max == null) return "Credits unavailable";
-  const text = min === max ? creditNumber(min) : `${creditNumber(min)}\u2013${creditNumber(max)}`;
+  const text = min === max ? creditNumber(min) : `${creditNumber(min)} to ${creditNumber(max)}`;
   return `${text} ${max === 1 && min === 1 ? "credit" : "credits"}`;
 }
 
@@ -638,7 +638,7 @@ export function seatsLabel(s: CourseSection): string {
 
 /** One line in the schedule section picker. */
 export function sectionChoice(section: CourseSection): string {
-  const when = scheduleSummary(section).replaceAll(" \u2013 ", "\u2013");
+  const when = scheduleSummary(section).replaceAll(" to ", "-");
   const waitlist = waitlistLabel(section);
   return `${section.crn} · ${when} · ${Math.max(0, openSeats(section))} open${waitlist ? ` · ${waitlist}` : ""}`;
 }

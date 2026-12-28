@@ -523,7 +523,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Prefer these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.preferredInstructors}
               onChange={(preferredInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -534,7 +534,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Avoid these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.avoidedInstructors}
               onChange={(avoidedInstructors) =>
                 updatePlan(current().id, (item) => ({

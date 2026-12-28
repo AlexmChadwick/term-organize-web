@@ -398,7 +398,7 @@ export default function DegreePage() {
                 {audit.noteChecks.map((check) => (
                   <li key={check.id} className="text-sm">
                     <span className={check.status === "complete" || check.status === "waived" ? "text-good" : check.status === "missing" ? "text-bad" : "text-warn"}>{check.status}</span> {check.title}
-                    {check.detail ? <span className="text-muted"> — {check.detail}</span> : null}
+                    {check.detail ? <span className="text-muted"> - {check.detail}</span> : null}
                   </li>
                 ))}
                 {ruleResults(audit).map((rule) => (

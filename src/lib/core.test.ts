@@ -148,11 +148,11 @@ describe("core models", () => {
     expect(minutesFromHHMM(1435)).toBe(875);
     expect(timeLabel(875)).toBe("2:35 PM");
     expect(timeLabel(0)).toBe("12:00 AM");
-    expect(rangeLabel(630, 695)).toBe("10:30 – 11:35 AM");
-    expect(rangeLabel(705, 805)).toBe("11:45 AM – 1:25 PM");
+    expect(rangeLabel(630, 695)).toBe("10:30 to 11:35 AM");
+    expect(rangeLabel(705, 805)).toBe("11:45 AM to 1:25 PM");
     expect(creditsLabel(4, 4)).toBe("4 credits");
     expect(creditsLabel(1, 1)).toBe("1 credit");
-    expect(creditsLabel(1, 4)).toBe("1–4 credits");
+    expect(creditsLabel(1, 4)).toBe("1 to 4 credits");
   });
 
   it("simplifies requisites", () => {
@@ -219,7 +219,7 @@ describe("banner parsers", () => {
     expect(details.college).toBe("Khoury College of Computer Sciences");
     expect(details.department).toBe("Computer Science");
     expect(decodeEntities("Fin Accounting &amp; Reporting")).toBe("Fin Accounting & Reporting");
-    expect(decodeEntities("O&#39;Brien &#x2014; &quot;Hi&quot;")).toBe(`O'Brien — "Hi"`);
+    expect(decodeEntities("O&#39;Brien &#x2014; &quot;Hi&quot;")).toBe(`O'Brien \u2014 "Hi"`);
     expect(decodeEntities("AT&T")).toBe("AT&T");
     const meeting = meetingFromBanner({
       beginTime: "0800",
@@ -301,6 +301,13 @@ describe("search and schedules", () => {
     );
     expect(blocked.schedules).toHaveLength(0);
     expect(blocked.diagnostics.conflictingPairs.length + blocked.diagnostics.blockedRequiredCourses.length).toBeGreaterThan(0);
+  });
+
+  it("accepts copied time ranges and summarizes each time limit once", () => {
+    const read = interpretPreferences("No classes before 10am, done by 4pm, work Tuesdays 6pm\u20138pm");
+    expect(read.summary).toContain("No classes before 10:00 AM");
+    expect(read.summary).toContain("Done by 4:00 PM");
+    expect(read.preferences.blockedTimes).toMatchObject([{ start: 18 * 60, end: 20 * 60 }]);
   });
 
   it("reads a plain-language preference", () => {

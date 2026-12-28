@@ -71,7 +71,7 @@ export function normalizeEquivalents(course: CourseKey, equivalents: readonly Co
   return unique.sort(compareCourseKeys);
 }
 
-/** `4 credits` or `1–4 credits`. Null when the catalog entry doesn't say. */
+/** `4 credits` or `1 to 4 credits`. Null when the catalog entry doesn't say. */
 export function courseInfoCreditsLabel(min?: number | null, max?: number | null): string | null {
   const low = min ?? max;
   if (low == null) return null;

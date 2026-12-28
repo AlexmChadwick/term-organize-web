@@ -19,11 +19,11 @@ export function catalogYearSlug(year: CatalogYear): string {
 }
 
 export function catalogYearLabel(year: CatalogYear): string {
-  return `${year.startYear}–${year.startYear + 1}`;
+  return catalogYearSlug(year);
 }
 
 export function parseCatalogYear(input: string): CatalogYear | null {
-  const m = input.match(/(\d{4})\s*[-–]\s*(\d{2,4})/);
+  const m = input.match(/(\d{4})\s*\p{Dash_Punctuation}\s*(\d{2,4})/u);
   if (!m) return null;
   const start = Number(m[1]);
   const end = Number(m[2]);

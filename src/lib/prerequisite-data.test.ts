@@ -296,7 +296,7 @@ describe("CourseCatalogParserTests", () => {
     const equivalents = normalize?.(key("CS 2100"), [key("CS 2510"), key("CS 2100"), key("CS 2510"), key("CS 2000")]);
     expect(equivalents).toEqual([key("CS 2000"), key("CS 2510")]);
     expect(creditsLabel(4, 4)).toBe("4 credits");
-    expect(creditsLabel(1, 4)).toBe("1–4 credits");
+    expect(creditsLabel(1, 4)).toBe("1 to 4 credits");
     const creditsWhenUnknown = (degreeLogic as { courseInfoCreditsLabel?: (min?: number | null, max?: number | null) => string | null }).courseInfoCreditsLabel;
     expect(creditsWhenUnknown?.(null, null)).toBeNull();
   });

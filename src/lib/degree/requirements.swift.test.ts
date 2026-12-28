@@ -140,8 +140,8 @@ describe("DegreeRequirementsTests", () => {
     expect(editionURL(editions, { startYear: 2030 }, path)).toBe(
       "https://catalog.northeastern.edu/archive/2030-2031/undergraduate/computer-information-science/computer-science/bscs/",
     );
-    expect(parseCatalogYear("2030–2031")).toEqual({ startYear: 2030 });
-    expect(parseCatalogYear("2030-31") ? catalogYearLabel(parseCatalogYear("2030-31")!) : undefined).toBe("2030–2031");
+    expect(parseCatalogYear("2030\u20132031")).toEqual({ startYear: 2030 });
+    expect(parseCatalogYear("2030-31") ? catalogYearLabel(parseCatalogYear("2030-31")!) : undefined).toBe("2030-2031");
 
     const june = new Date(2040, 5, 1);
     const october = new Date(2040, 9, 1);

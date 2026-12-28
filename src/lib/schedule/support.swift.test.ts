@@ -314,11 +314,11 @@ describe("ScheduleSupportTests", () => {
 
   it("blockedTimesReadAsTheyAreConfigured", () => {
     const block = blockedTime("Club", Day.tuesday | Day.thursday, 18 * 60, 20 * 60);
-    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 – 8:00 PM");
+    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 to 8:00 PM");
     block.strength = "preferred";
-    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 – 8:00 PM \u00b7 If I must");
+    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 to 8:00 PM \u00b7 If I must");
     block.isEnabled = false;
-    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 – 8:00 PM \u00b7 Off");
+    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 to 8:00 PM \u00b7 Off");
     expect(blockedTimeListDetail(blockedTime("", 0, 600, 660))).toBe("Choose the days");
     expect(blockedTimeListDetail(blockedTime("", Day.monday, 700, 660))).toBe("Check the times");
   });

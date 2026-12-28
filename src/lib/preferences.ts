@@ -21,10 +21,10 @@ export const TIME_BANDS: TimeBand[] = ["earlyMorning", "morning", "midday", "aft
 
 export const TIME_BAND_RANGE: Record<TimeBand, { start: number; end: number; title: string; detail: string }> = {
   earlyMorning: { start: 0, end: 9 * 60, title: "Early morning", detail: "Before 9 AM" },
-  morning: { start: 9 * 60, end: 12 * 60, title: "Morning", detail: "9 AM – noon" },
-  midday: { start: 12 * 60, end: 14 * 60, title: "Midday", detail: "Noon – 2 PM" },
-  afternoon: { start: 14 * 60, end: 17 * 60, title: "Afternoon", detail: "2 – 5 PM" },
-  evening: { start: 17 * 60, end: 19 * 60, title: "Evening", detail: "5 – 7 PM" },
+  morning: { start: 9 * 60, end: 12 * 60, title: "Morning", detail: "9 AM to noon" },
+  midday: { start: 12 * 60, end: 14 * 60, title: "Midday", detail: "Noon to 2 PM" },
+  afternoon: { start: 14 * 60, end: 17 * 60, title: "Afternoon", detail: "2 to 5 PM" },
+  evening: { start: 17 * 60, end: 19 * 60, title: "Evening", detail: "5 to 7 PM" },
   night: { start: 19 * 60, end: 24 * 60, title: "Night", detail: "After 7 PM" },
 };
 
