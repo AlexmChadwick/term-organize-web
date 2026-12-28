@@ -177,6 +177,27 @@ function dayNumbers(list: string): number[] {
   return [...days].sort();
 }
 
+function extractRanges(text: string, draft: PreferenceDraft): string {
+  // Capture the whole candidate, even "11:345", so validation can explain
+  // the rejected commitment. No part of a range should become another wish.
+  const candidate = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?)(?![\w:])/;
+  const range = "(" + candidate.source + ") *(?:to|-|\\u2013|until) *(" + candidate.source + ")(?: (" + QUALIFIER.source + "))?";
+  const label = /(?:my |the )?([a-z][a-z0-9 ]{1,32}?) (?:is |meets |happens |on |from )?/;
+  const event = new RegExp("\\b(?:" + NEGATED + " (?:on )?|" + label.source + ")?(" + DAY_LIST + ") (?:class(?:es)? )?(?:from )?" + range, "gi");
+  return text.replace(event, (_, name, list, first, last, period) => {
+    const qualifier = period?.toLowerCase();
+    const start = qualifier ? scheduleClock(first, qualifier) : rangeStart(first, last);
+    const end = scheduleClock(last, qualifier);
+    draft.blockedTimes.push({
+      label: name?.trim().replace(/^(?:i have|i've got|and)\s+/i, "") || "No classes",
+      days: dayNumbers(list),
+      start: start ?? first,
+      end: end ?? last,
+    });
+    return ",";
+  });
+}
+
 function extractExclusions(text: string, draft: PreferenceDraft): string {
   // A second, opposite bound shares the first one's negation and weekday list.
   // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
@@ -231,8 +252,9 @@ function requestedFormat(text: string): PreferenceDraft["format"] {
 
 export function interpretPreferences(description: string, base: SchedulePreferences = emptyPreferences()): { preferences: SchedulePreferences; draft: PreferenceDraft; summary: string[] } {
   const draft = emptyDraft();
-  const descriptionText = description.toLowerCase().replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
-  const globalText = extractExclusions(descriptionText, draft);
+  const descriptionText = description.replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
+  const remaining = extractRanges(descriptionText, draft);
+  const globalText = extractExclusions(remaining.toLowerCase(), draft);
   const text = extractBounds(" " + globalText + " ", draft);
   readBands(text, draft);
   draft.daysOff = requestedDaysOff(text);
@@ -253,18 +275,6 @@ export function interpretPreferences(description: string, base: SchedulePreferen
     else draft.seats = "openSeatsOnly";
   }
 
-  const labelPattern = /(?:my |the )?([a-z][a-z0-9 ]{1,32}?) +(?:is |meets |happens |on |from )?/;
-  const range = " +(?:from +)?(" + CLOCK.source + ") *(?:to|-|\\u2013|until) *(" + CLOCK.source + ")";
-  const blockRe = new RegExp(labelPattern.source + "(" + DAY_LIST + ")" + range, "gi");
-  for (const match of description.matchAll(blockRe)) {
-    const label = match[1]!.trim();
-    const days = dayNumbers(match[2]!);
-    // Keep unreadable clocks for validation so the summary can name the skipped range.
-    const start = rangeStart(match[3]!, match[4]!) ?? match[3]!;
-    const end = scheduleClock(match[4]!) ?? match[4]!;
-    draft.blockedTimes.push({ label: label.replace(/^(i have|i've got)\s+/i, ""), days, start, end });
-  }
-
   const dayName = (index: number) => WEEKDAYS[index]!;
   const grounded = groundDraft({
     ...draft,
@@ -273,7 +283,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   }, globalText);
   draft.timeLimitsAreFlexible = grounded.timeLimitsAreFlexible;
   draft.daysOffAreRequired = grounded.daysOffAreRequired;
-  const { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes } = mergeDraft(grounded, base);
+  const { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes } = mergeDraft(grounded, base, "description");
 
   const summary: string[] = [];
   const titles = (bands: TimeBand[]) => TIME_BANDS.filter((band) => bands.includes(band)).map((band) => TIME_BAND_RANGE[band].title).join(", ");
@@ -375,14 +385,14 @@ export function minutesFromClockText(text: string): number | null {
   let minute = 0;
   const colon = s.indexOf(":");
   if (colon >= 0) {
-    if (!/^\d+$/.test(s.slice(0, colon)) || !/^\d+$/.test(s.slice(colon + 1))) return null;
+    if (!/^\d{1,2}:\d{1,2}$/.test(s)) return null;
     hour = Number(s.slice(0, colon));
     minute = Number(s.slice(colon + 1));
   } else if (s.length >= 3 && s.length <= 4 && /^\d+$/.test(s)) {
     const number = Number(s);
     hour = Math.floor(number / 100);
     minute = number % 100;
-  } else if (/^\d+$/.test(s)) {
+  } else if (/^\d{1,2}$/.test(s)) {
     hour = Number(s);
   } else {
     return null;
@@ -446,10 +456,10 @@ function weekdayMask(days: readonly string[]): number {
  * Times that can't be read, blocks without days, and values out of range are dropped.
  */
 export function applyDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences): SchedulePreferences {
-  return mergeDraft(draft, base).preferences;
+  return mergeDraft(draft, base, "model").preferences;
 }
 
-function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences) {
+function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences, source: "model" | "description") {
   let p = normalizePreferences(base);
   for (const time of draft.preferredTimes ?? []) p = setBandPreference(p, time, "prefer");
   for (const time of draft.avoidedTimes ?? []) p = setBandPreference(p, time, "avoid");
@@ -488,8 +498,10 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences) 
   for (const block of blocks.slice(0, MAX_DRAFT_BLOCKED_TIMES)) {
     const start = minutesFromClockText(block.start);
     let end = minutesFromClockText(block.end);
-    // Swift repairs ambiguous ends such as 11:00 to 01:00. Never shift an explicit AM.
-    if (start != null && end != null && end < start && end < 12 * 60 && !/[ap]\.?m\.?$/i.test(block.end)) end += 12 * 60;
+    // Model drafts can lose the original clock syntax. For typed requests
+    // only a bare hour can be ambiguous, never an explicit 07:00 or 0700.
+    const ambiguous = source === "model" ? !/[ap]\.?m\.?$/i.test(block.end) : /^(?:[1-9]|1[01])$/.test(block.end);
+    if (ambiguous && start != null && end != null && end < start && end < 12 * 60) end += 12 * 60;
     const days = weekdayMask(block.days);
     if (!days || start == null || end == null || end <= start) {
       blockNotes.push(`Skipped invalid time range for ${block.label} (${block.start} to ${block.end}).`);

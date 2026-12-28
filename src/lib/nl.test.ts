@@ -132,6 +132,17 @@ describe("natural language time bounds", () => {
 });
 
 describe("days off", () => {
+  it("uses an explicit weekday range once without changing saved days or bands", () => {
+    const base = interpretPreferences("Mondays off, prefer afternoons").preferences;
+    const { preferences, draft, summary } = interpretPreferences("No classes on Fridays from 3pm to 5pm", base);
+    expect(preferences).toEqual({
+      ...base,
+      blockedTimes: [expect.objectContaining({ label: "No classes", days: Day.friday, start: 900, end: 1020, strength: "required", isEnabled: true })],
+    });
+    expect(draft.daysOff).toEqual([]);
+    expect(summary).toEqual(["1 blocked time"]);
+  });
+
   it.each([
     "No classes on Fridays before 9am or after 3pm",
     "No classes before 9am or after 3pm on Fridays",
@@ -301,7 +312,8 @@ describe("combined schedule requests", () => {
 });
 
 describe("blocked time feedback", () => {
-  it.each(["8pm-6pm", "8am-6am", "9am-9am", "25:00-18:00", "5pm-17:75"])(
+  it.each(["8pm-6pm", "8am-6am", "9am-9am", "25:00-18:00", "5pm-17:75",
+    "18:00-07:00", "08:00-06:00", "18:00-0700", "08:00-6:00", "10:00-11:005"])(
     "reports the rejected choir range %s without claiming it was added", (range) => {
       const { preferences, summary, draft } = interpretPreferences("Choir Tue " + range);
       expect(preferences.blockedTimes).toEqual([]);
@@ -309,6 +321,27 @@ describe("blocked time feedback", () => {
       expect(draft.notes).toEqual(summary);
     },
   );
+
+  it("names malformed commitments alongside the accepted count", () => {
+    const { preferences, summary } = interpretPreferences("Choir Tue 6-8pm, Work Wed 10:00-11:345");
+    expect(preferences.blockedTimes).toMatchObject([{ label: "Choir", days: Day.tuesday, start: 1080, end: 1200 }]);
+    expect(summary).toEqual(["1 blocked time", "Skipped invalid time range for Work (10:00 to 11:345)."]);
+  });
+
+  it.each([
+    ["Practice Tue 6:15-6:45 in the evening", 1095, 1125],
+    ["Practice Tue 6-7 in the morning", 360, 420],
+    ["Practice Tue 2:15 to 3:45 in the afternoon", 855, 945],
+    ["Practice Tue 8-10 at night", 1200, 1320],
+  ] as const)("shares the qualifier without reading a time band in %s", (text, start, end) => {
+    const base = interpretPreferences("prefer mornings, no evenings").preferences;
+    const { preferences, draft, summary } = interpretPreferences(text, base);
+    expect(preferences.blockedTimes).toMatchObject([{ label: "Practice", days: Day.tuesday, start, end }]);
+    expect(preferences.timeOfDay).toEqual(base.timeOfDay);
+    expect(draft.preferredTimes).toEqual([]);
+    expect(draft.avoidedTimes).toEqual([]);
+    expect(summary).toEqual(["1 blocked time"]);
+  });
 
   it("counts only accepted blocks and distinguishes saved and repeated times from invalid ranges", () => {
     const base = interpretPreferences("Choir Tue 6-8pm").preferences;
@@ -480,6 +513,7 @@ describe("independent wishes", () => {
     ["Practice Tue 9:3-9:45 p.m.", 1263, 1305],
     ["club Tue 11-1pm", 660, 780],
     ["work Tue 1-5", 780, 1020],
+    ["work Tue 18:00-8", 1080, 1200],
     ["work Tue 14:00 to 17:00", 840, 1020],
   ] as const)("handles the range in %s", (text, start, end) => {
     expect(interpretPreferences(text).preferences.blockedTimes).toMatchObject([{ start, end }]);
