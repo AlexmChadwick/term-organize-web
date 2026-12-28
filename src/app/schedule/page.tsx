@@ -27,7 +27,7 @@ import type { DegreePlan } from "@/lib/requirements";
 import { newId, type SchedulePlan } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
 
 interface Generation {
   key: string;
@@ -588,7 +588,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Prefer these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.preferredInstructors}
               onChange={(preferredInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -599,7 +599,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Avoid these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.avoidedInstructors}
               onChange={(avoidedInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -755,18 +755,30 @@ function EmptyGeneration({
   index: CatalogIndex;
   onMove: (option: MoveOption, nextSchedule?: SchedulePlan) => void;
 }) {
+  const helpId = useId();
   const blocking = help.blockers.allBlockingCourses.slice(0, 4);
   return (
     <div className="grid gap-3">
-      {help.blockers.options.slice(0, 4).map((option) => (
-        <div key={option.id} className="rounded-2xl border border-line p-3">
-          <strong className="text-sm">Works without {ScheduleNoResultsText.list(option.courses)}</strong>
-          <p className="mt-1 text-sm text-muted">{ScheduleNoResultsText.detail(option, help.blockers, termLabel)}</p>
-          <Button className="tiny mt-2" type="button" onClick={() => onOptional(option.courses)}>
-            {option.courses.length === 1 ? "Make optional" : "Make all optional"}
-          </Button>
-        </div>
-      ))}
+      {help.blockers.options.slice(0, 4).map((option, position) => {
+        const detailId = `${helpId}-detail-${position}`;
+        const rows = ScheduleNoResultsText.list(option.courses);
+        const action = option.courses.length === 1 ? "Make optional" : "Make all optional";
+        return (
+          <div key={option.id} className="rounded-2xl border border-line p-3">
+            <strong className="text-sm">Works without {rows}</strong>
+            <p id={detailId} className="mt-1 text-sm text-muted">{ScheduleNoResultsText.detail(option, help.blockers, termLabel)}</p>
+            <Button
+              className="tiny mt-2"
+              type="button"
+              aria-label={`${action}, ${rows}`}
+              aria-describedby={detailId}
+              onClick={() => onOptional(option.courses)}
+            >
+              {action}
+            </Button>
+          </div>
+        );
+      })}
       {!degree && blocking.length ? <p className="text-sm text-muted">Import a degree plan to get suggestions for moving a course to another semester.</p> : null}
       {degree && schedule && semesterID && blocking.length ? <SemesterMoves schedule={schedule} plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
     </div>

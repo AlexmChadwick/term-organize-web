@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => {
       favoriteCombinations: [], createdAt: 1, updatedAt: 1,
     };
     const conflict = {
-      ...base, courses: [{ ...algorithms, pinnedCRN: "33214" }, databases], selectedCRNs: ["33214", "37966"],
+      ...base, courses: [{ ...databases, colorIndex: 0, pinnedCRN: "32621" }, databases], selectedCRNs: ["32621", "37966"],
     };
     localStorage.setItem(storage, JSON.stringify({
       version: 1,
@@ -47,6 +47,10 @@ test("switching plans discards completed weeks and blockers even for identical r
   await generate.click();
   const options = page.getByRole("button", { name: /Make optional/ });
   await expect(options).toHaveCount(2);
+  for (const [crn, other] of [["32621", "37966"], ["37966", "32621"]]) {
+    const button = page.getByRole("button", { name: `Make optional, CS 3200 (CRN ${crn})`, exact: true });
+    await expect(button).toHaveAccessibleDescription(`1 schedule · CS 3200 (CRN ${crn}) overlaps CS 3200 (CRN ${other})`);
+  }
   await page.getByRole("button", { name: "Twin", exact: true }).click();
   await expect(options).toHaveCount(0);
   await expect(page.getByText(/always overlap/)).toHaveCount(0);
@@ -91,6 +95,9 @@ test("a delayed worker result cannot replace another plan's week", async ({ page
 
 test("changing search inputs, term or creating a plan clears the previous result", async ({ page }) => {
   await page.goto("/schedule");
+  for (const name of ["Prefer these professors", "Avoid these professors"]) {
+    await expect(page.getByRole("textbox", { name })).toHaveAttribute("placeholder", "Last, First (press Enter)");
+  }
   const generate = page.getByRole("button", { name: "Generate schedules" });
   const use = page.getByRole("button", { name: "Use this week" });
   for (const edit of [

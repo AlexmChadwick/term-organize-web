@@ -425,8 +425,8 @@ export interface CourseReport {
 export type ConflictReason = "overlap" | "travelTime";
 
 export interface ConflictPair {
-  first: CourseKey;
-  second: CourseKey;
+  first: ScheduleRowKey;
+  second: ScheduleRowKey;
   reason: ConflictReason;
 }
 
@@ -1153,9 +1153,11 @@ function conflictingPairs(
     for (let b = a + 1; b < slots.length; b++) {
       if (!slots[b]!.isRequired) continue;
       if (search.hasCompatiblePair(a, b)) continue;
+      const first = slots[a]!.courseIndex;
+      const second = slots[b]!.courseIndex;
       pairs.push({
-        first: courses[slots[a]!.courseIndex]!.key,
-        second: courses[slots[b]!.courseIndex]!.key,
+        first: rowKey(courses[first]!, first),
+        second: rowKey(courses[second]!, second),
         reason: search.hasOverlapFreePair(a, b) ? "travelTime" : "overlap",
       });
     }
@@ -1273,11 +1275,13 @@ export class ScheduleBlockerAnalysis {
     return out;
   }
 
-  clashes(key: CourseKey): CourseKey[] {
-    const out: CourseKey[] = [];
+  clashes(key: CourseKey | ScheduleRowKey, reason?: ConflictReason): ScheduleRowKey[] {
+    const matches = (row: ScheduleRowKey) => sameKey(row, key) && (!("rowIndex" in key) || row.rowIndex === key.rowIndex);
+    const out: ScheduleRowKey[] = [];
     for (const pair of this.conflictingPairs) {
-      if (sameKey(pair.first, key)) out.push(pair.second);
-      else if (sameKey(pair.second, key)) out.push(pair.first);
+      if (reason && reason !== pair.reason) continue;
+      if (matches(pair.first)) out.push(pair.second);
+      else if (matches(pair.second)) out.push(pair.first);
     }
     return out;
   }

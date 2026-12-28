@@ -265,9 +265,14 @@ describe("CRN pins", () => {
     const sections = [topics[0]!, section("222", "CS", "5976", [1], 10, 11)];
     const rows = [entry("CS", "5976", "111"), entry("CS", "5976", "222")];
     const inputs = courseInputsFor(rows, { course: () => null, sectionsFor: () => sections });
-    const { options } = analyzeBlockers(inputs, emptyPlanFilters());
+    const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(inputs, emptyPlanFilters())));
+    const { options } = blockers;
     expect(new Set(options.map((option) => option.id)).size).toBe(2);
     expect(options.map((option) => option.courses[0]?.pinnedCRN)).toEqual(["111", "222"]);
+    expect(options.map((option) => ScheduleNoResultsText.detail(option, blockers, "Fall"))).toEqual([
+      "1 schedule · CS 5976 (CRN 111) overlaps CS 5976 (CRN 222)",
+      "1 schedule · CS 5976 (CRN 222) overlaps CS 5976 (CRN 111)",
+    ]);
   });
 
   it("catalog refresh keeps the pinned CRN when the payload only has other sections", () => {

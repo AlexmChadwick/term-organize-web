@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Day, type CourseSection } from "@/lib/models";
 import { emptyPreferences } from "@/lib/preferences";
-import { GeneratedSchedule, STANDARD_LIMITS, type ScheduleSortOption } from "./generator";
+import { analyzeBlockers, GeneratedSchedule, reviveBlockerAnalysis, STANDARD_LIMITS, type ScheduleSortOption } from "./generator";
 import { ScheduleNoResultsText } from "./no-results";
 import { blockedTime, course, generate, limit, section, swiftTooClose } from "./swift-fixtures";
 
@@ -100,9 +100,9 @@ describe("Swift weekly and per-section scores", () => {
 
 describe("Conflict explanations", () => {
   it.each([
-    [9.5, "overlap", "A 1 and B 1 always overlap"],
-    [10, "travelTime", "A 1 and B 1 are always too close together"],
-  ] as const)("distinguishes an overlap from a tight walk at %s", (start, reason, title) => {
+    [9.5, "overlap", "A 1 and B 1 always overlap", "A 1 (CRN 1) overlaps B 1 (CRN 2)"],
+    [10, "travelTime", "A 1 and B 1 are always too close together", "not enough travel time between A 1 (CRN 1) and B 1 (CRN 2)"],
+  ] as const)("distinguishes an overlap from a tight walk at %s", (start, reason, title, detail) => {
     const a = candidate("1", 9);
     const b = section("2", "B", "1", [1], start, 11);
     for (const s of [a, b]) {
@@ -112,10 +112,12 @@ describe("Conflict explanations", () => {
     const p = emptyPreferences();
     p.breaks = "atLeast";
     p.minimumBreakStrength = "required";
-    const courses = [course("A", "1", [a]), course("B", "1", [b])];
+    const courses = [{ ...course("A", "1", [a]), pinnedCRN: "1" }, { ...course("B", "1", [b]), pinnedCRN: "2" }];
     const result = generate(courses, p);
     expect(result.diagnostics.conflictingPairs.map((pair) => pair.reason)).toEqual([reason]);
     expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall")[0]?.title).toBe(title);
+    const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(courses, result.diagnostics.filters, p, result.diagnostics)));
+    expect(ScheduleNoResultsText.detail(blockers.options[0]!, blockers, "Fall")).toBe(`1 schedule · ${detail}`);
     expect(swiftTooClose(a, b, 15)).toBe(reason === "travelTime");
     if (reason === "travelTime") {
       p.minimumBreakStrength = "preferred";

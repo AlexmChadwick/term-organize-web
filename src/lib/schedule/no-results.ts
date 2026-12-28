@@ -120,11 +120,11 @@ export const ScheduleNoResultsText = {
       } else if (blockers.filteredOut.some((filtered) => sameKey(filtered, key))) {
         parts.push(key.pinnedCRN ? `your rules exclude CRN ${key.pinnedCRN}` : `your rules rule out every ${keyId(key)} section`);
       }
-    }
-    const only = option.courses[0];
-    if (option.courses.length === 1 && only) {
-      const clashes = blockers.clashes(only);
-      if (clashes.length > 0) parts.push(`overlaps ${ScheduleNoResultsText.list(clashes)}`);
+      const name = ScheduleNoResultsText.list([key]);
+      const overlaps = blockers.clashes(key, "overlap");
+      const walks = blockers.clashes(key, "travelTime");
+      if (overlaps.length) parts.push(`${name} overlaps ${ScheduleNoResultsText.list(overlaps)}`);
+      if (walks.length) parts.push(`not enough travel time between ${name} and ${ScheduleNoResultsText.list(walks)}`);
     }
     return parts.join(" · ");
   },
@@ -194,8 +194,9 @@ export const ScheduleNoResultsText = {
 };
 
 function pairReason(pair: ConflictPair, diagnostics: ScheduleDiagnostics): NoResultsReason {
-  const first = keyId(pair.first);
-  const second = keyId(pair.second);
+  const repeated = sameKey(pair.first, pair.second);
+  const first = repeated ? ScheduleNoResultsText.list([pair.first]) : keyId(pair.first);
+  const second = repeated ? ScheduleNoResultsText.list([pair.second]) : keyId(pair.second);
   if (pair.reason === "travelTime") {
     const minutes = diagnostics.preferences.minimumBreakMinutes;
     return {
