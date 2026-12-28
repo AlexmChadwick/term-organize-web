@@ -26,6 +26,8 @@ test("apply an alternative generated week and keep the pinned section after relo
 
   await page.getByRole("button", { name: "Generate schedules" }).click();
   await expect(page.getByText(/^Option 1 of /)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Generate schedules" })).toBeFocused();
+  await expect(page.getByRole("status").filter({ hasText: /schedules fit/ })).toBeVisible();
   const preview = page.getByText(/CS 3000 31308 · CS 3200 \d{5}/);
   const first = await preview.innerText();
   await page.getByRole("button", { name: "Next", exact: true }).click();
@@ -36,6 +38,7 @@ test("apply an alternative generated week and keep the pinned section after relo
 
   await page.getByRole("button", { name: "Use this week" }).click();
   await expect(databases).toHaveValue(crn);
+  await expect(page.getByRole("status").filter({ hasText: "Applied option 2" })).toBeVisible();
   await page.reload();
   await expect(algorithms).toHaveValue("31308");
   await expect(databases).toHaveValue(crn);
@@ -87,4 +90,40 @@ test("the weekly schedule scrolls independently and its meetings have visible ke
     await expect(meeting).toHaveCSS("outline-style", "solid");
     await expect(meeting).toBeInViewport({ ratio: 0.95 });
   }
+});
+
+test("course selection and blocked time edits retain keyboard focus and expose toggle states", async ({ page }) => {
+  const search = page.getByLabel("Add a course");
+  await search.fill("CS 3000");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: /^CS 3000 ·/ })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(search).toBeFocused();
+
+  const section = page.getByRole("combobox", { name: "Section for CS 3000" });
+  await section.focus();
+  await section.selectOption("31308");
+  await expect(section).toBeFocused();
+  await expect(page.getByRole("checkbox", { name: "Required for CS 3000, CRN 31308" })).toBeChecked();
+  await page.getByRole("button", { name: "Remove CS 3000, CRN 31308 from schedule" }).press("Enter");
+  await expect(search).toBeFocused();
+
+  const add = page.getByRole("button", { name: "Add blocked time" });
+  await add.press("Enter");
+  await expect(page.getByRole("textbox", { name: "Blocked time name 1" })).toBeFocused();
+  const days = page.getByRole("group", { name: "Blocked days" });
+  await expect(days).toHaveAccessibleDescription("Choose at least one day.");
+  const day = days.getByRole("button", { name: "Tue" });
+  await day.press("Space");
+  await expect(day).toHaveAttribute("aria-pressed", "true");
+  const end = page.getByLabel("Ends", { exact: true });
+  await end.fill("15:00");
+  await expect(end).toHaveAttribute("aria-invalid", "true");
+  await expect(end).toHaveAccessibleDescription("It has to end after it starts.");
+  await page.getByRole("button", { name: "Delete blocked time 1" }).press("Enter");
+  await expect(add).toBeFocused();
+  const off = page.getByRole("button", { name: "Fri off" });
+  await off.press("Space");
+  await expect(off).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("combobox", { name: "How strict for days off" })).toBeVisible();
 });

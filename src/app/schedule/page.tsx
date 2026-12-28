@@ -29,6 +29,7 @@ import { useMemo, useRef, useState } from "react";
 export default function SchedulePage() {
   const app = useApp();
   const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode, catalogStatus, catalogDetail, catalogError } = app;
+  const courseSearch = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
   const [message, setMessage] = useState<string | null>(null);
@@ -138,7 +139,7 @@ export default function SchedulePage() {
 
   if (!index) {
     return (
-      <p className="text-muted">
+      <p role="status" className="text-muted">
         {catalogStatus === "building"
           ? (catalogDetail ?? "Downloading every section of this term from Banner…")
           : catalogStatus === "error"
@@ -223,14 +224,15 @@ export default function SchedulePage() {
         <div className="flex flex-wrap gap-2">
           {user.plans
             .filter((item) => item.termCode === termCode)
-            .map((item) => (
+            .map((item, position) => (
               <button
                 key={item.id}
-                className={`chip ${item.isPrimary ? "border-accent text-accent" : ""}`}
+                className="chip"
+                aria-pressed={item.id === active?.id}
                 type="button"
                 onClick={() => updateUser((prev) => ({ ...prev, plans: prev.plans.map((plan) => (plan.termCode === termCode ? { ...plan, isPrimary: plan.id === item.id } : plan)) }))}
               >
-                {item.name}
+                {item.name?.trim() || `Plan ${position + 1}`}
               </button>
             ))}
         </div>
@@ -251,13 +253,23 @@ export default function SchedulePage() {
             </label>
             <label className="label mt-3">
               Add a course
-              <TextInput value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS 3000 or fundies" />
+              <TextInput ref={courseSearch} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS 3000 or fundies" />
             </label>
+            <p role="status" className="sr-only">
+              {query.trim().length >= 2 ? (hits.length ? `${hits.length} course suggestion${hits.length === 1 ? "" : "s"}` : "No matching courses.") : null}
+            </p>
             {hits.length ? (
               <ul className="mt-2 grid gap-1 text-sm">
                 {hits.map((hit) => (
                   <li key={hit.id}>
-                    <button className="w-full rounded-xl px-2 py-1 text-left hover:bg-surface-2" type="button" onClick={() => add({ subject: hit.course.subject, number: hit.course.number })}>
+                    <button
+                      className="w-full rounded-xl px-2 py-1 text-left hover:bg-surface-2"
+                      type="button"
+                      onClick={() => {
+                        add({ subject: hit.course.subject, number: hit.course.number });
+                        courseSearch.current?.focus();
+                      }}
+                    >
                       {hit.course.subject} {hit.course.number} · {hit.course.title}
                     </button>
                   </li>
@@ -272,6 +284,7 @@ export default function SchedulePage() {
                   const target = current();
                   suggestions[0]!.courses.forEach((key, index) => add(key, suggestions[0]!.crns?.[index]));
                   updatePlan(target.id, (item) => item);
+                  courseSearch.current?.focus();
                 }}
               >
                 Autofill {suggestions[0].title}
@@ -288,14 +301,23 @@ export default function SchedulePage() {
                 const sections = index.sectionsOf(course.key);
                 const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
                 const color = courseColorAt(course.colorIndex);
+                const row = course.pinnedCRN ? `${keyId(course.key)}, CRN ${course.pinnedCRN}` : keyId(course.key);
                 return (
-                  <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
+                  <li key={`${keyId(course.key)}-${courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
                     <div className="flex items-start justify-between gap-2">
                       <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
                         {keyId(course.key)}
                         {course.pinnedCRN ? <span className="text-muted"> · CRN {course.pinnedCRN}</span> : null}
                       </Link>
-                      <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections))}>
+                      <button
+                        className="shrink-0 text-sm text-muted"
+                        type="button"
+                        aria-label={`Remove ${row} from schedule`}
+                        onClick={() => {
+                          updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections));
+                          courseSearch.current?.focus();
+                        }}
+                      >
                         Remove
                       </button>
                     </div>
@@ -303,6 +325,7 @@ export default function SchedulePage() {
                     {courseCpsNote(sections) ? <p className="text-xs text-muted">{courseCpsNote(sections)}</p> : null}
                     {rowIsVariable(course) ? (
                       <CreditStepper
+                        courseLabel={row}
                         credits={course.credits ?? course.creditLow!}
                         low={course.creditLow!}
                         high={course.creditHigh!}
@@ -312,6 +335,7 @@ export default function SchedulePage() {
                     <label className="mt-1 flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"
+                        aria-label={`Required for ${row}`}
                         checked={course.isRequired}
                         onChange={(event) => updatePlan(active!.id, (item) => ({ ...item, courses: item.courses.map((entry, index) => (index === courseIndex ? { ...entry, isRequired: event.target.checked } : entry)) }))}
                       />
@@ -321,6 +345,7 @@ export default function SchedulePage() {
                       Section
                       <select
                         className="select"
+                        aria-label={`Section for ${row}`}
                         value={chosen?.crn ?? ""}
                         onChange={(event) => {
                           const crn = event.target.value;
@@ -558,7 +583,8 @@ export default function SchedulePage() {
                 return (
                   <button
                     key={label}
-                    className={`chip ${on ? "border-accent text-accent" : ""}`}
+                    className="chip"
+                    aria-pressed={on}
                     type="button"
                     onClick={() =>
                       updatePlan(current().id, (item) => {
@@ -581,10 +607,10 @@ export default function SchedulePage() {
               <input type="checkbox" checked={active?.filters.hideFullSections ?? false} onChange={(event) => updatePlan(current().id, (item) => ({ ...item, filters: { ...item.filters, hideFullSections: event.target.checked } }))} />
               Hide full sections
             </label>
-            <Button type="button" onClick={run} disabled={generating}>
+            <Button type="button" onClick={run} aria-disabled={generating}>
               {generating ? "Generating schedules…" : "Generate schedules"}
             </Button>
-            {message ? <p className="text-sm text-muted">{message}</p> : null}
+            <p role="status" className="text-sm text-muted empty:sr-only">{message}</p>
             {emptyHelp && results && results.schedules.length === 0 ? (
               <EmptyGeneration help={emptyHelp} termLabel={termName(index.catalog.term)} onOptional={makeOptional} degree={degreePlan} semesterID={matchingSemester?.id ?? null} index={index} onMove={applyScheduleMove} />
             ) : null}
@@ -594,7 +620,10 @@ export default function SchedulePage() {
                 rank={Math.min(picked, results.schedules.length - 1)}
                 total={results.schedules.length}
                 onPick={setPicked}
-                onUse={(crns) => updatePlan(current().id, (item) => applyGeneratedCRNs(item, crns, (crn) => index.sectionByCRN(crn)))}
+                onUse={(crns) => {
+                  updatePlan(current().id, (item) => applyGeneratedCRNs(item, crns, (crn) => index.sectionByCRN(crn)));
+                  setMessage(`Applied option ${picked + 1} to your schedule.`);
+                }}
               />
             ) : null}
           </section>
@@ -647,7 +676,7 @@ function ScheduleOption({
   return (
     <div className="rounded-2xl border border-line p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <strong>
+        <strong aria-live="polite" aria-atomic="true">
           Option {rank + 1} of {total}
         </strong>
         <span className="text-sm text-muted">
@@ -663,10 +692,10 @@ function ScheduleOption({
       </ul>
       <p className="mt-1 text-sm text-muted">{schedule.sections.map((section) => `${section.subject} ${section.number} ${section.crn}`).join(" · ")}</p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button className="tiny" type="button" onClick={() => onPick(Math.max(0, rank - 1))} disabled={rank === 0}>
+        <Button className="tiny" type="button" onClick={() => onPick(Math.max(0, rank - 1))} aria-disabled={rank === 0}>
           Previous
         </Button>
-        <Button className="tiny" type="button" onClick={() => onPick(Math.min(total - 1, rank + 1))} disabled={rank >= total - 1}>
+        <Button className="tiny" type="button" onClick={() => onPick(Math.min(total - 1, rank + 1))} aria-disabled={rank >= total - 1}>
           Next
         </Button>
         <Button className="tiny" type="button" onClick={() => onUse(schedule.crns)}>
@@ -761,6 +790,15 @@ function blocksFromBlocked(blocks: BlockedTime[]) {
 }
 
 function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onChange: (next: BlockedTime[]) => void }) {
+  const addButton = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<string | null>(null);
+
+  function addBlock() {
+    const id = newId();
+    pendingFocus.current = id;
+    onChange([...blocks, { id, label: "", days: 0, start: 17 * 60, end: 19 * 60, strength: "required", isEnabled: true }]);
+  }
+
   function patch(id: string, change: Partial<BlockedTime>) {
     onChange(blocks.map((block) => (block.id === id ? { ...block, ...change } : block)));
   }
@@ -770,9 +808,20 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
         <h3 className="font-semibold">Blocked times</h3>
         <p className="text-sm text-muted">Classes won’t be scheduled over these. Think club meetings, work, a commute, or practice.</p>
       </div>
-      {blocks.map((block) => (
-        <div key={block.id} className="grid gap-2 rounded-xl border border-line p-3">
-          <TextInput aria-label="Blocked time name" value={block.label} placeholder="Name" onChange={(event) => patch(block.id, { label: event.target.value })} />
+      {blocks.map((block, index) => (
+        <div key={block.id} role="group" aria-label={`Blocked time ${index + 1}`} className="grid gap-2 rounded-xl border border-line p-3">
+          <TextInput
+            ref={(input) => {
+              if (input && pendingFocus.current === block.id) {
+                pendingFocus.current = null;
+                input.focus();
+              }
+            }}
+            aria-label={`Blocked time name ${index + 1}`}
+            value={block.label}
+            placeholder="Name"
+            onChange={(event) => patch(block.id, { label: event.target.value })}
+          />
           <div className="flex flex-wrap gap-1">
             {NAME_IDEAS.map((idea) => (
               <button key={idea} className="chip" type="button" onClick={() => patch(block.id, { label: idea })}>
@@ -780,17 +829,19 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div role="group" aria-label="Blocked days" aria-describedby={!block.days ? `days-warning-${index}` : undefined} className="flex flex-wrap gap-1">
             {DAY_SHORT.map((label, day) => {
               const on = (block.days & (1 << day)) !== 0;
               return (
-                <button key={label} className={`chip ${on ? "border-accent text-accent" : ""}`} type="button" onClick={() => patch(block.id, { days: (block.days ^ (1 << day)) as BlockedTime["days"] })}>
-                  {on ? `${label} blocked` : label}
+                <button key={label} className="chip" aria-pressed={on} type="button" onClick={() => patch(block.id, { days: (block.days ^ (1 << day)) as BlockedTime["days"] })}>
+                  {label}
                 </button>
               );
             })}
           </div>
-          {block.days === 0 ? <p className="text-sm text-warn">Choose at least one day.</p> : null}
+          <p id={`days-warning-${index}`} role="status" className="text-sm text-warn empty:sr-only">
+            {block.days === 0 ? "Choose at least one day." : null}
+          </p>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="label">
               Starts
@@ -811,6 +862,8 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
               <input
                 className="field"
                 type="time"
+                aria-invalid={block.end <= block.start}
+                aria-describedby={block.end <= block.start ? `time-warning-${index}` : undefined}
                 value={minutesToTime(block.end)}
                 onChange={(event) => {
                   const minutes = timeToMinutes(event.target.value);
@@ -820,7 +873,9 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
               />
             </label>
           </div>
-          {block.end <= block.start ? <p className="text-sm text-warn">It has to end after it starts.</p> : null}
+          <p id={`time-warning-${index}`} role="status" className="text-sm text-warn empty:sr-only">
+            {block.end <= block.start ? "It has to end after it starts." : null}
+          </p>
           <label className="label">
             Classes during this time
             <select className="select" value={block.strength} onChange={(event) => patch(block.id, { strength: event.target.value as BlockedTime["strength"] })}>
@@ -838,16 +893,20 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
             Use this blocked time
           </label>
           {!block.isEnabled ? <p className="text-sm text-muted">Turned off, it is kept but ignored.</p> : null}
-          <Button variant="ghost" type="button" onClick={() => onChange(blocks.filter((item) => item.id !== block.id))}>
+          <Button
+            variant="ghost"
+            type="button"
+            aria-label={`Delete blocked time ${index + 1} ${block.label}`.trim()}
+            onClick={() => {
+              addButton.current?.focus();
+              onChange(blocks.filter((item) => item.id !== block.id));
+            }}
+          >
             Delete blocked time
           </Button>
         </div>
       ))}
-      <Button
-        variant="soft"
-        type="button"
-        onClick={() => onChange([...blocks, { id: newId(), label: "", days: 0, start: 17 * 60, end: 19 * 60, strength: "required", isEnabled: true }])}
-      >
+      <Button ref={addButton} variant="soft" type="button" onClick={addBlock}>
         Add blocked time
       </Button>
     </div>
@@ -865,6 +924,7 @@ function InstructorNames({
   names: string[];
   onChange: (names: string[]) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState("");
   return (
     <div className="grid gap-1">
@@ -872,13 +932,23 @@ function InstructorNames({
       {names.length ? (
         <div className="flex flex-wrap gap-1">
           {names.map((name) => (
-            <button key={name} className="chip" type="button" onClick={() => onChange(names.filter((item) => item !== name))}>
+            <button
+              key={name}
+              className="chip"
+              type="button"
+              aria-label={`Remove ${name} from ${label}`}
+              onClick={() => {
+                input.current?.focus();
+                onChange(names.filter((item) => item !== name));
+              }}
+            >
               {name} ×
             </button>
           ))}
         </div>
       ) : null}
       <TextInput
+        ref={input}
         aria-label={label}
         value={draft}
         placeholder={placeholder}
