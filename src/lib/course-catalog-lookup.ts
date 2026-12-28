@@ -14,10 +14,9 @@ import { CatalogIndex } from "@/lib/catalog-index";
 import { listStoredTermCodes, loadBestCatalog } from "@/lib/catalog-store";
 import { CourseAttributeRepository } from "@/lib/degree/attributes";
 import type { EquivalenceSuggestion } from "@/lib/degree/suggestions";
-import { CourseInfoRepository, CourseInfoStore, type CourseInfo } from "@/lib/course-info";
+import { CourseInfoRepository, CourseInfoStore, type CourseInfo, type CourseLookupPlan } from "@/lib/course-info";
 import type { CourseKey } from "@/lib/models";
 import { keyId } from "@/lib/models";
-import type { DegreePlan } from "@/lib/requirements";
 
 const directory = path.join(process.cwd(), "data", "built");
 
@@ -95,7 +94,7 @@ export function lookupCourseCatalog(input: {
   keys: readonly CourseKey[];
   withAttributes: boolean;
   suggest: boolean;
-  plan: DegreePlan | null;
+  plan: CourseLookupPlan | null;
   catalogTitles: Readonly<Record<string, string>>;
   alsoComparing: readonly CourseKey[];
 }): Promise<CourseCatalogLookup> {
@@ -106,7 +105,7 @@ async function lookupCourseCatalogOnce(input: {
   keys: readonly CourseKey[];
   withAttributes: boolean;
   suggest: boolean;
-  plan: DegreePlan | null;
+  plan: CourseLookupPlan | null;
   catalogTitles: Readonly<Record<string, string>>;
   alsoComparing: readonly CourseKey[];
 }): Promise<CourseCatalogLookup> {

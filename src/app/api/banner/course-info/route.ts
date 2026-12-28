@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
+import type { CourseLookupPlan } from "@/lib/course-info";
 import { parseCourseKey, type CourseKey } from "@/lib/models";
-import type { DegreePlan } from "@/lib/requirements";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -15,9 +15,9 @@ function courseKey(value: unknown): CourseKey | null {
   return parseCourseKey(`${record.subject} ${record.number}`);
 }
 
-function asPlan(value: unknown): DegreePlan | null {
+function asPlan(value: unknown): CourseLookupPlan | null {
   if (!value || typeof value !== "object") return null;
-  const plan = value as DegreePlan;
+  const plan = value as CourseLookupPlan;
   if (!Array.isArray(plan.completed) || !Array.isArray(plan.terms)) return null;
   if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
   return plan;

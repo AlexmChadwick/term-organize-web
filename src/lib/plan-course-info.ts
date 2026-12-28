@@ -12,6 +12,7 @@
 "use client";
 
 import type { CatalogIndex } from "@/lib/catalog-index";
+import type { CourseLookupPlan } from "@/lib/course-info";
 import { courseAttributes, type DegreeCourseAttributes } from "@/lib/degree/nupath";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
@@ -97,21 +98,25 @@ function needsCourse(id: string, now: number): boolean {
   return age > 5 * 60_000;
 }
 
+/** Keep import headers, notes and non-course lines in the browser. */
+function lookupPlan(plan: DegreePlan | null | undefined): CourseLookupPlan | null {
+  if (!plan) return null;
+  const courses = (rows: DegreePlan["completed"]) => rows.flatMap(({ key, title }) => key ? [{ key, title }] : []);
+  return {
+    completed: courses(plan.completed),
+    terms: plan.terms.map((term) => ({ courses: courses(term.courses) })),
+    courseEquivalences: plan.courseEquivalences.map(({ course, countsAs }) => ({ course, countsAs })),
+  };
+}
+
 export function factsSignature(request: CourseFactsRequest): string {
-  const titles: Record<string, string> = {};
-  if (request.plan) {
-    for (const course of [...request.plan.completed, ...request.plan.terms.flatMap((term) => term.courses)]) {
-      if (course.key && course.title.trim()) titles[keyId(course.key)] = course.title;
-    }
-  }
   return JSON.stringify({
     keys: request.keys.map((key) => keyId(key)).sort(),
     attributes: request.attributes,
     suggest: request.suggest,
-    equiv: request.plan?.courseEquivalences ?? [],
+    plan: lookupPlan(request.plan),
     catalogTitles: request.catalogTitles ?? {},
     also: (request.alsoComparing ?? []).map((key) => keyId(key)).sort(),
-    titles,
   });
 }
 
@@ -256,7 +261,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
         keys: request.keys.map((key) => ({ subject: key.subject, number: key.number })),
         attributes: request.attributes,
         suggest: request.suggest,
-        plan: request.plan ?? null,
+        plan: lookupPlan(request.plan),
         catalogTitles: request.catalogTitles ?? {},
         alsoComparing: (request.alsoComparing ?? []).map((key) => ({ subject: key.subject, number: key.number })),
       }),

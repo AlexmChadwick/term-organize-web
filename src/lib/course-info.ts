@@ -29,7 +29,15 @@ import {
   type Requisite,
   type Term,
 } from "@/lib/models";
-import type { DegreePlan } from "@/lib/requirements";
+import type { CourseEquivalenceDeclaration, DegreePlanCourse } from "@/lib/requirements";
+
+/** The course catalog only needs course titles and declared equivalences from a plan. */
+type LookupCourse = Pick<DegreePlanCourse, "key" | "title">;
+export interface CourseLookupPlan {
+  completed: LookupCourse[];
+  terms: { courses: LookupCourse[] }[];
+  courseEquivalences: Pick<CourseEquivalenceDeclaration, "course" | "countsAs">[];
+}
 
 /** What one term's catalog says about a course, whether or not it has sections. */
 export interface CourseInfo {
@@ -438,7 +446,7 @@ export class CourseInfoStore {
   }
 
   /** Banner and cross-listed equivalences, plus the ones `plan` declares. */
-  equivalences(plan: DegreePlan | null): CourseEquivalences {
+  equivalences(plan: CourseLookupPlan | null): CourseEquivalences {
     if (!plan) return this.derived;
     return this.derived.merging(equivalencesFromDeclarations(plan.courseEquivalences));
   }
@@ -497,7 +505,7 @@ export class CourseInfoStore {
    */
   equivalenceSuggestions(
     key: CourseKey,
-    plan: DegreePlan | null = null,
+    plan: CourseLookupPlan | null = null,
     catalogTitles: Readonly<Record<string, string>> = {},
     alsoComparing: readonly CourseKey[] = [],
     limit = 3,
@@ -553,7 +561,7 @@ export class CourseInfoStore {
     this.version += 1;
   }
 
-  private titleOf(key: CourseKey, catalogTitles: Readonly<Record<string, string>>, plan: DegreePlan | null): string | null {
+  private titleOf(key: CourseKey, catalogTitles: Readonly<Record<string, string>>, plan: CourseLookupPlan | null): string | null {
     const fromCatalog = nilIfBlank(catalogTitles[keyId(key)]);
     if (fromCatalog) return fromCatalog;
     const fromInfo = nilIfBlank(this.infos.get(keyId(key))?.title);
