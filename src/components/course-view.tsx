@@ -69,7 +69,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   if (missingFromTerm && !hasLiveSections) {
     if (status === "idle" || status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
     return (
-      <CatalogEntry
+      <AbsentCourse
         courseKey={key}
         term={term}
         termLabel={termLabel}
@@ -172,20 +172,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
           ) : (
             <p className="mt-2 text-sm text-muted">None listed.</p>
           )}
-          <h3 className="mt-5 font-semibold">Prerequisite for</h3>
-          {dependents.length ? (
-            <ul className="mt-2 grid gap-1 text-sm">
-              {dependents.map((item) => (
-                <li key={keyId(item)}>
-                  <Link className="underline" href={courseHref(term, item)}>
-                    {keyId(item)} {index?.course(item)?.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-2 text-sm text-muted">No later course in this snapshot lists it.</p>
-          )}
+          <DependentCourses term={term} dependents={dependents} titleFor={(item) => index?.course(item)?.title} />
         </section>
       </div>
 
@@ -202,6 +189,37 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
         ) : null}
       </section>
     </div>
+  );
+}
+
+function DependentCourses({
+  term,
+  dependents,
+  titleFor,
+  heading: Heading = "h3",
+}: {
+  term: string;
+  dependents: CourseKey[];
+  titleFor?: (key: CourseKey) => string | undefined;
+  heading?: "h2" | "h3";
+}) {
+  return (
+    <>
+      <Heading className="mt-5 font-semibold">Prerequisite for</Heading>
+      {dependents.length ? (
+        <ul className="mt-2 grid gap-1 text-sm">
+          {dependents.map((item) => (
+            <li key={keyId(item)}>
+              <Link className="underline" href={courseHref(term, item)}>
+                {[keyId(item), titleFor?.(item)].filter(Boolean).join(" ")}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-sm text-muted">No later course in this snapshot lists it.</p>
+      )}
+    </>
   );
 }
 
@@ -333,7 +351,7 @@ export function SectionDetails({ term, section }: { term: string; section: Cours
   );
 }
 
-function CatalogEntry({
+export function AbsentCourse({
   courseKey,
   term,
   termLabel,
@@ -395,54 +413,42 @@ function CatalogEntry({
             ) : (
               <p className="mt-2 text-sm text-muted">None listed.</p>
             )}
-            <h3 className="mt-5 font-semibold">Prerequisite for</h3>
-            {dependents.length ? (
-              <ul className="mt-2 grid gap-1 text-sm">
-                {dependents.map((item) => (
-                  <li key={keyId(item)}>
-                    <Link className="underline" href={courseHref(term, item)}>
-                      {keyId(item)}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-sm text-muted">No later course in this snapshot lists it.</p>
-            )}
+            <DependentCourses term={term} dependents={dependents} />
           </section>
         </div>
-      </div>
-    );
-  }
-  if (state === "failed") {
-    return (
-      <div className="card p-5">
-        <h1 className="text-balance text-2xl font-semibold">{code} isn&apos;t offered in {termLabel}</h1>
-        <p className="mt-2 text-muted">
-          {stillFailing
-            ? "Banner's course catalog still isn't answering. Try again in a minute."
-            : "Banner's course catalog didn't answer, so the course's details couldn't be checked."}
-        </p>
-        <Button
-          className="mt-3"
-          type="button"
-          onClick={() => {
-            onRetry();
-            setStillFailing(true);
-          }}
-        >
-          Try again
-        </Button>
       </div>
     );
   }
   return (
     <div className="card p-5">
       <h1 className="text-balance text-2xl font-semibold">{code} isn&apos;t offered in {termLabel}</h1>
-      <p className="mt-2 text-muted">Banner&apos;s recent course catalogs don&apos;t list it either, so the course code may have changed.</p>
-      <Link className="btn mt-3 inline-flex" href={`/search?q=${encodeURIComponent(code)}`}>
-        Search for {code}
-      </Link>
+      {state === "failed" ? (
+        <>
+          <p className="mt-2 text-muted">
+            {stillFailing
+              ? "Banner's course catalog still isn't answering. Try again in a minute."
+              : "Banner's course catalog didn't answer, so the course's details couldn't be checked."}
+          </p>
+          <Button
+            className="mt-3"
+            type="button"
+            onClick={() => {
+              onRetry();
+              setStillFailing(true);
+            }}
+          >
+            Try again
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="mt-2 text-muted">Banner&apos;s recent course catalogs don&apos;t list it either, so the course code may have changed.</p>
+          <Link className="btn mt-3 inline-flex" href={`/search?q=${encodeURIComponent(code)}`}>
+            Search for {code}
+          </Link>
+        </>
+      )}
+      {dependents.length ? <DependentCourses term={term} dependents={dependents} heading="h2" /> : null}
     </div>
   );
 }
