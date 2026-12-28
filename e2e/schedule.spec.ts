@@ -88,6 +88,44 @@ test("the grid, clipboard and downloads agree after a saved pin changes course",
   await expect(page.locator('.week a[href="/section/202730/30257"]').first()).toBeVisible();
 });
 
+test("failed exports offer readable feedback and manual registration on both copy buttons", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const algorithms = await addCourse(page, "CS 3000");
+  const databases = await addCourse(page, "CS 3200");
+  await algorithms.selectOption("31308");
+  await databases.selectOption("37966");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: {
+      writeText: () => Promise.reject(new DOMException("Permission denied", "NotAllowedError")),
+    } });
+    HTMLCanvasElement.prototype.toBlob = (callback) => callback(null);
+  });
+  const copy = page.getByRole("button", { name: "Copy CRNs" });
+  const fallback = page.getByRole("textbox", { name: "Registration CRNs" });
+  const status = page.getByRole("status");
+  await copy.click();
+  await expect(status.filter({ hasText: "Select and copy the CRNs below" })).toBeVisible();
+  await expect(fallback).toHaveValue("31308\n37966");
+  await fallback.focus();
+  expect(await fallback.evaluate((field: HTMLTextAreaElement) =>
+    field.value.slice(field.selectionStart, field.selectionEnd))).toBe("31308\n37966");
+  await page.getByRole("button", { name: "Share image" }).click();
+  await expect(status.filter({ hasText: "Could not create the schedule image" })).toBeVisible();
+  await expect(fallback).toHaveCount(0);
+  await page.evaluate(() => {
+    HTMLAnchorElement.prototype.click = () => { throw new Error("Download denied"); };
+  });
+  await page.getByRole("button", { name: "Export .ics" }).click();
+  await expect(status.filter({ hasText: "Could not download the calendar" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Generate schedules" }).click();
+  await expect(copy).toHaveCount(2);
+  await copy.last().click();
+  await expect(fallback).toHaveValue("31308\n37966");
+  expect(errors).toEqual([]);
+});
+
 test("apply an alternative generated week and keep the pinned section after reload", async ({ page }) => {
   const algorithms = await addCourse(page, "CS 3000");
   const databases = await addCourse(page, "CS 3200");

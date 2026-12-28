@@ -9,14 +9,13 @@ import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
-import { calendarName, scheduleFileName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
-import { registrationText, shareImage } from "@/lib/schedule/export";
+import { ScheduleExports } from "@/components/schedule-exports";
 import { generateOffThread } from "@/lib/schedule/generate-client";
 import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
@@ -60,11 +59,6 @@ export default function SchedulePage() {
 
   const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
   const selected = resolved?.selectedSections ?? [];
-  const canExport = useMemo(() => !!resolved && exportableEventCount(resolved.selectedSections) > 0, [resolved]);
-  const exportNotice = selected.length
-    ? "Calendar export needs a dated weekly meeting or final exam."
-    : NOTHING_TO_EXPORT_NOTICE;
-
   const notices = useMemo(() => {
     if (!resolved) return [];
     return scheduleNotices(resolved, index ? termName(index.catalog.term) : termCode, !index);
@@ -391,33 +385,7 @@ export default function SchedulePage() {
             </section>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" disabled={!selected.length} onClick={() => copyCrns(selected)}>
-              Copy CRNs
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={!active || !canExport}
-              title={active && !canExport ? exportNotice : undefined}
-              onClick={() => {
-                if (!active || !canExport) return;
-                const name = calendarName(active.name, termName(index.catalog.term));
-                const contents = sectionsToICS(
-                  selected,
-                  name,
-                  active.id,
-                  undefined,
-                  (key) => index.course(key)?.title ?? index.sectionsOf(key)[0]?.title,
-                );
-                downloadText(scheduleFileName(name, "ics"), contents, "text/calendar");
-              }}
-            >
-              Export .ics
-            </Button>
-            {active && !canExport ? <p className="self-center text-sm text-muted">{exportNotice}</p> : null}
-            <Button type="button" variant="ghost" disabled={!selected.length} onClick={() => resolved && void shareImage(resolved, index.catalog.term)}>
-              Share image
-            </Button>
+            <ScheduleExports resolved={resolved} index={index} />
           </div>
 
           <section className="card grid gap-3 p-4">
@@ -661,9 +629,7 @@ function ScheduleOption({
         <Button className="tiny" type="button" onClick={() => onUse(schedule.crns)}>
           Use this week
         </Button>
-        <Button className="tiny" variant="ghost" type="button" onClick={() => copyCrns(schedule.sections)}>
-          Copy CRNs
-        </Button>
+        <ScheduleExports sections={schedule.sections} />
       </div>
     </div>
   );
@@ -719,10 +685,6 @@ function timeToMinutes(value: string): number | null {
   if (!value) return null;
   const [h, m] = value.split(":").map(Number);
   return (h || 0) * 60 + (m || 0);
-}
-
-async function copyCrns(sections: CourseSection[]) {
-  if (sections.length) await navigator.clipboard.writeText(registrationText(sections));
 }
 
 const BLOCKED_PAINT = { fill: "var(--blocked-fill)", stroke: "var(--blocked-stroke)", text: "var(--blocked-ink)" };

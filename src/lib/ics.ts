@@ -313,16 +313,18 @@ export function exportableEventCount(sections: CourseSection[]): number {
   return ics.split("\r\n").filter((line) => line === "BEGIN:VEVENT").length;
 }
 
-export function downloadText(
-  filename: string,
-  contents: string,
-  type: string,
-): void {
-  const blob = new Blob([contents], { type });
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function downloadText(filename: string, contents: string, type: string): void {
+  downloadBlob(filename, new Blob([contents], { type }));
 }

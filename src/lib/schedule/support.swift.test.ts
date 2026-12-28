@@ -571,12 +571,23 @@ describe("schedule picture", () => {
     const canvas = { height: 0, getContext: () => context, toBlob: (callback: BlobCallback) => callback(null) };
     vi.stubGlobal("document", { createElement: () => canvas });
     try {
-      await shareImage(resolved, term);
-      return { labels, fills, height: canvas.height / 3 };
+      const downloaded = await shareImage(resolved, term);
+      return { labels, fills, height: canvas.height / 3, downloaded };
     } finally {
       vi.unstubAllGlobals();
     }
   }
+
+  it("reports unavailable drawing contexts and failed PNG encoding", async () => {
+    const resolved = new ResolvedPlan(plan(["CS 3000"], ["A1"]), clashingIndex());
+    expect((await draw(resolved)).downloaded).toBe(false);
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+    try {
+      await expect(shareImage(resolved, term)).resolves.toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("prints the lecture and lab in their own rooms for Fall 2026 CIVE 2331", async () => {
     const catalog = await loadBundledCatalog("202710");

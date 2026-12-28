@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { calendarName, scheduleFileName } from "../ics";
+import { calendarName, downloadBlob, scheduleFileName } from "../ics";
 import {
   DAY_SHORT, courseColorAt, creditsLabel, dayCompactLabel, instructorLabel, keyId,
   meetingIsOnline, meetingLocation, meetingTimeLabel, scheduleSummary, sectionIsOnline, termName,
@@ -58,9 +58,9 @@ export function scheduleImage(resolved: ResolvedPlan, term: Term) {
   };
 }
 
-export async function shareImage(resolved: ResolvedPlan, term: Term) {
+export async function shareImage(resolved: ResolvedPlan, term: Term): Promise<boolean> {
   const { title, subtitle, filename, rows, blocks, days, startHour, endHour } = scheduleImage(resolved, term);
-  if (!rows.length) return;
+  if (!rows.length) return false;
   const columnWidth = Math.max(104, ...blocks.map((block) => block.columns * 72));
   const width = 84 + days.length * columnWidth;
   const hourHeight = 40;
@@ -73,7 +73,7 @@ export async function shareImage(resolved: ResolvedPlan, term: Term) {
   canvas.width = width * 3;
   canvas.height = height * 3;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return false;
   ctx.scale(3, 3);
   ctx.fillStyle = "#fffcf8";
   ctx.fillRect(0, 0, width, height);
@@ -117,11 +117,7 @@ export async function shareImage(resolved: ResolvedPlan, term: Term) {
     y += lines.length * lineHeight + rowGap;
   }
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) return;
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
+  if (!blob) return false;
+  downloadBlob(filename, blob);
+  return true;
 }
