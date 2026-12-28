@@ -36,7 +36,7 @@ export function SemesterMoves({
       ...plan.completed.flatMap((course) => (course.key ? [course.key] : [])),
       ...plan.terms.flatMap((term) => term.courses.flatMap((course) => (course.key ? [course.key] : []))),
     ];
-    const factsPromise = withTimeout(loadCourseFacts({ keys, attributes: false, suggest: false, plan }), 30_000, snapshotCourseFacts());
+    const factsPromise = withTimeout(loadCourseFacts({ keys, attributes: false, suggest: false }), 30_000, snapshotCourseFacts());
     void loadSemesterMoves({
       plan,
       termID,

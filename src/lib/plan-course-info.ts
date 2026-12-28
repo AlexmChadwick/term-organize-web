@@ -11,13 +11,17 @@
 
 "use client";
 
-import { CourseEquivalences } from "@/lib/equivalences";
+import type { CourseCatalogLookup } from "@/lib/course-catalog-lookup";
+import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
   decodeDismissed,
   DISMISSED_EQUIVALENCE_KEY,
   dismissPair,
   planCourseKeys,
+  planCourseTitles,
+  suggestionsForPlan,
+  uniquePlanKeys,
   type DegreeEquivalencePrompts,
   type EquivalenceSuggestion,
 } from "@/lib/degree/suggestions";
@@ -95,21 +99,35 @@ function needsCourse(id: string, now: number): boolean {
   return age > 5 * 60_000;
 }
 
+function declarationCodes(plan?: DegreePlan | null) {
+  return plan?.courseEquivalences.map(({ course, countsAs }) => [keyId(course), keyId(countsAs)]) ?? [];
+}
+
+// Build the wire format from course codes only. Even a nested key from a JSON import
+// can have extra properties, so never serialize a plan, a row, or a declaration directly.
+function lookupPayload(request: CourseFactsRequest) {
+  const requested = new Set(request.keys.map(keyId));
+  const candidates = request.suggest
+    ? uniquePlanKeys([...(request.plan ? planCourseKeys(request.plan) : []), ...(request.alsoComparing ?? [])])
+    : [];
+  return {
+    keys: [...requested],
+    attributes: request.attributes,
+    suggest: request.suggest,
+    attributeEquivalences: request.attributes ? declarationCodes(request.plan) : undefined,
+    alsoComparing: candidates.map(keyId).filter((id) => !requested.has(id) && !request.catalogTitles?.[id]?.trim()),
+  };
+}
+
 export function factsSignature(request: CourseFactsRequest): string {
-  const titles: Record<string, string> = {};
-  if (request.plan) {
-    for (const course of [...request.plan.completed, ...request.plan.terms.flatMap((term) => term.courses)]) {
-      if (course.key && course.title.trim()) titles[keyId(course.key)] = course.title;
-    }
-  }
   return JSON.stringify({
     keys: request.keys.map((key) => keyId(key)).sort(),
     attributes: request.attributes,
     suggest: request.suggest,
-    equiv: request.plan?.courseEquivalences ?? [],
+    equiv: declarationCodes(request.plan),
     catalogTitles: request.catalogTitles ?? {},
     also: (request.alsoComparing ?? []).map((key) => keyId(key)).sort(),
-    titles,
+    titles: request.suggest && request.plan ? planCourseTitles(request.plan) : {},
   });
 }
 
@@ -223,22 +241,10 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
     const res = await fetch("/api/banner/course-info", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        keys: request.keys.map((key) => ({ subject: key.subject, number: key.number })),
-        attributes: request.attributes,
-        suggest: request.suggest,
-        plan: request.plan ?? null,
-        catalogTitles: request.catalogTitles ?? {},
-        alsoComparing: (request.alsoComparing ?? []).map((key) => ({ subject: key.subject, number: key.number })),
-      }),
+      body: JSON.stringify(lookupPayload(request)),
     });
     if (!res.ok) throw new Error("Banner's course catalog did not answer.");
-    const body = (await res.json()) as {
-      courses?: { id: string; kind: CourseAnswer["kind"]; info?: CatalogEntry }[];
-      attributes?: (AttributeAnswer & { id: string })[];
-      equivalences?: CourseKey[][];
-      suggestions?: { id: string; suggestions: EquivalenceSuggestion[] }[];
-    };
+    const body = (await res.json()) as Partial<CourseCatalogLookup>;
     const stamp = Date.now();
     for (const course of body.courses ?? []) {
       memory.courses.set(course.id, { kind: course.kind, info: course.info });
@@ -249,10 +255,19 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
     }
     if (Array.isArray(body.equivalences)) memory.equivalenceGroups = body.equivalences;
     if (request.suggest) {
-      const returned = new Map((body.suggestions ?? []).map((entry) => [entry.id, entry.suggestions]));
+      const known = new CourseEquivalences(memory.equivalenceGroups).merging(equivalencesFromDeclarations(request.plan?.courseEquivalences ?? []));
       for (const key of request.keys) {
         const id = keyId(key);
-        memory.suggestions.set(id, returned.get(id) ?? []);
+        const evidence = body.evidence?.[id];
+        const suggestions = evidence ? suggestionsForPlan(evidence, {
+          retired: key,
+          plan: request.plan ?? null,
+          known,
+          catalogTitles: request.catalogTitles ?? {},
+          publicTitle: (candidate) => body.titles?.[keyId(candidate)],
+          alsoComparing: request.alsoComparing ?? [],
+        }) : [];
+        memory.suggestions.set(id, suggestions);
         memory.suggestionSignature.set(id, signature);
       }
     }

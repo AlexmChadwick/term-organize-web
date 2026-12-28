@@ -90,7 +90,7 @@ Free rooms are the classrooms with no meeting in the current snapshot at the tim
 
 Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
-Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
+Settings lets you change appearance and export or import schedules, plans, and saved courses as JSON. The browser saves these settings and records in `localStorage` and caches the catalog snapshot in IndexedDB.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
@@ -104,7 +104,18 @@ An instructor email is kept only when the domain is exactly `northeastern.edu` o
 
 Live Banner responses go through that filter. Bundled snapshots and catalogs cached on disk are normalized with the same filter when they are loaded or saved.
 
-There are no accounts or analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. The browser parses imported plans locally without uploading the file. Imported names and student IDs can be saved with the plan and included in PDF, text, and Settings JSON exports. Review files before sharing them. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+Student addresses such as `husky.neu.edu` are not stored with instructor emails.
+
+## Privacy
+
+There are no accounts or analytics. The browser reads imported PDFs and text files locally. Opening or editing a degree plan can trigger course lookups on the app server.
+
+- `POST /api/banner/course-info` sends course codes from completed and planned courses, any other codes needed for comparison, and flags for attributes and suggestions. NUpath lookups can include pairs of course codes you marked as equivalent. The browser compares course titles locally.
+- `POST /api/banner/offerings` sends course codes to check when courses are usually offered. The server can query Banner for public course information.
+
+These lookups exclude the imported file and filename, student name and ID, plan name, semester assignments, credits, and notes. The saved plan can include imported names and student IDs. Check PDF, text, and Settings JSON exports for those fields before sharing.
+
+If you turn on closed-browser seat alerts, the server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 
 ## Web Push seat alerts
 

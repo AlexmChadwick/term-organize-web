@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
 import { parseCourseKey, type CourseKey } from "@/lib/models";
-import type { DegreePlan } from "@/lib/requirements";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -9,28 +8,20 @@ export const maxDuration = 300;
 const KEY_LIMIT = 80;
 
 function courseKey(value: unknown): CourseKey | null {
+  if (typeof value === "string") return parseCourseKey(value);
   if (!value || typeof value !== "object") return null;
   const record = value as { subject?: unknown; number?: unknown };
   if (typeof record.subject !== "string" || typeof record.number !== "string") return null;
   return parseCourseKey(`${record.subject} ${record.number}`);
 }
 
-function asPlan(value: unknown): DegreePlan | null {
-  if (!value || typeof value !== "object") return null;
-  const plan = value as DegreePlan;
-  if (!Array.isArray(plan.completed) || !Array.isArray(plan.terms)) return null;
-  if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
-  return plan;
-}
-
-/** Catalog entries, NUpath attributes, and retired-course suggestions for courses the open term may not list. */
+/** Public catalog entries, NUpath attributes and evidence for local renumbering suggestions. */
 export async function POST(request: Request) {
   let body: {
     keys?: unknown;
     attributes?: unknown;
     suggest?: unknown;
-    plan?: unknown;
-    catalogTitles?: unknown;
+    attributeEquivalences?: unknown;
     alsoComparing?: unknown;
   };
   try {
@@ -42,7 +33,7 @@ export async function POST(request: Request) {
   const seen = new Set<string>();
   const rawKeys = Array.isArray(body.keys) ? body.keys : [];
   for (const item of rawKeys) {
-    const key = typeof item === "string" ? parseCourseKey(item) : courseKey(item);
+    const key = courseKey(item);
     if (!key) continue;
     const id = `${key.subject} ${key.number}`;
     if (seen.has(id)) continue;
@@ -52,16 +43,19 @@ export async function POST(request: Request) {
   }
   if (!keys.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
 
-  const catalogTitles: Record<string, string> = {};
-  if (body.catalogTitles && typeof body.catalogTitles === "object") {
-    for (const [id, title] of Object.entries(body.catalogTitles as Record<string, unknown>)) {
-      if (typeof title === "string" && title.trim()) catalogTitles[id] = title;
+  const attributeEquivalences: [CourseKey, CourseKey][] = [];
+  if (body.attributes === true && Array.isArray(body.attributeEquivalences)) {
+    for (const pair of body.attributeEquivalences) {
+      if (!Array.isArray(pair) || pair.length !== 2) continue;
+      const course = courseKey(pair[0]);
+      const countsAs = courseKey(pair[1]);
+      if (course && countsAs) attributeEquivalences.push([course, countsAs]);
     }
   }
   const alsoComparing: CourseKey[] = [];
-  if (Array.isArray(body.alsoComparing)) {
+  if (body.suggest === true && Array.isArray(body.alsoComparing)) {
     for (const item of body.alsoComparing) {
-      const key = typeof item === "string" ? parseCourseKey(item) : courseKey(item);
+      const key = courseKey(item);
       if (key) alsoComparing.push(key);
       if (alsoComparing.length >= 200) break;
     }
@@ -72,8 +66,7 @@ export async function POST(request: Request) {
       keys,
       withAttributes: body.attributes === true,
       suggest: body.suggest === true,
-      plan: asPlan(body.plan),
-      catalogTitles,
+      attributeEquivalences,
       alsoComparing,
     });
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
