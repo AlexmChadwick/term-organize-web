@@ -127,20 +127,30 @@ function extractBounds(text: string, draft: PreferenceDraft): string {
 }
 
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
-const AMOUNT = new RegExp("\\b(\\d+|" + Object.keys(NUMBER_WORDS).join("|") + ") (class(?:es)?|hours?(?: of class(?:es)?)?)\\b", "g");
+const AMOUNT = new RegExp("(?<!\\.)\\b(\\d+(?:\\.\\d+)?|" + Object.keys(NUMBER_WORDS).join("|") + ") (class(?:es)?|hours?(?: of class(?:es)?)?)\\b", "g");
 const AMOUNT_GROUP = new RegExp(AMOUNT.source + "(?: (?:and|or|&) " + AMOUNT.source + ")*", "g");
 const PER_DAY = /(?:per day|a day|each day|every day|in a day|in one day|daily|(?:on )?(?:the )?same day)\b/;
 const DAILY_PREFIX = new RegExp("\\b" + PER_DAY.source + "[,:]? (?:(?:max|at most|up to|no more than) )?$");
 const DAILY_SUFFIX = new RegExp("^ " + PER_DAY.source);
+const LONGER_PERIOD = /^ (?:weekly|(?:per|a|each|every|this|in a|for the) (?:week|term|semester))\b/;
 
 function dailyLimits(text: string) {
   const limits: Pick<PreferenceDraft, "maxClassesPerDay" | "maxHoursPerDay"> = {};
+  let consumed = 0;
   for (const group of text.matchAll(AMOUNT_GROUP)) {
-    // A single "per day" can qualify "2 classes and 4 hours", but not a term total elsewhere.
-    if (!DAILY_PREFIX.test(text.slice(0, group.index)) && !DAILY_SUFFIX.test(text.slice(group.index + group[0].length))) continue;
-    for (const [, word, unit] of group[0].matchAll(AMOUNT)) {
+    // Share a frequency within "2 classes and 4 hours per day". Once used as
+    // a suffix it cannot also introduce another amount after a comma.
+    const end = group.index + group[0].length;
+    const following = text.slice(end);
+    const suffix = following.match(DAILY_SUFFIX);
+    const daily = suffix || DAILY_PREFIX.test(text.slice(consumed, group.index));
+    consumed = end + (suffix?.[0].length ?? 0);
+    if (!daily) continue;
+    for (const amount of group[0].matchAll(AMOUNT)) {
+      if (amount.index + amount[0].length === group[0].length && LONGER_PERIOD.test(following)) continue;
+      const [, word, unit] = amount;
       const n = NUMBER_WORDS[word] ?? Number(word);
-      if (n >= 1 && n <= 8 && unit.startsWith("class")) limits.maxClassesPerDay = n;
+      if (Number.isInteger(n) && n >= 1 && n <= 8 && unit.startsWith("class")) limits.maxClassesPerDay = n;
       if (n >= 1 && n <= 12 && unit.startsWith("hour")) limits.maxHoursPerDay = n;
     }
   }
@@ -281,8 +291,8 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   summary.push(...blockNotes);
   if (draft.format) summary.push(draft.format === "inPerson" ? "In person" : draft.format === "online" ? "Online" : "Hybrid");
   if (draft.wantsLunchBreak) summary.push("Lunch break");
-  if (draft.maxClassesPerDay) summary.push(`Up to ${draft.maxClassesPerDay} classes a day`);
-  if (draft.maxHoursPerDay) summary.push(`Up to ${draft.maxHoursPerDay} hours a day`);
+  if (draft.maxClassesPerDay) summary.push(`Up to ${draft.maxClassesPerDay} ${draft.maxClassesPerDay === 1 ? "class" : "classes"} a day`);
+  if (draft.maxHoursPerDay) summary.push(`Up to ${draft.maxHoursPerDay} ${draft.maxHoursPerDay === 1 ? "hour" : "hours"} a day`);
   if (draft.layout) summary.push(draft.layout === "fewerDays" ? "Fewer days" : "Spread out");
   if (draft.breaks) summary.push(draft.breaks === "timeToWalk" ? "Time to walk" : "Avoid back-to-back classes");
   if (draft.seats) summary.push(draft.seats === "openSeatsOnly" ? "Open seats only" : "Waitlist OK");
@@ -464,7 +474,7 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences) 
   }
   if (draft.layout === "fewerDays" || draft.layout === "spreadOut") p.dayLayout = draft.layout;
   if (draft.maxClassesPerDay != null && draft.maxClassesPerDay >= 1 && draft.maxClassesPerDay <= 8) p.maxClassesPerDay = draft.maxClassesPerDay;
-  if (draft.maxHoursPerDay != null && draft.maxHoursPerDay >= 1 && draft.maxHoursPerDay <= 12) p.maxMinutesPerDay = draft.maxHoursPerDay * 60;
+  if (draft.maxHoursPerDay != null && draft.maxHoursPerDay >= 1 && draft.maxHoursPerDay <= 12) p.maxMinutesPerDay = Math.round(draft.maxHoursPerDay * 60);
   if (draft.breaks === "avoidBackToBack") p.breaks = "avoidBackToBack";
   if (draft.breaks === "timeToWalk") {
     p.breaks = "atLeast";

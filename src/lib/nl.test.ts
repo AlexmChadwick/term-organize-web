@@ -3,7 +3,7 @@ import { Day } from "./models";
 import { interpretPreferences } from "./nl";
 import { emptyPreferences } from "./preferences";
 import { filterReasonBit, preferenceRejectionBits } from "./schedule/preference-rules";
-import { section } from "./schedule/swift-fixtures";
+import { course, generate, section } from "./schedule/swift-fixtures";
 
 describe("natural language time bounds", () => {
   it.each([
@@ -409,14 +409,52 @@ describe("independent wishes", () => {
     expect(preferences.dayLayout).toBe("noPreference");
   });
 
-  it("keeps the saved class cap when only the hours have a daily limit", () => {
+  it.each([
+    "I take 5 classes this term, max 2 hours per day",
+    "2 hours per day, 5 classes this term",
+    "5 classes this term, 2 hours per day",
+    "2 hours per day, 5 classes",
+  ])("keeps the saved class cap in %s", (text) => {
     const base = emptyPreferences();
     base.maxClassesPerDay = 3;
-    const { preferences, draft, summary } = interpretPreferences("I take 5 classes this term, max 2 hours per day", base);
+    base.maxMinutesPerDay = 180;
+    const { preferences, draft, summary } = interpretPreferences(text, base);
     expect(preferences.maxClassesPerDay).toBe(3);
     expect(preferences.maxMinutesPerDay).toBe(120);
     expect(draft.maxClassesPerDay).toBeUndefined();
     expect(summary).toEqual(["Up to 2 hours a day"]);
+  });
+
+  it.each([
+    "2 classes per day, 4 hours a week",
+    "4 hours a week, 2 classes per day",
+    "daily max 2 classes and 4 hours per week",
+  ])("keeps the saved hour cap in %s", (text) => {
+    const base = emptyPreferences();
+    base.maxClassesPerDay = 3;
+    base.maxMinutesPerDay = 180;
+    const { preferences, draft, summary } = interpretPreferences(text, base);
+    expect(preferences.maxClassesPerDay).toBe(2);
+    expect(preferences.maxMinutesPerDay).toBe(180);
+    expect(draft.maxHoursPerDay).toBeUndefined();
+    expect(summary).toEqual(["Up to 2 classes a day"]);
+  });
+
+  it("enforces a fractional hour limit across courses down to the minute", () => {
+    const { preferences, summary } = interpretPreferences("2.5 hours per day");
+    expect(preferences.maxMinutesPerDay).toBe(150);
+    expect(summary).toEqual(["Up to 2.5 hours a day"]);
+    const first = course("CS", "3000", [section("1", "CS", "3000", [5], 9, 10.5)]);
+    const second = course("CS", "3200", [
+      section("2", "CS", "3200", [5], 11, 12),
+      section("3", "CS", "3200", [5], 11, 12 + 1 / 60),
+    ]);
+    expect(generate([first, second], preferences).schedules.map((week) => week.crns)).toEqual([["1", "2"]]);
+  });
+
+  it("uses singular units for one class and one hour", () => {
+    const { summary } = interpretPreferences("Max 1 class per day and 1 hour per day");
+    expect(summary).toEqual(["Up to 1 class a day", "Up to 1 hour a day"]);
   });
 
   it.each([
