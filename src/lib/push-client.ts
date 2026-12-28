@@ -1,6 +1,6 @@
 "use client";
 
-import type { WatchItem } from "@/lib/user";
+import { loadUserData, type WatchItem } from "@/lib/user";
 import type { WatchAlert } from "@/lib/watchlist";
 import { isPushRevision, pushPayload } from "./push-logic";
 import { isWatchItem } from "./watch-validation";
@@ -69,7 +69,7 @@ let updates = Promise.resolve();
 let lastRevision = 0;
 const revisionKey = "term-organize.push-revision";
 
-function nextRevision() {
+export function nextRevision() {
   lastRevision = Math.max(Date.now(), lastRevision + 1);
   try {
     const saved = Number(localStorage.getItem(revisionKey));
@@ -81,17 +81,17 @@ function nextRevision() {
   return lastRevision;
 }
 
-function queueUpdate<T>(change: (revision: number) => Promise<T>): Promise<T> {
-  const revision = nextRevision();
-  const result = updates.then(() => change(revision));
+function queueUpdate<T>(change: () => Promise<T>): Promise<T> {
+  const result = updates.then(change);
   updates = result.then(() => undefined, () => undefined);
   return result;
 }
 
 /** Turns on Web Push and stores the watched sections on this server. Returns an error string, or null. */
-export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+export async function enableClosedAlerts(): Promise<string | null> {
   const failed = "Could not save the push subscription.";
-  return queueUpdate(async revision => {
+  const revision = nextRevision();
+  return queueUpdate(async () => {
     const res = await fetch("/api/push/vapid", { signal: AbortSignal.timeout(syncTimeout) });
     const body = (await res.json()) as { configured?: boolean; publicKey?: string | null } | null;
     if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
@@ -105,21 +105,63 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     });
-    const saved = await syncSubscription(subscription, watchlist, intervalMinutes, revision);
+    const current = await requestChecks(subscription);
+    const { watchlist, preferences } = loadUserData();
+    const saved = await syncSubscription(subscription, watchlist, preferences.watchlistIntervalMinutes, revision, current?.revision ?? 0);
     return saved ? null : failed;
   }).catch(() => failed);
 }
 
-export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<WatchItem[] | null> {
+interface PushChecks {
+  revision: number;
+  watchlist: WatchItem[];
+  accepted: string[];
+}
+
+async function requestChecks(subscription: PushSubscription, checks?: WatchItem[]): Promise<PushChecks | null> {
+  const res = await fetch("/api/push/check", {
+    method: "POST",
+    signal: AbortSignal.timeout(syncTimeout),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ subscription: subscription.toJSON(), checks }),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Could not check the push subscription.");
+  const body = await res.json();
+  if ((body?.revision !== 0 && !isPushRevision(body?.revision)) ||
+      !Array.isArray(body.watchlist) || !body.watchlist.every(isWatchItem) ||
+      !Array.isArray(body.accepted) || !body.accepted.every((id: unknown) => typeof id === "string")) {
+    throw new Error("Invalid seat check response.");
+  }
+  return body;
+}
+
+/** A check never allocates an edit revision or replaces the subscription list. */
+export async function checkClosedAlerts(checks?: WatchItem[]): Promise<PushChecks | null> {
   if (!navigator.serviceWorker || !("PushManager" in window)) return null;
-  return bounded(queueUpdate(async revision => {
+  return bounded(queueUpdate(async () => {
     const subscription = await currentSubscription();
-    return subscription ? syncSubscription(subscription, watchlist, intervalMinutes, revision) : null;
+    return subscription ? requestChecks(subscription, checks) : null;
   })).catch(() => null);
 }
 
+/** Only the latest shared edit may publish membership, including after a reload. */
+export async function syncClosedAlerts(revision: number) {
+  if (!navigator.serviceWorker || !("PushManager" in window)) return null;
+  return queueUpdate(async () => {
+    const subscription = await currentSubscription();
+    if (!subscription) return null;
+    const current = await requestChecks(subscription);
+    if (!current || current.revision >= revision) return null;
+    const { watchRevision, watchlist, preferences } = loadUserData();
+    if (revision !== watchRevision || !preferences.backgroundRefreshEnabled) return null;
+    return syncSubscription(subscription, watchlist, preferences.watchlistIntervalMinutes, revision, current.revision);
+  }).catch(() => null);
+}
+
 export async function disableClosedAlerts(): Promise<void> {
-  await queueUpdate(async revision => {
+  const revision = nextRevision();
+  await queueUpdate(async () => {
     const subscription = await currentSubscription();
     if (!subscription) return;
     const endpoint = subscription.endpoint;
@@ -133,12 +175,12 @@ export async function disableClosedAlerts(): Promise<void> {
   }).catch(() => undefined);
 }
 
-async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number, revision: number) {
+async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number, revision: number, baseRevision: number) {
   const res = await fetch("/api/push/subscribe", {
     method: "POST",
     signal: AbortSignal.timeout(syncTimeout),
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist, intervalMinutes, revision }),
+    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist, intervalMinutes, revision, baseRevision }),
   });
   if (!res.ok) return null;
   const body = await res.json();

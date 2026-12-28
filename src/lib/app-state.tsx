@@ -18,13 +18,15 @@ import {
   newId,
   nextColorIndex,
   saveUserData,
+  STORAGE_KEY,
+  watchId,
   type SchedulePlan,
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
-import { displayWatchAlert, syncClosedAlerts } from "@/lib/push-client";
-import { compareCurrentWatches, fetchWatchlist } from "@/lib/watch-refresh";
-import { newWatchItem } from "@/lib/watchlist";
+import { checkClosedAlerts, displayWatchAlert, nextRevision, syncClosedAlerts } from "@/lib/push-client";
+import { compareCurrentWatches, fetchWatchlist, sameWatchBaseline } from "@/lib/watch-refresh";
+import { newWatchItem, withWatchCheck } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
@@ -99,14 +101,19 @@ function applyTheme(theme: ThemeChoice) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
-  const readyRef = useRef(false);
   const [user, setUserState] = useState<UserData>(emptyUserData());
-  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
-    setUserState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (readyRef.current) saveUserData(next);
-      return next;
-    });
+  // Use the shared snapshot at the point of the edit. React may replay state
+  // updaters, so keep storage and revision allocation outside those callbacks.
+  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData), source: "edit" | "check" = "edit") => {
+    const prev = loadUserData();
+    const next = typeof updater === "function" ? updater(prev) : updater;
+    if (next === prev) return;
+    if (source === "edit" && (prev.watchlist !== next.watchlist ||
+        prev.preferences.watchlistIntervalMinutes !== next.preferences.watchlistIntervalMinutes)) {
+      next.watchRevision = nextRevision();
+    }
+    saveUserData(next);
+    setUserState(next);
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -120,8 +127,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const stored = loadUserData();
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
-    readyRef.current = true;
-    setUser(stored);
+    setUserState(stored);
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY || event.key === null) setUserState(loadUserData());
+    };
+    window.addEventListener("storage", onStorage);
     const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) ?? "system";
     setThemeState(savedTheme);
     applyTheme(savedTheme);
@@ -129,12 +139,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    saveUserData(user);
-  }, [user, ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -417,24 +423,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  // Keep the last successful sync as a baseline if the next one is unavailable.
-  // A sync reply never replaces the user's current list of watches.
-  const pushChecks = useRef<UserData["watchlist"]>([]);
-  const syncWatches = useCallback(async () => {
-    const { preferences, watchlist } = userRef.current;
-    if (!preferences.backgroundRefreshEnabled) return [];
-    const saved = await syncClosedAlerts(watchlist, preferences.watchlistIntervalMinutes);
-    if (saved) pushChecks.current = saved;
-    return pushChecks.current;
-  }, []);
-
   const [watchCheckStatus, setWatchCheckStatus] = useState("");
   const [checkingWatches, setCheckingWatches] = useState(false);
   const pendingCheck = useRef<Promise<void> | null>(null);
   const refreshWatchlist = useCallback(() => {
     if (pendingCheck.current) return pendingCheck.current;
-    const start = userRef.current.watchlist;
+    const { watchlist: start, preferences } = loadUserData();
     const check = async () => {
+      const snapshot = preferences.backgroundRefreshEnabled && start.length ? await checkClosedAlerts() : null;
       const { live, failedTerms } = await fetchWatchlist(start, async (term, courses) => {
         const res = await fetch("/api/banner/watch", {
           method: "POST",
@@ -445,22 +441,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!res.ok || !Array.isArray(body.sections)) throw new Error("Seat check failed.");
         return body.sections;
       });
-      // A background check may have alerted while the tab was closed or suspended.
-      const saved = await syncWatches();
-      const current = userRef.current;
-      const outcome = compareCurrentWatches(start, current.watchlist, live, saved);
-      if (outcome.checkedTermCodes.length) {
-        setUser((prev) => ({
-          ...prev,
-          watchlist: prev.watchlist === current.watchlist
-            ? outcome.items
-            : compareCurrentWatches(start, prev.watchlist, live, saved).items,
-        }));
+      const outcome = compareCurrentWatches(start, loadUserData().watchlist, live, snapshot?.watchlist);
+      const submitted = snapshot?.watchlist.flatMap(item => {
+        const change = outcome.changes.get(watchId(item));
+        return change?.addedAt === item.addedAt ? [change] : [];
+      }) ?? [];
+      const saved = submitted.length ? await checkClosedAlerts(submitted) : null;
+      // A competing check may have won while Banner or the server was busy.
+      // Use its baseline and only announce openings this check actually claimed.
+      const rejected = new Set(saved ? submitted.map(watchId).filter(id => !saved.accepted.includes(id)) : []);
+      const applied = new Set<string>();
+      if (outcome.changes.size) {
+        const initial = new Map(start.map(item => [watchId(item), item]));
+        const confirmed = new Map(saved?.watchlist.map(item => [watchId(item), item]));
+        setUser(prev => {
+          const items = prev.watchlist.map(item => {
+            const id = watchId(item);
+            const change = outcome.changes.get(id);
+            if (!change || !sameWatchBaseline(initial.get(id), item)) return item;
+            const server = confirmed.get(id);
+            if (!rejected.has(id)) applied.add(id);
+            if (server?.addedAt === item.addedAt) return withWatchCheck(item, server);
+            return rejected.has(id) ? item : change;
+          });
+          return { ...prev, watchlist: items };
+        }, "check");
       }
-      const count = outcome.alerts.length;
-      if (count && current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      const alerts = outcome.alerts.filter(alert => applied.has(watchId(alert)));
+      const count = alerts.length;
+      if (count && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
         // Delivery is independent of the check, including its partial failure summary.
-        for (const alert of outcome.alerts) {
+        for (const alert of alerts) {
           void displayWatchAlert(alert).catch(() => undefined);
         }
       }
@@ -475,7 +486,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setCheckingWatches(false);
     });
     return pendingCheck.current;
-  }, [syncWatches]);
+  }, [setUser]);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
@@ -487,9 +498,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
-    if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncWatches();
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist, syncWatches]);
+    if (!ready || !user.preferences.backgroundRefreshEnabled || !user.watchRevision) return;
+    void syncClosedAlerts(user.watchRevision);
+  }, [ready, user.preferences.backgroundRefreshEnabled, user.watchRevision]);
 
   const value: AppContextValue = {
     ready,

@@ -52,7 +52,7 @@ afterEach(() => {
 
 it.each([1_050_000, 930_000])("orders checks independently of browser time %i and alerts on reopen", async browserTime => {
   const local = [newWatchItem(closed, term, browserTime)];
-  const first = await subscribe(request({ subscription, watchlist: local, revision: 1 }));
+  const first = await subscribe(request({ subscription, baseRevision: 0, watchlist: local, revision: 1 }));
   expect(first.status).toBe(200);
   const original = await first.json();
   expect(original.watchlist[0].checkVersion).toBe(1);
@@ -78,12 +78,12 @@ it.each([1_050_000, 930_000])("orders checks independently of browser time %i an
 
 it("rejects stale revisions across both routes and keeps the subscription cap", async () => {
   const watchlist = Array.from({ length: 41 }, (_, i) => ({ ...watch, crn: String(10000 + i) }));
-  const sync = (revision: unknown) => subscribe(request({ subscription, watchlist, revision }));
+  const sync = (revision: unknown) => subscribe(request({ subscription, baseRevision: 0, watchlist, revision }));
   expect((await sync(1)).status).toBe(200);
   expect((await loadPushSubscriptions())[0]?.watchlist).toHaveLength(40);
   expect((await sync("2")).status).toBe(400);
-  expect((await subscribe(request({ subscription, revision: 2, watchlist: [null] }))).status).toBe(400);
-  expect((await subscribe(request({ subscription, revision: 3, watchlist: [] }))).status).toBe(200);
+  expect((await subscribe(request({ subscription, baseRevision: 0, revision: 2, watchlist: [null] }))).status).toBe(400);
+  expect((await subscribe(request({ subscription, baseRevision: 1, revision: 3, watchlist: [] }))).status).toBe(200);
   expect((await sync(2)).status).toBe(409);
   expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([]);
   expect((await unsubscribe(request({ endpoint: subscription.endpoint, revision: 2 }))).status).toBe(409);
@@ -93,11 +93,24 @@ it("rejects stale revisions across both routes and keeps the subscription cap", 
 });
 
 it("only accepts checks for a known subscription and observed watch creation", async () => {
-  const initial = await subscribe(request({ subscription, watchlist: [{ ...watch, checkVersion: 99 }], revision: 1 }));
+  const initial = await subscribe(request({ subscription, baseRevision: 0, watchlist: [{ ...watch, checkVersion: 99 }], revision: 1 }));
   expect((await initial.json()).watchlist[0].checkVersion).toBe(1);
   expect((await check(request({ subscription, checks: [watch] }))).status).toBe(400);
   expect((await check(request({ subscription: { ...subscription, keys: { ...subscription.keys, auth: "other" } } }))).status).toBe(404);
   const checks = [{ ...watch, checkVersion: 1, addedAt: 2, lastSeatsRemaining: 5 }];
   const stale = await check(request({ subscription, checks }));
   expect(await stale.json()).toMatchObject({ accepted: [], watchlist: [{ lastSeatsRemaining: 0, checkVersion: 1 }] });
+});
+
+it("rejects obsolete edits even under fresh revisions and never adds watches during a check", async () => {
+  const edit = (baseRevision: number, revision: number, watchlist: typeof watch[]) =>
+    subscribe(request({ subscription, baseRevision, revision, watchlist }));
+  const first = await edit(0, 1, [watch]);
+  const checks = (await first.json()).watchlist;
+  expect((await edit(1, 2, [])).status).toBe(200);
+  expect((await edit(1, 3, [watch])).status).toBe(409);
+  expect((await subscribe(request({ subscription, revision: 3, watchlist: [watch] }))).status).toBe(400);
+  const late = await check(request({ subscription, checks }));
+  expect(await late.json()).toEqual({ revision: 2, watchlist: [], accepted: [] });
+  expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([]);
 });

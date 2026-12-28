@@ -110,6 +110,8 @@ export interface UserData {
   recents: RecentCourse[];
   plans: SchedulePlan[];
   watchlist: WatchItem[];
+  /** Last local membership or interval edit. Checking seats never changes this revision. */
+  watchRevision?: number;
   searchHistory: string[];
   degreePlans: DegreePlan[];
 }
@@ -163,7 +165,7 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
   return `${item.termCode}|${keyId(item.key)}`;
 }
 
-const STORAGE_KEY = "term-organize.user.v1";
+export const STORAGE_KEY = "term-organize.user.v1";
 
 export function loadUserData(): UserData {
   if (typeof localStorage === "undefined") return emptyUserData();
@@ -221,6 +223,7 @@ export function mergeUserData(raw: unknown): UserData {
   base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
     plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
   );
+  if (Number.isSafeInteger(o.watchRevision) && o.watchRevision! > 0) base.watchRevision = o.watchRevision;
   base.watchlist = arrayOf<unknown>(o.watchlist).filter(isWatchItem);
   base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
   base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {

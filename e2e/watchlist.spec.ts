@@ -95,10 +95,14 @@ test("reopening the tab uses the background check before comparing availability"
     Object.defineProperty(window, "PushManager", { value: {} });
     Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
   }, watch);
-  const background = { ...watch, checkVersion: 2, lastCheckedAt: 2, lastNotifiedAt: 2, lastSeatsRemaining: 1 };
-  await page.route("**/api/push/subscribe", route => {
-    const [item] = route.request().postDataJSON().watchlist;
-    return route.fulfill({ json: { ok: true, watchlist: [item.lastCheckedAt > 2 ? item : background] } });
+  let background = { ...watch, checkVersion: 2, lastCheckedAt: 2, lastNotifiedAt: 2, lastSeatsRemaining: 1 };
+  await page.route("**/api/push/check", route => {
+    const { checks } = route.request().postDataJSON();
+    if (checks) {
+      expect(checks[0].checkVersion).toBe(background.checkVersion);
+      background = { ...checks[0], checkVersion: background.checkVersion + 1 };
+    }
+    return route.fulfill({ json: { revision: 1, watchlist: [background], accepted: checks ? ["202730|12345"] : [] } });
   });
   let seatsRemaining = 1;
   await page.route("**/api/banner/watch", route => route.fulfill({ json: { sections: [{ ...section, seatsRemaining }] } }));
@@ -151,4 +155,59 @@ test("automatic failures replace manual success and identical summaries stay qui
   await expect(page.getByRole("button", { name: "Check now" })).toBeEnabled();
   expect(requests).toBe(3);
   await expect(status).not.toHaveAttribute("data-repeated");
+});
+
+test("a second tab cannot restore a removed watch during a check or after reload", async ({ page, context }) => {
+  await context.addInitScript(watch => {
+    if (!localStorage.getItem("term-organize.user.v1")) {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({
+        preferences: { selectedTermCode: watch.termCode, autoRefreshSeats: false, backgroundRefreshEnabled: true },
+        watchlist: [watch],
+      }));
+    }
+    const subscription = { endpoint: "https://push.example/one", toJSON: () => ({ endpoint: "https://push.example/one" }) };
+    const registration = { active: {}, pushManager: { getSubscription: async () => subscription } };
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => registration, getRegistration: async () => registration,
+    } });
+    Object.defineProperty(window, "PushManager", { value: {} });
+  }, watch);
+  let revision = 1;
+  let watchlist = [{ ...watch, checkVersion: 1 }];
+  const edits: unknown[] = [];
+  await context.route("**/api/push/check", route =>
+    route.fulfill({ json: { revision, watchlist, accepted: [] } }));
+  await context.route("**/api/push/subscribe", route => {
+    const body = route.request().postDataJSON();
+    edits.push(body.watchlist);
+    if (body.baseRevision !== revision) return route.fulfill({ status: 409 });
+    revision = body.revision;
+    watchlist = body.watchlist;
+    return route.fulfill({ json: { ok: true, watchlist } });
+  });
+  let finish!: () => void;
+  const blocked = new Promise<void>(resolve => { finish = resolve; });
+  const other = await context.newPage();
+  await other.route("**/api/banner/watch", async route => {
+    await blocked;
+    await route.fulfill({ json: { sections: [section] } });
+  });
+  for (const tab of [page, other]) {
+    await tab.goto("/watchlist");
+    await expect(tab.getByText("Full", { exact: true })).toBeVisible();
+  }
+  const request = other.waitForRequest("**/api/banner/watch");
+  await other.getByRole("button", { name: "Check now" }).click();
+  await request;
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect.poll(() => watchlist).toEqual([]);
+  finish();
+  await expect(other.getByRole("status")).toHaveText("Checked. No new openings.");
+  await expect(other.getByText(/Open a section and choose Watch seats/)).toBeVisible();
+  await other.getByRole("button", { name: "Check now" }).click();
+  await other.reload();
+  await expect(other.getByText(/Open a section and choose Watch seats/)).toBeVisible();
+  expect(await other.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist)).toEqual([]);
+  expect(edits.length).toBeGreaterThan(0);
+  expect(edits.every(edit => Array.isArray(edit) && edit.length === 0)).toBe(true);
 });

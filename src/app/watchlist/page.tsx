@@ -73,7 +73,7 @@ export default function WatchlistPage() {
               return;
             }
             setStatus("Asking this browser for push…");
-            void enableClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes).then((error) => {
+            void enableClosedAlerts().then((error) => {
               if (error) {
                 setStatus(error);
                 return;

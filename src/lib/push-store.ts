@@ -90,12 +90,13 @@ function updateSubscriptions<T>(change: (store: PushStore) => T | false): Promis
   return result;
 }
 
-export function upsertPushSubscription(record: PushSubscriptionRecord): Promise<WatchItem[] | false> {
+export function upsertPushSubscription(record: PushSubscriptionRecord, baseRevision: number): Promise<WatchItem[] | false> {
   return updateSubscriptions(({ subscriptions: all, removed }) => {
     const index = all.findIndex(item => item.endpoint === record.endpoint);
     const previous = all[index];
     const id = endpointId(record.endpoint);
-    if (!isPushRevision(record.revision) || record.revision <= Math.max(previous?.revision ?? 0, removed[id] ?? 0)) {
+    if (baseRevision !== (previous?.revision ?? 0) || !isPushRevision(record.revision)
+        || record.revision <= Math.max(baseRevision, removed[id] ?? 0)) {
       return false;
     }
     delete removed[id];

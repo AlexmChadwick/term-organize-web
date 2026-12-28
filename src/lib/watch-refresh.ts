@@ -1,5 +1,5 @@
 import { keyId, type CourseKey, type CourseSection } from "./models";
-import type { WatchItem } from "./user";
+import { watchId, type WatchItem } from "./user";
 import { isCRN, isWatchCourse } from "./watch-validation";
 import { compareWatchlist, reconcileWatchChecks } from "./watchlist";
 
@@ -49,6 +49,13 @@ export async function fetchWatchlist(
   return { live: Object.fromEntries(live), failedTerms };
 }
 
+/** Object identity changes when rereading shared storage. Match the creation and baseline instead. */
+export function sameWatchBaseline(before: WatchItem | undefined, item: WatchItem): boolean {
+  return before?.addedAt === item.addedAt && before.checkVersion === item.checkVersion
+    && before.lastSeatsRemaining === item.lastSeatsRemaining && before.lastWaitlistRemaining === item.lastWaitlistRemaining
+    && before.missing === item.missing && before.notifyOnWaitlist === item.notifyOnWaitlist;
+}
+
 /** Apply results only to watches still present and unchanged since the request started. */
 export function compareCurrentWatches(
   start: WatchItem[],
@@ -56,9 +63,9 @@ export function compareCurrentWatches(
   live: Parameters<typeof compareWatchlist>[1],
   saved: WatchItem[] = [],
 ) {
-  const requested = new Set(start);
-  const unchanged = current.filter(item => requested.has(item));
+  const requested = new Map(start.map(item => [watchId(item), item]));
+  const unchanged = current.filter(item => live[item.termCode] && sameWatchBaseline(requested.get(watchId(item)), item));
   const outcome = compareWatchlist(reconcileWatchChecks(unchanged, saved), live);
-  const updates = new Map(unchanged.map((item, i) => [item, outcome.items[i]!]));
-  return { ...outcome, items: current.map(item => updates.get(item) ?? item) };
+  const changes = new Map(unchanged.map((item, i) => [watchId(item), outcome.items[i]!]));
+  return { ...outcome, changes, items: current.map(item => changes.get(watchId(item)) ?? item) };
 }

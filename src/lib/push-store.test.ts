@@ -42,7 +42,7 @@ afterEach(() => {
 it("initializes a private file only when the store is absent", async () => {
   rmSync(file);
   expect(await loadPushSubscriptions()).toEqual([]);
-  await upsertPushSubscription(initial);
+  await upsertPushSubscription(initial, 0);
   expect(await loadPushSubscriptions()).toEqual([initial]);
   expect(statSync(file).mode & 0o777).toBe(0o600);
 });
@@ -58,24 +58,24 @@ it.each(["{", "null", "{}", '{"subscriptions":{}}', '{"subscriptions":[null]}',
   JSON.stringify({ subscriptions: [initial, { ...otherEndpoint, watchlist: [{}] }] }),
 ])("leaves invalid store contents untouched (%#)", async contents => {
   writeFileSync(file, contents);
-  await expect(upsertPushSubscription(otherEndpoint)).rejects.toThrow();
+  await expect(upsertPushSubscription(otherEndpoint, 0)).rejects.toThrow();
   expect(readFileSync(file, "utf8")).toBe(contents);
 });
 
 it.each(["readFile", "writeFile", "rename"] as const)("preserves all records and recovers after a %s failure", async operation => {
-  await upsertPushSubscription(otherEndpoint);
+  await upsertPushSubscription(otherEndpoint, 0);
   const before = readFileSync(file);
   vi.mocked(fs[operation]).mockRejectedValueOnce(Object.assign(new Error("I/O error"), { code: "EIO" }));
-  await expect(upsertPushSubscription({ ...initial, revision: 2, watchlist: [] })).rejects.toThrow("I/O error");
+  await expect(upsertPushSubscription({ ...initial, revision: 2, watchlist: [] }, 1)).rejects.toThrow("I/O error");
   expect(readFileSync(file)).toEqual(before);
   expect(readdirSync(path.dirname(file))).toEqual([path.basename(file)]);
-  await upsertPushSubscription({ ...initial, revision: 2, watchlist: [] });
+  await upsertPushSubscription({ ...initial, revision: 2, watchlist: [] }, 1);
   expect(await loadPushSubscriptions()).toEqual([{ ...initial, revision: 2, watchlist: [] }, otherEndpoint]);
   expect(statSync(file).mode & 0o777).toBe(0o600);
 });
 
 it("discards late results after a watch is removed or a browser unsubscribes", async () => {
-  await upsertPushSubscription({ ...initial, revision: 2, watchlist: [] });
+  await upsertPushSubscription({ ...initial, revision: 2, watchlist: [] }, 1);
   expect(await savePushCheck(initial, [opened], 2, [watch.termCode])).toBe(false);
   expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([]);
   await removePushSubscription(initial.endpoint, 3);
@@ -86,7 +86,7 @@ it("discards late results after a watch is removed or a browser unsubscribes", a
 it("commits a transition once and preserves concurrent subscriptions", async () => {
   const results = await Promise.all([
     savePushCheck(initial, [opened], 2, [watch.termCode]),
-    upsertPushSubscription(otherEndpoint),
+    upsertPushSubscription(otherEndpoint, 0),
     savePushCheck(initial, [opened], 3, [watch.termCode]),
   ]);
   expect(results).toEqual([true, [watch], false]);
@@ -96,39 +96,39 @@ it("commits a transition once and preserves concurrent subscriptions", async () 
 it("retains newer background counts only for the same term and watch", async () => {
   await savePushCheck(initial, [opened], 2, [watch.termCode]);
   const other = { ...watch, termCode: "202730" };
-  await upsertPushSubscription({ ...initial, revision: 2, watchlist: [other, { ...watch, notifyOnWaitlist: false }] });
+  await upsertPushSubscription({ ...initial, revision: 2, watchlist: [other, { ...watch, notifyOnWaitlist: false }] }, 1);
   expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([other, { ...opened, checkVersion: 2, notifyOnWaitlist: false }]);
   const replacement = { ...watch, addedAt: 3 };
-  await upsertPushSubscription({ ...initial, revision: 3, watchlist: [replacement] });
+  await upsertPushSubscription({ ...initial, revision: 3, watchlist: [replacement] }, 2);
   expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([replacement]);
 });
 
 it("rejects a late populated list after removal, unsubscribe and resubscribe", async () => {
   const late = { ...initial, revision: 2, watchlist: [opened] };
-  await upsertPushSubscription({ ...initial, revision: 3, watchlist: [] });
-  expect(await upsertPushSubscription(late)).toBe(false);
-  expect(await upsertPushSubscription({ ...initial, revision: 3 })).toBe(false);
+  await upsertPushSubscription({ ...initial, revision: 3, watchlist: [] }, 1);
+  expect(await upsertPushSubscription(late, 1)).toBe(false);
+  expect(await upsertPushSubscription({ ...initial, revision: 3 }, 3)).toBe(false);
   expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([]);
 
   await removePushSubscription(initial.endpoint, 5);
   expect(readFileSync(file, "utf8")).not.toContain(initial.endpoint);
-  expect(await upsertPushSubscription({ ...initial, revision: 4 })).toBe(false);
+  expect(await upsertPushSubscription({ ...initial, revision: 4 }, 0)).toBe(false);
   expect(await loadPushSubscriptions()).toEqual([]);
 
   const resubscribed = { ...initial, revision: 6, watchlist: [] };
-  await upsertPushSubscription(resubscribed);
+  await upsertPushSubscription(resubscribed, 0);
   expect(await removePushSubscription(initial.endpoint, 5)).toBe(false);
   expect(await loadPushSubscriptions()).toEqual([resubscribed]);
 });
 
 it("records an unsubscribe even when it arrives before the first sync", async () => {
   await removePushSubscription(otherEndpoint.endpoint, 2);
-  expect(await upsertPushSubscription(otherEndpoint)).toBe(false);
+  expect(await upsertPushSubscription(otherEndpoint, 0)).toBe(false);
   expect(await loadPushSubscriptions()).toEqual([initial]);
 });
 
 it("upgrades legacy records while retaining their newer seat check", async () => {
   writeFileSync(file, JSON.stringify({ subscriptions: [{ ...initial, revision: undefined, watchlist: [{ ...opened, checkVersion: undefined }] }] }));
-  expect(await upsertPushSubscription(initial)).toEqual([opened]);
+  expect(await upsertPushSubscription(initial, 0)).toEqual([opened]);
   expect(await loadPushSubscriptions()).toEqual([{ ...initial, watchlist: [opened] }]);
 });
