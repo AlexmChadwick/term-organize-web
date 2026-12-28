@@ -1,3 +1,4 @@
+import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
@@ -187,7 +188,8 @@ describe("DegreePlanTests", () => {
     expect(text).toContain("Program:\t\tCS-B-CSCI-BSCS");
   });
 
-  it("pdfRoundTrip", async () => {
+  // The first PDF extraction loads PDF.js and its worker in this test process.
+  it("pdfRoundTrip", { timeout: 20_000 }, async () => {
     const original = parseDegreePlanText(sampleExport).plan;
     const pdf = await renderDegreePlanPDF(original, new Date());
     const text = await textFromPDF(pdf);
@@ -202,6 +204,27 @@ describe("DegreePlanTests", () => {
     expect(parsed.terms.map((term) => term.courses.map((course) => course.label))).toEqual(
       original.terms.map((term) => term.courses.map((course) => course.label)),
     );
+  });
+
+  it("omits legacy identifiers from text, PDF metadata and extracted PDF pages", { timeout: 20_000 }, async () => {
+    const plan = {
+      ...parseDegreePlanText(sampleExport).plan,
+      name: "SAMPLE STUDENT - degree",
+      program: "student@example.invalid",
+      studentName: "Sample Student",
+      studentID: "000000000",
+      importedFrom: "Sample Student.pdf",
+    };
+    const privateFields = /sample|000000000|student|importedFrom|example\.invalid/i;
+    plan.terms[0]!.courses[0]!.title = "A long field with sample.student@example.invalid";
+    const text = degreePlanText(plan);
+    const pdf = await renderDegreePlanPDF(plan);
+    expect((await PDFDocument.load(pdf)).getTitle()).toBe("Degree Audit Plan");
+    for (const output of [text, await textFromPDF(pdf)]) {
+      expect(output).not.toMatch(privateFields);
+      expect(output).toContain("Algorithms");
+      expect(output).toContain("3650");
+    }
   });
 
   it("longPlansSpanPages", async () => {

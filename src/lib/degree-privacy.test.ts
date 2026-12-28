@@ -1,9 +1,6 @@
-import { PDFDocument } from "pdf-lib";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { degreePlanText, parseDegreePlanText } from "./degree-format";
+import { parseDegreePlanText } from "./degree-format";
 import { planCourseFromDraft } from "./degree-logic";
-import { renderDegreePlanPDF } from "./degree-pdf";
-import { textFromPDF } from "./pdf-text";
 import { loadCourseFacts } from "./plan-course-info";
 
 const audit = [
@@ -30,26 +27,6 @@ describe("degree plan privacy", () => {
     expect(result.plan.name).toBe("Imported Plan");
     expect(result.plan.completed[0]?.title).toBe("Algorithms");
     expect(result.plan.terms[0]?.courses[0]?.label).toBe("CS 4000");
-  });
-
-  it("omits legacy identifiers from text, PDF metadata and extracted PDF pages", { timeout: 20_000 }, async () => {
-    const plan = {
-      ...parseDegreePlanText(audit).plan,
-      name: "SAMPLE STUDENT - degree",
-      program: "student@example.invalid",
-      studentName: "Sample Student",
-      studentID: "000000000",
-      importedFrom: "Sample Student.pdf",
-    };
-    plan.terms[0]!.courses[0]!.title = "A long field with sample.student@example.invalid";
-    const text = degreePlanText(plan);
-    const pdf = await renderDegreePlanPDF(plan);
-    expect((await PDFDocument.load(pdf)).getTitle()).toBe("Degree Audit Plan");
-    for (const output of [text, await textFromPDF(pdf)]) {
-      expect(output).not.toMatch(privateFields);
-      expect(output).toContain("Algorithms");
-      expect(output).toContain("4000");
-    }
   });
 
   it("sends only catalog fields to course lookup, including equivalence codes without notes", async () => {
