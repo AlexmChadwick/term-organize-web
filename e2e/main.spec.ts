@@ -402,6 +402,38 @@ test("the audit is scoped to the saved plan and catalog year", async ({ page }) 
   await expect(page.getByRole("button", { name: "Computer Science, BSCS" })).toHaveCount(0);
 });
 
+test("a typed course-wide substitution can be bound to an imported copy", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  const sample = (rows: string) => ({
+    name: "copies.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Copies\nProgram: CS\nCompleted Courses:\n" + rows),
+  });
+  await file.setInputFiles(sample(""));
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await page.getByRole("combobox", { name: "Requirement" }).selectOption({ label: "CS 4500" });
+  await page.getByRole("combobox", { name: "Change" }).selectOption({ label: "Count a course" });
+  await page.getByLabel("Course code (course-wide)").fill("CS 4973");
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  const binding = page.getByRole("combobox", { name: /Bind CS 4973 to a copy for CS 4500/ });
+  await expect(page.getByText(/CS 4973 \(course-wide, not in plan\)/)).toBeVisible();
+  await expect(binding).toHaveCount(0);
+  await file.setInputFiles(sample("CS 4973 (1 Hour) Logic\nCS 4973 (1.25 Hours) Robotics"));
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  await expect(page.getByText(/CS 4973 \(course-wide\)/)).toBeVisible();
+  await expect(binding).toHaveValue("");
+  const copy = "CS 4973 (2) · completed · 1.25 credits";
+  await binding.selectOption({ label: copy });
+  const saved = page.getByText("Count a course · CS 4500 · " + copy);
+  await expect(saved).toBeVisible();
+  const rule = page.getByRole("listitem").filter({ has: page.getByText("CS 4500", { exact: true }) });
+  await expect(rule).toContainText("CS 4973 (2)");
+  await page.reload();
+  await expect(saved).toBeVisible();
+});
+
 test("a missing substitution row stays visible after reimport and reload without a catalog", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");

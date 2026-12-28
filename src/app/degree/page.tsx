@@ -20,7 +20,7 @@ import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, 
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
-import { creditsLabel, keyId, parseCourseKey, type CourseKey } from "@/lib/models";
+import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, PLAN_SEASON_SHORT } from "@/lib/requirements";
@@ -688,7 +688,7 @@ function blockingCourses(
 function planRows(plan: DegreePlan): { id: string; key: CourseKey; label: string }[] {
   function choices(courses: DegreePlanCourse[], place: string) {
     return courses.flatMap((course) => course.key
-      ? [{ id: course.id, key: course.key, label: `${courseCopyLabel(plan, course)} · ${place} · ${creditsLabel(course.credits, course.credits)}` }]
+      ? [{ id: course.id, key: course.key, label: `${courseCopyLabel(plan, course)} · ${place} · ${course.credits} ${course.credits === 1 ? "credit" : "credits"}` }]
       : []);
   }
   return [
@@ -773,25 +773,55 @@ function CourseList({
 }
 
 function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (plan: DegreePlan) => void }) {
-  const rowLabels = new Map(planRows(plan).map((row) => [row.id, row.label]));
+  const rows = planRows(plan);
   return (
     <div className="grid gap-2">
       <h3 className="font-semibold">Saved requirement changes</h3>
-      <ul className="text-sm">
-        {plan.substitutions.map((item) => (
-          <li key={item.id} className="flex justify-between gap-2">
-            <span>
-              {item.change.type} · {item.ruleTitle}
-              {item.change.type === "countCourse" && (
-                <> · {item.change.rowID ? rowLabels.get(item.change.rowID) ?? `${keyId(item.change.course)} (row missing)` : keyId(item.change.course)}</>
-              )}
-              {item.note ? ` · ${item.note}` : ""}
-            </span>
-            <button type="button" className="text-muted" onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
-              Remove
-            </button>
-          </li>
-        ))}
+      <ul className="grid gap-2 text-sm">
+        {plan.substitutions.map((item) => {
+          const { change } = item;
+          const copies = change.type === "countCourse" ? rows.filter((row) => sameKey(row.key, change.course)) : [];
+          const name = change.type === "countCourse" ? "Count a course" : change.type === "waive" ? "Waiver" : "Petition";
+          return (
+            <li key={item.id} className="flex flex-wrap items-start justify-between gap-2">
+              <div className="grid min-w-0 gap-1">
+                <span>
+                  {name} · {item.ruleTitle}
+                  {change.type === "countCourse" && (
+                    <> · {change.rowID
+                      ? copies.find((row) => row.id === change.rowID)?.label ?? `${keyId(change.course)} (row missing)`
+                      : `${keyId(change.course)} (course-wide${copies.length ? "" : ", not in plan"})`}</>
+                  )}
+                  {item.note ? ` · ${item.note}` : ""}
+                </span>
+                {change.type === "countCourse" && !change.rowID && copies.length > 0 ? (
+                  <label className="label">
+                    Choose a copy or let the audit use the first available one.
+                    <Select
+                      aria-label={`Bind ${keyId(change.course)} to a copy for ${item.ruleTitle}`}
+                      value=""
+                      onChange={(event) => {
+                        const rowID = event.target.value;
+                        if (!copies.some((row) => row.id === rowID)) return;
+                        onChange({
+                          ...plan,
+                          substitutions: plan.substitutions.map((entry) =>
+                            entry.id === item.id ? { ...entry, change: { ...change, rowID } } : entry),
+                        });
+                      }}
+                    >
+                      <option value="">Keep course-wide</option>
+                      {copies.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
+                    </Select>
+                  </label>
+                ) : null}
+              </div>
+              <button type="button" className="text-muted" onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
+                Remove
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
@@ -867,8 +897,8 @@ function SubstitutionForm({
           </label>
         ) : kind !== "waive" ? (
           <label className="label md:col-span-2">
-            Courses
-            <TextInput value={courseText} onChange={(event) => setCourseText(event.target.value)} placeholder="CS 2500, CS 2510" />
+            {kind === "countCourse" ? "Course code (course-wide)" : "Courses"}
+            <TextInput value={courseText} onChange={(event) => setCourseText(event.target.value)} placeholder={kind === "countCourse" ? "CS 4973" : "CS 2500, CS 2510"} />
           </label>
         ) : null}
         <label className="label md:col-span-2">
