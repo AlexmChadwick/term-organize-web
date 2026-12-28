@@ -4,8 +4,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BannerSection } from "@/lib/banner";
 import type { Course, CourseSection, TermCatalog } from "@/lib/models";
 import { sectionIsCpsOnly, type SectionRestriction } from "@/lib/restrictions";
+import { scheduleCredits } from "@/lib/variable-credits";
 
 // In-memory catalog store so fillTermCourseDetails never reads or writes data/.
 const store = vi.hoisted(() => ({
@@ -86,7 +88,7 @@ function bannerSection(crn: string, subject: string, number: string) {
 }
 
 /** Routes the Banner endpoints banner-server uses; records every call. */
-function mockBannerFetch(sectionsByCourse: Record<string, ReturnType<typeof bannerSection>[]>, restrictionsByCrn: Record<string, string>, restrictionsStatus?: number) {
+function mockBannerFetch(sectionsByCourse: Record<string, BannerSection[]>, restrictionsByCrn: Record<string, string>, restrictionsStatus?: number) {
   return vi.fn(async (input: unknown, init?: { body?: unknown }) => {
     const url = String(input);
     const rawBody = init?.body;
@@ -174,6 +176,35 @@ function restrictionCrns(): string[] {
     .map((call) => new URLSearchParams(call.body).get("courseReferenceNumber") ?? "")
     .sort();
 }
+
+describe("refreshCourse credits", () => {
+  beforeEach(() => {
+    calls = [];
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    { number: "8982", spans: [{ creditHourLow: 2, creditHourHigh: 4 }], low: 2, high: 4, hours: null, chosen: 2 },
+    { number: "8983", spans: [{ creditHourLow: 1 }, { creditHourLow: 2, creditHourHigh: 6, creditHours: 5 }], low: 1, high: 6, hours: 5, chosen: 5 },
+    { number: "8984", spans: [{ creditHours: 0 }], low: 0, high: 0, hours: 0, chosen: 0 },
+    { number: "8985", spans: [{}], low: null, high: null, hours: null, chosen: 4 },
+  ])("replaces the saved bounds and default for CS $number using live sections", async ({ number, spans, low, high, hours, chosen }) => {
+    const sections = spans.map((span, i) => ({ ...bannerSection(`${number}${i}`, "CS", number), ...span }));
+    vi.stubGlobal("fetch", mockBannerFetch({ [`CS ${number}`]: sections }, {}));
+    const { coursePatch } = await refreshCourse("202730", "CS", number, []);
+    expect(coursePatch).toMatchObject({ minCredits: low, maxCredits: high, defaultCredits: hours });
+    const previous = { ...fixtureCourse("CS", number, true), minCredits: 2, defaultCredits: 4 };
+    expect(scheduleCredits({ key: { subject: "CS", number } }, { ...previous, ...coursePatch })).toBe(chosen);
+  });
+
+  it("leaves course credits alone when the live search returns no sections", async () => {
+    vi.stubGlobal("fetch", mockBannerFetch({}, {}));
+    const { coursePatch } = await refreshCourse("202730", "CS", "8986", []);
+    expect(coursePatch).toEqual({});
+  });
+});
 
 describe("refreshCourse restrictions", () => {
   beforeEach(() => {

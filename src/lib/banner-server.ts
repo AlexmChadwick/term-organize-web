@@ -8,7 +8,7 @@
  */
 
 import path from "node:path";
-import { catalogCodesContain, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, subjectLookup, type BannerSection } from "./banner";
+import { catalogCodesContain, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, stubCourses, subjectLookup, type BannerSection } from "./banner";
 import { parseRestrictions, type SectionRestriction } from "./restrictions";
 import { listStoredTermCodes, loadBestCatalog, normalizeBundledCatalog, saveBuiltCatalog } from "./catalog-store";
 import { publishedInstructorEmail } from "./instructor-email";
@@ -642,6 +642,13 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
         }
       }
     }
+  }
+  // Use the same aggregate as a full catalog refresh, including a removed default.
+  const [stub] = stubCourses(raw).courses;
+  if (stub) {
+    patch.minCredits = stub.minCredits;
+    patch.maxCredits = stub.maxCredits;
+    patch.defaultCredits = stub.defaultCredits;
   }
   // Live sections arrive without restrictions. Seed what the catalog or an earlier read knows,
   // then fetch only the unknown ones (capped per call), so sections past the cap fill in later.
