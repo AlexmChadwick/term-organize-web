@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { courseUseName, resultFor, ruleResults, runDegreeAudit, type DegreeAudit } from "@/lib/degree/audit";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { applyReorderSuggestion } from "@/lib/degree/reordering";
+import { DegreeCourseLookup, degreeCourseChoices, requirementNote } from "@/lib/degree/substitutions";
 import { course, emptyPlan, requirements, substitution, term } from "@/lib/degree/swift-fixtures";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, removePlanCourseRow } from "@/lib/degree-logic";
 import { keyId, type CourseKey } from "@/lib/models";
@@ -27,6 +28,48 @@ function copyNames(audit: DegreeAudit, code: string): string[] {
 }
 
 describe("degree plan duplicate rows", () => {
+  it("shows the credited retake's number and semester after multiple no-credit rows", () => {
+    const req = requirements();
+    const plan = emptyPlan();
+    const withdrawn = { ...course("CS 3000", 0), crn: "10001" };
+    const placeholder = { ...course("CS 3000", 0), crn: "10002" };
+    const planned = { ...course("CS 3000"), crn: "10003" };
+    const summer = term("summer", "summerA", 2027, [planned]);
+    plan.completed = [withdrawn, placeholder];
+    plan.terms = [summer];
+    const audit = runDegreeAudit(plan, req);
+    const core = ruleResults(audit).find((result) => result.rule.label === "CS 3000")!;
+    const lookup = new DegreeCourseLookup({ requirements: req, audit, plan });
+    expect(lookup.rowInfo(planned.key!, core).status).toEqual({ type: "planned", term: "Summer A 2027" });
+    expect(lookup.creditsOf(planned.key!)).toBe(4);
+    const current = new DegreeCourseLookup({ requirements: req, audit, plan, semestersInSession: new Set(["Summer Session A 2027"]) });
+    expect(current.rowInfo(planned.key!, core).status).toEqual({ type: "inProgress", term: "Summer A 2027" });
+    expect(requirementNote(withdrawn, null, audit, req)).toBeNull();
+    expect(requirementNote(planned, summer, audit, req)).toBe("Counts toward Required Courses");
+    expect(courseCopyLabel(plan, placeholder)).toBe("CS 3000 (row 2, no credit)");
+    expect(courseCopyLabel(plan, planned)).toBe("CS 3000 (2)");
+    expect(courseUseName(core.used[0]!)).toBe(courseCopyLabel(plan, planned));
+    expect(duplicateKeys(plan)).toEqual(new Set(["CS 3000"]));
+    expect(duplicatePlanNote(1, true)).toContain("Only copies with credit");
+    expect(duplicateRowNote(plan, planned)).toContain("Only copies with credit");
+  });
+
+  it("ties the note to the counted row even with identical credits and semester", () => {
+    const req = requirements();
+    const plan = emptyPlan();
+    const first = course("CS 4973");
+    const second = course("CS 4973");
+    const fall = term("fall", "fall", 2026, [first, second]);
+    plan.terms = [fall];
+    const rule = allRules(req).find((item) => item.label === "CS 3000")!;
+    plan.substitutions = [substitution(rule.id, rule.label, { type: "countCourse", course: second.key!, rowID: second.id })];
+    const audit = runDegreeAudit(plan, req);
+    expect(degreeCourseChoices(plan).map((choice) => choice.id)).toEqual([first.id, second.id]);
+    expect(requirementNote(first, fall, audit, req)).toBe("Counts toward Khoury Elective Courses");
+    expect(requirementNote(second, fall, audit, req)).toMatch(/by substitution$/);
+    expect(requirementNote(second, null, audit, req)).toBeNull();
+  });
+
   it("adds two CS 4973 rows with no CRN, warns, and counts both", () => {
     const req = requirements();
     const electives = allRules(req).find((rule) => rule.label.startsWith("Complete 8 semester hours of CS"));

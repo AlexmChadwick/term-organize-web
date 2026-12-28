@@ -59,7 +59,6 @@ import {
   rangeMinimumsText,
   rangeSubjectsText,
   resultFor,
-  ruleCounting,
   ruleResults,
   runDegreeAudit,
   statusIsSatisfied,
@@ -315,18 +314,16 @@ export interface DegreePlanCourseChoice {
 }
 
 export function degreeCourseChoices(plan: DegreePlan): DegreePlanCourseChoice[] {
-  const seen = new Set<string>();
   const choices: DegreePlanCourseChoice[] = [];
   const push = (course: DegreePlanCourse, semester: string | null, shortName: string | null) => {
-    if (!course.key || seen.has(keyId(course.key))) return;
-    seen.add(keyId(course.key));
+    if (!course.key) return;
     choices.push({
       key: course.key,
       title: course.title,
       credits: course.credits,
       semester,
       semesterShortName: shortName,
-      id: keyId(course.key),
+      id: course.id,
       isCompleted: semester == null,
       whenLine: shortName ?? "Completed",
     });
@@ -816,11 +813,11 @@ export function requirementNote(
   audit: DegreeAudit,
   requirements: ProgramRequirements,
 ): string | null {
-  if (!course.key) return null;
-  const result = ruleCounting(audit, course.key);
-  if (!result) return null;
+  if (!course.key || course.credits <= 0) return null;
   const semesterName = semester ? planTermName(semester) : null;
-  const use = result.used.find((item) => sameKey(item.key, course.key!) && (item.semester ?? null) === semesterName && item.credits === course.credits);
+  const result = ruleResults(audit).find((rule) => rule.used.some((item) => item.id === course.id));
+  if (!result) return null;
+  const use = result.used.find((item) => item.id === course.id && item.semester === semesterName);
   if (!use) return null;
   if (degreeIsGeneralElectives(result.rule)) return "Counts as a general elective";
   const name = degreeCountingName(requirements, result.rule.id, course.key) ?? ruleDisplayLabel(result.rule);
@@ -1192,6 +1189,7 @@ export class DegreeCourseLookup implements DegreeRowLookup {
   private readonly inProgress: ReadonlyMap<string, string>;
   private readonly completedTerms: ReadonlyMap<string, string>;
   private readonly semestersInSession: ReadonlySet<string>;
+  private readonly shortNames: Record<string, string>;
   private readonly bannerCourse: (key: CourseKey) => BannerCourseHint | null;
   private readonly info: ReadonlyMap<string, CourseInfoHint>;
 
@@ -1209,7 +1207,12 @@ export class DegreeCourseLookup implements DegreeRowLookup {
     this.requirements = options.requirements;
     this.audit = options.audit;
     this.equivalences = (options.equivalences ?? equivalencesFromDeclarations([])).merging(equivalencesFromDeclarations(options.plan.courseEquivalences));
-    this.choices = new Map(degreeCourseChoices(options.plan).map((choice) => [keyId(choice.key), choice]));
+    this.choices = new Map();
+    for (const choice of degreeCourseChoices(options.plan)) {
+      const id = keyId(choice.key);
+      if (!this.choices.has(id)) this.choices.set(id, choice);
+    }
+    this.shortNames = semesterShortNames(options.plan);
     this.planKeyIds = new Set(this.choices.keys());
     for (const result of ruleResults(options.audit)) {
       for (const use of result.used) {
@@ -1227,9 +1230,13 @@ export class DegreeCourseLookup implements DegreeRowLookup {
   statusOf(key: CourseKey): DegreeCourseStatus {
     const choice = this.choices.get(keyId(key));
     if (!choice) return { type: "notInPlan" };
-    if (choice.semester) {
-      const name = choice.semesterShortName ?? choice.semester;
-      return this.semestersInSession.has(choice.semester) ? { type: "inProgress", term: name } : { type: "planned", term: name };
+    return this.attemptStatus(choice);
+  }
+
+  private attemptStatus({ key, semester }: Pick<CourseUse, "key" | "semester">): DegreeCourseStatus {
+    if (semester) {
+      const name = this.shortNames[semester] ?? semester;
+      return this.semestersInSession.has(semester) ? { type: "inProgress", term: name } : { type: "planned", term: name };
     }
     const current = this.inProgress.get(keyId(key));
     if (current) return { type: "inProgress", term: current };
@@ -1299,7 +1306,7 @@ export class DegreeCourseLookup implements DegreeRowLookup {
     if (use) {
       if (!sameKey(use.key, key)) {
         return {
-          status: this.statusOf(use.key),
+          status: this.attemptStatus(use),
           isCountedHere: true,
           bySubstitution: use.bySubstitution,
           caption: `Via ${keyId(use.key)} (${countsAsLabel(use) ?? `counts as ${keyId(key)}`})`,
@@ -1307,7 +1314,7 @@ export class DegreeCourseLookup implements DegreeRowLookup {
         };
       }
       return {
-        status: this.statusOf(key),
+        status: this.attemptStatus(use),
         isCountedHere: true,
         bySubstitution: use.bySubstitution,
         caption: use.satisfies ? `Counts as ${keyId(use.satisfies)}` : null,

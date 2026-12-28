@@ -31,7 +31,8 @@ export function entriesCountSeparately(
   a: Pick<DegreePlanCourse, "title" | "credits" | "crn">,
   b: Pick<DegreePlanCourse, "title" | "credits" | "crn">,
 ): boolean {
-  if (a.crn && b.crn) return a.crn !== b.crn;
+  if (a.credits <= 0 || b.credits <= 0) return false;
+  if (a.crn || b.crn) return !!a.crn && !!b.crn && a.crn !== b.crn;
   return countsSeparately(a, b);
 }
 
@@ -194,9 +195,7 @@ export function planCourseRows(plan: DegreePlan): DegreePlanCourse[] {
 }
 
 /**
- * Course numbers that do not count separately.
- * A pair warns when it has no CRN, or the same CRN, and neither title contains “topic”.
- * Different manual CRNs, or a title containing “topic”, do not warn. Every row still counts.
+ * Course numbers with a repeated listing. A warning keeps every credit-bearing attempt.
  */
 export function duplicateKeys(plan: DegreePlan): Set<string> {
   const rows = planCourseRows(plan).filter((course): course is DegreePlanCourse & { key: CourseKey } => course.key != null);
@@ -212,19 +211,24 @@ export function duplicateKeys(plan: DegreePlan): Set<string> {
   return warned;
 }
 
-/** First copy keeps the course code. Later copies are “CS 4973 (2)”, including warned ones. */
+/** Follow the audit's numbering. Only the first row can reserve a number without credit. */
 export function courseCopyLabel(plan: DegreePlan, course: DegreePlanCourse): string {
   if (!course.key) return course.label;
   const id = keyId(course.key);
   const copies = planCourseRows(plan).filter((item) => item.key && sameKey(item.key, course.key!));
   const index = copies.findIndex((item) => item.id === course.id);
-  return index > 0 ? `${id} (${index + 1})` : id;
+  if (index <= 0) return id;
+  if (course.credits <= 0) return `${id} (row ${index + 1}, no credit)`;
+  const earlier = copies.slice(1, index).filter((row) => row.credits > 0);
+  return `${id} (${earlier.length + 2})`;
 }
 
+const CREDIT_ONLY = "Only copies with credit can fill course requirements.";
+
 /** Plan header. `count` is the number of course numbers that appear more than once. */
-export function duplicatePlanNote(count: number): string {
+export function duplicatePlanNote(count: number, includesNoCredit = false): string {
   const courses = count === 1 ? "course appears" : "courses appear";
-  return `${count} ${courses} more than once in this plan. Each copy still counts.`;
+  return `${count} ${courses} more than once in this plan. ${includesNoCredit ? CREDIT_ONLY : "Each copy still counts."}`;
 }
 
 /** Shown when a course number is added somewhere it already exists. */
@@ -241,6 +245,7 @@ export function duplicateAddNote(term: string): string {
 export function duplicateRowNote(plan: DegreePlan, course: DegreePlanCourse, termName?: string): string | null {
   if (!course.key || !duplicateKeys(plan).has(keyId(course.key))) return null;
   const key = course.key;
+  if (planCourseRows(plan).some((row) => row.key && sameKey(row.key, key) && row.credits <= 0)) return CREDIT_ONLY;
   const named = (term: DegreePlanTerm) => `${PLAN_SEASON_SHORT[term.season]} ${term.year}`;
   const holds = (courses: readonly DegreePlanCourse[]) => courses.some((item) => item.id !== course.id && item.key != null && sameKey(item.key, key));
   if (plan.completed.some((item) => item.id === course.id)) {

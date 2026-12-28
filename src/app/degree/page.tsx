@@ -12,7 +12,7 @@ import { useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
 import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
-import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
+import { convertRenumbering, coursesToLookUpForRenumbering, degreeCourseChoices, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
@@ -461,6 +461,7 @@ function PlanEditor({
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
+  const includesNoCredit = planCourseRows(plan).some((row) => row.key && row.credits <= 0 && duplicates.has(keyId(row.key)));
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
   function addCourse(where: "completed" | number) {
@@ -495,7 +496,7 @@ function PlanEditor({
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
       </p>
-      {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
+      {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size, includesNoCredit)}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" type="button" onClick={onExportPDF}>Export PDF</Button>
         <Button variant="ghost" type="button" onClick={onExportText}>Export text</Button>
@@ -592,19 +593,12 @@ function blockingCourses(
 }
 
 function planRows(plan: DegreePlan): { id: string; key: CourseKey; label: string }[] {
-  const raw = [
-    ...plan.completed.flatMap((course) => (course.key ? [{ id: course.id, key: course.key, label: `${course.label} · completed` }] : [])),
-    ...plan.terms.flatMap((term) =>
-      term.courses.flatMap((course) =>
-        course.key ? [{ id: course.id, key: course.key, label: `${course.label} · ${PLAN_SEASON_SHORT[term.season]} ${term.year}` }] : [],
-      ),
-    ),
-  ];
   const seen = new Map<string, number>();
-  return raw.map((row) => {
-    const count = (seen.get(row.label) ?? 0) + 1;
-    seen.set(row.label, count);
-    return count === 1 ? row : { ...row, label: `${row.label} (${count})` };
+  return degreeCourseChoices(plan).filter((row) => row.credits > 0).map(({ id, key, semesterShortName }) => {
+    const label = `${keyId(key)} · ${semesterShortName ?? "completed"}`;
+    const count = (seen.get(label) ?? 0) + 1;
+    seen.set(label, count);
+    return { id, key, label: count === 1 ? label : `${label} (${count})` };
   });
 }
 
