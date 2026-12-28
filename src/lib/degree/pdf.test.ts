@@ -88,6 +88,36 @@ describe("View Plan re-import", () => {
     expect(matchingPlan([other], incoming)).toBeUndefined();
   });
 
+  it("preserves fractional credits and audit totals through both export formats", async () => {
+    const original = parseDegreePlanText([
+      "Plan Name: Hours", "Completed Courses:", "CS 3000 (4 Hours) Algorithms",
+      "Fall 2026 (2.5 Hours)", "CS 4973 (1.25 Hours) Logic", "CS 4973 (1.25 Hours) Robotics",
+      "Spring 2027 (0.0000001 Hours)", "CS 4973 (0.0000001 Hours) Seminar",
+    ].join("\n")).plan;
+    for (const text of [degreePlanText(original), await textFromPDF(await renderDegreePlanPDF(original))]) {
+      expect(text).toContain("(4.0 Hours)");
+      expect(text).toMatch(/Fall\s+2026 \(2\.5 Hours\)/);
+      expect(text.match(/\(1\.25 Hours\)/g)).toHaveLength(2);
+      expect(text).toContain("(0.0000001 Hours)");
+      const parsed = parseDegreePlanText(text);
+      expect(parsed.skippedLines).toEqual([]);
+      const imported = preparePlanImport(parsed.plan);
+      expect(imported.terms.map((term) => term.courses.map((row) => row.credits))).toEqual([[1.25, 1.25], [0.0000001]]);
+      expect(plannedCredits(imported)).toBe(plannedCredits(original));
+      expect(runDegreeAudit(imported, requirements()).plannedHours).toBe(2.5000001);
+    }
+  });
+
+  it("does not confuse repeated rows whose hours round to the same tenth", () => {
+    const plan = emptyPlan();
+    const first = course("CS 4973", 1.25, "Seminar");
+    const second = course("CS 4973", 1.26, "Seminar");
+    plan.completed = [first, second];
+    const incoming = parseDegreePlanText(degreePlanText(plan)).plan;
+    incoming.completed.reverse();
+    expect(preparePlanImport(incoming, plan).completed).toMatchObject([second, first]);
+  });
+
   it("round-trips each chosen value and restores only the matching catalog term", async () => {
     const plan = emptyPlan();
     plan.completed = [course("CS 4973", 0.5, "Seminar")];

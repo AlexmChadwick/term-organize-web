@@ -131,7 +131,7 @@ export function parseCourseLine(line: string): DegreePlanCourse | null {
   const match = line.match(/^(.+?)\s*\(\s*(\d+(?:\.\d+)?)\s*Hours?\s*\)\s*(.*)$/i);
   if (!match) return null;
   const credits = Number(match[2]);
-  if (Number.isNaN(credits)) return null;
+  if (!Number.isFinite(credits)) return null;
   const code = match[1]!.trim();
   const title = match[3]!.trim();
   const key = parseAuditCourseCode(code);
@@ -209,8 +209,12 @@ export function parsePrintedDate(value: string): number | null {
   return utcGuess;
 }
 
+// Keep the audit's decimal point for whole hours. Use plain decimal notation
+// even when Number.toString() would use an exponent the parser cannot read.
+const hoursFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+
 export function hoursLabel(credits: number): string {
-  const number = credits.toFixed(1);
+  const number = hoursFormat.format(credits) + (Number.isInteger(credits) ? ".0" : "");
   return `(${number} ${credits === 1 ? "Hour" : "Hours"})`;
 }
 
