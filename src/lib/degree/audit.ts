@@ -917,9 +917,7 @@ class AuditEngine {
       detail = "No co-op in the plan";
       const path = satisfiedThroughCoop(note);
       if (path) {
-        const course = this.sortedPool()
-          .filter((use) => this.nupaths(use)?.has(path))
-          .sort((a, b) => (courseUseIsCompleted(a) ? 0 : 1) - (courseUseIsCompleted(b) ? 0 : 1) || a.order - b.order)[0];
+        const course = this.sortedPool().find((use) => this.nupaths(use)?.has(path));
         if (course) {
           status = courseUseIsCompleted(course) ? "complete" : "planned";
           detail = `No co-op in the plan${DOT}${keyId(course.key)} (${path.short}) ${courseUseIsCompleted(course) ? "completed" : "planned"}`;
@@ -934,6 +932,9 @@ class AuditEngine {
   }
 
   private nupaths(use: CourseUse): Set<NuPathInfo> | null {
+    // A withdrawal supplies no areas, even when the course or an equivalent has them.
+    // Treat it as known so a pending lookup cannot make the audit inconclusive.
+    if (use.credits <= 0 && !isCoopCourse(use)) return new Set();
     if (use.crn) {
       const specific = this.attributes.nupaths.get(`${keyId(use.key)}#${use.crn}`);
       if (specific) return nuPathSet(specific);
@@ -1035,7 +1036,7 @@ class AuditEngine {
         title: "Experiential learning",
         status: coop ? (courseUseIsCompleted(coop) ? "complete" : "planned") : null,
         detail: coop ? describeUses([coop]) : "Not checked: only co-ops are recognized",
-        courses: coop ? [coop.id] : [],
+        courses: coop ? [courseUseName(coop)] : [],
       });
     }
     if (minimums.gpa != null) {

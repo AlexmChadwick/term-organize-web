@@ -217,6 +217,86 @@ describe("DegreeNUpathTests", () => {
     expect(nupathCheck(audit)).toBeUndefined();
   });
 
+  it("ignores withdrawn attributes and pending lookups without hiding a known shortfall", () => {
+    const plan = nupathPlan();
+    plan.completed.find((row) => row.label === "HIST 1130")!.credits = 0;
+    plan.completed.push(course("CS 4999", -1));
+    const audit = runDegreeAudit(plan, requirements(), undefined, attributes(BASE_ATTRIBUTES, ["CS 4999"]));
+    const check = nupathCheck(audit);
+    expect(check).toMatchObject({ counts: true, status: "partial", detail: "12 of 13 met · missing DD" });
+    expect(item(check, "DD")).toMatchObject({ courses: [], status: "missing" });
+    expect(countedChecks(audit)).toContain(check);
+  });
+
+  it("uses only the credited retake for writing and experience, including the co-op alternative", () => {
+    const plan = emptyPlan();
+    plan.completed = [course("CS 4535", 0)];
+    plan.terms = [term("spring", "spring", 2027, [course("CS 4535", 1)])];
+    const audit = runDegreeAudit(plan, requirements(), undefined, attributes({ "CS 4535": ["NCWI", "NCEX"] }));
+    const check = nupathCheck(audit);
+    expect(item(check, "WI")).toMatchObject({ status: "partial", courses: ["CS 4535 (2)"] });
+    expect(item(check, "EX")).toMatchObject({ status: "planned", courses: ["CS 4535 (2)"] });
+    expect(audit.noteChecks.find((entry) => entry.kind.type === "coop")).toMatchObject({
+      status: "planned", detail: "No co-op in the plan · CS 4535 (EX) planned",
+    });
+  });
+
+  it.each([
+    ["COOP 3946", "Work placement"],
+    ["BUSN 3946", "Co-op Work Experience"],
+    ["BUSN 3946", "Cooperative Education"],
+  ])("recognizes a zero-credit %s %s for the program and university", (code, title) => {
+    const plan = emptyPlan();
+    plan.completed = [course("CS 1210", 1, "Professional Development for Khoury Co-op")];
+    plan.terms = [term("fall", "fall", 2026, [course(code, 0, title)])];
+    const req = requirements({ totalHours: 1, requiresExperientialLearning: true, fetchedAt: 0 });
+    const audit = runDegreeAudit(plan, req, undefined, attributes({ "CS 1210": [] }));
+    expect(audit).toMatchObject({ completedHours: 1, plannedHours: 0 });
+    expect(audit.noteChecks.find((entry) => entry.kind.type === "coop")).toMatchObject({
+      status: "planned", detail: `${code} planned · Fall 2026`,
+    });
+    expect(item(nupathCheck(audit), "EX")).toMatchObject({ status: "planned", courses: [code] });
+    const university = audit.noteChecks.find((entry) => entry.kind.type === "universitywide");
+    expect(university?.status).toBe("planned");
+    expect(university?.items.find((entry) => entry.id === "experiential")).toMatchObject({
+      status: "planned", detail: `${code} planned · Fall 2026`, courses: [code],
+    });
+  });
+
+  it("keeps an EX course separate from the university co-op check", () => {
+    const plan = emptyPlan();
+    plan.completed = [course("CS 1210", 1, "Professional Development for Khoury Co-op"), course("CS 4535")];
+    const table = attributes({ "CS 1210": [], "CS 4535": ["NCEX"] });
+    const req = requirements({ totalHours: 5, requiresExperientialLearning: true, fetchedAt: 0 });
+    const audit = runDegreeAudit(plan, req, undefined, table);
+    expect(audit.noteChecks.find((entry) => entry.kind.type === "coop")?.status).toBe("complete");
+    expect(item(nupathCheck(audit), "EX")?.courses).toEqual(["CS 4535"]);
+    const university = audit.noteChecks.find((entry) => entry.kind.type === "universitywide");
+    expect(university?.status).toBe("complete");
+    expect(university?.items.find((entry) => entry.id === "experiential")).toMatchObject({
+      status: null, detail: "Not checked: only co-ops are recognized", courses: [],
+    });
+    const experienceOnly = requirements({ requiresExperientialLearning: true, fetchedAt: 0 });
+    expect(runDegreeAudit(plan, experienceOnly, undefined, table).noteChecks.some((entry) => entry.kind.type === "universitywide")).toBe(false);
+  });
+
+  it("applies only the NUpath area named by a co-op note and prefers a completed placement", () => {
+    const plan = emptyPlan();
+    plan.completed = [course("COOP 3946", 0), course("COOP 3946", 0)];
+    plan.terms = [term("fall", "fall", 2026, [course("COOP 3947", 0)])];
+    const req = requirements({ requiresExperientialLearning: true, fetchedAt: 0 });
+    const section = req.sections.find((entry) => entry.title === "NUpath Requirements Satisfied")!;
+    section.notes = ["Capstone Experience is satisfied by a coop."];
+    const audit = runDegreeAudit(plan, req, undefined, attributes({}, ["COOP 3946"]));
+    const check = nupathCheck(audit);
+    expect(check?.counts).toBe(true);
+    expect(item(check, "EX")?.status).toBe("missing");
+    expect(item(check, "CE")).toMatchObject({ status: "complete", courses: ["COOP 3946"] });
+    expect(audit.noteChecks.find((entry) => entry.kind.type === "universitywide")?.items[0]).toMatchObject({
+      status: "complete", courses: ["COOP 3946"],
+    });
+  });
+
   it("aRenumberedCourseUsesItsReplacementsAttributes", () => {
     const plan = nupathPlan();
     plan.completed[2] = course("PHYS 1145");
