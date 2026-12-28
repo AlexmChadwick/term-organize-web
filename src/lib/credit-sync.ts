@@ -5,18 +5,14 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { planTermMatches } from "@/lib/degree-logic";
+import { bannerCodeForSeason } from "@/lib/degree-format";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
-import type { PlanCourse, SchedulePlan, UserData } from "@/lib/user";
+import type { PlanCourse, UserData } from "@/lib/user";
 import { applyChosenCredits, clampChosenCredits, courseCreditBounds, creditMark, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
-}
-
-function schedulesForTerm(plans: readonly SchedulePlan[], term: DegreePlanTerm): SchedulePlan[] {
-  return plans.filter((plan) => planTermMatches(term, { code: plan.termCode, bannerDescription: "" }));
 }
 
 /** Set one degree-plan row and the matching schedule rows. Other copies are left alone. */
@@ -46,11 +42,12 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
     };
   });
   if (!term || !course.key) return { ...data, degreePlans };
+  const termCode = bannerCodeForSeason(term.season, term.year);
   const mark = creditMark(course.key, course.crn);
   const at = term.courses.findIndex((row) => row.id === courseId);
   const occurrence = term.courses.slice(0, at).filter((row) => row.key && creditMark(row.key, row.crn) === mark).length;
   const plans = data.plans.map((schedule) => {
-    if (!schedulesForTerm([schedule], term).length) return schedule;
+    if (schedule.termCode !== termCode) return schedule;
     const same = schedule.courses.flatMap((row, index) => (scheduleMark(row) === mark ? [index] : []));
     const index = same[occurrence];
     if (index == null) return schedule;
@@ -78,7 +75,7 @@ export function setScheduleRowCredits(data: UserData, scheduleId: string, course
   const degreePlans = data.degreePlans.map((plan) => {
     let changed = false;
     const terms = plan.terms.map((term) => {
-      if (!planTermMatches(term, { code: schedule.termCode, bannerDescription: "" })) return term;
+      if (bannerCodeForSeason(term.season, term.year) !== schedule.termCode) return term;
       const same = term.courses.flatMap((row, index) => (row.key && creditMark(row.key, row.crn) === mark ? [index] : []));
       const index = same[occurrence];
       if (index == null) return term;
@@ -119,7 +116,7 @@ export function refreshCreditsFromCatalog(
   const degreePlans = data.degreePlans.map((plan) => ({
     ...plan,
     terms: plan.terms.map((term) => {
-      if (!planTermMatches(term, { code: termCode, bannerDescription: "" })) return term;
+      if (bannerCodeForSeason(term.season, term.year) !== termCode) return term;
       return {
         ...term,
         courses: term.courses.map((course) => (course.key ? refresh(course, course.key, course.crn) : course)),

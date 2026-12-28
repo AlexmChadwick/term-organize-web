@@ -172,6 +172,42 @@ describe("variable credits", () => {
     expect(loaded.plans[0]!.courses[0]!.credits).toBeUndefined();
   });
 
+  it.each([
+    ["202740", 1],
+    ["202750", 4],
+    ["202760", 2],
+  ] as const)("isolates refresh and edits for %s when summer terms share a course and CRN", (code, fixed) => {
+    const summers = [
+      ["202740", "summerA", 1],
+      ["202750", "summerFull", 4],
+      ["202760", "summerB", 2],
+    ] as const;
+    const plan = emptyPlan("Summer");
+    const crn = "10001";
+    const schedules = summers.map(([id, season, credits]) => {
+      const initial = id === code ? 3 : credits;
+      plan.terms.push(term(id, season, 2027, [{ ...course("CS 8982", initial), crn }, course("CS 8982", initial)]));
+      return { ...makeSchedule([{ ...row("8982", initial), pinnedCRN: crn }, row("8982", initial)], id), id };
+    });
+    const data = withData(plan, schedules);
+    const refreshed = refreshCreditsFromCatalog(data, code,
+      () => ({ minCredits: fixed, maxCredits: fixed }),
+      () => ({ subject: "CS", number: "8982", creditHours: fixed }),
+    );
+    const degreeRows = refreshed.degreePlans[0]!.terms;
+    for (const rows of [degreeRows, refreshed.plans]) {
+      expect(rows.map(({ courses }) => courses.map((item) => item.credits))).toEqual([[1, 1], [4, 4], [2, 2]]);
+    }
+
+    const courseId = degreeRows.find((semester) => semester.id === code)!.courses[0]!.id;
+    const fromDegree = setDegreeRowCredits(refreshed, plan.id, courseId, 3);
+    const fromSchedule = setScheduleRowCredits(refreshed, code, 0, 3);
+    const expected = summers.map(([id, , credits]) => [id === code ? 3 : credits, credits]);
+    for (const rows of [fromDegree.plans, fromSchedule.degreePlans[0]!.terms]) {
+      expect(rows.map(({ courses }) => courses.map((item) => item.credits))).toEqual(expected);
+    }
+  });
+
   it("clamps both fixed and variable planned rows in the refreshed term only", () => {
     const readings = { ...course("CS 8982", 8, "Readings"), creditLow: 1, creditHigh: 8 };
     const practicum = { ...course("CS 6966", 3, "Practicum"), creditLow: 2, creditHigh: 4 };
