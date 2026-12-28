@@ -1,0 +1,77 @@
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+
+const storageKey = "term-organize.user.v1";
+const sensitive = /privacyfixture|000000000|example\.invalid|studentname|studentid|importedfrom/i;
+
+function observe(page: Page) {
+  const messages: string[] = [];
+  page.on("console", (message) => messages.push(message.text()));
+  page.on("pageerror", (error) => messages.push(error.message));
+  page.on("request", (request) => {
+    messages.push(request.url(), request.headers().referer ?? "", request.postData() ?? "");
+  });
+  return messages;
+}
+
+async function downloadText(page: Page, label: string) {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: label, exact: true }).click();
+  const file = await pending;
+  expect(file.suggestedFilename()).not.toMatch(sensitive);
+  return readFile(await file.path(), "utf8");
+}
+
+test("home and live search keep free text local and retain shareable catalog links", async ({ page }) => {
+  const observed = observe(page);
+  await page.goto("/");
+  await page.waitForFunction((key) => localStorage.getItem(key) != null, storageKey);
+  const query = "privacyfixture@example.invalid";
+  await page.getByLabel("Search courses").fill(query);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const input = page.getByPlaceholder("fundies, orgo, CS 3000, 12345");
+  await expect(input).toHaveValue(query);
+  await expect(page).toHaveURL(/\/search$/);
+  await input.fill("CS 3000");
+  await expect(page).toHaveURL(/\/search\?q=CS%203000$/);
+  await input.fill("PrivacyFixture 000000000");
+  await expect(page).toHaveURL(/\/search$/);
+  await expect(input).toHaveValue("PrivacyFixture 000000000");
+  await input.fill("linear algebra");
+  await expect(page.getByRole("grid", { name: "Search results" })).toContainText(/linear algebra/i);
+  const storage = await page.evaluate(() => JSON.stringify(localStorage));
+  expect(storage).toContain("CS 3000");
+  expect(storage).not.toMatch(sensitive);
+  expect(observed.join("\n")).not.toMatch(sensitive);
+});
+
+test("audit headers stay out of course requests, logs, local storage and downloads", async ({ page }) => {
+  const observed = observe(page);
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: { courses: [] } }));
+  await page.goto("/degree");
+  await page.waitForFunction((key) => localStorage.getItem(key) != null, storageKey);
+  const request = page.waitForRequest("**/api/banner/course-info");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "PrivacyFixture-000000000.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from([
+      "Student: PrivacyFixture", "StudentID: 000000000", "Email: privacyfixture@example.invalid",
+      "Plan Name: First year", "Program: BSCS", "Completed Courses:", "CS 3000 (4.0 Hours) Algorithms",
+    ].join("\n")),
+  });
+  await expect(page.getByLabel("Plan name")).toHaveValue("First year");
+  const payload = (await request).postDataJSON();
+  expect(payload.keys).toContainEqual({ subject: "CS", number: "3000" });
+  expect(payload).not.toHaveProperty("plan");
+  await page.getByLabel("Plan name").fill("PrivacyFixture 000000000");
+  const text = await downloadText(page, "Export text");
+  expect(text).toContain("Algorithms");
+  expect(text).not.toMatch(sensitive);
+  await page.goto("/settings");
+  await page.waitForFunction((key) => localStorage.getItem(key)?.includes("Algorithms"), storageKey);
+  const backup = await downloadText(page, "Export JSON");
+  expect(JSON.parse(backup).degreePlans[0].completed[0].title).toBe("Algorithms");
+  expect(backup).not.toMatch(sensitive);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(sensitive);
+  expect(observed.join("\n")).not.toMatch(sensitive);
+});

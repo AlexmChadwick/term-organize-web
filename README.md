@@ -94,7 +94,15 @@ An instructor email is kept only when the domain is exactly `northeastern.edu` o
 
 Live Banner responses go through that filter. Bundled snapshots and catalogs cached on disk are normalized with the same filter when they are loaded or saved.
 
-No student personal data is collected. There are no accounts and no analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. A name or student ID printed on a degree-audit file you import stays in that browser with the plan and is not uploaded. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+## Student privacy
+
+Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
+
+Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. It cannot recognize every name in free text. Review files before sharing them. Earlier downloads are unchanged.
+
+Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
+
+Course lookups send course codes, equivalence pairs and public catalog information to this app's server. They omit plan names, editable titles, grades, notes and semester assignments. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 
 ## Web Push seat alerts
 

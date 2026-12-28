@@ -19,6 +19,7 @@ export const metadata: Metadata = {
   title: { default: "Term Organize", template: "%s · Term Organize" },
   description: `Search Northeastern courses, build a schedule, and check a degree plan. ${UNOFFICIAL_NOTICE}`,
   applicationName: "Term Organize",
+  referrer: "no-referrer",
 };
 
 export const viewport: Viewport = {

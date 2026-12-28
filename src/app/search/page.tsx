@@ -8,23 +8,32 @@ import { availabilityLabel } from "@/lib/catalog-index";
 import type { CourseSection, LevelBand, SearchFilters, SearchSort } from "@/lib/models";
 import { DAY_FULL, DAY_SHORT, NU_PATHS, creditsLabel, emptySearchFilters, instructorDisplayName, keyId, searchFilterCount } from "@/lib/models";
 import { courseCpsNote } from "@/lib/restrictions";
-import { searchCatalog, type SearchResult } from "@/lib/search";
+import { catalogQuery, searchCatalog, type SearchResult } from "@/lib/search";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 function SearchScreen() {
   const params = useSearchParams();
-  const router = useRouter();
-  const { index, catalogStatus, catalogDetail, catalogError, rememberSearch, user, updateUser, termCode } = useApp();
+  const { index, catalogStatus, catalogDetail, catalogError, rememberSearch, pendingSearch, setPendingSearch, user, updateUser, termCode } = useApp();
   const search = useRef<HTMLInputElement>(null);
   const initial = params.get("q") ?? "";
-  const [text, setText] = useState(initial);
+  const published = useRef(initial);
+  const [text, setText] = useState(initial || pendingSearch || "");
   const [filters, setFilters] = useState<SearchFilters>(emptySearchFilters());
   const [sort, setSort] = useState<SearchSort>("relevance");
   const [showFilters, setShowFilters] = useState(false);
 
-  useEffect(() => setText(initial), [initial]);
+  useEffect(() => {
+    if (pendingSearch) setPendingSearch("");
+  }, [pendingSearch, setPendingSearch]);
+
+  useEffect(() => {
+    if (initial !== published.current) {
+      published.current = initial;
+      setText(initial);
+    }
+  }, [initial]);
 
   useEffect(() => {
     const band = user.preferences.searchLevel;
@@ -34,18 +43,15 @@ function SearchScreen() {
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
-      const next = text.trim();
-      const current = params.get("q") ?? "";
-      if (next === current) return;
+      const next = catalogQuery(text, index?.courseCountBySubject);
+      if (next) rememberSearch(next);
+      if (next === published.current && params.size === (next ? 1 : 0)) return;
+      published.current = next;
       const query = next ? `?q=${encodeURIComponent(next)}` : "";
-      router.replace(`/search${query}`);
+      window.history.replaceState(null, "", `/search${query}`);
     }, 250);
     return () => window.clearTimeout(handle);
-  }, [text, params, router]);
-
-  useEffect(() => {
-    if (initial.trim().length >= 2) rememberSearch(initial.trim());
-  }, [initial, rememberSearch]);
+  }, [text, index, params, rememberSearch]);
 
   const response = useMemo(() => {
     if (!index) return null;
@@ -68,7 +74,7 @@ function SearchScreen() {
       <div className="flex flex-col gap-2 md:flex-row md:items-end">
         <label className="label grow">
           Search
-          <input className="field" ref={search} value={text} onChange={(event) => setText(event.target.value)} placeholder="fundies, orgo, CS 3000, 12345" />
+          <input className="field" autoComplete="off" ref={search} value={text} onChange={(event) => setText(event.target.value)} placeholder="fundies, orgo, CS 3000, 12345" />
         </label>
         <label className="label">
           Sort
