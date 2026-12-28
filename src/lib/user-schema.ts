@@ -35,6 +35,26 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
   function degreeRows<T>(schema: z.ZodType<T>) {
     return rows(schema).nullish().transform((items) => items ?? []);
   }
+  function checkDegreeIds(items: { id: string }[], label: string, ctx: z.RefinementCtx) {
+    const used = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const item of items) {
+      if (used.has(item.id)) duplicates.add(item.id);
+      used.add(item.id);
+    }
+    if (!duplicates.size) return;
+    if (!recovering) {
+      ctx.addIssue({ code: "custom", message: `${label} IDs must be unique within a degree.` });
+      return;
+    }
+    // Retire the ambiguous ID entirely. An existing substitution stays unmatched
+    // instead of silently counting whichever course happened to appear first.
+    for (const item of items) {
+      if (!duplicates.has(item.id)) continue;
+      do { item.id = newId(); } while (used.has(item.id));
+      used.add(item.id);
+    }
+  }
   function planCollection<T extends { id: string }>(schema: z.ZodType<T>) {
     const list = collection(schema);
     if (!recovering) {
@@ -117,6 +137,10 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     catalogYear: number.nullish(), catalogProgramPath: text.nullish(), catalogProgramTitle: text.nullish(),
     concentrationID: text.nullish(), substitutions: collection(substitution),
     courseEquivalences: collection(object({ id, course: key, countsAs: key, note: text })),
+  }).transform((plan, ctx) => {
+    checkDegreeIds(plan.terms, "Semester", ctx);
+    checkDegreeIds([...plan.completed, ...plan.terms.flatMap((term) => term.courses)], "Course row", ctx);
+    return plan;
   });
   const watch = object({
     termCode, crn: id, courseKey: key, courseTitle: text, sectionLabel: text, addedAt: number,

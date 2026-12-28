@@ -11,7 +11,7 @@ import { course, emptyPlan, requirements, substitution, term } from "@/lib/degre
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, removePlanCourseRow } from "@/lib/degree-logic";
 import { keyId, type CourseKey } from "@/lib/models";
 import { allRules } from "@/lib/requirements";
-import type { SchedulePlan } from "@/lib/user";
+import { decodeDegreePlan, type SchedulePlan } from "@/lib/user";
 
 const seminarKey: CourseKey = { subject: "CS", number: "4973" };
 
@@ -119,6 +119,22 @@ describe("degree plan duplicate rows", () => {
     expect(resultFor(after, hcc.id)?.used.some((use) => use.id === second.id)).toBe(false);
     expect(after.unmatchedSubstitutions.some((item) => item.change.type === "countCourse" && item.change.rowID === first.id)).toBe(true);
     expect(plan.terms[0]!.courses.map((course) => course.id)).toEqual([second.id]);
+  });
+
+  it("keeps a substitution for an ambiguous row unmatched after recovery", () => {
+    const req = requirements();
+    const software = allRules(req).find((rule) => rule.label === "CS 4500 or CS 4530")!;
+    const plan = emptyPlan("Recovered");
+    const row = course("CS 4973", 4, "Directed Study");
+    plan.completed = [row];
+    plan.terms = [term("fall", "fall", 2026, [{ ...row }])];
+    plan.substitutions = [
+      substitution(software.id, "Software", { type: "countCourse", course: row.key!, rowID: row.id }),
+    ];
+    const recovered = decodeDegreePlan(plan)!;
+    const audit = runDegreeAudit(recovered, req);
+    expect(audit.unmatchedSubstitutions).toEqual(plan.substitutions);
+    expect(resultFor(audit, software.id)?.used).toEqual([]);
   });
 
   it("keeps both rows through a schedule sync and does not invent a CRN", () => {

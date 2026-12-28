@@ -134,11 +134,17 @@ test.describe("Settings backups", () => {
   const plan = { id: "duplicate", name: "Schedule", termCode, courses: [] };
   const badColor = { ...plan, courses: [{ key: { subject: "TEST", number: "1000" }, colorIndex: 0.5 }] };
   const degree = { id: "duplicate", name: "Degree" };
+  const row = { id: "row", label: "Example", title: "Example" };
+  const semester = { id: "term", year: 2027, season: "fall", courses: [row] };
+  const duplicateTerms = { ...degree, terms: [semester, { ...semester, season: "spring", courses: [] }] };
+  const duplicateRows = { ...degree, completed: [row], terms: [semester] };
   for (const [scenario, json, message, confirmations] of [
     ["invalid JSON", "{", /Invalid or unsupported/, 0],
     ["fractional color index", JSON.stringify({ ...emptyUserData(), plans: [badColor] }), /Invalid or unsupported/, 0],
     ["duplicate schedules", JSON.stringify({ ...emptyUserData(), plans: [plan, plan] }), /Invalid or unsupported/, 0],
     ["duplicate degrees", JSON.stringify({ ...emptyUserData(), degreePlans: [degree, degree] }), /Invalid or unsupported/, 0],
+    ["duplicate semesters", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateTerms] }), /Invalid or unsupported/, 0],
+    ["duplicate rows", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateRows] }), /Invalid or unsupported/, 0],
     ["cancellation", JSON.stringify(emptyUserData()), /Import canceled/, 1],
     ["failed replacement", JSON.stringify(emptyUserData()), /Could not save/, 1],
   ] as const) {
@@ -160,6 +166,21 @@ test.describe("Settings backups", () => {
       expect(await stored(page)).toBe(original);
     });
   }
+});
+
+test("removing a recovered semester leaves its sibling and the original save intact", async ({ page }) => {
+  const term = { id: "shared", year: 2027, season: "spring", courses: [] };
+  const degree = { id: "degree", terms: [term, { ...term, year: 2028 }] };
+  const raw = JSON.stringify({ ...emptyUserData(), degreePlans: [degree] });
+  await page.addInitScript(({ key, raw }) => localStorage.setItem(key, raw), { key: storageKey, raw });
+  await page.goto("/degree");
+  await expect(page.getByText(/Changes are only in this tab/)).toBeVisible();
+  const remove = page.getByRole("button", { name: "Remove semester" });
+  await expect(remove).toHaveCount(2);
+  await remove.first().click();
+  await expect(remove).toHaveCount(1);
+  await expect(page.locator('input[value="2028"]')).toBeVisible();
+  expect(await stored(page)).toBe(raw);
 });
 
 async function seedWatchlist(page: Page) {

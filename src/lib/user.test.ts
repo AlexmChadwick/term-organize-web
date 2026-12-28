@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { planCourseRows, removePlanCourseRow } from "./degree-logic";
 import { courseColorAt } from "./models";
 import { emptyPreferences } from "./preferences";
 import {
@@ -142,6 +143,44 @@ describe("browser persistence", () => {
     expect(importUserData(exportUserData(recovered.data))).toEqual(recovered.data);
     expect(saveUserData(recovered.data, recovered)).toBeNull();
     expect(map.get(storageKey)).toBe(raw);
+  });
+
+  it.each(["semesters", "completed and planned", "two semesters", "same semester"] as const)(
+    "rejects duplicate IDs in a degree (%s) and keeps each recovered item independent", (scenario) => {
+      const user = fixture();
+      const degree = user.degreePlans[0]!;
+      const term = degree.terms[0]!;
+      const row = term.courses[0]!;
+      if (scenario === "semesters") degree.terms.push({ ...term, season: "fall", courses: [] });
+      if (scenario === "completed and planned") row.id = degree.completed[0]!.id;
+      if (scenario === "two semesters") degree.terms.push({ ...term, id: "fall", season: "fall" });
+      if (scenario === "same semester") term.courses.push({ ...row });
+      const raw = JSON.stringify(user);
+      expect(() => importUserData(raw)).toThrow(/unique/);
+      const map = install(raw);
+      const recovered = readUserStorage();
+      expect(recovered.protected).toBe(true);
+      const plan = recovered.data.degreePlans[0]!;
+      expect(plan.terms.map((item) => item.season)).toEqual(degree.terms.map((item) => item.season));
+      expect(new Set(plan.terms.map((item) => item.id)).size).toBe(plan.terms.length);
+      const rows = planCourseRows(plan);
+      expect(rows.map((item) => item.crn)).toEqual(planCourseRows(degree).map((item) => item.crn));
+      for (const item of rows) {
+        expect(planCourseRows(removePlanCourseRow(plan, item.id))).toEqual(rows.filter((other) => other !== item));
+      }
+      const change = plan.substitutions[0]!.change;
+      expect(change).toEqual(degree.substitutions[0]!.change);
+      expect(rows.some((item) => item.id === "done")).toBe(scenario !== "completed and planned");
+      expect(importUserData(exportUserData(recovered.data))).toEqual(recovered.data);
+      expect(saveUserData(recovered.data, recovered)).toBeNull();
+      expect(map.get(storageKey)).toBe(raw);
+    },
+  );
+
+  it("allows different degrees to reuse semester and course IDs", () => {
+    const user = fixture();
+    user.degreePlans.push({ ...user.degreePlans[0]!, id: "other" });
+    expect(importUserData(JSON.stringify(user))).toEqual(user);
   });
 
   it("allows a degree and a schedule to share an ID", () => {
