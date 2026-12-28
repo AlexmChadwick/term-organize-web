@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const NOTICE = "Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
 
@@ -58,7 +58,7 @@ test("schedule generator and natural-language preferences", async ({ page }) => 
   await expect(page.getByText(/\d+ schedules? fit\.|don't share a conflict-free week|No section/)).toBeVisible();
 });
 
-test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
+async function mockAuditCatalog(page: Page) {
   const indexHtml = `<a href="/undergraduate/computer-information-science/computer-science/bscs/">Computer Science, BSCS</a>`;
   const programHtml = `
 <html><body>
@@ -77,7 +77,10 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
     const body = target.includes("azindex") ? indexHtml : programHtml;
     await route.fulfill({ status: 200, contentType: "text/html", body });
   });
+}
 
+test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
+  await mockAuditCatalog(page);
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
   await page.getByLabel("Plan name").fill("Audit plan");
@@ -149,4 +152,58 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Professors" })).toBeVisible();
   await page.goto("/watchlist");
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
+});
+
+test("waivers and course substitutions update only the selected audit requirements", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByPlaceholder("CS 2500").fill("CS 3200");
+  await page.getByRole("button", { name: "Add completed" }).click();
+
+  async function loadAudit() {
+    await page.getByRole("button", { name: "Load programs" }).click();
+    await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+    await expect(page.getByRole("heading", { name: "Substitutions, petitions, and waivers" })).toBeVisible();
+  }
+  await loadAudit();
+  const rule = (code: string) => page.getByRole("listitem").filter({
+    has: page.getByText(code, { exact: true }),
+  });
+  const algorithms = rule("CS 3000");
+  const software = rule("CS 4500");
+  await expect(algorithms).toContainText("missing");
+  await expect(software).toContainText("missing");
+
+  const requirement = page.getByRole("combobox", { name: "Requirement" });
+  const change = page.getByRole("combobox", { name: "Change" });
+  const add = page.getByRole("button", { name: "Add to the plan" });
+  await requirement.selectOption({ label: "CS 4500" });
+  await change.selectOption({ label: "Waiver" });
+  await page.getByLabel("Note", { exact: true }).fill("Waiver example");
+  await add.click();
+  await expect(software).toContainText("waived");
+  await expect(algorithms).toContainText("missing");
+
+  await requirement.selectOption({ label: "CS 3000" });
+  await change.selectOption({ label: "Count a course" });
+  await page.getByLabel("Plan row").selectOption({ label: "CS 3200 · completed" });
+  await page.getByLabel("Note", { exact: true }).fill("Substitution example");
+  await add.click();
+  await expect(algorithms).toContainText("complete");
+  await expect(algorithms).toContainText("CS 3200");
+
+  await page.reload();
+  await loadAudit();
+  await expect(software).toContainText("waived");
+  await expect(algorithms).toContainText("complete");
+  const waiver = page.getByRole("listitem").filter({ hasText: "Waiver example" });
+  const substitution = page.getByRole("listitem").filter({ hasText: "Substitution example" });
+  await waiver.getByRole("button", { name: "Remove" }).click();
+  await expect(software).toContainText("missing");
+  await expect(algorithms).toContainText("complete");
+  await substitution.getByRole("button", { name: "Remove" }).click();
+  await expect(algorithms).toContainText("missing");
+  await expect(algorithms).not.toContainText("CS 3200");
+  await expect(page.getByRole("link", { name: "CS 3200" })).toBeVisible();
 });
