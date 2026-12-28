@@ -10,7 +10,7 @@
 import type { CatalogIndex } from "./catalog-index";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
-import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
+import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termApproximateWindow, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
 import type { PlanCourse, SchedulePlan } from "./user";
@@ -448,6 +448,13 @@ export function scheduleSuggestions(options: {
 export type AutofillCatalog = Pick<CatalogIndex, "coursesByKey" | "sectionsByCRN">;
 type IndexForTerm = (code: string) => AutofillCatalog | null | undefined;
 
+/** Only current and upcoming primary schedules can contribute to a degree plan. */
+export function eligibleForAutofill(plan: SchedulePlan): boolean {
+  if (!plan.isPrimary || !plan.courses.length) return false;
+  const window = termApproximateWindow(plan.termCode);
+  return window != null && Date.now() <= window.end;
+}
+
 export function newDegreePlanDraft(
   name: string,
   source: DegreePlan | null,
@@ -497,8 +504,9 @@ function chosenCRN(row: PlanCourse, plan: SchedulePlan, index: ReturnType<IndexF
 
 /** Update a draft in place so existing row IDs (including petition targets) survive autofill. */
 export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePlan[], indexForTerm: IndexForTerm): void {
-  for (const plan of schedulePlans) {
-    if (!plan.isPrimary || !plan.courses.length) continue;
+  const eligible = schedulePlans.filter(eligibleForAutofill);
+  if (!eligible.length) return;
+  for (const plan of eligible) {
     const index = indexForTerm(plan.termCode);
     const banner: Term = { code: plan.termCode, bannerDescription: "" };
     const season = planSeasonFromTerm(banner);

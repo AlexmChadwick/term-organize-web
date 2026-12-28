@@ -3,7 +3,7 @@
  * each row is numbered, substituted, and synced on its own.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { courseUseName, resultFor, ruleResults, runDegreeAudit, type DegreeAudit } from "@/lib/degree/audit";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { applyReorderSuggestion } from "@/lib/degree/reordering";
@@ -121,7 +121,9 @@ describe("degree plan duplicate rows", () => {
     expect(plan.terms[0]!.courses.map((course) => course.id)).toEqual([second.id]);
   });
 
-  it("keeps both rows through a schedule sync and does not invent a CRN", () => {
+  it("keeps both rows through a schedule sync and does not invent a CRN", ({ onTestFinished }) => {
+    vi.setSystemTime(new Date("2026-11-15T12:00:00-05:00"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const first = course("CS 4973", 4, "Directed Study");
     const second = course("CS 4973", 4, "Directed Study");
     const semester = term("fall", "fall", 2026, [first, second]);

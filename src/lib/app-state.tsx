@@ -5,7 +5,7 @@ import { creditMark } from "@/lib/variable-credits";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
-import type { AutofillCatalog } from "@/lib/degree-logic";
+import { eligibleForAutofill, type AutofillCatalog } from "@/lib/degree-logic";
 import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { catalogIsNewer, courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
@@ -521,12 +521,11 @@ export async function fetchCatalog(term: string, buildIfMissing = false): Promis
   return normalizeBundledCatalog((await res.json()) as TermCatalog);
 }
 
-/** Load each primary schedule's catalog without changing the open term or building search indexes. */
+/** Load eligible schedule catalogs without changing the open term or building search indexes. */
 export async function autofillCatalogs(plans: SchedulePlan[], open: CatalogIndex | null): Promise<Map<string, AutofillCatalog>> {
   const catalogs = new Map<string, AutofillCatalog>();
-  const codes = new Set(plans.filter((plan) => plan.isPrimary && plan.courses.length).map((plan) => plan.termCode));
+  const codes = new Set(plans.filter(eligibleForAutofill).map((plan) => plan.termCode));
   for (const code of codes) {
-    if (!/^\d{6}$/.test(code)) continue;
     if (open?.catalog.term.code === code) {
       catalogs.set(code, open);
       continue;

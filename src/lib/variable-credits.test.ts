@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { CreditStepper } from "@/components/credit-stepper";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { mergeCatalog, sectionsFromBanner, stubCourses } from "@/lib/banner";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { autofillCatalogs } from "@/lib/app-state";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { addScheduleCourses, courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
@@ -55,7 +55,9 @@ describe("variable credits", () => {
     expect(setDegreeRowCredits(user, plan.id, second.id, 40).degreePlans[0]!.terms[0]!.courses[1]!.credits).toBe(8);
   });
 
-  it("syncs one matching row in either direction and does not merge copies", () => {
+  it("syncs one matching row in either direction and does not merge copies", ({ onTestFinished }) => {
+    vi.setSystemTime(new Date("2026-11-15T12:00:00-05:00"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const first = { ...course("CS 6966", 2, "Practicum"), creditLow: 2, creditHigh: 4 };
     const second = { ...course("CS 6966", 4, "Practicum"), creditLow: 2, creditHigh: 4 };
     const plan = emptyPlan("Practicum");
@@ -242,7 +244,40 @@ describe("schedule credits in degree autofill", () => {
     ],
   }));
 
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.setSystemTime(new Date("2026-11-15T12:00:00-05:00"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("skips ended terms before fetching, matching completed work or creating semesters", async () => {
+    vi.setSystemTime(new Date("2026-12-27T12:00:00-05:00"));
+    const request = vi.fn();
+    vi.stubGlobal("fetch", request);
+    const schedules = [makeSchedule([row("4535", 4)]), makeSchedule([row("8982")], "invalid")];
+    const draft = emptyPlan("Existing");
+    draft.completed = [course("CS 4535", 0)];
+    const original = structuredClone(draft);
+    expect((await autofillCatalogs(schedules, null)).size).toBe(0);
+    expect((await autofillCatalogs(schedules, fall)).size).toBe(0);
+    expect(request).not.toHaveBeenCalled();
+    const lookup = vi.fn();
+    addScheduleCourses(draft, schedules, lookup);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(draft).toEqual(original);
+    expect(runDegreeAudit(draft, requirements()).completedHours).toBe(0);
+  });
+
+  it("keeps the last moment of the term in campus time eligible", () => {
+    const schedules = [makeSchedule([row("8982", 4)])];
+    vi.setSystemTime(new Date("2026-12-24T04:59:59Z"));
+    expect(newDegreePlanDraft("Current", null, schedules, () => fall).terms).toHaveLength(1);
+    vi.setSystemTime(new Date("2026-12-24T05:00:00Z"));
+    expect(newDegreePlanDraft("Ended", null, schedules, () => fall).terms).toHaveLength(0);
+  });
 
   it("loads the other primary term before resolving its unset choice", async () => {
     const spring = mergeCatalog({

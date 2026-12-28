@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import {
@@ -303,7 +303,9 @@ describe("DegreePlanTests", () => {
     expect(suggestions[0]?.unavailable).toEqual([{ subject: "CS", number: "9999" }]);
   });
 
-  it("newPlanDraftCopiesTheLatestPlanAndAddsSchedules", () => {
+  it("newPlanDraftCopiesTheLatestPlanAndAddsSchedules", ({ onTestFinished }) => {
+    vi.setSystemTime(new Date("2026-11-15T12:00:00-05:00"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const source = parseDegreePlanText(sampleExport).plan;
     const schedule: SchedulePlan = {
       id: newId(),

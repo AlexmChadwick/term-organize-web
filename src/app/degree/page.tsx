@@ -14,7 +14,7 @@ import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide
 import { courseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
-import { addScheduleCourses, courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
+import { addScheduleCourses, courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, eligibleForAutofill, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
@@ -52,6 +52,11 @@ export default function DegreePage() {
     setNotice("Loading schedule catalogs…");
     try {
       const catalogs = await autofillCatalogs(user.plans, index);
+      const eligible = user.plans.filter(eligibleForAutofill);
+      if (planId && !eligible.length) {
+        setNotice("No current or upcoming primary schedules have courses to add.");
+        return;
+      }
       const indexForTerm = (code: string) => catalogs.get(code);
       updateUser((prev) => {
         if (!planId) {
@@ -68,7 +73,7 @@ export default function DegreePage() {
         });
         return { ...prev, degreePlans };
       });
-      const missing = user.plans.some((item) => item.isPrimary && item.courses.length && !catalogs.has(item.termCode));
+      const missing = eligible.some((item) => !catalogs.has(item.termCode));
       setNotice(missing
         ? "Some catalogs were unavailable. Check the credits for courses added from saved schedules."
         : planId ? "Updated matching semesters from your primary schedules." : null);

@@ -63,6 +63,7 @@ test("both fractional endpoints are selectable by keyboard and persist", async (
 });
 
 test("new and existing degree plans use the schedule's own term and generated section", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-15T12:00:00-05:00"));
   await catalogFor(page, "202710", [
     { ...base, courseReferenceNumber: "10001", creditHours: 4 },
     { ...base, courseReferenceNumber: "10002", creditHours: 1 },
