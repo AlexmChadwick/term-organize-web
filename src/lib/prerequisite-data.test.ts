@@ -549,11 +549,13 @@ describe("PrerequisiteCheckTests", () => {
       section("101", "CS 3000"),
       { ...section("102", "CS 3000"), prereqs: reqCourse(cs2100) },
       { ...section("103", "CS 4000"), prereqs: reqCourse(cs2510) },
+      { ...section("104", "CS 3000"), prereqs: null, prereqsLoaded: true },
     ]);
     const check = (crn: string) => prerequisiteStatus(key("CS 3000"), 0, student, listed, undefined, undefined, crn);
     expectStatus(check("101"), "CS 1800");
     expectStatus(check("102"), "CS 2100");
     expectStatus(check("103"), "CS 1800");
+    expectStatus(check("104"), "met");
     student.completed.push(plannedCourse("CS 1800"));
     expectStatus(check("101"), "met");
   });

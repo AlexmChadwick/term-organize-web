@@ -379,7 +379,8 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       .flatMap((m) => m.faculty ?? [])
       .map(facultyToInstructor)
       .filter((i): i is Instructor => i != null);
-    const prior = previous.get(s.courseReferenceNumber);
+    const candidate = previous.get(s.courseReferenceNumber);
+    const prior = candidate?.subject === s.subject && candidate.number === s.courseNumber ? candidate : undefined;
     const credits = bannerCreditBounds(s);
     const group = blank(s.crossList);
     const crossList = (group ? crossLists.get(group) ?? [] : []).filter((crn) => crn !== s.courseReferenceNumber);
@@ -406,6 +407,7 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       attributes,
       description: prior?.description ?? null,
       prereqs: prior?.prereqs ?? null,
+      prereqsLoaded: prior?.prereqsLoaded,
       coreqs: prior?.coreqs ?? null,
       creditLow: credits.low,
       creditHigh: credits.high,
@@ -481,7 +483,7 @@ export function mergeCatalog(options: {
   now?: number;
 }): TermCatalog {
   const now = options.now ?? Date.now() / 1000;
-  const existing = options.existing ?? null;
+  const existing = options.existing?.term.code === options.term.code ? options.existing : null;
   const previousSections = new Map((existing?.sections ?? []).map((section) => [section.crn, section]));
   const previousCourses = new Map((existing?.courses ?? []).map((course) => [keyId(course), course]));
   const sections = sectionsFromBanner(options.fresh, previousSections);

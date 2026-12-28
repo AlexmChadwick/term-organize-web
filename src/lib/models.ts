@@ -543,6 +543,8 @@ export interface CourseSection {
   attributes: string[];
   description?: string | null;
   prereqs?: Requisite | null;
+  /** A null tree clears a prior section rule only after a successful detail read. */
+  prereqsLoaded?: boolean;
   coreqs?: Requisite | null;
   /** Banner credit range for this section. Equal low and high means fixed credit. */
   creditLow?: number | null;

@@ -170,8 +170,10 @@ export function prerequisiteStatus(
   const listed = catalog?.course(key);
   if (crn && catalog) {
     const section = catalog.sectionByCRN(crn);
-    // Section stubs have null trees and CRNs can be reused across terms.
-    if (section?.prereqs && sameKey(sectionKey(section), key)) return statusOf(section.prereqs, taken, counting);
+    // A section stub can have a null tree before Banner has read its rules.
+    if (section && sameKey(sectionKey(section), key) && (section.prereqs || section.prereqsLoaded)) {
+      return statusOf(section.prereqs, taken, counting);
+    }
   }
   if (listed?.prereqs || listed?.detailsLoaded) {
     return statusOf(listed.prereqs, taken, counting);

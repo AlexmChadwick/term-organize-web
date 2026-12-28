@@ -4,8 +4,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyLiveCourse } from "@/lib/app-state";
 import { CatalogIndex } from "@/lib/catalog-index";
-import { emptyPlan, key } from "@/lib/degree/swift-fixtures";
+import { loadBundledCatalog } from "@/lib/catalog-store";
+import { course as plannedCourse, emptyPlan, key } from "@/lib/degree/swift-fixtures";
 import { prerequisiteStatus } from "@/lib/degree-logic";
 import type { Course, CourseSection, TermCatalog } from "@/lib/models";
 import { sectionIsCpsOnly, type SectionRestriction } from "@/lib/restrictions";
@@ -193,12 +195,45 @@ describe("prerequisite detail refresh", () => {
     store.catalogs.clear();
   });
 
+  it("retains the CS 4973 section rule when only another CRN gets fresh details", async () => {
+    const term = "202730";
+    const topics = key("CS 4973");
+    const catalog = (await loadBundledCatalog(term))!;
+    const original = CatalogIndex.build({
+      ...catalog,
+      courses: catalog.courses.filter((course) => course.subject === "CS" && course.number === "4973"),
+      sections: catalog.sections.filter((section) => ["32628", "36902"].includes(section.crn)),
+    });
+    const plan = emptyPlan();
+    plan.completed = [plannedCourse("CS 2510")];
+    const check = (index: CatalogIndex, crn?: string) => prerequisiteStatus(topics, 0, plan, index, undefined, undefined, crn);
+    expect(check(original).kind).toBe("missing");
+    expect(check(original, "36902").kind).toBe("met");
+
+    const detail = "<table><tbody><tr><td></td><td></td><td></td><td></td><td>Computer Science</td><td>3100</td></tr></tbody></table>";
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 4973": [bannerSection("32628", "CS", "4973"), bannerSection("36902", "CS", "4973")] },
+      { "36902": OPEN_HTML }, undefined, () => fakeResponse(detail),
+    ));
+    const live = await refreshCourse(term, "CS", "4973", catalog.subjects);
+    expect(live.sections[1]?.prereqs).toBeNull();
+    expect(applyLiveCourse(original, "202710", topics, live, [])).toBe(original);
+    const refreshed = applyLiveCourse(original, term, topics, live, []);
+    expect(refreshed.sectionByCRN("32628")?.prereqs).toEqual({ s: "CS", n: "3100" });
+    expect(refreshed.sectionByCRN("36902")).toMatchObject({
+      seatsRemaining: 5, restrictions: live.sections[1]!.restrictions, prereqs: original.sectionByCRN("36902")!.prereqs,
+    });
+    expect(check(refreshed).kind).toBe("missing");
+    expect(check(refreshed, "36902").kind).toBe("met");
+  });
+
   it("keeps a known rule and its reverse link until a successful empty response", async () => {
     const term = "202743";
     const later = key("CS 3000");
     const earlier = key("CS 1800");
     const course = { ...fixtureCourse("CS", "3000", true), prereqs: { s: "CS", n: "1800" } };
-    const original = CatalogIndex.build(fixtureCatalog(term, [course], []));
+    const section = { ...fixtureSection("91000", "CS", "3000", []), prereqs: course.prereqs };
+    const original = CatalogIndex.build(fixtureCatalog(term, [course], [section]));
     const responses = [errorResponse(403), fakeResponse("<p>Your session has expired.</p>"), fakeResponse("")];
     vi.stubGlobal("fetch", mockBannerFetch(
       { "CS 3000": [bannerSection("91000", "CS", "3000")] }, {}, undefined, () => responses.shift()!,
@@ -208,13 +243,15 @@ describe("prerequisite detail refresh", () => {
       const live = await refreshCourse(term, "CS", "3000", []);
       expect(live.coursePatch).not.toHaveProperty("prereqs");
       expect(live.coursePatch).not.toHaveProperty("detailsLoaded");
-      current = current.replaceCourse(later, { ...current.course(later)!, ...live.coursePatch }, live.sections);
+      current = applyLiveCourse(current, term, later, live, []);
+      expect(current.sectionByCRN("91000")?.prereqs).toEqual(section.prereqs);
       expect(current.dependentsOf(earlier)).toEqual([later]);
       expect(prerequisiteStatus(later, 0, emptyPlan(), current)).toEqual({ kind: "missing", text: "CS 1800" });
     }
     const live = await refreshCourse(term, "CS", "3000", []);
     expect(live.coursePatch).toMatchObject({ prereqs: null, detailsLoaded: true });
-    current = current.replaceCourse(later, { ...current.course(later)!, ...live.coursePatch }, live.sections);
+    current = applyLiveCourse(current, term, later, live, []);
+    expect(current.sectionByCRN("91000")?.prereqs).toBeNull();
     expect(current.dependentsOf(earlier)).toEqual([]);
     expect(prerequisiteStatus(later, 0, emptyPlan(), current)).toEqual({ kind: "met" });
     expect(original.dependentsOf(earlier)).toEqual([later]);

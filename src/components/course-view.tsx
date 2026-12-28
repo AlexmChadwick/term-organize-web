@@ -50,7 +50,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       if (!res.ok) throw new Error(body.error || "Banner did not return this course.");
       setLiveSections(body.sections ?? []);
       setLiveCourse(body.coursePatch ?? {});
-      if (index) applyLive(key, body.coursePatch ?? {}, body.sections ?? []);
+      applyLive(term, key, { coursePatch: body.coursePatch ?? {}, sections: body.sections ?? [] });
       setStatus("live");
     } catch (err) {
       setStatus("error");

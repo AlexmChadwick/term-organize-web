@@ -138,6 +138,12 @@ describe("CRN pins", () => {
     expect(plan.courses[0]!.pinnedCRN).toBe("111");
   });
 
+  it("does not transfer prerequisites across a different course or CRN", () => {
+    const prior = { ...topics[0]!, prereqs: { s: "CS", n: "1800" } };
+    const incoming = [{ ...topics[0]!, number: "4973" }, topics[1]!];
+    expect(mergeRefreshedSections([prior], incoming, [])).toEqual(incoming);
+  });
+
   it("reorganize moves one pinned topics entry and leaves the other CRN", () => {
     const plan = schedule(
       [entry("CS", "5976", "111"), entry("CS", "5976", "222"), entry("MATH", "2331", "M1")],

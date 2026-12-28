@@ -254,8 +254,9 @@ function prerequisiteDetail(html: string, lookup: ReturnType<typeof subjectLooku
   return undefined;
 }
 
-/** Description, requisites, and catalog title for one section, from this term's Banner pages. */
-async function loadCourseDetailPatch(term: string, crn: string, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
+/** Update only the queried section's rule and return the details used for the course. */
+async function loadSectionDetails(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
+  const crn = section.crn;
   const [descriptionHTML, prereqs, coreqHTML, detailsHTML] = await Promise.all([
     postForm("searchResults/getCourseDescription", term, crn).catch(() => ""),
     postForm("searchResults/getSectionPrerequisites", term, crn)
@@ -266,6 +267,8 @@ async function loadCourseDetailPatch(term: string, crn: string, lookup: ReturnTy
   ]);
   const patch: Partial<Course> = { description: parseDescription(descriptionHTML) };
   if (prereqs !== undefined) {
+    section.prereqs = prereqs;
+    section.prereqsLoaded = true;
     patch.prereqs = prereqs;
     patch.detailsLoaded = true;
   }
@@ -409,11 +412,10 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
   const unknownBefore = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
   await mapPool(batch, 4, async (course) => {
     const sections = catalog.sections.filter((section) => section.subject === course.subject && section.number === course.number);
-    const crn = sections[0]?.crn;
     const detailsBefore = course.detailsLoaded;
     const unknown = unknownBefore(sections);
     try {
-      await fillCourse(course, sections, crn);
+      await fillCourse(course, sections);
     } finally {
       const progressed = (!detailsBefore && course.detailsLoaded) || unknownBefore(sections) < unknown;
       const done = course.detailsLoaded && unknownBefore(sections) === 0;
@@ -421,14 +423,15 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
       else stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
     }
   });
-  async function fillCourse(course: Course, sections: CourseSection[], crn: string | undefined) {
-    if (!crn) {
+  async function fillCourse(course: Course, sections: CourseSection[]) {
+    const first = sections[0];
+    if (!first?.crn) {
       course.detailsLoaded = true;
       return;
     }
     try {
       if (!course.detailsLoaded) {
-        Object.assign(course, await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics));
+        Object.assign(course, await loadSectionDetails(termCode, first, lookup, course.specialTopics));
         if (course.specialTopics) {
           for (const section of sections) {
             if (section.description != null) continue;
@@ -630,12 +633,12 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
   const raw = (await searchSections(cookie, term, subject, number)).filter((s) => s.subject === subject && s.courseNumber === number);
   const sections = sectionsFromBanner(raw);
   const lookup = subjectLookup(subjects);
-  const crn = sections[0]?.crn;
+  const first = sections[0];
   const patch: Partial<Course> = {};
-  if (crn) {
+  if (first?.crn) {
     const [detail, facultyRes] = await Promise.all([
-      loadCourseDetailPatch(term, crn, lookup, false),
-      bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: crn }))
+      loadSectionDetails(term, first, lookup, false),
+      bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: first.crn }))
         .then((r) => r.json())
         .catch(() => null),
     ]);
@@ -662,7 +665,7 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
   seedRestrictions(term, sections, await loadBestCatalog(term).catch(() => null));
   await loadSectionRestrictions(term, sections);
   const value = { sections, coursePatch: patch };
-  if (!crn || patch.prereqs !== undefined) cache.set(key, { at: Date.now(), value });
+  if (!first?.crn || patch.prereqs !== undefined) cache.set(key, { at: Date.now(), value });
   return value;
 }
 

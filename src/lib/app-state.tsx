@@ -1,11 +1,12 @@
 "use client";
 
 import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
+import type { LiveCourse } from "@/lib/banner-server";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
-import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
+import type { CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { catalogIsNewer, courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
 import { emptyPreferences } from "@/lib/preferences";
 import {
@@ -29,6 +30,24 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
 export function missingDetails(catalog: TermCatalog): boolean {
   return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
+}
+
+export function applyLiveCourse(index: CatalogIndex, term: string, key: CourseKey, live: LiveCourse, plans: readonly SchedulePlan[]): CatalogIndex {
+  // The user may have switched terms while the request was in flight.
+  if (index.catalog.term.code !== term) return index;
+  const pins = plans.flatMap((plan) => {
+    if (plan.termCode !== term) return [];
+    const pinned = plan.courses.flatMap((course) => (course.pinnedCRN && sameKey(course.key, key) ? [course.pinnedCRN] : []));
+    const selected = plan.selectedCRNs.filter((crn) => {
+      const section = index.sectionByCRN(crn);
+      return section != null && sameKey(section, key);
+    });
+    return [...pinned, ...selected];
+  });
+  const merged = mergeRefreshedSections(index.sectionsOf(key), live.sections, pins);
+  const existing = index.course(key);
+  const course = existing ? { ...existing, ...live.coursePatch } : null;
+  return index.replaceCourse(key, course, merged);
 }
 
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
@@ -63,7 +82,7 @@ interface AppContextValue {
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
-  applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
+  applyLive: (term: string, key: CourseKey, live: LiveCourse) => void;
   refreshWatchlist: () => Promise<string | null>;
 }
 
@@ -395,23 +414,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const userRef = useRef(user);
   userRef.current = user;
 
-  const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
-    setIndex((prev) => {
-      if (!prev) return prev;
-      const pins = userRef.current.plans.flatMap((plan) => {
-        if (plan.termCode !== prev.catalog.term.code) return [];
-        const pinned = plan.courses.flatMap((course) => (course.pinnedCRN && sameKey(course.key, key) ? [course.pinnedCRN] : []));
-        const selected = plan.selectedCRNs.filter((crn) => {
-          const section = prev.sectionByCRN(crn);
-          return section != null && sameKey({ subject: section.subject, number: section.number }, key);
-        });
-        return [...pinned, ...selected];
-      });
-      const merged = mergeRefreshedSections(prev.sectionsOf(key), sections, pins);
-      const existing = prev.course(key);
-      const course = existing ? { ...existing, ...patch, postreqs: patch.postreqs ?? existing.postreqs } : null;
-      return prev.replaceCourse(key, course, merged);
-    });
+  const applyLive = useCallback((term: string, key: CourseKey, live: LiveCourse) => {
+    setIndex((prev) => prev && applyLiveCourse(prev, term, key, live, userRef.current.plans));
   }, []);
 
   const refreshWatchlist = useCallback(async () => {
