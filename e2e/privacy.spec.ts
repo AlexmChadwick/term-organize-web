@@ -67,7 +67,11 @@ test("audit headers stay out of course requests, logs, local storage and downloa
   const text = await downloadText(page, "Export text");
   expect(text).toContain("Algorithms");
   expect(text).not.toMatch(sensitive);
-  await page.goto("/settings");
+  const stored = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
+  expect(JSON.parse(stored).degreePlans[0].completed[0].title).toBe("Algorithms");
+  expect(stored).not.toMatch(sensitive);
+  await page.getByRole("navigation").getByRole("link", { name: /^(Settings|More)$/ }).click();
+  await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
   const backup = await downloadText(page, "Export JSON");
   expect(JSON.parse(backup).degreePlans[0].completed[0].title).toBe("Algorithms");
