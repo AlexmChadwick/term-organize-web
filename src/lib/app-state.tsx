@@ -22,8 +22,7 @@ import {
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
-import { syncClosedAlerts } from "@/lib/push-client";
-import { pushPayload } from "@/lib/push-logic";
+import { displayWatchAlert, syncClosedAlerts } from "@/lib/push-client";
 import { compareCurrentWatches, fetchWatchlist } from "@/lib/watch-refresh";
 import { newWatchItem } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -443,11 +442,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       const count = outcome.alerts.length;
       if (count && current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-        const registration = await navigator.serviceWorker?.ready.catch(() => null);
+        // Delivery is independent of the check, including its partial failure summary.
         for (const alert of outcome.alerts) {
-          const { title, body, url } = pushPayload(alert);
-          if (registration) await registration.showNotification(title, { body, data: { url } });
-          else new Notification(title, { body });
+          void displayWatchAlert(alert).catch(() => undefined);
         }
       }
       const messages = [];

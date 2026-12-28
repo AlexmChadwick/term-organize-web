@@ -44,7 +44,7 @@ export default function WatchlistPage() {
           Check now
         </Button>
       </header>
-      {status ? <p className="text-sm text-muted">{status}</p> : null}
+      <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{status}</p>
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"

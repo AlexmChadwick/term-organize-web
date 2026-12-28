@@ -226,7 +226,7 @@ test("missing watches can be removed without affecting the same CRN in another t
   await expect(page.getByText("2 of 20 open")).toBeVisible();
   await page.getByRole("button", { name: "Check now" }).click();
   await expect(page.getByText("No longer listed")).toBeVisible();
-  await expect(page.getByText(/Could not check 202710/)).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Could not check 202710. Try again later.");
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByText("No longer listed")).toHaveCount(0);
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist);

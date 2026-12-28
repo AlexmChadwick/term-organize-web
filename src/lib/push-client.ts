@@ -1,6 +1,24 @@
 "use client";
 
 import type { WatchItem } from "@/lib/user";
+import type { WatchAlert } from "@/lib/watchlist";
+import { pushPayload } from "./push-logic";
+
+export async function displayWatchAlert(alert: WatchAlert): Promise<void> {
+  const { title, body, url } = pushPayload(alert);
+  // ready may never resolve if registration failed. Only use an active worker.
+  const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
+  if (registration?.active) {
+    await registration.showNotification(title, { body, data: { url } });
+    return;
+  }
+  const notification = new Notification(title, { body });
+  notification.onclick = () => {
+    notification.close();
+    window.focus();
+    window.location.assign(url);
+  };
+}
 
 export async function pushConfigured(): Promise<boolean> {
   const res = await fetch("/api/push/vapid");
