@@ -217,10 +217,11 @@ describe("DegreeRequirementsTests", () => {
 
     const electiveResult = must(resultFor(audit, electives.id), "electives");
     expect(electiveResult.status).toBe("planned");
-    expect(new Set(keyIdsOf(electiveResult.used))).toEqual(new Set(["CS 3000", "CS 3800"]));
+    expect(new Set(keyIdsOf(electiveResult.used))).toEqual(new Set(["DS 3000", "CS 4410"]));
     const scienceResult = must(resultFor(audit, science.id), "science");
     expect(scienceResult.status).toBe("planned");
-    expect(new Set(keyIdsOf(scienceResult.used))).toEqual(new Set(["CS 4100", "DS 3000"]));
+    expect(new Set(keyIdsOf(scienceResult.used))).toEqual(new Set(["CS 3800", "CS 4100"]));
+    expect(resultFor(audit, ruleLabeled(req, "CS 3000").id)?.used).toMatchObject([{ credits: 4 }]);
     expect(scienceResult.substitutions[0]?.note).toBe("Petition approved");
 
     expect(new Set(audit.unmatchedSubstitutions.map((item) => item.ruleTitle))).toEqual(new Set(["CS 4400", "Electives"]));
@@ -375,6 +376,87 @@ describe("DegreeRequirementsTests", () => {
     );
     // applyCourseNumberLimit is what the petition's effective ranges use; keep it referenced for the any-number labels above.
     expect(applyCourseNumberLimit({ subject: "CS", lowest: 2500, highest: null, except: [], label: "x" }, { type: "anyNumber" }).lowest).toBe(0);
+  });
+
+  it("reserves the credit-bearing retake for its requirement before a range petition", () => {
+    const req = requirements();
+    const science = rulePrefixed(req, "Complete two courses");
+    const electives = rulePrefixed(req, "Complete 8 semester hours of CS");
+    const core = ruleLabeled(req, "CS 3000");
+    const plan = emptyPlan();
+    const withdrawn = course("CS 3000", 0);
+    plan.completed = [withdrawn];
+    const blank = runDegreeAudit(plan, req);
+    expect(resultFor(blank, core.id)).toMatchObject({ status: "missing", used: [] });
+    expect(blank.completedHours).toBe(0);
+
+    const topics = course("CS 4973");
+    const retake = course("CS 3000");
+    plan.completed.push(topics);
+    plan.terms = [term("fall", "fall", 2026, [retake])];
+    plan.substitutions = [substitution(science.id, "Science Requirement", {
+      type: "replace", replacement: { count: 2, likeRuleID: electives.id, courses: [] },
+    })];
+    const audit = runDegreeAudit(plan, req);
+    expect(resultFor(audit, core.id)).toMatchObject({
+      status: "planned", used: [{ id: retake.id, instance: 1, credits: 4, semester: "Fall 2026" }],
+    });
+    expect(resultFor(audit, science.id)).toMatchObject({
+      status: "partial", remainingCount: 1, used: [{ id: topics.id }],
+    });
+    expect(audit.unused.map((use) => use.id)).toEqual([withdrawn.id]);
+    expect(audit).toMatchObject({ completedHours: 4, plannedHours: 4 });
+  });
+
+  it("rejects a no-credit row substitution without taking its sibling and skips it for code substitutions", () => {
+    const req = requirements();
+    const core = ruleLabeled(req, "CS 3000");
+    const plan = emptyPlan();
+    const withdrawn = course("MATH 1341", 0);
+    const retake = course("MATH 1341");
+    plan.completed = [withdrawn];
+    plan.terms = [term("spring", "spring", 2027, [retake])];
+    const pinned = substitution(core.id, core.label, { type: "countCourse", course: withdrawn.key!, rowID: withdrawn.id });
+    plan.substitutions = [pinned];
+    const audit = runDegreeAudit(plan, req);
+    expect(audit.unmatchedSubstitutions).toEqual([pinned]);
+    expect(resultFor(audit, core.id)).toMatchObject({ status: "missing", used: [] });
+    expect(audit.generalElectives.map((use) => use.id)).toEqual([retake.id]);
+
+    plan.substitutions = [substitution(core.id, core.label, { type: "countCourse", course: withdrawn.key! })];
+    const byCode = runDegreeAudit(plan, req);
+    expect(resultFor(byCode, core.id)).toMatchObject({ status: "planned", used: [{ id: retake.id, bySubstitution: true }] });
+    expect(byCode.generalElectives).toEqual([]);
+  });
+
+  it("excludes no-credit equivalents, listed choices and lab placeholders throughout matching", () => {
+    const req = requirements();
+    const plan = emptyPlan();
+    plan.completed = [course("CS 1800"), course("CS 1802", 0), course("CS 3001", 0), course("CY 2550", 0), course("MATH 2331", -1)];
+    plan.courseEquivalences = [{ id: "eq", course: key("CS 3001"), countsAs: key("CS 3000"), note: "" }];
+    const audit = runDegreeAudit(plan, req);
+    expect(resultFor(audit, ruleLabeled(req, "CS 1800 and CS 1802").id)?.status).toBe("partial");
+    expect(resultFor(audit, ruleLabeled(req, "CS 3000").id)?.status).toBe("missing");
+    expect(resultFor(audit, rulePrefixed(req, "Complete one").id)?.status).toBe("missing");
+    expect(resultFor(audit, rulePrefixed(req, "Complete two courses").id)?.status).toBe("missing");
+    expect(ruleResults(audit).flatMap((result) => result.used.map(courseUseName))).toEqual(["CS 1800"]);
+    expect(audit.completedHours).toBe(4);
+    expect(audit.unused.map(courseUseName)).toEqual(["CS 1802", "CS 3001", "CY 2550", "MATH 2331"]);
+  });
+
+  it("retains the first placeholder and every credited attempt without numbering extra withdrawals", () => {
+    const req = requirements();
+    const plan = emptyPlan();
+    const first = course("CS 4973", 0);
+    const earned = course("CS 4973", 1);
+    const planned = course("CS 4973", 1);
+    plan.completed = [first, course("CS 4973", 0), earned];
+    plan.terms = [term("fall", "fall", 2026, [course("CS 4973", 0), planned])];
+    const audit = runDegreeAudit(plan, req);
+    const electives = rulePrefixed(req, "Complete 8 semester hours of CS");
+    expect(resultFor(audit, electives.id)?.used.map(courseUseName)).toEqual(["CS 4973 (2)", "CS 4973 (3)"]);
+    expect(audit.unused.map((use) => use.id)).toEqual([first.id]);
+    expect(audit).toMatchObject({ completedHours: 1, plannedHours: 1 });
   });
 
   it("topicsCoursesCountEachTime", () => {
