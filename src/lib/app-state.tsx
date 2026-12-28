@@ -42,7 +42,7 @@ interface AppContextValue {
   user: UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
   storageStatus: "loading" | "saved" | "failed" | "changed";
-  replaceUser: (user: UserData) => boolean;
+  replaceUser: (user: UserData) => Promise<boolean>;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
   termCode: string;
@@ -99,8 +99,12 @@ function applyTheme(theme: ThemeChoice) {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const storage = useRef<UserStorage | null>(null);
-  const [storageStatus, setStorageStatus] = useState<AppContextValue["storageStatus"]>("loading");
+  const writes = useRef(Promise.resolve(false));
+  const [lastSave, setLastSave] = useState<UserData | "loading" | "failed" | "changed">("loading");
   const [user, setUser] = useState<UserData>(emptyUserData());
+  const userRef = useRef(user);
+  userRef.current = user;
+  const storageStatus = typeof lastSave === "string" ? lastSave : lastSave === user ? "saved" : "loading";
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
@@ -132,7 +136,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (event.key !== USER_STORAGE_KEY && event.key !== null) return;
       if (storage.current && !storageIsCurrent(storage.current)) {
         storage.current = null;
-        setStorageStatus("changed");
+        setLastSave("changed");
       }
     }
     window.addEventListener("storage", onStorage);
@@ -140,20 +144,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const persist = useCallback((next: UserData, replace = false) => {
-    if (!storage.current) return false;
-    const saved = saveUserData(next, storage.current, replace);
-    if (!saved) {
-      // Failed imports and erases leave the current profile unchanged.
-      if (!replace) setStorageStatus("failed");
-      return false;
-    }
-    storage.current = saved;
-    setStorageStatus("saved");
-    return true;
+    // Use the revision from the preceding save in this tab. Skip edits superseded
+    // while waiting, including edits to the old profile during a replacement.
+    writes.current = writes.current.then(async () => {
+      const previous = storage.current;
+      if (!previous || (!replace && next !== userRef.current)) return false;
+      const saved = await saveUserData(next, previous, replace);
+      if (storage.current !== previous) return false;
+      if (!saved) {
+        if (!replace) setLastSave("failed");
+        return false;
+      }
+      storage.current = saved;
+      if (replace) {
+        userRef.current = next;
+        setUser(next);
+      }
+      if (next === userRef.current) setLastSave(next);
+      return true;
+    });
+    return writes.current;
   }, []);
 
   useEffect(() => {
-    if (ready) persist(user);
+    if (ready) void persist(user);
   }, [user, ready, persist]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
@@ -280,11 +294,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUser((prev) => fn(prev));
   }, []);
 
-  const replaceUser = useCallback((next: UserData) => {
-    if (!persist(next, true)) return false;
-    setUser(next);
-    return true;
-  }, [persist]);
+  const replaceUser = useCallback((next: UserData) => persist(next, true), [persist]);
 
   const setTheme = useCallback((next: ThemeChoice) => {
     setThemeState(next);
@@ -427,18 +437,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.watchlist, termCode],
   );
 
-  const userRef = useRef(user);
-  userRef.current = user;
-
-  // The status from the last render can still say "saved" during a failed write.
-  // Check the exact saved profile and recheck after asynchronous subscription lookups.
+  // Restart automatic work when the relevant changes commit. Recheck the
+  // exact profile after asynchronous subscription lookups and before each tick.
+  const committed = typeof lastSave === "string" ? null : lastSave;
+  const savedWatchlist = committed?.watchlist;
+  const savedInterval = committed?.preferences.watchlistIntervalMinutes;
   const canSyncWatchlist = useCallback(() => {
     const saved = storage.current;
-    return storageStatus === "saved" && saved?.data === userRef.current &&
-      saved.data.watchlist === user.watchlist &&
-      saved.data.preferences.watchlistIntervalMinutes === user.preferences.watchlistIntervalMinutes &&
+    return saved?.data === userRef.current && saved.data.watchlist === savedWatchlist &&
+      saved.data.preferences.watchlistIntervalMinutes === savedInterval &&
       storageIsCurrent(saved);
-  }, [storageStatus, user.watchlist, user.preferences.watchlistIntervalMinutes]);
+  }, [savedWatchlist, savedInterval]);
 
   const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
     setIndex((prev) => {
@@ -504,20 +513,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user.watchlist, user.preferences.notificationsEnabled]);
 
   useEffect(() => {
-    if (!user.preferences.autoRefreshSeats || !user.watchlist.length || !canSyncWatchlist()) return;
-    const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
+    if (!committed?.preferences.autoRefreshSeats || !savedWatchlist?.length) return;
+    const minutes = Math.max(1, savedInterval || 15);
     const id = window.setInterval(() => {
       if (canSyncWatchlist()) void refreshWatchlist();
     }, minutes * 60_000);
     return () => window.clearInterval(id);
-  }, [canSyncWatchlist, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
+  }, [canSyncWatchlist, committed?.preferences.autoRefreshSeats, savedInterval, savedWatchlist, refreshWatchlist]);
 
   useEffect(() => {
-    if (!user.preferences.backgroundRefreshEnabled || !canSyncWatchlist()) return;
+    if (!committed?.preferences.backgroundRefreshEnabled || !savedWatchlist || !savedInterval || !canSyncWatchlist()) return;
     let cancelled = false;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes, () => !cancelled && canSyncWatchlist());
+    void syncClosedAlerts(savedWatchlist, savedInterval, () => !cancelled && canSyncWatchlist());
     return () => { cancelled = true; };
-  }, [canSyncWatchlist, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+  }, [canSyncWatchlist, committed?.preferences.backgroundRefreshEnabled, savedInterval, savedWatchlist]);
 
   const value: AppContextValue = {
     ready,

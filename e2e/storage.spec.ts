@@ -110,7 +110,7 @@ test.describe("Settings backups", () => {
       await page.locator("#term-select").selectOption(selectedTermCode);
       await expect.poll(async () => JSON.parse((await stored(page))!).preferences.selectedTermCode).toBe(selectedTermCode);
       await page.goto(path);
-      await expect(page.getByRole("alert")).toContainText(`Invalid ${kind} link`);
+      await expect(page.getByRole("main").getByRole("alert")).toContainText(`Invalid ${kind} link`);
       await expect(page.locator("#term-select")).toHaveValue(selectedTermCode);
       await page.locator('a[href="/settings"]:visible').click();
       await page.getByLabel("Show Saturday").check();
@@ -266,8 +266,39 @@ test("a subscribed browser pauses timers and uploads until the edited watchlist 
   await expect.poll(() => checks).toBe(1);
 });
 
+async function holdWrites(page: Page) {
+  await page.evaluate((key) => new Promise<void>((resolve, reject) => {
+    void navigator.locks.request(key, () => new Promise<void>((release) => {
+      window.addEventListener("releaseWrites", () => release(), { once: true });
+      resolve();
+    })).catch(reject);
+  }), storageKey);
+}
+
+function pendingWrites(page: Page) {
+  return page.evaluate(async (key) => {
+    const { pending } = await navigator.locks.query();
+    return pending?.filter((lock) => lock.name === key).length;
+  }, storageKey);
+}
+
+test("rapid edits queued in one tab save against the preceding revision", async ({ page }) => {
+  await page.goto("/settings");
+  await expect.poll(() => stored(page)).toBeTruthy();
+  await holdWrites(page);
+  await page.getByLabel("Calendar starts").fill("10");
+  await expect.poll(() => pendingWrites(page)).toBe(1);
+  await page.getByLabel("Show Saturday").check();
+  await page.getByLabel("Calendar ends").fill("20");
+  await page.evaluate(() => window.dispatchEvent(new Event("releaseWrites")));
+  await expect.poll(async () => JSON.parse((await stored(page))!).preferences).toMatchObject({
+    calendarStartHour: 10, calendarEndHour: 20, showWeekends: true,
+  });
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+});
+
 for (const action of ["import", "erase"]) {
-  test(`another tab cannot save stale changes after a confirmed ${action}`, async ({ page, context }) => {
+  test(`another tab cannot overwrite a confirmed ${action} with an overlapping or later edit`, async ({ page, context }) => {
     await page.clock.install();
     await seedWatchlist(page);
     let checks = 0;
@@ -277,20 +308,32 @@ for (const action of ["import", "erase"]) {
     });
     await page.goto("/settings");
     await expect(page.getByLabel("Show Saturday")).toBeChecked();
+    await page.evaluate((key) => navigator.locks.request(key, () => {}), storageKey);
     const stale = await context.newPage();
     await stale.goto("/settings");
     await expect(stale.getByLabel("Show Saturday")).toBeChecked();
+    await stale.evaluate((key) => navigator.locks.request(key, () => {}), storageKey);
 
+    await holdWrites(page);
+    const original = await stored(page);
     if (action === "import") {
       page.once("dialog", (dialog) => dialog.accept());
       const replacement = { ...emptyUserData(), searchHistory: ["replacement"] };
       await page.locator('input[type="file"]').setInputFiles(backupFile(JSON.stringify(replacement)));
-      await expect(page.getByRole("status")).toHaveText("Imported your data.");
     } else {
       await page.getByRole("button", { name: "Erase local data" }).click();
       await page.getByRole("button", { name: "Erase", exact: true }).click();
-      await expect(page.getByRole("status")).toHaveText("Cleared local data.");
     }
+    // Both tabs have the same revision. Neither writer can commit until we release the lock.
+    await expect.poll(() => pendingWrites(page)).toBe(1);
+    await expect(page.getByRole("status", { includeHidden: true })).toBeEmpty();
+    await expect(page.getByLabel("Show Saturday")).toBeChecked();
+    await stale.getByLabel("Calendar starts").fill("9");
+    await expect.poll(() => pendingWrites(page)).toBe(2);
+    expect(await stored(page)).toBe(original);
+    await page.evaluate(() => window.dispatchEvent(new Event("releaseWrites")));
+    await expect(page.getByRole("status")).toHaveText(action === "import" ? "Imported your data." : "Cleared local data.");
+    await page.evaluate((key) => navigator.locks.request(key, () => {}), storageKey);
     const replacement = await stored(page);
     expect(JSON.parse(replacement!)).toMatchObject({
       watchlist: [], searchHistory: action === "import" ? ["replacement"] : [],

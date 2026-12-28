@@ -43,7 +43,8 @@ export default function SettingsPage() {
         setNotice("Import canceled. Your data is unchanged.");
         return;
       }
-      setNotice(replaceUser(parsed) ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
+      const saved = await replaceUser(parsed);
+      setNotice(saved ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
     } catch {
       setNotice("Invalid or unsupported Term Organize backup. Your data is unchanged.");
     }
@@ -130,8 +131,9 @@ export default function SettingsPage() {
               </Button>
               <Button
                 type="button"
-                onClick={() => {
-                  setNotice(replaceUser(emptyUserData()) ? "Cleared local data." : "Could not clear local data.");
+                onClick={async () => {
+                  const saved = await replaceUser(emptyUserData());
+                  setNotice(saved ? "Cleared local data." : "Could not clear local data.");
                   setEraseOpen(false);
                 }}
               >

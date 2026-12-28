@@ -1,6 +1,6 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planCourseRows, removePlanCourseRow } from "./degree-logic";
 import { courseColorAt } from "./models";
 import { emptyPreferences } from "./preferences";
@@ -57,23 +57,26 @@ function install(raw?: string) {
   return map;
 }
 
+beforeEach(() => {
+  vi.stubGlobal("navigator", { locks: { request: async (_name: string, write: () => unknown) => write() } });
+});
 afterEach(() => vi.unstubAllGlobals());
 
 describe("browser persistence", () => {
   it.each(["", "{", "null", "[]", "false", "{}", '{"version":2,"plans":[]}', '{"saved":"bad"}'])(
-    "protects damaged and unsupported saves from startup writes (%#)", (raw) => {
+    "protects damaged and unsupported saves from startup writes (%#)", async (raw) => {
       const map = install(raw);
       expect(readUserStorage().protected).toBe(true);
       const user = loadUserData();
       expect(user).toEqual(emptyUserData());
-      expect(saveUserData(user, readUserStorage())).toBeNull();
+      expect(await saveUserData(user, readUserStorage())).toBeNull();
       expect(map.get(storageKey)).toBe(raw);
-      expect(saveUserData(fixture(), readUserStorage(), true)).not.toBeNull();
+      expect(await saveUserData(fixture(), readUserStorage(), true)).not.toBeNull();
       expect(loadUserData()).toEqual(fixture());
     },
   );
 
-  it("keeps good siblings when nested records fail", () => {
+  it("keeps good siblings when nested records fail", async () => {
     const good = fixture();
     const degree = good.degreePlans[0]!;
     const plan = good.plans[0]!;
@@ -86,24 +89,24 @@ describe("browser persistence", () => {
     });
     const map = install(raw);
     expect(loadUserData()).toEqual(good);
-    expect(saveUserData(good, readUserStorage())).toBeNull();
+    expect(await saveUserData(good, readUserStorage())).toBeNull();
     expect(map.get(storageKey)).toBe(raw);
   });
 
-  it("retains additive local fields through edits and fills legacy defaults", () => {
+  it("retains additive local fields through edits and fills legacy defaults", async () => {
     const map = install(JSON.stringify({ extra: 2, preferences: { extra: 3, showWeekends: true },
       plans: [{ id: "legacy", name: "Test", termCode, courses: [], extra: 4 }] }));
     const user = loadUserData();
     expect(user.plans[0]?.filters).toEqual(emptyPlanFilters());
     expect(user.preferences.calendarStartHour).toBe(8);
     user.searchHistory.push("edit");
-    expect(saveUserData(user, readUserStorage())).not.toBeNull();
+    expect(await saveUserData(user, readUserStorage())).not.toBeNull();
     expect(JSON.parse(map.get(storageKey)!)).toMatchObject({
       version: 1, extra: 2, preferences: { extra: 3, showWeekends: true }, plans: [{ extra: 4 }], searchHistory: ["edit"],
     });
   });
 
-  it("rejects a fractional palette index and recovers the course without replacing the original", () => {
+  it("rejects a fractional palette index and recovers the course without replacing the original", async () => {
     const user = fixture();
     user.plans[0]!.courses[0]!.colorIndex = 0.5;
     const raw = JSON.stringify(user);
@@ -115,7 +118,7 @@ describe("browser persistence", () => {
     const course = recovered.data.plans[0]!.courses[0]!;
     expect(courseColorAt(course.colorIndex).stroke).toBeTruthy();
     expect(importUserData(exportUserData(recovered.data))).toEqual(fixture());
-    expect(saveUserData(recovered.data, recovered)).toBeNull();
+    expect(await saveUserData(recovered.data, recovered)).toBeNull();
     expect(map.get(storageKey)).toBe(raw);
   });
 
@@ -130,7 +133,7 @@ describe("browser persistence", () => {
     expect(mergeUserData({ ...legacy, saved: [null, ...user.saved] })).toEqual(expected);
   });
 
-  it.each(["plans", "degreePlans"] as const)("rejects duplicate IDs in %s and protects the original save", (field) => {
+  it.each(["plans", "degreePlans"] as const)("rejects duplicate IDs in %s and protects the original save", async (field) => {
     const user = fixture();
     const first = user[field][0]!;
     const raw = JSON.stringify({ ...user, [field]: [first, { ...first, name: "Another plan" }] });
@@ -141,12 +144,12 @@ describe("browser persistence", () => {
     expect(recovered.data[field].map((plan) => plan.name)).toEqual([first.name, "Another plan"]);
     expect(recovered.data[field][1]?.id).not.toBe(first.id);
     expect(importUserData(exportUserData(recovered.data))).toEqual(recovered.data);
-    expect(saveUserData(recovered.data, recovered)).toBeNull();
+    expect(await saveUserData(recovered.data, recovered)).toBeNull();
     expect(map.get(storageKey)).toBe(raw);
   });
 
   it.each(["semesters", "completed and planned", "two semesters", "same semester"] as const)(
-    "rejects duplicate IDs in a degree (%s) and keeps each recovered item independent", (scenario) => {
+    "rejects duplicate IDs in a degree (%s) and keeps each recovered item independent", async (scenario) => {
       const user = fixture();
       const degree = user.degreePlans[0]!;
       const term = degree.terms[0]!;
@@ -172,7 +175,7 @@ describe("browser persistence", () => {
       expect(change).toEqual(degree.substitutions[0]!.change);
       expect(rows.some((item) => item.id === "done")).toBe(scenario !== "completed and planned");
       expect(importUserData(exportUserData(recovered.data))).toEqual(recovered.data);
-      expect(saveUserData(recovered.data, recovered)).toBeNull();
+      expect(await saveUserData(recovered.data, recovered)).toBeNull();
       expect(map.get(storageKey)).toBe(raw);
     },
   );
@@ -189,27 +192,59 @@ describe("browser persistence", () => {
     expect(importUserData(JSON.stringify(user))).toEqual(user);
   });
 
-  it("checks the last successful revision before writing, even before a storage event arrives", () => {
+  it("checks the last successful revision before writing, even before a storage event arrives", async () => {
     const map = install();
     const first = readUserStorage();
-    const saved = saveUserData(fixture(), first)!;
-    expect(saveUserData(emptyUserData(), first)).toBeNull();
-    const imported = saveUserData(emptyUserData(), saved, true)!;
-    expect(saveUserData(fixture(), saved)).toBeNull();
-    expect(saveUserData(fixture(), saved, true)).toBeNull();
+    const saved = (await saveUserData(fixture(), first))!;
+    expect(await saveUserData(emptyUserData(), first)).toBeNull();
+    const imported = (await saveUserData(emptyUserData(), saved, true))!;
+    expect(await saveUserData(fixture(), saved)).toBeNull();
+    expect(await saveUserData(fixture(), saved, true)).toBeNull();
     expect(map.get(storageKey)).toBe(imported.revision);
     map.clear();
-    expect(saveUserData(fixture(), imported)).toBeNull();
+    expect(await saveUserData(fixture(), imported)).toBeNull();
     expect(map.has(storageKey)).toBe(false);
   });
 
-  it("handles missing storage, read denial and quota errors", () => {
+  it("checks the revision inside the lock when an erase and stale autosave overlap", async () => {
+    const original = JSON.stringify(fixture());
+    const map = install(original);
+    const first = readUserStorage();
+    const second = readUserStorage();
+    const queued: Array<() => void> = [];
+    const request = vi.fn((_name: string, write: () => unknown) =>
+      new Promise((resolve) => queued.push(() => resolve(write()))));
+    vi.stubGlobal("navigator", { locks: { request } });
+    const erase = saveUserData(emptyUserData(), first, true);
+    second.data.searchHistory.push("unsaved");
+    const edit = saveUserData(second.data, second);
+    expect(request.mock.calls.map(([name]) => name)).toEqual([storageKey, storageKey]);
+    expect(map.get(storageKey)).toBe(original);
+    queued.shift()!();
+    const saved = await erase;
+    expect(saved?.data).toEqual(emptyUserData());
+    queued.shift()!();
+    expect(await edit).toBeNull();
+    expect(map.get(storageKey)).toBe(saved?.revision);
+  });
+
+  it("leaves stored bytes alone when the browser cannot grant a lock", async () => {
+    const original = JSON.stringify(fixture());
+    const map = install(original);
+    for (const locks of [undefined, { request: async () => { throw new Error("denied"); } }]) {
+      vi.stubGlobal("navigator", { locks });
+      expect(await saveUserData(emptyUserData(), readUserStorage(), true)).toBeNull();
+      expect(map.get(storageKey)).toBe(original);
+    }
+  });
+
+  it("handles missing storage, read denial and quota errors", async () => {
     const fail = () => { throw new Error("unavailable"); };
     for (const storage of [undefined, { getItem: fail }, { getItem: () => null, setItem: fail }]) {
       vi.stubGlobal("localStorage", storage);
       expect(readUserStorage().protected).toBe(storage == null || storage.getItem === fail);
       expect(loadUserData()).toEqual(emptyUserData());
-      expect(saveUserData(fixture(), readUserStorage())).toBeNull();
+      expect(await saveUserData(fixture(), readUserStorage())).toBeNull();
     }
   });
 
@@ -223,15 +258,15 @@ describe("browser persistence", () => {
 });
 
 describe("Settings JSON", () => {
-  it("round trips all collections through storage and two portable transfers", () => {
+  it("round trips all collections through storage and two portable transfers", async () => {
     const expected = fixture();
     install();
-    expect(saveUserData(expected, readUserStorage())).not.toBeNull();
+    expect(await saveUserData(expected, readUserStorage())).not.toBeNull();
     const json = exportUserData(loadUserData());
     const imported = importUserData(json);
     expect(imported).toEqual(expected);
     expect(exportUserData(imported)).toBe(json);
-    expect(saveUserData(imported, readUserStorage())).not.toBeNull();
+    expect(await saveUserData(imported, readUserStorage())).not.toBeNull();
     expect(loadUserData()).toEqual(expected);
   });
 
@@ -243,24 +278,24 @@ describe("Settings JSON", () => {
     expect(imported).toEqual({ ...legacy, degreePlans: [], searchHistory: [] });
   });
 
-  it("leaves the old save untouched when a valid replacement exceeds quota", () => {
+  it("leaves the old save untouched when a valid replacement exceeds quota", async () => {
     const original = JSON.stringify(fixture());
     vi.stubGlobal("localStorage", {
       getItem: () => original,
       setItem: () => { throw new Error("full"); },
     });
-    expect(saveUserData(importUserData(exportUserData(emptyUserData())), readUserStorage(), true)).toBeNull();
+    expect(await saveUserData(importUserData(exportUserData(emptyUserData())), readUserStorage(), true)).toBeNull();
     expect(loadUserData()).toEqual(fixture());
   });
 
-  it("keeps private metadata local and strips unknown nested fields from backups and alerts", () => {
+  it("keeps private metadata local and strips unknown nested fields from backups and alerts", async () => {
     const user = fixture();
     Object.assign(user, { catalog: "private" });
     Object.assign(user.preferences, { subscription: "private" });
     Object.assign(user.degreePlans[0]!, { studentName: "private", studentID: "private", importedFrom: "private" });
     Object.assign(user.watchlist[0]!, { extra: "private", courseKey: { ...key, extra: "private" } });
     install();
-    expect(saveUserData(user, readUserStorage())).not.toBeNull();
+    expect(await saveUserData(user, readUserStorage())).not.toBeNull();
     const local = loadUserData();
     expect(exportUserData(local)).not.toContain("private");
     expect(importUserData(JSON.stringify(local))).toEqual(fixture());

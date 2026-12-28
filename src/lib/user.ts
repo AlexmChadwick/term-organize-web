@@ -241,16 +241,19 @@ export function storageIsCurrent(snapshot: UserStorage): boolean {
   }
 }
 
-/** Even an explicit replacement must be based on what this tab last saw. */
-export function saveUserData(data: UserData, previous: UserStorage, replace = false): UserStorage | null {
+/** All tabs, including imports and erases, must check and commit under the same exclusive lock. */
+export async function saveUserData(data: UserData, previous: UserStorage, replace = false): Promise<UserStorage | null> {
   if (previous.protected && !replace) return null;
   try {
     const revision = JSON.stringify(local.data.parse(data));
-    // A storage event from another tab may still be queued.
-    if (!storageIsCurrent(previous)) return null;
-    if (revision !== previous.revision) localStorage.setItem(USER_STORAGE_KEY, revision);
-    return { data, protected: false, revision };
+    return await navigator.locks.request(USER_STORAGE_KEY, () => {
+      // A storage event from another tab may still be queued.
+      if (!storageIsCurrent(previous)) return null;
+      if (revision !== previous.revision) localStorage.setItem(USER_STORAGE_KEY, revision);
+      return { data, protected: false, revision };
+    });
   } catch {
+    // If the lock is unavailable, keep the tab exportable without risking another tab's save.
     return null;
   }
 }
