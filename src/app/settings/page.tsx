@@ -33,6 +33,10 @@ export default function SettingsPage() {
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
         <p className="text-muted">{UNOFFICIAL_NOTICE}</p>
       </header>
+      <nav aria-label="More pages" className="more-pages gap-2">
+        <Link href="/watchlist" className="btn ghost">Seat alerts</Link>
+        <Link href="/professors" className="btn ghost">Professors</Link>
+      </nav>
       <section className="card grid gap-3 p-5">
         <label className="label">
           Appearance
