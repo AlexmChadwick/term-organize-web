@@ -343,6 +343,20 @@ describe("iCalendar export", () => {
     expect(sectionsToICS([section], "Fall", "plan", now)).toContain("UID:plan-12345-2@neuclasssearch");
   });
 
+  it("counts and emits the first valid final after an invalid leap date", () => {
+    const section = makeSection({ meetings: [
+      { days: 0, kind: "Final Exam", startDate: "2026-02-29" },
+      { days: 0, kind: "Final Exam", startDate: "2026-12-15", start: 540, end: 660 },
+      { days: 0, kind: "Final Exam", startDate: "2026-12-16" },
+    ] });
+    expect(exportableEventCount([section])).toBe(1);
+    const ics = sectionsToICS([section], "Fall", "plan", now);
+    expect(ics.match(/^UID:.*$/gm)).toEqual(["UID:plan-12345-final@neuclasssearch"]);
+    expect(ics).toContain("DTSTART;TZID=America/New_York:20261215T090000");
+    expect(ics).toContain("DTEND;TZID=America/New_York:20261215T110000");
+    expect(ics).not.toMatch(/20260229|20261216/);
+  });
+
   it("exports only the dated final of an asynchronous section, even with a partial time", () => {
     const section = makeSection({ campus: "Online", meetings: [
       { days: 0, kind: "Class" },

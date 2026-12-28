@@ -8,8 +8,8 @@
 import type { CourseKey, CourseSection, Meeting } from "./models";
 import {
   dayIndices,
-  finalExam,
   instructorLabel,
+  isFinalExam,
   keyId,
   meetingHasTime,
   meetingIsOnline,
@@ -288,10 +288,13 @@ export function sectionsToICS(
       if (eventLines) lines.push(...eventLines);
     });
 
-    const exam = finalExam(section);
-    if (exam) {
+    // A section has one final UID. Skip undated or invalid records before choosing it.
+    for (const exam of section.meetings) {
+      if (!isFinalExam(exam)) continue;
       const examLines = eventForFinal(section, exam, planId, stamp, title);
-      if (examLines) lines.push(...examLines);
+      if (!examLines) continue;
+      lines.push(...examLines);
+      break;
     }
   }
 
