@@ -38,7 +38,7 @@ import { sectionIsFull } from "@/lib/schedule/preference-rules";
 import { canPlacePlanCourse } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
-import { resolvedScheduleCredits } from "@/lib/variable-credits";
+import { scheduleCreditChoice } from "@/lib/variable-credits";
 
 const APOSTROPHE = "\u2019";
 const DOT = "\u00b7";
@@ -61,6 +61,8 @@ export interface ScheduleConflict {
 export interface ResolvedEntry {
   planCourse: PlanCourse;
   course: Course | null;
+  pinnedSection: CourseSection | undefined;
+  creditChoice: ReturnType<typeof scheduleCreditChoice> | null;
   allSections: CourseSection[];
   selected: CourseSection[];
   catalogAvailable: boolean;
@@ -183,10 +185,13 @@ export class ResolvedPlan {
         }
       }
       const course = index?.course(planCourse.key) ?? null;
+      const pinnedSection = all.find((section) => section.crn === planCourse.pinnedCRN);
       const catalogAvailable = index != null;
       entries.push({
         planCourse,
         course,
+        pinnedSection,
+        creditChoice: course ? scheduleCreditChoice(planCourse.credits, course, pinnedSection) : null,
         allSections: all,
         selected,
         catalogAvailable,
@@ -214,14 +219,9 @@ export class ResolvedPlan {
     let total = 0;
     for (const entry of entries) {
       if (!entry.countsTowardsCredits) continue;
-      const { credits, pinnedCRN } = entry.planCourse;
-      if (!entry.course) {
-        // Keep saved totals while the catalog loads. Skip unlisted courses once loaded.
-        if (!this.hasCatalog && credits != null && Number.isFinite(credits)) total += credits;
-        continue;
-      }
-      const pin = entry.allSections.find((section) => section.crn === pinnedCRN);
-      total += resolvedScheduleCredits(credits, entry.course, pin);
+      // Keep saved totals while the catalog loads. Skip unlisted courses once loaded.
+      const credits = this.hasCatalog ? entry.creditChoice?.credits : entry.planCourse.credits;
+      if (credits != null && Number.isFinite(credits)) total += credits;
     }
     this.credits = { min: total, max: total };
   }

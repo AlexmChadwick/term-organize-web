@@ -9,7 +9,7 @@ import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import type { PlanCourse, SchedulePlan, UserData } from "@/lib/user";
-import { clampChosenCredits, creditMark, refreshRowCredits } from "@/lib/variable-credits";
+import { clampChosenCredits, creditMark, refreshRowCredits, type CreditBounds } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
@@ -63,14 +63,21 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
 }
 
 /** Set one schedule row and the matching degree-plan rows. Other copies are left alone. */
-export function setScheduleRowCredits(data: UserData, scheduleId: string, courseIndex: number, credits: number): UserData {
+export function setScheduleRowCredits(
+  data: UserData, scheduleId: string, courseIndex: number, credits: number, bounds?: CreditBounds,
+): UserData {
   const schedule = data.plans.find((item) => item.id === scheduleId);
   const course = schedule?.courses[courseIndex];
   if (!schedule || !course) return data;
-  const nextCredits = course.creditLow != null && course.creditHigh != null ? clampChosenCredits(credits, course.creditLow, course.creditHigh) : clampChosenCredits(credits, 0, 99);
+  const creditLow = bounds?.low ?? course.creditLow;
+  const creditHigh = bounds?.high ?? course.creditHigh;
+  const choice = {
+    credits: clampChosenCredits(credits, creditLow ?? 0, creditHigh ?? 99),
+    ...(creditLow != null && creditHigh != null ? { creditLow, creditHigh } : {}),
+  };
   const plans = data.plans.map((item) => {
     if (item.id !== scheduleId) return item;
-    const courses = item.courses.map((row, index) => (index === courseIndex ? { ...row, credits: nextCredits } : row));
+    const courses = item.courses.map((row, index) => (index === courseIndex ? { ...row, ...choice } : row));
     return { ...item, courses, updatedAt: Date.now() };
   });
   const mark = scheduleMark(course);
@@ -83,15 +90,7 @@ export function setScheduleRowCredits(data: UserData, scheduleId: string, course
       const index = same[occurrence];
       if (index == null) return term;
       changed = true;
-      const courses = term.courses.map((row, rowIndex) =>
-        rowIndex === index
-          ? {
-              ...row,
-              credits: nextCredits,
-              ...(course.creditLow != null && course.creditHigh != null ? { creditLow: course.creditLow, creditHigh: course.creditHigh } : {}),
-            }
-          : row,
-      );
+      const courses = term.courses.map((row, rowIndex) => rowIndex === index ? { ...row, ...choice } : row);
       return { ...term, courses };
     });
     return changed ? { ...plan, terms, updatedAt: Date.now() } : plan;

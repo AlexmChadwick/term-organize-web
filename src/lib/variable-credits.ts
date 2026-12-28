@@ -52,16 +52,21 @@ export function clampChosenCredits(value: number, low: number, high: number): nu
   return Math.min(most, Math.max(least, Math.round(value)));
 }
 
-/** Resolve one schedule row without changing its stored choice. */
-export function resolvedScheduleCredits(stored: number | undefined, course: Course, pin?: CourseSection): number {
+/** The editor, credit targets and exports all use this choice without changing the saved value. */
+export function scheduleCreditChoice(
+  stored: number | null | undefined,
+  course: Pick<Course, "minCredits" | "maxCredits" | "defaultCredits">,
+  pin?: Pick<CourseSection, "creditLow" | "creditHigh" | "creditHours"> | null,
+) {
   const bounds = pin && (pin.creditLow != null || pin.creditHigh != null || pin.creditHours != null)
     ? bannerCreditBounds({ creditHourLow: pin.creditLow, creditHourHigh: pin.creditHigh, creditHours: pin.creditHours })
     : { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits };
   const low = Math.min(bounds.low, bounds.high);
   const high = Math.max(bounds.low, bounds.high);
-  return stored != null && Number.isFinite(stored)
+  const credits = stored != null && Number.isFinite(stored)
     ? clampChosenCredits(stored, low, high)
     : defaultChosenCredits({ low, high, creditHours: bounds.creditHours });
+  return { low, high, credits };
 }
 
 export function creditsCaption(credits: number, low: number, high: number): string {

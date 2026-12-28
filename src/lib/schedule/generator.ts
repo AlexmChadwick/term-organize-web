@@ -33,6 +33,7 @@ import {
 } from "@/lib/models";
 import type { SchedulePreferences } from "@/lib/preferences";
 import { activeBlockedTimes, emptyPreferences, normalizePreferences } from "@/lib/preferences";
+import { scheduleCreditChoice } from "@/lib/variable-credits";
 import {
   filterReasonBit,
   isDefaultPreferences,
@@ -271,12 +272,13 @@ export function courseInputsFor(
       ? (all.find((section) => section.crn === pin) ??
         (lookedUp && sameKey({ subject: lookedUp.subject, number: lookedUp.number }, planCourse.key) ? lookedUp : null))
       : null;
-    const chosen = typeof planCourse.credits === "number" ? roundCreditsUp(planCourse.credits) : null;
+    const chosen = course ? scheduleCreditChoice(planCourse.credits, course, pinned).credits : planCourse.credits;
+    const credits = roundCreditsUp(chosen);
     const input = courseInput(planCourse.key, pin ? (pinned ? [pinned] : []) : all, {
       isRequired: planCourse.isRequired,
       excludedCRNs: planCourse.excludedCRNs,
-      minCredits: chosen ?? roundCreditsUp(course?.minCredits ?? 0),
-      maxCredits: chosen ?? roundCreditsUp(course?.maxCredits ?? 0),
+      minCredits: credits,
+      maxCredits: credits,
     });
     input.pinnedCRN = pin;
     return input;

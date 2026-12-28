@@ -4,7 +4,7 @@ import { loadBundledCatalog } from "@/lib/catalog-store";
 import { sectionsToICS } from "@/lib/ics";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { COURSE_PALETTE, Day, creditsLabel, keyId, parseCourseKey, scheduleSummary, withAsciiHyphens } from "@/lib/models";
-import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
+import { emptyPreferences, schedulePreferencesContext, type SchedulePreferences } from "@/lib/preferences";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import { registrationText, scheduleImage, shareImage } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
@@ -719,10 +719,38 @@ describe("schedule picture", () => {
     const item = plan(["CS 3000"], ["23456", "12345"]);
     item.courses[0].pinnedCRN = "12345";
     item.courses[0].credits = credits;
-    const resolved = new ResolvedPlan(item, indexOf([course], [lab, pin]));
+    const index = indexOf([course], [lab, pin]);
+    const resolved = new ResolvedPlan(item, index);
+    expect(resolved.entries[0].creditChoice).toEqual({ low: 2, high: 4, credits: expected });
+    expect(courseInputsFor(item.courses, lookup(index))[0]).toMatchObject({ minCredits: expected, maxCredits: expected });
     expect(resolved.credits).toEqual({ min: expected, max: expected });
     expect(scheduleImage(resolved, term).subtitle).toBe(`Fall 2026 · ${expected} credits`);
     expect(item.courses[0].credits).toBe(credits);
+  });
+
+  it("uses the same credit choice after each pin change for targets and the drawn subtitle", async () => {
+    const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8 };
+    const wide = { ...section("A1", "CS", "3000", [1], 10, 11), creditLow: 1, creditHigh: 8 };
+    const narrow = { ...wide, crn: "A2", creditLow: 2, creditHigh: 4 };
+    const fixed = { ...wide, crn: "A3", creditLow: 1, creditHigh: null };
+    const index = indexOf([course], [wide, narrow, fixed]);
+    let item = plan(["CS 3000"]);
+    item.courses[0].credits = 8;
+    for (const [pin, expected] of [[wide, 8], [narrow, 4], [fixed, 1], [wide, 8]] as const) {
+      item = selectSectionOnPlan(item, 0, pin.crn, index.catalog.sections);
+      const resolved = new ResolvedPlan(item, index);
+      expect(resolved.entries[0].creditChoice?.credits).toBe(expected);
+      expect(schedulePreferencesContext(item, index)).toMatchObject({ requiredCredits: expected, totalCredits: expected });
+      const inputs = courseInputsFor(item.courses, lookup(index));
+      const fits = (target: number) => generateSchedules(inputs, item.filters, {
+        ...emptyPreferences(), creditTarget: { lower: target, upper: target },
+      }).totalFound;
+      expect(fits(expected)).toBe(1);
+      expect(fits(expected + 1)).toBe(0);
+      if (expected > 1) expect(fits(expected - 1)).toBe(0);
+      const { labels } = await draw(resolved);
+      expect(labels[1].text).toBe(`Fall 2026 · ${creditsLabel(expected, expected)}`);
+    }
   });
 
   it("uses course defaults for a stale pin and skips unselected optional and unlisted courses", () => {

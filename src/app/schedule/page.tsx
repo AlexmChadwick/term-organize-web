@@ -4,7 +4,7 @@ import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type Calenda
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { isVariableCredit, scheduleCreditChoice } from "@/lib/variable-credits";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -88,14 +88,11 @@ export default function SchedulePage() {
   function add(key: CourseKey, pinnedCRN?: string | null) {
     const target = current();
     const listed = index?.course(key);
-    const chosen =
-      listed && isVariableCredit(listed.minCredits, listed.maxCredits)
-        ? {
-            credits: defaultChosenCredits({ low: listed.minCredits, high: listed.maxCredits, creditHours: listed.defaultCredits }),
-            creditLow: listed.minCredits,
-            creditHigh: listed.maxCredits,
-          }
-        : undefined;
+    const pin = pinnedCRN ? index?.sectionsOf(key).find((section) => section.crn === pinnedCRN) : undefined;
+    const choice = listed && scheduleCreditChoice(undefined, listed, pin);
+    const chosen = choice && isVariableCredit(choice.low, choice.high)
+      ? { credits: choice.credits, creditLow: choice.low, creditHigh: choice.high }
+      : undefined;
     updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
     setQuery("");
   }
@@ -276,16 +273,16 @@ export default function SchedulePage() {
             <h2 className="font-semibold">Courses</h2>
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
-              {resolved?.entries.map(({ planCourse: course, course: listed, allSections: sections, selected }, courseIndex) => {
+              {resolved?.entries.map((entry, courseIndex) => {
+                const { planCourse: course, course: listed, allSections: sections, selected, pinnedSection, creditChoice } = entry;
                 const chosen = selected[0];
-                const pinned = sections.find((section) => section.crn === course.pinnedCRN);
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
                     <div className="flex items-start justify-between gap-2">
                       <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
                         {keyId(course.key)}
-                        {pinned ? <span className="text-muted"> · CRN {pinned.crn}</span> : null}
+                        {pinnedSection ? <span className="text-muted"> · CRN {pinnedSection.crn}</span> : null}
                       </Link>
                       <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections))}>
                         Remove
@@ -293,13 +290,13 @@ export default function SchedulePage() {
                     </div>
                     <p className="text-sm text-muted">{listed?.title}</p>
                     {courseCpsNote(sections) ? <p className="text-xs text-muted">{courseCpsNote(sections)}</p> : null}
-                    {rowIsVariable(course) ? (
+                    {creditChoice && isVariableCredit(creditChoice.low, creditChoice.high) ? (
                       <CreditStepper
-                        credits={course.credits ?? course.creditLow!}
-                        low={course.creditLow!}
-                        high={course.creditHigh!}
-                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value))}
+                        {...creditChoice}
+                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value, creditChoice))}
                       />
+                    ) : creditChoice && listed && isVariableCredit(listed.minCredits, listed.maxCredits) ? (
+                      <p className="text-sm text-muted">Credits: {creditChoice.credits}</p>
                     ) : null}
                     <label className="mt-1 flex items-center gap-2 text-sm">
                       <input
