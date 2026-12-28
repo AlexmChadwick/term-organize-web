@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { compareCurrentWatches, fetchWatchlist } from "./watch-refresh";
 import { refreshWatched } from "./banner-server";
 import { sectionsFromBanner } from "./banner";
@@ -94,17 +94,54 @@ describe("watchlist refresh", () => {
     expect(result.missingIDs).toEqual([]);
   });
 
-  it.each([{ success: false, data: [] }, {}, { totalCount: 1, data: [] }])(
+  const row = { subject: "CS", courseNumber: "3000", courseReferenceNumber: "12345" };
+  function mockPage(page: unknown) {
+    return vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("", { headers: { "Set-Cookie": "session=test" } }))
+      .mockResolvedValueOnce(Response.json(page));
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([
+    { success: false, totalCount: 0, data: [] },
+    {},
+    { success: true, data: [] },
+    { totalCount: null, data: [] },
+    { totalCount: "0", data: [] },
+    { totalCount: -1, data: [] },
+    { totalCount: 0.5, data: [row] },
+    { totalCount: 1, data: [] },
+    { totalCount: 0, data: [row] },
+    { totalCount: 1, data: [{ subject: "CS", courseNumber: "3000" }] },
+    { totalCount: 1, data: [{ ...row, courseReferenceNumber: 12345 }] },
+    { totalCount: 1, data: [{ ...row, courseReferenceNumber: " " }] },
+    { totalCount: 1, data: [{ ...row, subject: "MATH" }] },
+    { totalCount: 1, data: [{ ...row, term: other }] },
+    { totalCount: 2, data: [row, row] },
+  ])(
     "treats an invalid Banner result as an unchecked term: %j", async page => {
-      const fetch = vi.spyOn(globalThis, "fetch")
-        .mockResolvedValueOnce(new Response("", { headers: { "Set-Cookie": "session=test" } }))
-        .mockResolvedValueOnce(Response.json(page));
-      try {
-        expect(await fetchWatchlist([watch], refreshWatched)).toEqual({ live: {}, failedTerms: [term] });
-        expect(fetch).toHaveBeenCalledTimes(2);
-      } finally {
-        fetch.mockRestore();
-      }
+      const fetch = mockPage(page);
+      const result = await fetchWatchlist([watch], refreshWatched);
+      expect(result).toEqual({ live: {}, failedTerms: [term] });
+      expect(compareWatchlist([watch], result.live)).toMatchObject({ items: [watch], missingIDs: [], alerts: [] });
+      expect(fetch).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("marks a watch missing for a confirmed empty search and clears it on return", async () => {
+    mockPage({ success: true, totalCount: 0, data: [] });
+    const empty = await fetchWatchlist([watch], refreshWatched);
+    expect(empty.failedTerms).toEqual([]);
+    const gone = compareWatchlist([watch], empty.live, 2);
+    expect(gone.missingIDs).toEqual([term + "|12345"]);
+    mockPage({ totalCount: 1, data: [row] });
+    const back = await fetchWatchlist([watch], refreshWatched);
+    expect(compareWatchlist(gone.items, back.live, 3).items[0]?.missing).toBe(false);
+  });
+
+  it("rejects unusable sections in the browser response before comparison", async () => {
+    const result = await fetchWatchlist([watch], async () => [{ ...section, crn: "" }]);
+    expect(result).toEqual({ live: {}, failedTerms: [term] });
+  });
 });

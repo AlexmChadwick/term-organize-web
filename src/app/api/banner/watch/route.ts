@@ -1,14 +1,15 @@
 import { NextResponse } from "next/server";
 import { refreshWatched } from "@/lib/banner-server";
 import { watchBatchSize } from "@/lib/watch-refresh";
+import { isWatchCourse, isWatchTerm } from "@/lib/watch-validation";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => null)) as { term?: string; courses?: { subject: string; number: string }[] } | null;
-  const term = body?.term ?? "";
-  const courses = body?.courses ?? [];
-  if (!/^\d{6}$/.test(term) || !courses.length) return NextResponse.json({ error: "Nothing to check." }, { status: 400 });
+  const { term, courses } = (await request.json().catch(() => null)) ?? {};
+  if (!isWatchTerm(term) || !Array.isArray(courses) || !courses.length || !courses.every(isWatchCourse)) {
+    return NextResponse.json({ error: "Provide a term and valid courses." }, { status: 400 });
+  }
   if (courses.length > watchBatchSize) return NextResponse.json({ error: "Too many courses." }, { status: 400 });
   try {
     const sections = await refreshWatched(term, courses);

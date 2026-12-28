@@ -18,6 +18,7 @@ import { decodeEntities } from "./html";
 import type { AttributeInfo, Campus, Course, CourseKey, CourseSection, Subject, Term, TermCatalog } from "./models";
 import { HONORS_ATTRIBUTE, keyId, recomputePostreqs, termCollege } from "./models";
 import { OfferingHistoryRepository, type OfferingIndex } from "./offering-history";
+import { isCRN } from "./watch-validation";
 
 const BASE = "https://nubanner.neu.edu/StudentRegistrationSsb/ssb/";
 
@@ -105,8 +106,12 @@ async function searchPage(
   if (courseNumber) query.txt_courseNumber = courseNumber;
   const res = await bannerFetch(endpoint("searchResults/searchResults", query), { headers: { Cookie: cookie } });
   const page = (await res.json()) as { success?: boolean; totalCount?: number; data?: BannerSection[] };
-  if (page.success === false || !Array.isArray(page.data)) throw new Error("Banner returned an invalid search result.");
-  return { totalCount: page.totalCount ?? 0, data: page.data };
+  const total = page?.totalCount;
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0 ||
+      (page.success !== undefined && page.success !== true) || !Array.isArray(page.data)) {
+    throw new Error("Banner returned an invalid search result.");
+  }
+  return { totalCount: total, data: page.data };
 }
 
 async function searchSections(cookie: string, term: string, subject?: string, courseNumber?: string): Promise<BannerSection[]> {
@@ -684,11 +689,17 @@ export async function refreshWatched(term: string, courses: { subject: string; n
     }
     const course = courses[i]!;
     const page = await searchPage(cookie, term, 0, 500, course.subject, course.number);
-    if (page.totalCount > page.data.length) throw new Error("Banner returned an incomplete seat check.");
-    const raw = page.data.filter(
-      (s) => s.subject === course.subject && s.courseNumber === course.number,
-    );
-    all.push(...sectionsFromBanner(raw));
+    if (page.totalCount !== page.data.length) throw new Error("Banner returned an incomplete seat check.");
+    const seen = new Set<string>();
+    for (const row of page.data) {
+      if (!isCRN(row?.courseReferenceNumber) || seen.has(row.courseReferenceNumber) ||
+          row.subject !== course.subject || row.courseNumber !== course.number ||
+          ("term" in row && row.term !== term)) {
+        throw new Error("Banner returned ambiguous section identifiers.");
+      }
+      seen.add(row.courseReferenceNumber);
+    }
+    all.push(...sectionsFromBanner(page.data));
   }
   return all;
 }

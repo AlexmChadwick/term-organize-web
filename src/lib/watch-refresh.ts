@@ -1,5 +1,6 @@
-import { courseKeyOf, keyId, type CourseKey, type CourseSection } from "./models";
+import { keyId, type CourseKey, type CourseSection } from "./models";
 import type { WatchItem } from "./user";
+import { isCRN, isWatchCourse } from "./watch-validation";
 import { compareWatchlist } from "./watchlist";
 
 export const watchBatchSize = 40;
@@ -16,25 +17,36 @@ export async function fetchWatchlist(
     groups.set(item.termCode, courses);
   }
 
-  const live: Record<string, Record<string, CourseSection[]>> = {};
+  const live = new Map<string, Record<string, CourseSection[]>>();
   const failedTerms: string[] = [];
   for (const [term, keys] of groups) {
     const courses = [...keys.values()];
-    const byCourse: Record<string, CourseSection[]> = {};
+    const byCourse = new Map<string, CourseSection[]>();
+    const seen = new Set<string>();
     try {
       for (let i = 0; i < courses.length; i += watchBatchSize) {
-        const sections = await load(term, courses.slice(i, i + watchBatchSize));
+        const batch = courses.slice(i, i + watchBatchSize);
+        const requested = new Set(batch.map(keyId));
+        const sections = await load(term, batch);
         for (const section of sections) {
-          const id = keyId(courseKeyOf(section));
-          (byCourse[id] ??= []).push(section);
+          if (!isWatchCourse(section) || !requested.has(keyId(section)) || !isCRN(section.crn) || seen.has(section.crn) ||
+              typeof section.classType !== "string" || typeof section.sectionNumber !== "string" ||
+              ![section.seatsRemaining, section.seatCapacity, section.waitlistCount, section.waitlistRemaining].every(Number.isSafeInteger)) {
+            throw new Error("Invalid seat check result.");
+          }
+          seen.add(section.crn);
+          const id = keyId(section);
+          const rows = byCourse.get(id) ?? [];
+          rows.push(section);
+          byCourse.set(id, rows);
         }
       }
-      live[term] = byCourse;
+      live.set(term, Object.fromEntries(byCourse));
     } catch {
       failedTerms.push(term);
     }
   }
-  return { live, failedTerms };
+  return { live: Object.fromEntries(live), failedTerms };
 }
 
 /** Apply results only to watches still present and unchanged since the request started. */

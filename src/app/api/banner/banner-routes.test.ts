@@ -44,6 +44,24 @@ function expectOnlyAllowedAddresses(text: string) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it.each([
+  { term: 202710, courses: [{ subject: "CS", number: "3000" }] },
+  { term: "202710", courses: "CS 3000" },
+  { term: "202710", courses: [null] },
+  { term: "202710", courses: [{ subject: "CS", number: 3000 }] },
+  { term: "202710", courses: [{ subject: "", number: "3000" }] },
+])("rejects malformed watch requests without calling Banner: %j", async body => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { POST } = await import("./watch/route");
+  const result = await POST(new Request("http://localhost/api/banner/watch", {
+    method: "POST",
+    body: JSON.stringify(body),
+  }));
+  expect(result.status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 describe("Banner routes expose only exact institutional emails", () => {
   it("GET /api/banner/course", async () => {
     mockBanner();
