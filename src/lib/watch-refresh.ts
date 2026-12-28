@@ -53,7 +53,8 @@ export async function fetchWatchlist(
 export function sameWatchBaseline(before: WatchItem | undefined, item: WatchItem): boolean {
   return before?.addedAt === item.addedAt && before.checkVersion === item.checkVersion
     && before.lastSeatsRemaining === item.lastSeatsRemaining && before.lastWaitlistRemaining === item.lastWaitlistRemaining
-    && before.missing === item.missing && before.notifyOnWaitlist === item.notifyOnWaitlist;
+    && before.missing === item.missing && before.notifyOnWaitlist === item.notifyOnWaitlist
+    && before.pendingDelivery === item.pendingDelivery;
 }
 
 /** Apply results only to watches still present and unchanged since the request started. */

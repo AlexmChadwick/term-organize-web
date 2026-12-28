@@ -15,7 +15,7 @@ import { POST as unsubscribe } from "./unsubscribe/route";
 
 vi.mock("server-only", () => ({}));
 vi.mock("web-push", () => ({
-  default: { setVapidDetails: vi.fn(), sendNotification: vi.fn(async () => ({})) },
+  default: { setVapidDetails: vi.fn(), sendNotification: vi.fn(async () => ({ statusCode: 201 })) },
 }));
 vi.mock("@/lib/banner-server", () => ({ refreshWatched: vi.fn() }));
 vi.mock("@/lib/push-sender", async importOriginal => ({
@@ -58,11 +58,11 @@ it.each([1_050_000, 930_000])("orders checks independently of browser time %i an
   expect(original.watchlist[0].checkVersion).toBe(1);
   vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
   expect(await sendDuePushes(1_000_000)).toBe(1);
-  expect(webpush.sendNotification).toHaveBeenCalledExactlyOnceWith(subscription, expect.stringContaining("/section/202710/12345"));
+  expect(webpush.sendNotification).toHaveBeenCalledExactlyOnceWith(subscription, expect.stringContaining("/section/202710/12345"), expect.any(Object));
 
   const sync = await check(request({ subscription, checks: original.watchlist }));
   const body = await sync.json();
-  expect(body).toMatchObject({ accepted: [], watchlist: [{ checkVersion: 2, lastNotifiedAt: 1_000_000, lastSeatsRemaining: 1 }] });
+  expect(body).toMatchObject({ accepted: [], watchlist: [{ checkVersion: 3, lastNotifiedAt: 1_000_000, lastSeatsRemaining: 1 }] });
   expect(body).not.toHaveProperty("keys");
   const available = { [term]: { "CS 3000": [open] } };
   const unchanged = compareCurrentWatches(local, local, available, body.watchlist);
@@ -71,7 +71,7 @@ it.each([1_050_000, 930_000])("orders checks independently of browser time %i an
   const full = compareCurrentWatches(unchanged.items, unchanged.items, { [term]: { "CS 3000": [closed] } }, body.watchlist);
   expect(full.alerts).toEqual([]);
   const saved = await (await check(request({ subscription, checks: full.items }))).json();
-  expect(saved).toMatchObject({ accepted: [term + "|12345"], watchlist: [{ checkVersion: 3, lastSeatsRemaining: 0 }] });
+  expect(saved).toMatchObject({ accepted: [term + "|12345"], watchlist: [{ checkVersion: 4, lastSeatsRemaining: 0 }] });
   const reopened = compareCurrentWatches(full.items, full.items, available, saved.watchlist);
   expect(reopened.alerts).toMatchObject([{ kind: "seats", crn: "12345" }]);
 });
@@ -102,6 +102,15 @@ it("only accepts checks for a known subscription and observed watch creation", a
   expect(await stale.json()).toMatchObject({ accepted: [], watchlist: [{ lastSeatsRemaining: 0, checkVersion: 1 }] });
 });
 
+it("uses the current subscription's version after resubscribing with an existing local watch", async () => {
+  const local = [{ ...watch, checkVersion: 12 }];
+  const initial = await subscribe(request({ subscription, baseRevision: 0, watchlist: local, revision: 1 }));
+  const baseline = (await initial.json()).watchlist;
+  const result = compareCurrentWatches(local, local, { [term]: { "CS 3000": [open] } }, baseline);
+  const saved = await check(request({ subscription, checks: result.items }));
+  expect(await saved.json()).toMatchObject({ accepted: [term + "|12345"], watchlist: [{ checkVersion: 2 }] });
+});
+
 it("rejects obsolete edits even under fresh revisions and never adds watches during a check", async () => {
   const edit = (baseRevision: number, revision: number, watchlist: typeof watch[]) =>
     subscribe(request({ subscription, baseRevision, revision, watchlist }));
@@ -113,4 +122,72 @@ it("rejects obsolete edits even under fresh revisions and never adds watches dur
   const late = await check(request({ subscription, checks }));
   expect(await late.json()).toEqual({ revision: 2, watchlist: [], accepted: [] });
   expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([]);
+});
+
+async function failedDelivery(section = open) {
+  await subscribe(request({ subscription, baseRevision: 0, watchlist: [watch], revision: 1 }));
+  vi.mocked(refreshWatched).mockResolvedValueOnce([section]);
+  vi.mocked(webpush.sendNotification).mockRejectedValueOnce({ statusCode: 503 });
+  expect(await sendDuePushes(1_000_000)).toBe(0);
+  const state = await (await check(request({ subscription }))).json();
+  expect(state.watchlist[0]).not.toHaveProperty("lastNotifiedAt");
+  return state.watchlist;
+}
+
+it.each([
+  { kind: "seats", section: open },
+  { kind: "waitlist", section: { ...closed, waitlistRemaining: 2 } },
+])("retries a failed $kind push only until the provider accepts it", async ({ kind, section }) => {
+  const pending = await failedDelivery(section);
+  expect(pending[0]).toMatchObject({ pendingDelivery: kind, lastSeatsRemaining: section.seatsRemaining });
+  vi.mocked(refreshWatched).mockResolvedValueOnce([section]).mockResolvedValueOnce([section]);
+  expect(await sendDuePushes(2_000_000)).toBe(1);
+  const delivered = (await loadPushSubscriptions())[0]!.watchlist[0]!;
+  expect(delivered.lastNotifiedAt).toBe(2_000_000);
+  expect(delivered.pendingDelivery).toBeUndefined();
+  expect(await sendDuePushes(3_000_000)).toBe(0);
+  expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+});
+
+it("allows a foreground alert after a failed push, without a later background duplicate", async () => {
+  const pending = await failedDelivery();
+  const foreground = compareCurrentWatches([watch], [watch], { [term]: { "CS 3000": [open] } }, pending);
+  expect(foreground.alerts).toMatchObject([{ kind: "seats" }]);
+  const saved = await check(request({ subscription, checks: foreground.items }));
+  expect(await saved.json()).toMatchObject({ accepted: [term + "|12345"] });
+  vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
+  expect(await sendDuePushes(2_000_000)).toBe(0);
+});
+
+it("keeps pending delivery across a failed read, cancels on closure and alerts on reopening", async () => {
+  const pending = await failedDelivery();
+  vi.mocked(refreshWatched).mockRejectedValueOnce(new Error("Offline")).mockResolvedValueOnce([closed]).mockResolvedValueOnce([open]);
+  expect(await sendDuePushes(2_000_000)).toBe(0);
+  expect((await loadPushSubscriptions())[0]!.watchlist).toEqual(pending);
+  expect(await sendDuePushes(3_000_000)).toBe(0);
+  expect((await loadPushSubscriptions())[0]!.watchlist[0]!.pendingDelivery).toBeUndefined();
+  expect(await sendDuePushes(4_000_000)).toBe(1);
+  expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+});
+
+it("lets only one sender claim an opening while delivery is in flight", async () => {
+  await subscribe(request({ subscription, baseRevision: 0, watchlist: [watch], revision: 1 }));
+  let finish!: () => void;
+  const blocked = new Promise<void>(resolve => { finish = resolve; });
+  vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
+  vi.mocked(webpush.sendNotification).mockImplementationOnce(async () => {
+    await blocked;
+    return { statusCode: 201, body: "", headers: {} };
+  });
+  const first = sendDuePushes(1_000_000);
+  await vi.waitFor(() => expect(webpush.sendNotification).toHaveBeenCalledOnce());
+  const pending = (await loadPushSubscriptions())[0]!.watchlist;
+  expect(pending[0]?.pendingDelivery).toBe("seats");
+  expect(pending[0]?.lastNotifiedAt).toBeUndefined();
+  expect(await sendDuePushes(2_000_000)).toBe(0);
+  const concurrent = await check(request({ subscription, checks: pending }));
+  expect((await concurrent.json()).accepted).toEqual([]);
+  finish();
+  expect(await first).toBe(1);
+  expect(webpush.sendNotification).toHaveBeenCalledOnce();
 });

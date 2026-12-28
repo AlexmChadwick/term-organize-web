@@ -82,6 +82,8 @@ export interface WatchItem {
   missing?: boolean;
   /** Version of the server check this browser observed for this watch creation. */
   checkVersion?: number;
+  /** An observed opening still awaiting push acceptance or a foreground alert. */
+  pendingDelivery?: "seats" | "waitlist";
   lastCheckedAt?: number | null;
   notifyOnWaitlist: boolean;
   lastNotifiedAt?: number | null;

@@ -24,6 +24,7 @@ export function isWatchItem(value: unknown): value is WatchItem {
     && typeof item.notifyOnWaitlist === "boolean"
     && (item.missing === undefined || typeof item.missing === "boolean")
     && (item.checkVersion === undefined || (Number.isSafeInteger(item.checkVersion) && item.checkVersion > 0))
+    && (item.pendingDelivery === undefined || item.pendingDelivery === "seats" || item.pendingDelivery === "waitlist")
     && Number.isFinite(item.addedAt)
     && (item.lastCheckedAt == null || Number.isFinite(item.lastCheckedAt))
     && (item.lastNotifiedAt == null || Number.isFinite(item.lastNotifiedAt))

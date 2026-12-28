@@ -66,6 +66,7 @@ export function withWatchCheck(item: WatchItem, check: WatchItem): WatchItem {
   return {
     ...item,
     checkVersion: check.checkVersion,
+    pendingDelivery: check.pendingDelivery,
     lastCheckedAt: check.lastCheckedAt,
     lastNotifiedAt: check.lastNotifiedAt,
     lastSeatsRemaining: check.lastSeatsRemaining,
@@ -79,7 +80,8 @@ export function reconcileWatchChecks(items: WatchItem[], saved: WatchItem[]): Wa
   const latest = new Map(saved.map(item => [watchId(item), item]));
   return items.map(item => {
     const check = latest.get(watchId(item));
-    if (!check || check.addedAt !== item.addedAt || (check.checkVersion ?? 0) <= (item.checkVersion ?? 0)) {
+    // A new subscription can restart the version counter for an existing local watch.
+    if (!check?.checkVersion || check.addedAt !== item.addedAt || check.checkVersion === item.checkVersion) {
       return item;
     }
     return withWatchCheck(item, check);
@@ -90,6 +92,7 @@ export function compareWatchlist(
   items: WatchItem[],
   live: Record<string, Record<string, CourseSection[]>>,
   now = Date.now(),
+  delivery: "foreground" | "push" = "foreground",
 ): WatchOutcome {
   const updated = items.map((item) => ({ ...item }));
   const alerts: WatchAlert[] = [];
@@ -105,24 +108,26 @@ export function compareWatchlist(
     }
     // Freed seats go to the waitlist first, so a waitlisted section has no open seats.
     const seats = openSeats(section);
-    const seatsOpened = item.lastSeatsRemaining <= 0 && seats > 0;
+    const seatsOpened = (item.lastSeatsRemaining <= 0 || item.pendingDelivery === "seats") && seats > 0;
     const waitlistOpened =
       item.notifyOnWaitlist &&
       !seatsOpened &&
       seats <= 0 &&
-      item.lastWaitlistRemaining <= 0 &&
+      (item.lastWaitlistRemaining <= 0 || item.pendingDelivery === "waitlist") &&
       section.waitlistRemaining > 0;
     const next: WatchItem = {
       ...item,
       missing: false,
+      pendingDelivery: undefined,
       lastSeatsRemaining: seats,
       lastWaitlistRemaining: section.waitlistRemaining,
       seatCapacity: section.seatCapacity,
       lastCheckedAt: now,
     };
     if (seatsOpened || waitlistOpened) {
-      next.lastNotifiedAt = now;
       const kind = seatsOpened ? "seats" : "waitlist";
+      if (delivery === "push") next.pendingDelivery = kind;
+      else next.lastNotifiedAt = now;
       const code = keyId(item.courseKey);
       const name = sectionName(section);
       alerts.push({

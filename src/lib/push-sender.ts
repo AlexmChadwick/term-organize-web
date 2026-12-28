@@ -13,7 +13,8 @@ import webpush from "web-push";
 import { refreshWatched } from "./banner-server";
 import { fetchWatchlist } from "./watch-refresh";
 import { pushPayload, subscriptionIsDue, type PushSubscriptionRecord } from "./push-logic";
-import { loadPushSubscriptions, removePushSubscription, savePushCheck } from "./push-store";
+import { loadPushSubscriptions, markPushDelivered, removePushSubscription, savePushCheck, withPushClaim } from "./push-store";
+import { watchId } from "./user";
 import { compareWatchlist } from "./watchlist";
 
 export function vapidConfig(): { publicKey: string; privateKey: string; subject: string } | null {
@@ -44,31 +45,36 @@ export async function sendDuePushes(now = Date.now()): Promise<number> {
   if (!due.length) return 0;
   let sent = 0;
   for (const record of due) {
-    sent += await pushOne(record, now);
+    sent += await withPushClaim(record.endpoint, () => pushOne(record, now));
   }
   return sent;
 }
 
 async function pushOne(record: PushSubscriptionRecord, now: number): Promise<number> {
   const { live } = await fetchWatchlist(record.watchlist, refreshWatched);
-  const outcome = compareWatchlist(record.watchlist, live, now);
+  const outcome = compareWatchlist(record.watchlist, live, now, "push");
   if (!(await savePushCheck(record, outcome.items, now, outcome.checkedTermCodes))) return 0;
   let sent = 0;
   for (const alert of outcome.alerts) {
     const payload = pushPayload(alert);
     try {
-      await webpush.sendNotification(
+      const response = await webpush.sendNotification(
         { endpoint: record.endpoint, keys: record.keys },
         JSON.stringify(payload),
+        { timeout: 15_000 },
       );
-      sent += 1;
+      if (!(response.statusCode >= 200 && response.statusCode < 300)) throw response;
     } catch (error) {
       const status = typeof error === "object" && error && "statusCode" in error ? Number(error.statusCode) : 0;
       if (status === 404 || status === 410) {
         await removePushSubscription(record.endpoint, record.revision ?? 0);
         break;
       }
+      continue;
     }
+    const start = record.watchlist.find(item => watchId(item) === watchId(alert))!;
+    await markPushDelivered(record.endpoint, start, now);
+    sent += 1;
   }
   return sent;
 }

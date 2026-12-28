@@ -77,7 +77,22 @@ async function replaceStore(store: PushStore) {
 
 // Next route handlers and the timer share one file in this server process.
 // Serialize short read-modify-write operations, leaving network calls outside.
-const state = globalThis as { __termOrganizePushWrite?: Promise<void> };
+const state = globalThis as {
+  __termOrganizePushWrite?: Promise<void>;
+  __termOrganizePushClaims?: Set<string>;
+};
+const claims = state.__termOrganizePushClaims ??= new Set<string>();
+
+/** Prevent overlapping senders while the provider is deciding a pending delivery. */
+export async function withPushClaim(endpoint: string, send: () => Promise<number>) {
+  if (claims.has(endpoint)) return 0;
+  claims.add(endpoint);
+  try {
+    return await send();
+  } finally {
+    claims.delete(endpoint);
+  }
+}
 
 function updateSubscriptions<T>(change: (store: PushStore) => T | false): Promise<T | false> {
   const result = (state.__termOrganizePushWrite ?? Promise.resolve()).then(async () => {
@@ -121,6 +136,7 @@ export async function reconcilePushChecks(subscription: PushSubscriptionRecord, 
       record.watchlist = record.watchlist.map(item => {
         const check = changes.get(watchId(item));
         if (!check || check.addedAt !== item.addedAt || check.checkVersion !== item.checkVersion) return item;
+        if (item.pendingDelivery && claims.has(record.endpoint)) return item;
         accepted.push(watchId(item));
         return { ...withWatchCheck(item, check), checkVersion: item.checkVersion! + 1 };
       });
@@ -139,6 +155,21 @@ export function savePushCheck(start: PushSubscriptionRecord, watchlist: WatchIte
       ? { ...item, checkVersion: item.checkVersion! + 1 }
       : item);
     current.lastRunAt = now;
+    return true;
+  });
+}
+
+/** Confirm only the opening claimed by this sender, even if membership changed during delivery. */
+export function markPushDelivered(endpoint: string, start: WatchItem, now: number) {
+  return updateSubscriptions(({ subscriptions }) => {
+    const record = subscriptions.find(item => item.endpoint === endpoint);
+    const item = record?.watchlist.find(item => watchId(item) === watchId(start));
+    if (!item?.pendingDelivery || item.addedAt !== start.addedAt || item.checkVersion !== start.checkVersion! + 1) {
+      return false;
+    }
+    delete item.pendingDelivery;
+    item.lastNotifiedAt = now;
+    item.checkVersion++;
     return true;
   });
 }
