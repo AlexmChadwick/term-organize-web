@@ -23,6 +23,8 @@ test("the grid, clipboard and downloads agree after a saved pin changes course",
   await addCourse(page, "CS 3000");
   const databases = await addCourse(page, "CS 3200");
   await expect(databases).toBeVisible();
+  const math = await addCourse(page, "MATH 2331");
+  await expect(math).toBeVisible();
   await page.evaluate(() => {
     const key = "term-organize.user.v1";
     const data = JSON.parse(localStorage.getItem(key)!);
@@ -34,7 +36,11 @@ test("the grid, clipboard and downloads agree after a saved pin changes course",
     localStorage.setItem(key, JSON.stringify(data));
   });
   await page.reload();
-  await expect(page.getByRole("button", { name: "Remove CRN 30257" })).toBeVisible();
+  const removePin = page.getByRole("button", { name: "Remove CRN 30257" });
+  await expect(removePin).toBeVisible();
+  await expect(page.getByText(/CRN 30257 was pinned to CS 3200 and now belongs to MATH 2331/)).toBeVisible();
+  await expect(databases).toHaveValue("37966");
+  await expect(math).toHaveValue("");
   const crns = ["33214", "31308", "37966"];
   for (const crn of crns) {
     await expect(page.locator(`.week a[href="/section/202730/${crn}"]`)).toHaveCount(2);
@@ -67,6 +73,19 @@ test("the grid, clipboard and downloads agree after a saved pin changes course",
   }, (await readFile(path)).toString("base64"));
   expect(decoded[0]).toBeGreaterThan(0);
   expect(decoded[1]).toBeGreaterThan(0);
+
+  await removePin.click();
+  await expect(removePin).toHaveCount(0);
+  await page.reload();
+  await expect(databases).toHaveValue("37966");
+  await expect(math).toHaveValue("");
+  await expect(removePin).toHaveCount(0);
+  expect(await page.evaluate(() => {
+    const plan = JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans[0];
+    return [plan.courses[1].pinnedCRN ?? null, plan.selectedCRNs.includes("30257")];
+  })).toEqual([null, false]);
+  await math.selectOption("30257");
+  await expect(page.locator('.week a[href="/section/202730/30257"]').first()).toBeVisible();
 });
 
 test("apply an alternative generated week and keep the pinned section after reload", async ({ page }) => {

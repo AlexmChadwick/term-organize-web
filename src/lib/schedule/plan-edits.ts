@@ -133,6 +133,7 @@ export class ResolvedPlan {
   readonly entries: ResolvedEntry[];
   readonly unlistedCRNs: string[];
   readonly orphanedCRNs: string[];
+  readonly reassignedPins: { key: CourseKey; section: CourseSection }[];
   readonly selectedSections: CourseSection[];
   readonly conflicts: ScheduleConflict[];
   /** Selected sections without a fixed weekly time (online / TBA). */
@@ -151,11 +152,21 @@ export class ResolvedPlan {
         if (section) bySection.set(crn, section);
       }
     }
+    // Only an explicit, matching pin can claim a reserved CRN, even if its
+    // new course appears before the row that originally pinned it.
+    const reserved = new Set<string>();
+    this.reassignedPins = [];
+    for (const { key, pinnedCRN } of plan.courses) {
+      if (!pinnedCRN) continue;
+      reserved.add(pinnedCRN);
+      const section = index?.sectionByCRN(pinnedCRN);
+      if (section && !sameKey(section, key)) this.reassignedPins.push({ key, section });
+    }
     const claimed = new Set<string>();
     const entries: ResolvedEntry[] = [];
     for (const planCourse of plan.courses) {
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const siblings = plan.courses.filter((course) => course !== planCourse && sameKey(course.key, planCourse.key));
+      const hasSibling = plan.courses.some((course) => course !== planCourse && sameKey(course.key, planCourse.key));
       const pin = planCourse.pinnedCRN ? bySection.get(planCourse.pinnedCRN) : undefined;
       const selected: CourseSection[] = [];
       if (pin && sameKey(pin, planCourse.key) && !claimed.has(pin.crn)) {
@@ -164,10 +175,9 @@ export class ResolvedPlan {
       }
       // A lone row owns linked components too. A missing or reassigned pin
       // can fall back to matching selections, leaving sibling pins alone.
-      if (!siblings.length || !selected.length) {
+      if (!hasSibling || !selected.length) {
         for (const section of bySection.values()) {
-          if (claimed.has(section.crn) || !sameKey(section, planCourse.key)) continue;
-          if (siblings.some((sibling) => sibling.pinnedCRN === section.crn)) continue;
+          if (reserved.has(section.crn) || claimed.has(section.crn) || !sameKey(section, planCourse.key)) continue;
           selected.push(section);
           claimed.add(section.crn);
         }
@@ -302,6 +312,18 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
       fixTitle: null,
     });
   }
+  const reassigned = new Set(resolved.reassignedPins.map(({ section }) => section.crn));
+  if (reassigned.size) {
+    items.push({
+      id: "reassigned",
+      severity: "warning",
+      title: reassigned.size === 1 ? "A pinned CRN changed courses" : "Pinned CRNs changed courses",
+      lines: resolved.reassignedPins.map(({ key, section }) =>
+        `CRN ${section.crn} was pinned to ${keyId(key)} and now belongs to ${keyId(section)}. Remove the old pin or choose the section on its new course.`,
+      ),
+      ...noticeFix([...reassigned]),
+    });
+  }
   if (resolved.fullSections.length > 0) {
     items.push({
       id: "full",
@@ -352,8 +374,8 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
       fixTitle: labeled.fixTitle,
     });
   }
-  if (resolved.orphanedCRNs.length > 0) {
-    const orphaned = resolved.orphanedCRNs;
+  const orphaned = resolved.orphanedCRNs.filter((crn) => !reassigned.has(crn));
+  if (orphaned.length > 0) {
     const labeled = noticeFix(orphaned);
     items.push({
       id: "orphaned",
@@ -370,12 +392,21 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
   return items;
 }
 
-/** Removes unlisted or orphaned sections from the selection while preserving favorites. */
-export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan): SchedulePlan {
+/** Clear stale pins and selections, keeping favorites and any confirmed pin on the new course. */
+export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan, index?: CatalogIndex): SchedulePlan {
   const stale = new Set(crns);
+  const confirmed = new Set<string>();
+  const courses = plan.courses.map((course) => {
+    if (!course.pinnedCRN || !stale.has(course.pinnedCRN)) return course;
+    const section = index?.sectionByCRN(course.pinnedCRN);
+    if (!section || !sameKey(section, course.key)) return { ...course, pinnedCRN: undefined };
+    confirmed.add(section.crn);
+    return course;
+  });
   return {
     ...plan,
-    selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn)),
+    courses,
+    selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn) || confirmed.has(crn)),
   };
 }
 

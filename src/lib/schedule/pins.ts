@@ -70,7 +70,14 @@ export function selectSectionOnPlan(
   if (current.pinnedCRN) owned.add(current.pinnedCRN);
   const selectedCRNs = plan.selectedCRNs.filter((id) => siblingPins.has(id) || !owned.has(id));
   if (!selectedCRNs.includes(crn)) selectedCRNs.push(crn);
-  const courses = plan.courses.map((course, index) => (index === courseIndex ? { ...course, pinnedCRN: crn } : course));
+  const courses = plan.courses.map((course, index) => {
+    if (index === courseIndex) return { ...course, pinnedCRN: crn };
+    // The picker for the new course explicitly confirms a reassigned CRN.
+    if (course.pinnedCRN === crn && sectionsOfCourse.some((section) => section.crn === crn)) {
+      return { ...course, pinnedCRN: undefined };
+    }
+    return course;
+  });
   return { ...plan, courses, selectedCRNs };
 }
 

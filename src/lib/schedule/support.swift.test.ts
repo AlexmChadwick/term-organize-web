@@ -8,6 +8,7 @@ import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/require
 import { registrationText, scheduleImage, shareImage } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
 import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
+import { selectSectionOnPlan } from "@/lib/schedule/pins";
 import {
   PlanDataStore,
   ResolvedPlan,
@@ -489,6 +490,39 @@ describe("registration export", () => {
     const image = scheduleImage(resolved, index.catalog.term);
     expect(image.rows.map((row) => row.lines[1])).toEqual(["Lecture 01 · CRN A1"]);
     expect(image.blocks.every((block) => block.code === "CS 3000")).toBe(true);
+  });
+
+  it.each([true, false])("reserves a reassigned CRN before fallback (destination first: %s)", (destinationFirst) => {
+    const index = clashingIndex();
+    const item = plan(["CS 3000", "MATH 2331"], ["B1", "A1"]);
+    item.courses[0].pinnedCRN = "B1";
+    if (destinationFirst) item.courses.reverse();
+    const resolved = new ResolvedPlan(item, index);
+    expect(resolved.entryFor(parseCourseKey("MATH 2331")!)?.selected).toEqual([]);
+    expect(registrationText(resolved.selectedSections)).toBe("A1");
+    expect(sectionsToICS(resolved.selectedSections, item.name, "plan").match(/^UID:.*$/gm))
+      .toEqual(["UID:plan-A1-0@neuclasssearch"]);
+    const image = scheduleImage(resolved, index.catalog.term);
+    expect(image.rows.map((row) => row.lines[1])).toEqual(["Lecture 01 · CRN A1"]);
+    expect(image.blocks.every((block) => block.code === "CS 3000")).toBe(true);
+    const notices = scheduleNotices(resolved, "Fall 2026", false);
+    expect(notices).toMatchObject([{ id: "reassigned", severity: "warning", fix: { crns: ["B1"] } }]);
+    const cleared = removeStaleCRNs(notices[0].fix!.crns, item, index);
+    expect(cleared.courses.every((row) => !row.pinnedCRN)).toBe(true);
+    expect(cleared.selectedCRNs).toEqual(["A1"]);
+    expect(scheduleNotices(new ResolvedPlan(cleared, index), "Fall 2026", false)).toEqual([]);
+
+    const math = destinationFirst ? 0 : 1;
+    const confirmed = selectSectionOnPlan(item, math, "B1", resolved.entries[math].allSections);
+    expect(confirmed.courses[1 - math].pinnedCRN).toBeUndefined();
+    expect(new ResolvedPlan(confirmed, index).entries[math].selected[0].crn).toBe("B1");
+    // Imported plans can already contain both pins. Only the mismatched one is stale.
+    item.courses[math].pinnedCRN = "B1";
+    const both = new ResolvedPlan(item, index);
+    expect(both.entries[math].selected[0].crn).toBe("B1");
+    const dismissed = removeStaleCRNs(["B1"], item, index);
+    expect(dismissed.courses).toEqual(confirmed.courses);
+    expect(dismissed.selectedCRNs).toEqual(["B1", "A1"]);
   });
 
   it("reserves a sibling's pin when another row needs a fallback", () => {

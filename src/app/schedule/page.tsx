@@ -75,16 +75,13 @@ export default function SchedulePage() {
   }
 
   function applyNoticeFix(notice: ScheduleNotice) {
-    if (!active || !notice.fix || notice.fix.kind !== "removeSections") return;
+    if (!active || !index || !notice.fix || notice.fix.kind !== "removeSections") return;
     const crns = notice.fix.crns;
-    updatePlan(active.id, (item) => removeStaleCRNs(crns, item));
+    updatePlan(active.id, (item) => removeStaleCRNs(crns, item, index));
   }
 
   function colorFor(section: CourseSection) {
-    const course =
-      active?.courses.find((item) => item.pinnedCRN === section.crn) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number);
+    const course = resolved?.entries.find((entry) => entry.selected.includes(section))?.planCourse;
     return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
   }
 
@@ -279,17 +276,16 @@ export default function SchedulePage() {
             <h2 className="font-semibold">Courses</h2>
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
-              {(active?.courses ?? []).map((course, courseIndex) => {
-                const listed = index.course(course.key);
-                const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+              {resolved?.entries.map(({ planCourse: course, course: listed, allSections: sections, selected }, courseIndex) => {
+                const chosen = selected[0];
+                const pinned = sections.find((section) => section.crn === course.pinnedCRN);
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
                     <div className="flex items-start justify-between gap-2">
                       <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
                         {keyId(course.key)}
-                        {course.pinnedCRN ? <span className="text-muted"> · CRN {course.pinnedCRN}</span> : null}
+                        {pinned ? <span className="text-muted"> · CRN {pinned.crn}</span> : null}
                       </Link>
                       <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections))}>
                         Remove
