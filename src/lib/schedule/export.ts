@@ -7,8 +7,8 @@
 
 import { calendarName, scheduleFileName } from "../ics";
 import {
-  DAY_SHORT, courseColorAt, creditsLabel, instructorLabel, keyId,
-  meetingIsOnline, meetingLocation, scheduleSummary, sectionIsOnline, termName,
+  DAY_SHORT, courseColorAt, creditsLabel, dayCompactLabel, instructorLabel, keyId,
+  meetingIsOnline, meetingLocation, meetingTimeLabel, scheduleSummary, sectionIsOnline, termName,
   termShortName, timeLabel, weeklyMeetings, withAsciiHyphens, type CourseSection, type Term,
 } from "../models";
 import { placeColumns, weeklyBlocks } from "./calendar-layout";
@@ -18,14 +18,15 @@ export function registrationText(sections: CourseSection[]): string {
   return sections.map((section) => section.crn).join("\n");
 }
 
-function legendDetails(section: CourseSection): string {
+function legendDetails(section: CourseSection): string[] {
   const weekly = weeklyMeetings(section);
-  if (!weekly.length) return scheduleSummary(section);
-  const physical = weekly.find((m) => !meetingIsOnline(m) && (m.buildingCode || m.building));
-  const location = physical ? meetingLocation(physical)
-    : sectionIsOnline(section) || weekly.some(meetingIsOnline) ? "Online"
-    : "Location TBA";
-  return `${scheduleSummary(section)} · ${location}`;
+  if (!weekly.length) return [scheduleSummary(section)];
+  const lines = weekly.map((meeting) => {
+    const online = meetingIsOnline(meeting) || (!meeting.buildingCode && !meeting.building && sectionIsOnline(section));
+    const location = online ? "Online" : meetingLocation(meeting);
+    return `${dayCompactLabel(meeting.days)} ${meetingTimeLabel(meeting)} · ${location}`;
+  });
+  return [...new Set(lines)];
 }
 
 export function scheduleImage(resolved: ResolvedPlan, term: Term) {
@@ -36,7 +37,7 @@ export function scheduleImage(resolved: ResolvedPlan, term: Term) {
     const lines = [
       `${code} · ${entry.course?.title || section.title}`,
       `${sectionTitle} · CRN ${section.crn}`,
-      legendDetails(section),
+      ...legendDetails(section),
     ];
     if (section.instructors?.length) lines.push(instructorLabel(section));
     const blocks = weeklyBlocks(section).map((block) => ({ ...block, code, color }));
@@ -65,7 +66,9 @@ export async function shareImage(resolved: ResolvedPlan, term: Term) {
   const hourHeight = 40;
   const top = 92;
   const legendTop = top + (endHour - startHour) * hourHeight + 24;
-  const height = legendTop + rows.length * 84;
+  const lineHeight = 17;
+  const rowGap = 16;
+  const height = rows.reduce((y, row) => y + row.lines.length * lineHeight + rowGap, legendTop);
   const canvas = document.createElement("canvas");
   canvas.width = width * 3;
   canvas.height = height * 3;
@@ -102,16 +105,17 @@ export async function shareImage(resolved: ResolvedPlan, term: Term) {
     if (h >= 30) ctx.fillText(timeLabel(block.start), x + 4, y + 27, laneWidth - 12);
   }
 
-  rows.forEach(({ lines, color }, i) => {
-    const y = legendTop + i * 84;
+  let y = legendTop;
+  for (const { lines, color } of rows) {
     ctx.fillStyle = color.stroke;
-    ctx.fillRect(16, y, 4, lines.length * 17);
+    ctx.fillRect(16, y, 4, lines.length * lineHeight);
     lines.forEach((line, j) => {
       ctx.fillStyle = j ? "#6e6164" : "#1c1416";
       ctx.font = j ? "13px sans-serif" : "600 14px sans-serif";
-      ctx.fillText(line, 30, y + 13 + j * 17, width - 46);
+      ctx.fillText(line, 30, y + 13 + j * lineHeight, width - 46);
     });
-  });
+    y += lines.length * lineHeight + rowGap;
+  }
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) return;
   const url = URL.createObjectURL(blob);

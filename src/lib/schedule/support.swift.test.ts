@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
+import { loadBundledCatalog } from "@/lib/catalog-store";
 import { sectionsToICS } from "@/lib/ics";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { COURSE_PALETTE, Day, creditsLabel, keyId, parseCourseKey, scheduleSummary, withAsciiHyphens } from "@/lib/models";
@@ -567,17 +568,50 @@ describe("schedule picture", () => {
         labels.push({ text, x, y, ink: this.fillStyle, maxWidth });
       },
     };
-    const canvas = { getContext: () => context, toBlob: (callback: BlobCallback) => callback(null) };
+    const canvas = { height: 0, getContext: () => context, toBlob: (callback: BlobCallback) => callback(null) };
     vi.stubGlobal("document", { createElement: () => canvas });
     try {
       await shareImage(resolved, term);
-      return { labels, fills };
+      return { labels, fills, height: canvas.height / 3 };
     } finally {
       vi.unstubAllGlobals();
     }
   }
 
-  it("paints simultaneous classes side by side and folds same-room weekly repeats only in the grid", async () => {
+  it("prints the lecture and lab in their own rooms for Fall 2026 CIVE 2331", async () => {
+    const catalog = await loadBundledCatalog("202710");
+    const index = CatalogIndex.build(catalog!);
+    const { labels } = await draw(new ResolvedPlan(plan(["CIVE 2331"], ["10379"]), index));
+    expect(labels.map(({ text }) => text)).toEqual(expect.arrayContaining([
+      "MWR 9:15 - 10:20 AM · WVH 110",
+      "M 11:45 AM - 1:25 PM · SN 050",
+    ]));
+  }, 60_000);
+
+  it("deduplicates complete meeting lines and leaves space for the next section", async () => {
+    const mixed = section("A1", "CS", "3000", [1], 10, 11, { instructors: ["Instructor"] });
+    const first = mixed.meetings[0];
+    mixed.meetings.push(
+      { ...first, startDate: "2026-09-21" },
+      { ...first, room: "211" },
+      { ...first, days: Day.friday, campusCode: "VTL" },
+    );
+    const next = section("B1", "MATH", "2331", [2], 9, 10);
+    const item = plan(["CS 3000", "MATH 2331"], ["A1", "B1"]);
+    const { labels, height } = await draw(new ResolvedPlan(item, indexOf([], [mixed, next])));
+    const legend = labels.filter(({ x }) => x === 30);
+    expect(legend.slice(2, 6).map(({ text }) => text)).toEqual([
+      "M 10:00 - 11:00 AM · WVH 210",
+      "M 10:00 - 11:00 AM · WVH 211",
+      "F 10:00 - 11:00 AM · Online",
+      "Instructor",
+    ]);
+    expect(legend[6].text).toContain("MATH 2331");
+    expect(legend[6].y - legend[5].y).toBeGreaterThan(17);
+    expect(legend.at(-1)!.y).toBeLessThan(height);
+  });
+
+  it("paints simultaneous classes side by side and folds same-room weekly repeats in the grid and legend", async () => {
     const first = section("12345", "CS", "3000", [1], 14, 15, { startDate: "2026-09-14", endDate: "2026-09-14" });
     first.meetings.push({ ...first.meetings[0], startDate: "2026-09-21", endDate: "2026-09-21" });
     const second = section("23456", "MATH", "2331", [1], 14, 15);
