@@ -14,7 +14,7 @@ import path from "node:path";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { normalizeEquivalents } from "@/lib/degree-logic";
 import { OfferingHistoryRepository } from "@/lib/offering-history";
-import { equivalenceSuggestions, type EquivalenceSuggestion, type PrerequisiteListing } from "@/lib/degree/suggestions";
+import { listedTogether, suggestionsForPlan, type EquivalenceSuggestion, type PrerequisiteEvidence, type PrerequisiteListing } from "@/lib/degree/suggestions";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   compareCourseKeys,
@@ -502,26 +502,27 @@ export class CourseInfoStore {
     alsoComparing: readonly CourseKey[] = [],
     limit = 3,
   ): EquivalenceSuggestion[] {
-    const newest = this.indexes[0];
-    if (!newest || newest.course(key)) return [];
-    const status = this.state(key);
-    if (status === "found" && this.infos.get(keyId(key))?.isRetired === false) return [];
-    if (status !== "found" && status !== "notFound") return [];
-    const planKeys = plan
-      ? [
-          ...plan.completed.flatMap((course) => (course.key ? [course.key] : [])),
-          ...plan.terms.flatMap((term) => term.courses.flatMap((course) => (course.key ? [course.key] : []))),
-        ]
-      : [];
-    return equivalenceSuggestions({
+    const evidence = this.suggestionEvidence(key);
+    if (!evidence) return [];
+    return suggestionsForPlan(evidence, {
       retired: key,
-      prerequisites: this.prerequisiteList(newest),
-      isCurrent: (candidate) => newest.course(candidate) != null,
+      plan,
       known: this.equivalences(plan),
       limit,
-      title: (candidate) => this.titleOf(candidate, catalogTitles, plan),
-      titleCandidates: [...planKeys, ...alsoComparing],
+      catalogTitles,
+      publicTitle: (candidate) => this.publicTitle(candidate),
+      alsoComparing,
     });
+  }
+
+  /** Null means ineligible. An empty candidate list still allows a local title match. */
+  suggestionEvidence(key: CourseKey): PrerequisiteEvidence | null {
+    const newest = this.indexes[0];
+    if (!newest || newest.course(key)) return null;
+    const status = this.state(key);
+    if (status === "found" && this.infos.get(keyId(key))?.isRetired === false) return null;
+    if (status !== "found" && status !== "notFound") return null;
+    return listedTogether(key, this.prerequisiteList(newest), (candidate) => newest.course(candidate) != null);
   }
 
   /** Recent terms in which the courses had sections. Loaded catalogs answer with no request. */
@@ -553,20 +554,12 @@ export class CourseInfoStore {
     this.version += 1;
   }
 
-  private titleOf(key: CourseKey, catalogTitles: Readonly<Record<string, string>>, plan: DegreePlan | null): string | null {
-    const fromCatalog = nilIfBlank(catalogTitles[keyId(key)]);
-    if (fromCatalog) return fromCatalog;
+  publicTitle(key: CourseKey): string | null {
     const fromInfo = nilIfBlank(this.infos.get(keyId(key))?.title);
     if (fromInfo) return fromInfo;
     for (const index of this.indexes) {
       const fromIndex = nilIfBlank(index.course(key)?.title);
       if (fromIndex) return fromIndex;
-    }
-    if (!plan) return null;
-    for (const course of [...plan.completed, ...plan.terms.flatMap((term) => term.courses)]) {
-      if (!course.key || !sameKey(course.key, key)) continue;
-      const fromPlan = nilIfBlank(course.title);
-      if (fromPlan) return fromPlan;
     }
     return null;
   }
