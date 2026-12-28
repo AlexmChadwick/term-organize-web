@@ -1,7 +1,7 @@
 import { keyId, type CourseKey, type CourseSection } from "./models";
 import type { WatchItem } from "./user";
 import { isCRN, isWatchCourse } from "./watch-validation";
-import { compareWatchlist } from "./watchlist";
+import { compareWatchlist, reconcileWatchChecks } from "./watchlist";
 
 export const watchBatchSize = 40;
 
@@ -50,10 +50,15 @@ export async function fetchWatchlist(
 }
 
 /** Apply results only to watches still present and unchanged since the request started. */
-export function compareCurrentWatches(start: WatchItem[], current: WatchItem[], live: Parameters<typeof compareWatchlist>[1]) {
+export function compareCurrentWatches(
+  start: WatchItem[],
+  current: WatchItem[],
+  live: Parameters<typeof compareWatchlist>[1],
+  saved: WatchItem[] = [],
+) {
   const requested = new Set(start);
   const unchanged = current.filter(item => requested.has(item));
-  const outcome = compareWatchlist(unchanged, live);
+  const outcome = compareWatchlist(reconcileWatchChecks(unchanged, saved), live);
   const updates = new Map(unchanged.map((item, i) => [item, outcome.items[i]!]));
   return { ...outcome, items: current.map(item => updates.get(item) ?? item) };
 }

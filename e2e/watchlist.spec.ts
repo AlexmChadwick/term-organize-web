@@ -70,3 +70,51 @@ for (const worker of ["unregistered", "rejects display"]) {
     }
   });
 }
+
+test("reopening the tab uses the background check before comparing availability", async ({ page }) => {
+  await page.addInitScript(watch => {
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({
+      preferences: {
+        selectedTermCode: watch.termCode, autoRefreshSeats: false,
+        notificationsEnabled: true, backgroundRefreshEnabled: true,
+      },
+      watchlist: [watch],
+    }));
+    const subscription = { endpoint: "https://push.example/one", keys: { auth: "a", p256dh: "p" } };
+    const registration = {
+      active: {},
+      pushManager: { getSubscription: async () => ({ toJSON: () => subscription }) },
+      showNotification: async () => {
+        const count = Number(sessionStorage.getItem("notifications"));
+        sessionStorage.setItem("notifications", String(count + 1));
+      },
+    };
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => registration, getRegistration: async () => registration,
+    } });
+    Object.defineProperty(window, "PushManager", { value: {} });
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+  }, watch);
+  const background = { ...watch, lastCheckedAt: 2, lastNotifiedAt: 2, lastSeatsRemaining: 1 };
+  await page.route("**/api/push/subscribe", route => {
+    const [item] = route.request().postDataJSON().watchlist;
+    return route.fulfill({ json: { ok: true, watchlist: [item.lastCheckedAt > 2 ? item : background] } });
+  });
+  let seatsRemaining = 1;
+  await page.route("**/api/banner/watch", route => route.fulfill({ json: { sections: [{ ...section, seatsRemaining }] } }));
+  await page.goto("/watchlist");
+  await expect(page.getByText("Full", { exact: true })).toBeVisible();
+  const check = page.getByRole("button", { name: "Check now" });
+  const notifications = () => page.evaluate(() => Number(sessionStorage.getItem("notifications")));
+  await check.click();
+  await expect(page.getByRole("status")).toHaveText("Checked. No new openings.");
+  await expect(page.getByText("1 of 20 open")).toBeVisible();
+  expect(await notifications()).toBe(0);
+  seatsRemaining = 0;
+  await check.click();
+  await expect(page.getByText("Full", { exact: true })).toBeVisible();
+  seatsRemaining = 1;
+  await check.click();
+  await expect(page.getByRole("status")).toHaveText("1 seat alert.");
+  await expect.poll(notifications).toBe(1);
+});

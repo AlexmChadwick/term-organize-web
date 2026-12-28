@@ -8,7 +8,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
-import { watchId, type WatchItem } from "./user";
+import type { WatchItem } from "./user";
+import { reconcileWatchChecks } from "./watchlist";
 import path from "node:path";
 import { isPushRevision, normalizeSubscription, type PushSubscriptionRecord } from "./push-logic";
 
@@ -98,13 +99,7 @@ export function upsertPushSubscription(record: PushSubscriptionRecord): Promise<
       all.push({ ...record, lastRunAt: 0 });
       return record.watchlist;
     }
-    // A reopened tab may still have the numbers from before a background alert.
-    const saved = new Map(previous.watchlist.map(item => [watchId(item), item]));
-    const watchlist = record.watchlist.map(item => {
-      const old = saved.get(watchId(item));
-      if (!old || old.addedAt !== item.addedAt || (old.lastCheckedAt ?? 0) <= (item.lastCheckedAt ?? 0)) return item;
-      return { ...old, notifyOnWaitlist: item.notifyOnWaitlist };
-    });
+    const watchlist = reconcileWatchChecks(record.watchlist, previous.watchlist);
     all[index] = { ...record, watchlist, lastRunAt: previous.lastRunAt };
     return watchlist;
   });

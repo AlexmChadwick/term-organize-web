@@ -415,6 +415,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // Keep the last successful sync as a baseline if the next one is unavailable.
+  // A sync reply never replaces the user's current list of watches.
+  const pushChecks = useRef<UserData["watchlist"]>([]);
+  const syncWatches = useCallback(async () => {
+    const { preferences, watchlist } = userRef.current;
+    if (!preferences.backgroundRefreshEnabled) return [];
+    const saved = await syncClosedAlerts(watchlist, preferences.watchlistIntervalMinutes);
+    if (saved) pushChecks.current = saved;
+    return pushChecks.current;
+  }, []);
+
   const pendingCheck = useRef<Promise<string | null> | null>(null);
   const refreshWatchlist = useCallback(() => {
     if (pendingCheck.current) return pendingCheck.current;
@@ -430,14 +441,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!res.ok || !Array.isArray(body.sections)) throw new Error("Seat check failed.");
         return body.sections;
       });
+      // A background check may have alerted while the tab was closed or suspended.
+      const saved = await syncWatches();
       const current = userRef.current;
-      const outcome = compareCurrentWatches(start, current.watchlist, live);
+      const outcome = compareCurrentWatches(start, current.watchlist, live, saved);
       if (outcome.checkedTermCodes.length) {
         setUser((prev) => ({
           ...prev,
           watchlist: prev.watchlist === current.watchlist
             ? outcome.items
-            : compareCurrentWatches(start, prev.watchlist, live).items,
+            : compareCurrentWatches(start, prev.watchlist, live, saved).items,
         }));
       }
       const count = outcome.alerts.length;
@@ -454,7 +467,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     pendingCheck.current = check().finally(() => { pendingCheck.current = null; });
     return pendingCheck.current;
-  }, []);
+  }, [syncWatches]);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
@@ -467,8 +480,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+    void syncWatches();
+  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist, syncWatches]);
 
   const value: AppContextValue = {
     ready,

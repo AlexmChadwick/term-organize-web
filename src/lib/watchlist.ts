@@ -61,6 +61,26 @@ export function sectionName(section: CourseSection): string {
   return number ? `${section.classType} ${number}` : section.classType;
 }
 
+/** Share check results only. The caller owns watch membership, labels and preferences. */
+export function reconcileWatchChecks(items: WatchItem[], saved: WatchItem[]): WatchItem[] {
+  const latest = new Map(saved.map(item => [watchId(item), item]));
+  return items.map(item => {
+    const check = latest.get(watchId(item));
+    if (!check || check.addedAt !== item.addedAt || (check.lastCheckedAt ?? 0) <= (item.lastCheckedAt ?? 0)) {
+      return item;
+    }
+    return {
+      ...item,
+      lastCheckedAt: check.lastCheckedAt,
+      lastNotifiedAt: check.lastNotifiedAt,
+      lastSeatsRemaining: check.lastSeatsRemaining,
+      lastWaitlistRemaining: check.lastWaitlistRemaining,
+      seatCapacity: check.seatCapacity,
+      missing: check.missing,
+    };
+  });
+}
+
 export function compareWatchlist(
   items: WatchItem[],
   live: Record<string, Record<string, CourseSection[]>>,
