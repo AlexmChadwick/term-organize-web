@@ -19,7 +19,7 @@ import { declareEquivalence, planCourseKeys, uniquePlanKeys, unorderedPairId, ty
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
-import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
+import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
 import { creditsLabel, keyId, parseCourseKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -312,9 +312,17 @@ export default function DegreePage() {
             link.download = `${plan.name || "degree-plan"}.txt`;
             link.click();
             URL.revokeObjectURL(url);
+            setNotice("Text export started.");
           }}
-          onExportPDF={(includeStudent) => {
-            void renderDegreePlanPDF(plan, new Date(), includeStudent).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
+          onExportPDF={async (includeStudent) => {
+            try {
+              const bytes = await renderDegreePlanPDF(plan, new Date(), includeStudent);
+              downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf");
+              setNotice("PDF export started.");
+            } catch (error) {
+              const message = error instanceof UnsupportedPDFCharacter ? error.message : "Could not export the PDF. Try Export text instead.";
+              setNotice(message + (includeStudent ? " To include student details, check the box again." : ""));
+            }
           }}
           onAutofill={() => {
             const draft = newDegreePlanDraft(plan.name, plan, user.plans, (term, key) => {

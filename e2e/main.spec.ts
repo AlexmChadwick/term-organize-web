@@ -322,6 +322,31 @@ test("student details need separate consent for each import and export", async (
   await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
 });
 
+test("an unsupported student glyph explains the text option and consumes export consent", async ({ page }) => {
+  const downloads: string[] = [];
+  page.on("download", (download) => downloads.push(download.suggestedFilename()));
+  await page.goto("/degree");
+  await page.getByLabel("Save student name and ID").check();
+  await page.getByLabel("Import PDF or text").setInputFiles({
+    name: "glyph.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Glyph\nStudent: TEST ONLY \u738b\nStudentID: ID-FIXTURE"),
+  });
+  const include = page.getByLabel("Include student name and ID");
+  await include.check();
+  await page.getByRole("button", { name: "Export PDF" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toHaveText(/PDF font.*Export text.*check the box again/);
+  await expect(status).not.toContainText(/TEST ONLY|ID-FIXTURE|\u738b/);
+  await expect(include).not.toBeChecked();
+  expect(downloads).toEqual([]);
+  await checkPlanDownload(page, "PDF", "Glyph", false);
+  await expect(status).toHaveText("PDF export started.");
+  await include.check();
+  const textPath = await checkPlanDownload(page, "text", "Glyph", true);
+  expect(await readFile(textPath, "utf8")).toContain("TEST ONLY \u738b");
+  await expect(include).not.toBeChecked();
+});
+
 test("a late program response keeps the latest imported courses and discarded student headers private", async ({ page }) => {
   const gate = Promise.withResolvers<void>();
   await mockAuditCatalog(page, gate.promise);
