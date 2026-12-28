@@ -11,10 +11,11 @@ import { Button, Select, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
+import { equivalencesFromDeclarations } from "@/lib/equivalences";
 import { matchingPlan, preparePlanImport } from "@/lib/degree/plan-import";
 import { uniqueName } from "@/lib/degree/plan-edit";
 import { courseAttributes } from "@/lib/degree/nupath";
-import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
+import { declareEquivalence, planCourseKeys, uniquePlanKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
@@ -179,32 +180,15 @@ export default function DegreePage() {
   }
 
   const duplicates = plan ? duplicateKeys(plan) : new Set<string>();
-  const alsoComparing = useMemo(() => {
-    const titles = requirements?.courseTitles ?? {};
-    return Object.keys(titles).flatMap((code) => {
-      const key = parseCourseKey(code);
-      return key ? [key] : [];
-    });
-  }, [requirements]);
   const coreRequest = useMemo(() => {
     if (!plan) return null;
-    const keys = planCourseKeys(plan);
-    const seen = new Set(keys.map((key) => keyId(key)));
-    for (const key of coursesToLookUpForRenumbering(plan, requirements)) {
-      const id = keyId(key);
-      if (seen.has(id)) continue;
-      seen.add(id);
-      keys.push(key);
-    }
-    return {
-      keys,
-      attributes: true,
-      suggest: true,
-      plan,
-      catalogTitles: requirements?.courseTitles ?? {},
-      alsoComparing,
-    };
-  }, [plan, requirements, alsoComparing]);
+    const declared = equivalencesFromDeclarations(plan.courseEquivalences);
+    const keys = uniquePlanKeys([
+      ...planCourseKeys(plan).flatMap((key) => declared.groupOf(key)),
+      ...coursesToLookUpForRenumbering(plan, requirements),
+    ]);
+    return { keys, attributes: true, suggest: true };
+  }, [plan, requirements]);
   const core = useCourseFacts(coreRequest);
   const audit = useMemo(() => {
     if (!plan || !requirements) return null;
@@ -214,23 +198,11 @@ export default function DegreePage() {
     if (!plan || !audit || !index) return [] as CourseKey[];
     return degreeOpenListedCourses(audit, plan).filter((key) => index.course(key) == null);
   }, [plan, audit, index]);
-  const listedRequest = useMemo(() => {
-    if (!plan || listed.length === 0) return null;
-    return { keys: listed, attributes: false, suggest: true, plan, catalogTitles: requirements?.courseTitles ?? {}, alsoComparing };
-  }, [plan, listed, requirements, alsoComparing]);
-  const extra = useCourseFacts(listedRequest);
-  const prompts = useMemo(() => {
-    if (!plan) return null;
-    return promptsForPlan({
-      plan,
-      listed,
-      dismissed: new Set([...core.dismissed, ...extra.dismissed]),
-      suggestions: (key) => {
-        const fromListed = extra.suggestions(key);
-        return fromListed.length > 0 ? fromListed : core.suggestions(key);
-      },
-    });
-  }, [plan, listed, core, extra]);
+  // Both lookups populate the same catalog cache. Only this browser sees the plan.
+  useCourseFacts(listed.length ? { keys: listed, attributes: false, suggest: true } : null);
+  const prompts = useMemo(() => plan ? promptsForPlan({
+    plan, listed, facts: core, catalogTitles: requirements?.courseTitles,
+  }) : null, [plan, listed, core, requirements]);
   const renumberings = useMemo(() => {
     if (!plan) return [] as LikelyRenumbering[];
     return likelyRenumberings(plan, requirements, (key) => core.isRetired(key)).filter(
@@ -356,13 +328,12 @@ export default function DegreePage() {
           lookupPrereq={(key, termIndex, crn) => prerequisiteStatus(key, termIndex, plan, index, core.requisite, core.equivalences, crn)}
           index={index}
           prompts={prompts?.forPlanCourses ?? []}
-          retiredNote={(key) => core.retiredNote(key) ?? extra.retiredNote(key)}
+          retiredNote={(key) => core.retiredNote(key)}
           cpsNote={(key) => courseCpsNote(index?.sectionsOf(key) ?? [])}
           onCredits={(courseId, credits) => updateUser((prev) => setDegreeRowCredits(prev, plan.id, courseId, credits))}
           onConfirmEquivalence={confirmEquivalence}
           onDismissEquivalence={(prompt) => {
             core.dismiss(prompt.course, prompt.countsAs);
-            extra.dismiss(prompt.course, prompt.countsAs);
           }}
           onMove={(option) => {
             const next = applyMoveToPlan(option.suggestion, plan);
@@ -501,7 +472,7 @@ export default function DegreePage() {
                   const prompt = prompts.forListed(key);
                   return prompt ? [prompt] : [];
                 }).filter((prompt, position, all) => all.findIndex((item) => item.id === prompt.id) === position).map((prompt) => (
-                  <EquivalencePrompt key={prompt.id} prompt={prompt} onConfirm={confirmEquivalence} onDismiss={(item) => { core.dismiss(item.course, item.countsAs); extra.dismiss(item.course, item.countsAs); }} />
+                  <EquivalencePrompt key={prompt.id} prompt={prompt} onConfirm={confirmEquivalence} onDismiss={(item) => { core.dismiss(item.course, item.countsAs); }} />
                 ))
               : null}
             {plan && requirements ? (
@@ -514,7 +485,6 @@ export default function DegreePage() {
                 onRenumber={confirmRenumbering}
                 onKeepSubstitution={(item) => {
                   core.dismiss(item.course, item.countsAs);
-                  extra.dismiss(item.course, item.countsAs);
                 }}
               />
             ) : null}
@@ -996,8 +966,9 @@ function attributesFor(plan: DegreePlan, index: CatalogIndex | null, facts: Cour
   const loading: string[] = [];
   const planIds = new Set(planCourseKeys(plan).map((key) => keyId(key)));
   const wanted = new Set<string>(planIds);
+  const known = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
   for (const key of planCourseKeys(plan)) {
-    for (const other of facts.equivalences.groupOf(key)) wanted.add(keyId(other));
+    for (const other of known.groupOf(key)) wanted.add(keyId(other));
   }
   for (const id of wanted) {
     const key = parseCourseKey(id);

@@ -235,6 +235,35 @@ test("private headers after a carriage return stay out of saved plans and downlo
   await checkPlanDownload(page, "text", "Sample", false);
 });
 
+test("course lookups send only catalog keys and flags after opt-in, reload and update", async ({ page }) => {
+  const requests: unknown[] = [];
+  await page.route("**/api/banner/course-info", async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
+  await page.goto("/degree");
+  const upload = async (number: string) => {
+    await page.getByLabel("Save student name and ID").check();
+    await page.getByLabel("Import PDF or text").setInputFiles({
+      name: "private.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(`Plan Name: Private\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\nCS ${number} (4 Hours) Local title`),
+    });
+  };
+  const checkLookup = async (count: number, number: string) => {
+    await expect(page.getByLabel("Include student name and ID")).toBeVisible();
+    await expect.poll(() => requests.length).toBe(count);
+    expect(requests[count - 1]).toEqual({ keys: [{ subject: "CS", number }], attributes: true, suggest: true });
+  };
+  await upload("4973");
+  await checkLookup(1, "4973");
+  await page.reload();
+  await checkLookup(2, "4973");
+  await upload("3000");
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  await checkLookup(3, "3000");
+});
+
 test("student details need separate consent for each import and export", async ({ page }) => {
   await page.goto("/degree");
   const keep = page.getByLabel("Save student name and ID with the next imported plan");
