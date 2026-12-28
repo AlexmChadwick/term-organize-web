@@ -117,7 +117,16 @@ test("course selection and blocked time edits retain keyboard focus and expose t
   const day = days.getByRole("button", { name: "Tue" });
   await day.press("Space");
   await expect(day).toHaveAttribute("aria-pressed", "true");
+  const start = page.getByLabel("Starts", { exact: true });
   const end = page.getByLabel("Ends", { exact: true });
+  await days.getByRole("button", { name: "Sat" }).press("Tab");
+  await expect(start).toBeFocused();
+  // Chromium also tabs into the native picker inside the time input.
+  for (let step = 0; step < 6 && await start.evaluate((field) => field === document.activeElement); step++) {
+    await expect(start).toHaveCSS("outline-style", "solid", { timeout: 1000 });
+    await page.keyboard.press("Tab");
+  }
+  await expect(end).toBeFocused();
   await end.fill("15:00");
   await expect(end).toHaveAttribute("aria-invalid", "true");
   await expect(end).toHaveAccessibleDescription("It has to end after it starts.");

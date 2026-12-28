@@ -353,7 +353,11 @@ a.url { overflow-wrap: normal; word-break: normal; }
 
 .main :is(.field, .select, .area) { border-color: var(--muted); }
 .main :is(.field, .area)::placeholder { color: var(--muted); opacity: 1; }
-.app-shell :focus-visible, [role="dialog"] :focus-visible, .btn:has(> input[type="file"]:focus-visible) {
+/* The native time picker can hold focus inside its input. */
+.app-shell :focus-visible,
+.app-shell input[type="time"]:focus-within,
+[role="dialog"] :focus-visible,
+.btn:has(> input[type="file"]:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
