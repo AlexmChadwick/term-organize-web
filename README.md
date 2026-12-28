@@ -64,7 +64,7 @@ Course pages show the description, prerequisite and corequisite trees, and “pr
 
 ### Schedules
 
-A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
+A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs produces a comma-separated list of five-digit registration numbers. Calendar export writes an `.ics` file for America/New_York, including finals. Share image uses the term for the title and shows private time blocks as "Blocked".
 
 A variable-credit course, where Banner’s low and high differ, gets a whole-number stepper on that row. The default is Banner’s `creditHours` when it falls inside the range, otherwise the low end.
 

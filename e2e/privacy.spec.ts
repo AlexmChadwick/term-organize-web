@@ -75,3 +75,18 @@ test("audit headers stay out of course requests, logs, local storage and downloa
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(sensitive);
   expect(observed.join("\n")).not.toMatch(sensitive);
 });
+
+test("schedule exports use catalog data and keep private plan labels out of files", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /^CS 3000 ·/ }).click();
+  await page.getByRole("combobox", { name: "Section", exact: true }).selectOption("31308");
+  await page.getByLabel("Plan name").fill("privacyfixture@example.invalid");
+  const calendar = await downloadText(page, "Export .ics");
+  expect(calendar).toContain("BEGIN:VEVENT\r\n");
+  expect(calendar).toContain("SUMMARY:CS 3000");
+  expect(calendar).not.toMatch(sensitive);
+  const image = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Share image" }).click();
+  expect((await image).suggestedFilename()).not.toMatch(sensitive);
+});
