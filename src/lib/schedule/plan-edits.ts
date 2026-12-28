@@ -35,7 +35,7 @@ import {
   type ScheduleRelaxation,
 } from "@/lib/schedule/generator";
 import { sectionIsFull } from "@/lib/schedule/preference-rules";
-import { canPlacePlanCourse, selectionOwners } from "@/lib/schedule/pins";
+import { canPlacePlanCourse, removePlanEntry, selectionOwners } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
 
@@ -590,18 +590,10 @@ export class PlanDataStore {
    * Other sections of the same course number stay.
    */
   removeCourse(key: CourseKey, planID: string, sectionsOfCourse: readonly string[] = [], pinnedCRN?: string | null): void {
-    const crns = new Set(sectionsOfCourse);
+    const sections = sectionsOfCourse.map((crn) => ({ ...key, crn }));
     this.updatePlan(planID, (plan) => {
       const index = plan.courses.findIndex((course) => sameKey(course.key, key) && (pinnedCRN ? course.pinnedCRN === pinnedCRN : !course.pinnedCRN));
-      if (index < 0) return;
-      const removed = plan.courses[index]!;
-      if (removed.pinnedCRN) {
-        crns.clear();
-        crns.add(removed.pinnedCRN);
-      }
-      plan.courses = plan.courses.filter((_, offset) => offset !== index);
-      plan.selectedCRNs = plan.selectedCRNs.filter((crn) => !crns.has(crn));
-      plan.favoriteCombinations = plan.favoriteCombinations.filter((combination) => !combination.some((crn) => crns.has(crn)));
+      if (index >= 0) Object.assign(plan, removePlanEntry(plan, index, sections));
     });
   }
 }
@@ -620,21 +612,15 @@ export function removePlanCourse(
   index: CatalogIndex | null,
   store: PlanDataStore,
 ): PlanCourseRemoval {
-  const siblingPins = new Set(
-    plan.courses.flatMap((course) => (course !== entry.planCourse && course.pinnedCRN ? [course.pinnedCRN] : [])),
-  );
-  const crns = new Set<string>();
-  if (entry.planCourse.pinnedCRN) crns.add(entry.planCourse.pinnedCRN);
-  else if (index) for (const section of index.sectionsOf(entry.key)) if (!siblingPins.has(section.crn)) crns.add(section.crn);
-  for (const section of entry.selected) if (!siblingPins.has(section.crn)) crns.add(section.crn);
   const indexInPlan = plan.courses.indexOf(entry.planCourse);
+  const next = removePlanEntry(plan, indexInPlan, index?.sectionsOf(entry.key) ?? entry.allSections);
   const removal: PlanCourseRemoval = {
     course: entry.planCourse,
     index: indexInPlan < 0 ? plan.courses.length : indexInPlan,
-    selectedCRNs: plan.selectedCRNs.filter((crn) => crns.has(crn)),
-    favoriteCombinations: plan.favoriteCombinations.filter((combination) => combination.some((crn) => crns.has(crn))),
+    selectedCRNs: plan.selectedCRNs.filter((crn) => !next.selectedCRNs.includes(crn)),
+    favoriteCombinations: plan.favoriteCombinations.filter((combo) => !next.favoriteCombinations.includes(combo)),
   };
-  store.removeCourse(entry.key, plan.id, [...crns], entry.planCourse.pinnedCRN);
+  if (next !== plan) store.updatePlan(plan.id, (current) => Object.assign(current, next));
   return removal;
 }
 

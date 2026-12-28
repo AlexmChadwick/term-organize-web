@@ -1485,7 +1485,7 @@ describe("ScheduleReorderBridgeTests", () => {
     expect(option.movedAwayCRNs).toEqual(["111", null]);
     expect(option.reasons).toEqual(["Offering history unknown"]);
     const schedule = scheduleWith(["AA 1000", "111"], ["CC 1000"]);
-    const preview = previewScheduleMove(schedule, option, (key) => [section(key.subject, key.subject, key.number, [1], 9, 10)]);
+    const preview = previewScheduleMove(schedule, option, (key) => [section(key.subject === "AA" ? "111" : key.subject, key.subject, key.number, [1], 9, 10)]);
     expect(preview.effect).toBe("AA 1000 (CRN 111) and CC 1000 come out of this schedule. BB 1000 and DD 1000 will be added to this schedule.");
     expect(preview.next.selectedCRNs).toEqual([]);
     expect(preview.warnings).toEqual([]);

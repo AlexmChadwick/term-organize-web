@@ -26,8 +26,11 @@ import {
   placePlanCourse,
   sectionIdentity,
   pinSectionOnPlan,
+  removePlanEntry,
+  selectSectionOnPlan,
 } from "@/lib/schedule/pins";
-import { ResolvedPlan } from "@/lib/schedule/plan-edits";
+import { PlanDataStore, removePlanCourse, ResolvedPlan } from "@/lib/schedule/plan-edits";
+import { previewScheduleMove, reorderOption } from "@/lib/semester-moves";
 import { course, generate, section } from "@/lib/schedule/swift-fixtures";
 import { emptyPlanFilters, mergeUserData, newId, type PlanCourse, type SchedulePlan } from "@/lib/user";
 
@@ -469,6 +472,50 @@ describe("resolved pins", () => {
     const plan = schedule([{ ...entry("A", "1", "111"), isRequired: false }, entry("CS", "5976")]);
     const resolved = generateWeek(plan, topicsIndex([topics[0]!]));
     expect(resolved.entries.map((item) => item.selected.map((section) => section.crn))).toEqual([[], ["111"]]);
+  });
+
+  it("keeps the new owner's applied CRN and favorites when editing or moving an unavailable pin", () => {
+    const old = { ...entry("A", "1", "111"), isRequired: false };
+    const index = topicsIndex([topics[0]!, section("444", "A", "1", [2], 10, 11)]);
+    const { plan } = generateWeek(schedule([old, entry("CS", "5976")]), index);
+    plan.favoriteCombinations = [["111"], ["111", "222"], ["333"]];
+    const listed = index.sectionsOf(old.key);
+    const option = reorderOption({
+      id: "move", title: "Move A 1 to Spring 2027", reasons: [], addsSemester: null,
+      moves: [{ course: old.key, from: "fall", to: "spring", crn: "111" }],
+    }, "fall");
+    const preview = previewScheduleMove(plan, option, (key) => index.sectionsOf(key));
+    expect(preview.warnings).toEqual(["CRN 111 now belongs to CS 5976. Its selection and favorites stay unchanged."]);
+    const removed = removePlanEntry(plan, 0, listed);
+    expect(preview.next).toEqual(removed);
+    expect(removed.courses.map((row) => keyId(row.key))).toEqual(["CS 5976"]);
+    const changed = selectSectionOnPlan(plan, 0, "444", listed);
+    const unlocked = selectSectionOnPlan(plan, 0, "", listed);
+    expect(changed.selectedCRNs).toEqual(["111", "444"]);
+    expect(unlocked.courses[0]?.pinnedCRN).toBeUndefined();
+    const store = new PlanDataStore();
+    const copy = structuredClone(plan);
+    store.plans.push(copy);
+    const undo = removePlanCourse(new ResolvedPlan(copy, index).entries[0]!, copy, index, store);
+    expect(undo.selectedCRNs).toEqual([]);
+    expect(undo.favoriteCombinations).toEqual([]);
+    for (const next of [removed, changed, unlocked, preview.next, copy]) {
+      const saved = mergeUserData(JSON.parse(JSON.stringify({ plans: [next] }))).plans[0]!;
+      expect(saved.favoriteCombinations).toEqual(plan.favoriteCombinations);
+      expect(new ResolvedPlan(saved, index).entryFor(topics[0]!)?.selected).toEqual([topics[0]]);
+    }
+    const withoutOwner = removePlanEntry(plan, 1, index.sectionsOf(topics[0]!));
+    expect(withoutOwner.selectedCRNs).toEqual([]);
+    expect(withoutOwner.favoriteCombinations).toEqual([["333"]]);
+  });
+
+  it("keeps a selected open sibling on removal and a section change", () => {
+    const index = topicsIndex(topics.slice(0, 2));
+    const plan = generateWeek(schedule([entry("CS", "5976"), entry("CS", "5976")]), index).plan;
+    const sibling = plan.courses[1]!.generatedCRN!;
+    plan.favoriteCombinations = [[sibling]];
+    expect(removePlanEntry(plan, 0, topics)).toMatchObject({ selectedCRNs: [sibling], favoriteCombinations: [[sibling]] });
+    expect(selectSectionOnPlan(plan, 0, "333", topics).selectedCRNs).toEqual([sibling, "333"]);
   });
 
   it("shows each generated section once for repeated unpinned degree rows", () => {

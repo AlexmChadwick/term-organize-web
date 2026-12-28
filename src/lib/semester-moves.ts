@@ -92,6 +92,16 @@ export function previewScheduleMove(
   const removed = plan.courses.filter((row) => !next.courses.includes(row));
   const added = next.courses.filter((row) => !plan.courses.includes(row));
   const warnings: string[] = [];
+  for (const row of removed) {
+    const crn = row.pinnedCRN;
+    if (!crn || sectionsOf(row.key).some((section) => section.crn === crn)) continue;
+    const owner = next.courses.find((other) =>
+      sectionsOf(other.key).some((section) => section.crn === crn && sameKey(section, other.key)),
+    );
+    if (owner) warnings.push(`CRN ${crn} now belongs to ${keyId(owner.key)}. Its selection and favorites stay unchanged.`);
+  }
+  const lostFavorites = plan.favoriteCombinations.length - next.favoriteCombinations.length;
+  if (lostFavorites) warnings.push(lostFavorites === 1 ? "Removes 1 favorite combination." : `Removes ${lostFavorites} favorite combinations.`);
   option.movedAway.forEach((key, index) => {
     const crn = option.movedAwayCRNs?.[index];
     if (!crn || removed.some((row) => sameKey(row.key, key) && row.pinnedCRN === crn)) return;
