@@ -11,7 +11,9 @@
 
 "use client";
 
-import { CourseEquivalences } from "@/lib/equivalences";
+import type { CatalogIndex } from "@/lib/catalog-index";
+import { courseAttributes, type DegreeCourseAttributes } from "@/lib/degree/nupath";
+import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
   decodeDismissed,
@@ -22,7 +24,7 @@ import {
   type EquivalenceSuggestion,
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
-import { keyId, offeringTermLabel } from "@/lib/models";
+import { keyId, nupathsFromAttributes, offeringTermLabel } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
@@ -129,6 +131,33 @@ export interface CourseFactsSnapshot {
   suggestions(key: CourseKey): readonly EquivalenceSuggestion[];
   dismissed: ReadonlySet<string>;
   dismiss(course: CourseKey, countsAs: CourseKey): void;
+}
+
+/** Include the same equivalences the audit uses, even before the course facts request finishes. */
+export function degreeAttributesForPlan(
+  plan: DegreePlan,
+  index: CatalogIndex | null,
+  facts: Pick<CourseFactsSnapshot, "attribute" | "state" | "equivalences">,
+): DegreeCourseAttributes {
+  const keys = planCourseKeys(plan);
+  const planIds = new Set(keys.map(keyId));
+  const equivalents = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
+  const wanted = new Map(keys.flatMap((key) => equivalents.groupOf(key)).map((key) => [keyId(key), key]));
+  const table: Record<string, string[]> = {};
+  const loading: string[] = [];
+  for (const [id, key] of wanted) {
+    const remote = facts.attribute(key);
+    const codes = remote?.type === "found" ? remote.codes ?? []
+      : index && index.sectionsOf(key).length > 0 ? index.course(key)?.attributes ?? [] : null;
+    if (codes) {
+      // A section with only Honors is a known course with no NUpath attributes.
+      table[id] = nupathsFromAttributes(codes).map((path) => path.code);
+    } else if (!remote && planIds.has(id)) {
+      const state = facts.state(key);
+      if (state === "loading" || state === "unknown") loading.push(id);
+    }
+  }
+  return courseAttributes(table, loading);
 }
 
 function dismissedSet(): Set<string> {

@@ -11,14 +11,13 @@ import { Button, Select, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
-import { courseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
-import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
+import { degreeAttributesForPlan, promptsForPlan, useCourseFacts } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
@@ -101,7 +100,7 @@ export default function DegreePage() {
   const core = useCourseFacts(coreRequest);
   const audit = useMemo(() => {
     if (!plan || !requirements) return null;
-    return runDegreeAudit(plan, requirements, core.equivalences, attributesFor(plan, index, core));
+    return runDegreeAudit(plan, requirements, core.equivalences, degreeAttributesForPlan(plan, index, core));
   }, [plan, requirements, index, core]);
   const listed = useMemo(() => {
     if (!plan || !audit || !index) return [] as CourseKey[];
@@ -859,30 +858,4 @@ function EquivalencePrompt({
       </div>
     </div>
   );
-}
-
-function attributesFor(plan: DegreePlan, index: CatalogIndex | null, facts: CourseFactsSnapshot) {
-  const table: Record<string, string[]> = {};
-  const loading: string[] = [];
-  const planIds = new Set(planCourseKeys(plan).map((key) => keyId(key)));
-  const wanted = new Set<string>(planIds);
-  for (const key of planCourseKeys(plan)) {
-    for (const other of facts.equivalences.groupOf(key)) wanted.add(keyId(other));
-  }
-  for (const id of wanted) {
-    const key = parseCourseKey(id);
-    if (!key) continue;
-    const remote = facts.attribute(key);
-    if (remote?.type === "found") {
-      table[id] = remote.codes ?? [];
-      continue;
-    }
-    if (index && index.sectionsOf(key).length > 0) {
-      table[id] = index.course(key)?.attributes ?? [];
-      continue;
-    }
-    const infoState = facts.state(key);
-    if (planIds.has(id) && (infoState === "loading" || infoState === "unknown")) loading.push(id);
-  }
-  return courseAttributes(table, loading);
 }
