@@ -29,7 +29,7 @@ The code is [AGPL-3.0-only](LICENSE). See [NOTICE.md](NOTICE.md) for SearchNEU a
 | NUpath and university-wide minimums | `src/lib/degree/nupath.ts`, catalog university-wide page, `CourseAttributeRepository` | Ported. Attributes for a course the open term has no sections of are looked up from recent terms. GPA and residency stay unchecked because a plan has no grades, matching the app. |
 | Equivalences and renumbered courses | `src/lib/equivalences.ts`, `src/lib/degree/suggestions.ts`, degree plan editor | Ported. Declare “CS 2500 counts as CS 2510” on the plan. A course the newest catalog no longer lists can prompt “Does CS 2510 count as CS 2100?” (Confirm or Dismiss). A substitution that is likely a renumbering can become “Same course, new number.” |
 | Older-term catalog checks | Catalog year picker on `/degree`, on-demand term catalogs, `POST /api/banner/course-info` | Ported. Catalog years come from catalog.northeastern.edu. Course sections for any Banner term are downloaded on demand, and each course’s description is read from that term. Catalog entries (prerequisites, credits, mutual exclusions) for a course the term does not list are fetched from Banner’s effective-dated catalog and cached on disk. |
-| Waitlist display and seat availability | `src/lib/models.ts`, `src/lib/watchlist.ts`, `src/lib/schedule/` | Web addition. A positive `waitlistCount` makes `openSeats` return zero for search, scheduling, and alerts. The seat line reads Full when no seats remain or `0 of M open` when seats remain behind a queue. A separate label shows `Waitlist n/cap` with capacity, `Waitlist n` with only a positive count, and nothing otherwise. Missing counts default to zero. Cross-listed sections can share seat availability but keep separate queues. |
+| Waitlist display and seat availability | `src/lib/models.ts`, `src/components/bits.tsx`, `src/lib/watchlist.ts`, `src/lib/schedule/` | Ported. Both apps default missing waitlist counts to zero and count no open seats behind a queue in search, scheduling, and alerts. Both show `Waitlist n/cap` for positive capacity, `Waitlist n` for a positive count alone, and no label otherwise. See [seat display differences](#seat-display-differences). |
 | Seat watch | `/watchlist`, `src/lib/watchlist.ts`, `src/lib/push-sender.ts` | Ported. The tab polls Banner on a timer. With `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` set, a service worker and an in-process sender deliver the same alert after the browser is closed. Without those keys, closed-browser alerts stay off. |
 | Free rooms | `/rooms` | Ported from the snapshot’s meetings, in campus time. |
 | Professors and teaching calendars | `/professors`, `/professor/[name]` | Ported from section instructors in the snapshot. |
@@ -45,6 +45,12 @@ The code is [AGPL-3.0-only](LICENSE). See [NOTICE.md](NOTICE.md) for SearchNEU a
 | Siri / App Intents / Spotlight | Site search and URLs | Omitted. |
 | Mac-only windows, menus, and multi-window course UI | Responsive pages | Omitted. The same tasks are pages. |
 | Catalog snapshot tool (`Tools/CatalogSnapshot`) | `data/term-202710.json.gz`, `data/term-202730.json.gz`, `POST /api/catalog/[term]`, `POST /api/catalog/[term]/details` | Fall 2026 and Spring 2027 ship with descriptions. Another term’s sections are downloaded on demand, then each course’s description, requisites, and catalog title are read from that term’s Banner pages (a batch at a time) and stored. Catalog archives are JSON, not LZFSE. |
+
+## Seat display differences
+
+- When remaining seats are held for a queue, Swift can show `Waitlist`. The web section shows `0 of M open` beside the queue label. Cross-listed sections can share seats but keep separate queues.
+- When no seats remain, the web section reads `Full` only if seat capacity is positive. With zero capacity it reads `0 of 0 open`.
+- Swift schedule notices can report how many waitlist spots are left. The web notice for a full section uses the queue label when available, such as `Waitlist 7/10`.
 
 ## Tests
 

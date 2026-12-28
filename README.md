@@ -54,7 +54,9 @@ Search, a week schedule, a degree plan, free rooms, professor calendars, and sea
 
 ### Seats and waitlists
 
-The seat line reads **Full** or **N of M open**. A section with people waiting is treated as having no seats a student can take, so it reads Full, or `0 of M open` when Banner still reports leftover seats. The waitlist size is added only when the section has a waitlist: `Waitlist 7/10` when a capacity is reported, or `Waitlist 7` when people are waiting and no capacity was reported. Sections with no waitlist do not show one.
+The section seat line shows **N of M open**. When no seats remain, it reads **Full** for a positive seat capacity and `0 of 0 open` for zero capacity. If Banner reports seats left but people are waiting, those seats go to the queue first and the line reads `0 of M open`.
+
+The waitlist label shows the count and capacity, such as `Waitlist 7/10`, even when the count is zero. If there is no positive waitlist capacity, only a positive count gets a label, such as `Waitlist 7`.
 
 Search totals, the open-seats filter, and “Hide full sections” use that same rule. On a schedule you can ask for any section, “Waitlist is fine”, or “Open seats only”.
 
