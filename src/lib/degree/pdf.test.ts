@@ -35,6 +35,33 @@ describe("View Plan privacy", () => {
     },
   );
 
+  it.each(["StudentID", "Student ID"])("keeps separate PDF columns for %s and Student", async (label) => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage();
+    page.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
+    page.drawText(label + ": ID-FIXTURE", { x: 300, y: 650, size: 12 });
+    page.drawText("Student: TEST ONLY", { x: 30, y: 620, size: 12 });
+    page.drawText("Program: CS", { x: 300, y: 620, size: 12 });
+    const text = await textFromPDF(await doc.save());
+    const result = parseDegreePlanText(text);
+    expect(result.plan).toMatchObject({ name: "Sample", program: "CS" });
+    expect(JSON.stringify(result)).not.toMatch(/Student|TEST ONLY|ID-FIXTURE/);
+    expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({
+      name: "Sample", program: "CS", studentName: "TEST ONLY", studentID: "ID-FIXTURE",
+    });
+  });
+
+  it.each([
+    "Plan Name: SampleStudentID: ID-FIXTURE",
+    "Program: CS Student ID: ID-FIXTURE",
+    "CS 4973 (4 Hours) Seminar Student: TEST ONLY",
+    "Student: TEST ONLY StudentID: ID-FIXTURE",
+  ])("rejects ambiguous combined headers in %s", (line) => {
+    for (const consent of [false, true]) {
+      expect(() => parseDegreePlanText("Plan Name: Sample\n" + line, undefined, consent)).toThrow(/each header on its own line/);
+    }
+  });
+
   it("requires independent consent for import and export", async () => {
     const { plan } = parseDegreePlanText(source, undefined, true);
     expect(plan).toMatchObject({ studentName: "TEST ONLY", studentID: "ID-FIXTURE" });

@@ -8,6 +8,7 @@
 interface PdfTextItem {
   str: string;
   transform?: number[];
+  width: number;
   hasEOL?: boolean;
 }
 
@@ -51,12 +52,13 @@ export async function textFromPDF(data: ArrayBuffer | Uint8Array): Promise<strin
  * plan parser already strips.
  */
 function pageText(items: unknown[]): string {
-  const glyphs: { str: string; x: number; y: number; hasEOL: boolean }[] = [];
+  const glyphs: { str: string; x: number; y: number; width: number; hasEOL: boolean }[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object" || !("str" in item)) continue;
     const text = item as PdfTextItem;
     glyphs.push({
       str: text.str,
+      width: text.width,
       x: text.transform?.[4] ?? 0,
       y: text.transform?.[5] ?? 0,
       hasEOL: text.hasEOL === true,
@@ -70,13 +72,19 @@ function pageText(items: unknown[]): string {
   const lines: string[] = [];
   let line = "";
   let lastY: number | null = null;
+  let right = 0;
   for (const glyph of glyphs) {
-    if (lastY != null && Math.abs(glyph.y - lastY) > 2) {
+    // PDF.js may insert a space spanning the entire gap between columns.
+    // Measure from visible text and keep padded course rows on one line.
+    const nextField = glyph.x - right >= 12
+      && /^\s*(?:student\s*(?:id)?|printed|(?:degree audit )?plan name|program)\s*(?::|$)/i.test(glyph.str);
+    if (lastY != null && (Math.abs(glyph.y - lastY) > 2 || nextField)) {
       lines.push(line);
       line = "";
     }
     if (line && glyph.str && !line.endsWith(" ") && !glyph.str.startsWith(" ")) line += " ";
     line += glyph.str;
+    if (glyph.str.trim()) right = glyph.x + glyph.width;
     if (glyph.hasEOL) {
       lines.push(line);
       line = "";

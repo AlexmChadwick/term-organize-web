@@ -235,6 +235,34 @@ test("private headers after a carriage return stay out of saved plans and downlo
   await checkPlanDownload(page, "text", "Sample", false);
 });
 
+for (const label of ["StudentID", "Student ID"]) {
+  test(`side-by-side PDF fields keep ${label} out of storage, notices and both downloads`, async ({ page }) => {
+    const doc = await PDFDocument.create();
+    const sheet = doc.addPage();
+    sheet.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
+    sheet.drawText(label + ": ID-FIXTURE", { x: 300, y: 650, size: 12 });
+    sheet.drawText("Program: CS", { x: 30, y: 620, size: 12 });
+    sheet.drawText("Student: TEST ONLY", { x: 300, y: 620, size: 12 });
+    await page.goto("/degree");
+    const file = page.getByLabel("Import PDF or text");
+    await file.setInputFiles({ name: "ID-FIXTURE.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) });
+    await expect(page.getByRole("status")).toHaveText("Imported Sample.");
+    await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+    expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample", program: "CS" }]);
+    expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+    await checkPlanDownload(page, "PDF", "Sample", false);
+    await checkPlanDownload(page, "text", "Sample", false);
+
+    await file.setInputFiles({
+      name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(`Plan Name: Other ${label}: ID-FIXTURE`),
+    });
+    await expect(page.getByRole("status")).toHaveText(/each header on its own line/);
+    await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(stored);
+  });
+}
+
 test("course lookups send only catalog keys and flags after opt-in, reload and update", async ({ page }) => {
   const requests: unknown[] = [];
   await page.route("**/api/banner/course-info", async (route) => {
