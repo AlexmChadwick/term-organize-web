@@ -8,6 +8,7 @@ import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/var
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
+import type { CatalogIndex } from "@/lib/catalog-index";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { SCHEDULE_PRESETS, presetApplied, togglePreset } from "@/lib/schedule/presets";
@@ -17,29 +18,51 @@ import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, schedule
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
-import { generateOffThread } from "@/lib/schedule/generate-client";
+import { generateOffThread, type GenerateOutcome } from "@/lib/schedule/generate-client";
 import { courseInputsFor, makeCoursesOptional, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleRowKey, type ScheduleSortOption } from "@/lib/schedule";
 import { applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
+import type { DegreePlan } from "@/lib/requirements";
 import { newId, type SchedulePlan } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
+
+interface Generation {
+  key: string;
+  index: CatalogIndex;
+  outcome: GenerateOutcome | null;
+}
+
+/** The applied week, plan name and favorites do not change the search. */
+function generationKey(plan: SchedulePlan, sort: ScheduleSortOption) {
+  const rows = plan.courses.map(({ key, pinnedCRN, isRequired, excludedCRNs, credits }) =>
+    [keyId(key), pinnedCRN, isRequired, excludedCRNs, credits],
+  );
+  return JSON.stringify([plan.id, plan.termCode, rows, plan.filters, plan.preferences, sort]);
+}
 
 export default function SchedulePage() {
   const app = useApp();
   const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode, catalogStatus, catalogDetail, catalogError } = app;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
-  const [message, setMessage] = useState<string | null>(null);
-  const [emptyHelp, setEmptyHelp] = useState<ScheduleNoResults | null>(null);
+  const [feedback, setFeedback] = useState<{ planId: string; text: string } | null>(null);
   const [wish, setWish] = useState("");
-  const [results, setResults] = useState<ScheduleGenerationResult | null>(null);
+  const [generation, setGeneration] = useState<Generation | null>(null);
   const [picked, setPicked] = useState(0);
-  const [generating, setGenerating] = useState(false);
-  const generation = useRef(0);
   const active = plan;
+  // Discard the request before rendering another plan or changed inputs. Even
+  // switching straight back must not bring back a pending or completed search.
+  if (generation && (!active || generation.index !== index || generation.key !== generationKey(active, sort))) {
+    setGeneration(null);
+  }
+  if (feedback && feedback.planId !== active?.id) setFeedback(null);
+  const generating = generation?.outcome === null;
+  const results = generation?.outcome?.result;
+  const emptyHelp = generation?.outcome?.empty;
+  const message = generating ? "Generating schedules…" : generation?.outcome?.message ?? feedback?.text;
 
   const suggestions = useMemo(() => {
     if (!index) return [];
@@ -99,7 +122,7 @@ export default function SchedulePage() {
   }
 
   function run() {
-    if (!index || generating) return;
+    if (!index || index.catalog.term.code !== termCode || generating) return;
     const target = ensureManualPins(current(), (crn) => index.sectionByCRN(crn));
     if (target !== current()) updatePlan(target.id, () => target);
     const inputs = courseInputsFor(target.courses, {
@@ -107,10 +130,10 @@ export default function SchedulePage() {
       sectionsFor: (key) => index.sectionsOf(key),
       sectionByCrn: (crn) => index.sectionByCRN(crn),
     });
-    const id = ++generation.current;
-    setGenerating(true);
-    setMessage("Generating schedules…");
-    setEmptyHelp(null);
+    const pending: Generation = { key: generationKey(target, sort), index, outcome: null };
+    setGeneration(pending);
+    setPicked(0);
+    setFeedback(null);
     void generateOffThread({
       courses: inputs,
       filters: target.filters,
@@ -118,16 +141,11 @@ export default function SchedulePage() {
       sort,
       termLabel: termName(index.catalog.term),
     }).then((outcome) => {
-      if (id !== generation.current) return;
-      setResults(outcome.result);
-      setPicked(0);
-      setEmptyHelp(outcome.empty);
-      setMessage(outcome.message);
-      setGenerating(false);
+      setGeneration((request) => request === pending ? { ...pending, outcome } : request);
     });
   }
 
-  if (!index) {
+  if (!index || index.catalog.term.code !== termCode) {
     return (
       <p className="text-muted">
         {catalogStatus === "building"
@@ -144,32 +162,56 @@ export default function SchedulePage() {
   const degreePlan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
   const matchingSemester = degreePlan?.terms.find((term) => planTermMatches(term, index.catalog.term)) ?? null;
 
-  function makeOptional(rows: ScheduleRowKey[]) {
-    updatePlan(current().id, (item) => {
-      const courses = item.courses.map((course) => ({ ...course }));
-      makeCoursesOptional(rows, courses);
-      return { ...item, courses };
+  // Recheck the plan inside the queued update, including a switch or edit
+  // batched with the click. Never retarget a result to the newly active plan.
+  function applyResult(change: (target: SchedulePlan) => SchedulePlan, updatedDegree?: DegreePlan) {
+    if (!generation?.outcome || generation.index !== index || !active) return;
+    updateUser((prev) => {
+      if (prev.preferences.selectedTermCode !== user.preferences.selectedTermCode) return prev;
+      const target = prev.plans.find((item) => item.termCode === termCode && item.isPrimary)
+        ?? prev.plans.find((item) => item.termCode === termCode);
+      if (target !== active || generationKey(target, sort) !== generation.key) return prev;
+      if (updatedDegree && (!degreePlan || !prev.degreePlans.includes(degreePlan))) return prev;
+      const next = change(target);
+      if (next === target && !updatedDegree) return prev;
+      const updatedAt = Date.now();
+      return {
+        ...prev,
+        plans: prev.plans.map((item) => item === target && next !== target ? { ...next, updatedAt } : item),
+        degreePlans: updatedDegree
+          ? prev.degreePlans.map((item) => item === degreePlan ? { ...updatedDegree, updatedAt } : item)
+          : prev.degreePlans,
+      };
     });
-    setEmptyHelp(null);
-    setMessage("Updated required courses. Generate schedules to see the new options.");
+  }
+
+  function applyWeek(week: ScheduleGenerationResult["schedules"][number]) {
+    if (!index || !week.rowIndices) return;
+    applyResult((target) => applyGeneratedCRNs(target, week.crns, (crn) => index.sectionByCRN(crn), week.rowIndices));
+  }
+
+  function makeOptional(rows: ScheduleRowKey[]) {
+    if (!active) return;
+    applyResult((target) => {
+      const courses = target.courses.map((course) => ({ ...course }));
+      makeCoursesOptional(rows, courses);
+      return { ...target, courses };
+    });
+    setGeneration(null);
+    setFeedback({ planId: active.id, text: "Updated required courses. Generate schedules to see the new options." });
   }
 
   function applyScheduleMove(option: MoveOption, nextSchedule?: SchedulePlan) {
     if (!degreePlan || !active || !nextSchedule) return;
     const next = applyMoveToPlan(option.suggestion, degreePlan);
     if (JSON.stringify(next.terms) === JSON.stringify(degreePlan.terms)) {
-      setMessage("Your degree plan changed. Check the updated suggestions.");
+      setGeneration(null);
+      setFeedback({ planId: active.id, text: "Your degree plan changed. Check the updated suggestions." });
       return;
     }
-    const updatedAt = Date.now();
-    updateUser((prev) => ({
-      ...prev,
-      degreePlans: prev.degreePlans.map((item) => (item.id === degreePlan.id ? { ...next, updatedAt } : item)),
-      plans: prev.plans.map((item) => (item.id === active.id && nextSchedule !== active ? { ...nextSchedule, updatedAt } : item)),
-    }));
-    setMessage(option.appliedText);
-    setEmptyHelp(null);
-    setResults(null);
+    applyResult(() => nextSchedule, next);
+    setGeneration(null);
+    setFeedback({ planId: active.id, text: option.appliedText });
   }
 
   return (
@@ -438,7 +480,8 @@ export default function SchedulePage() {
                 const target = current();
                 const read = interpretPreferences(wish, target.preferences ?? emptyPreferences());
                 updatePlan(target.id, (item) => ({ ...item, preferences: read.preferences }));
-                setMessage(read.summary.join(" · "));
+                setGeneration(null);
+                setFeedback({ planId: target.id, text: read.summary.join(" · ") });
               }}
             >
               Read that into preferences
@@ -607,7 +650,7 @@ export default function SchedulePage() {
                 rank={Math.min(picked, results.schedules.length - 1)}
                 total={results.schedules.length}
                 onPick={setPicked}
-                onUse={(week) => updatePlan(current().id, (item) => applyGeneratedCRNs(item, week.crns, (crn) => index.sectionByCRN(crn), week.rowIndices))}
+                onUse={applyWeek}
               />
             ) : null}
           </section>
@@ -706,10 +749,10 @@ function EmptyGeneration({
   help: ScheduleNoResults;
   termLabel: string;
   onOptional: (rows: ScheduleRowKey[]) => void;
-  degree: import("@/lib/requirements").DegreePlan | null;
+  degree: DegreePlan | null;
   schedule: SchedulePlan | null;
   semesterID: string | null;
-  index: import("@/lib/catalog-index").CatalogIndex;
+  index: CatalogIndex;
   onMove: (option: MoveOption, nextSchedule?: SchedulePlan) => void;
 }) {
   const blocking = help.blockers.allBlockingCourses.slice(0, 4);
