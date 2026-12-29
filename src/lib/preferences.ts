@@ -136,6 +136,8 @@ export interface SchedulePreferences {
 }
 
 export const BACK_TO_BACK_MINUTES = 30;
+export const DAILY_CLASS_LIMIT = { min: 1, max: 8 } as const;
+export const DAILY_MINUTE_LIMIT = { min: 60, max: 12 * 60 } as const;
 
 export function emptyPreferences(): SchedulePreferences {
   return {
@@ -219,8 +221,8 @@ export function normalizePreferences(input: SchedulePreferences): SchedulePrefer
   };
   if (p.earliestStart) p.earliestStart = { ...p.earliestStart, minutes: clamp(p.earliestStart.minutes, 0, 23 * 60 + 45) };
   if (p.latestEnd) p.latestEnd = { ...p.latestEnd, minutes: clamp(p.latestEnd.minutes, 30, 24 * 60) };
-  if (p.maxClassesPerDay != null && (p.maxClassesPerDay < 1 || p.maxClassesPerDay > 8)) p.maxClassesPerDay = null;
-  if (p.maxMinutesPerDay != null && (p.maxMinutesPerDay < 60 || p.maxMinutesPerDay > 12 * 60)) p.maxMinutesPerDay = null;
+  if (p.maxClassesPerDay != null && (p.maxClassesPerDay < DAILY_CLASS_LIMIT.min || p.maxClassesPerDay > DAILY_CLASS_LIMIT.max)) p.maxClassesPerDay = null;
+  if (p.maxMinutesPerDay != null && (p.maxMinutesPerDay < DAILY_MINUTE_LIMIT.min || p.maxMinutesPerDay > DAILY_MINUTE_LIMIT.max)) p.maxMinutesPerDay = null;
   p.minimumBreakMinutes = clamp(p.minimumBreakMinutes, 5, 90);
   if (p.lunch) {
     const start = clamp(p.lunch.start, 9 * 60, 15 * 60);

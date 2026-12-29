@@ -25,6 +25,60 @@ async function readWish(page: Page, wish: string) {
   await page.getByRole("button", { name: "Read that into preferences" }).press("Enter");
 }
 
+test("skipped clocks and availability explain why saved days and blocks did not change", async ({ page }) => {
+  await readWish(page, "Mondays off");
+  await readWish(page, "No classes on Fridays after 9:345, I'm available Tuesdays from 6pm to 8pm, ideally after 10am");
+  const feedback = page.getByRole("status", { name: "Preference feedback" });
+  await expect(feedback).toContainText("invalid time 9:345");
+  await expect(feedback).toContainText("Cannot set availability");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Mon off", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Fri off", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByLabel("No earlier than")).toHaveValue("10:00");
+  await expect(page.getByRole("combobox", { name: "Early classes" })).toHaveValue("preferred");
+  await expect(page.getByLabel("Use this blocked time")).toHaveCount(0);
+});
+
+for (const [hours, minutes, label] of [[2.25, 135, "2 h 15 min"], [12, 720, "12 h"]] as const) {
+  test(`workload limits of eight classes and ${minutes} minutes remain exact and valid after reload`, async ({ page }) => {
+    await readWish(page, `8 classes and ${hours} hours per day`);
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await page.getByText("More preferences", { exact: true }).click();
+      const classes = page.getByRole("spinbutton", { name: "At most 8 classes a day" });
+      const duration = page.getByRole("spinbutton", { name: /of class a day/ });
+      await expect(classes).toHaveValue("8");
+      await expect(duration).toHaveValue(String(minutes));
+      await expect(duration).toHaveAccessibleName(new RegExp(`At most ${label} of class a day`));
+      for (const field of [classes, duration]) {
+        expect(await field.evaluate((input: HTMLInputElement) => input.checkValidity())).toBe(true);
+      }
+    }
+  });
+}
+
+test("workload inputs accept individual minutes and clamp edits to the supported range", async ({ page }) => {
+  await readWish(page, "3 classes and 5 hours per day");
+  await page.getByText("More preferences", { exact: true }).click();
+  const classes = page.getByRole("spinbutton", { name: /^At most \d+ class(?:es)? a day$/ });
+  const duration = page.getByRole("spinbutton", { name: /of class a day/ });
+  await duration.selectText();
+  await duration.pressSequentially("136");
+  await duration.blur();
+  await expect(duration).toHaveValue("136");
+  await expect(duration).toHaveAccessibleName(/2 h 16 min/);
+  await duration.press("ArrowUp");
+  await expect(duration).toHaveValue("137");
+  for (const [input, limit, minutes] of [["999", "8", "720"], ["0", "1", "60"]]) {
+    await classes.fill(input);
+    await classes.blur();
+    await duration.fill(input);
+    await duration.blur();
+    await expect(classes).toHaveValue(limit);
+    await expect(duration).toHaveValue(minutes);
+  }
+});
+
 test("a Friday afternoon restriction lasts until midnight without changing global limits", async ({ page }) => {
   await readWish(page, fridayRestriction);
   await expect(page.getByText("1 blocked time", { exact: true })).toBeVisible();

@@ -1,11 +1,46 @@
 "use client";
 
-import type { SchedulePreferences, PreferenceStrength } from "@/lib/preferences";
-import type { PreferencesSurveyContext } from "@/lib/preferences";
+import { useState } from "react";
+import { DAILY_CLASS_LIMIT, DAILY_MINUTE_LIMIT } from "@/lib/preferences";
+import type { SchedulePreferences, PreferenceStrength, PreferencesSurveyContext } from "@/lib/preferences";
 
 function hoursLabel(minutes: number): string {
-  const hours = minutes / 60;
-  return Number.isInteger(hours) ? `${hours} h` : `${hours.toFixed(1)} h`;
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return remainder ? `${hours} h ${remainder} min` : `${hours} h`;
+}
+
+function WorkloadInput({ value, min, max, onChange }: {
+  value: number;
+  min: number;
+  max: number;
+  onChange: (value: number) => void;
+}) {
+  // Let the user type the first digits of a value like 135 without immediately
+  // replacing the 1 with 60. Only complete, valid values go into the plan.
+  const [pending, setPending] = useState<string>();
+  return (
+    <input
+      className="field"
+      type="number"
+      min={min}
+      max={max}
+      step={1}
+      value={pending ?? value}
+      onChange={({ target }) => {
+        if (target.value && target.validity.valid) {
+          setPending(undefined);
+          onChange(target.valueAsNumber);
+        } else {
+          setPending(target.value);
+        }
+      }}
+      onBlur={() => {
+        if (pending) onChange(Math.min(max, Math.max(min, Math.round(Number(pending)))));
+        setPending(undefined);
+      }}
+    />
+  );
 }
 
 function StrengthSelect({ value, onChange }: { value: PreferenceStrength; onChange: (value: PreferenceStrength) => void }) {
@@ -132,13 +167,10 @@ export function ScheduleSurveyExtras({
           {prefs.maxClassesPerDay != null ? (
             <label className="label">
               {prefs.maxClassesPerDay === 1 ? "At most 1 class a day" : `At most ${prefs.maxClassesPerDay} classes a day`}
-              <input
-                className="field"
-                type="number"
-                min={1}
-                max={6}
+              <WorkloadInput
+                {...DAILY_CLASS_LIMIT}
                 value={prefs.maxClassesPerDay}
-                onChange={(event) => onChange({ ...prefs, maxClassesPerDay: Math.min(6, Math.max(1, Number(event.target.value) || 1)) })}
+                onChange={(maxClassesPerDay) => onChange({ ...prefs, maxClassesPerDay })}
               />
             </label>
           ) : null}
@@ -153,14 +185,11 @@ export function ScheduleSurveyExtras({
           {prefs.maxMinutesPerDay != null ? (
             <label className="label">
               At most {hoursLabel(prefs.maxMinutesPerDay)} of class a day
-              <input
-                className="field"
-                type="number"
-                min={60}
-                max={600}
-                step={30}
+              <span className="text-xs font-normal text-muted">Enter minutes</span>
+              <WorkloadInput
+                {...DAILY_MINUTE_LIMIT}
                 value={prefs.maxMinutesPerDay}
-                onChange={(event) => onChange({ ...prefs, maxMinutesPerDay: Math.min(600, Math.max(60, Number(event.target.value) || 60)) })}
+                onChange={(maxMinutesPerDay) => onChange({ ...prefs, maxMinutesPerDay })}
               />
             </label>
           ) : null}

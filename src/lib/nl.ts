@@ -12,7 +12,7 @@
 
 import { DAY_SHORT, dayIndices, parseDayName, timeLabel } from "./models";
 import type { SchedulePreferences, TimeBand } from "./preferences";
-import { emptyPreferences, normalizePreferences, setBandPreference, TIME_BANDS, TIME_BAND_RANGE } from "./preferences";
+import { DAILY_CLASS_LIMIT, DAILY_MINUTE_LIMIT, emptyPreferences, normalizePreferences, setBandPreference, TIME_BANDS, TIME_BAND_RANGE } from "./preferences";
 
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
@@ -138,6 +138,14 @@ const DAILY_PREFIX = new RegExp("\\b" + PER_DAY.source + "[,:]? (?:(?:max|at mos
 const DAILY_SUFFIX = new RegExp("^ " + PER_DAY.source);
 const LONGER_PERIOD = /^ (?:weekly|(?:per|a|each|every|this|in a|for the) (?:week|term|semester))\b/;
 
+function validClassLimit(count: number) {
+  return Number.isInteger(count) && count >= DAILY_CLASS_LIMIT.min && count <= DAILY_CLASS_LIMIT.max;
+}
+
+function validHourLimit(hours: number) {
+  return hours * 60 >= DAILY_MINUTE_LIMIT.min && hours * 60 <= DAILY_MINUTE_LIMIT.max;
+}
+
 function dailyLimits(text: string) {
   const limits: Pick<PreferenceDraft, "maxClassesPerDay" | "maxHoursPerDay"> = {};
   let consumed = 0;
@@ -154,8 +162,8 @@ function dailyLimits(text: string) {
       if (amount.index + amount[0].length === group[0].length && LONGER_PERIOD.test(following)) continue;
       const [, word, unit] = amount;
       const n = NUMBER_WORDS[word] ?? Number(word);
-      if (Number.isInteger(n) && n >= 1 && n <= 8 && unit.startsWith("class")) limits.maxClassesPerDay = n;
-      if (n >= 1 && n <= 12 && unit.startsWith("hour")) limits.maxHoursPerDay = n;
+      if (unit.startsWith("class") && validClassLimit(n)) limits.maxClassesPerDay = n;
+      if (unit.startsWith("hour") && validHourLimit(n)) limits.maxHoursPerDay = n;
     }
   }
   return limits;
@@ -540,8 +548,8 @@ function mergeDraft(draft: SchedulePreferencesDraft, base: SchedulePreferences, 
     p.daysOffStrength = draft.daysOffAreRequired === true ? "required" : "preferred";
   }
   if (draft.layout === "fewerDays" || draft.layout === "spreadOut") p.dayLayout = draft.layout;
-  if (draft.maxClassesPerDay != null && draft.maxClassesPerDay >= 1 && draft.maxClassesPerDay <= 8) p.maxClassesPerDay = draft.maxClassesPerDay;
-  if (draft.maxHoursPerDay != null && draft.maxHoursPerDay >= 1 && draft.maxHoursPerDay <= 12) p.maxMinutesPerDay = Math.round(draft.maxHoursPerDay * 60);
+  if (draft.maxClassesPerDay != null && validClassLimit(draft.maxClassesPerDay)) p.maxClassesPerDay = draft.maxClassesPerDay;
+  if (draft.maxHoursPerDay != null && validHourLimit(draft.maxHoursPerDay)) p.maxMinutesPerDay = Math.round(draft.maxHoursPerDay * 60);
   if (draft.breaks === "avoidBackToBack") p.breaks = "avoidBackToBack";
   if (draft.breaks === "timeToWalk") {
     p.breaks = "atLeast";
