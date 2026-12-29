@@ -235,15 +235,51 @@ describe("View Plan re-import", () => {
     expect(resultFor(afterPDF, rule.id)?.used).toEqual([]);
   });
 
-  it("allows a unique shortened title but never matches two different full titles by prefix", () => {
+  it("keeps the full topic through a shortened update so the next topic gets a fresh row", async () => {
+    const req = requirements();
+    const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
     const original = emptyPlan();
-    const title = "Special Topics in Computer Science: Logic";
-    const row = { ...course("CS 4973", 4, title), crn: "11111" };
-    original.completed = [row];
-    const printed = parseDegreePlanText(degreePlanText(original)).plan;
-    expect(preparePlanImport(printed, original).completed[0]).toMatchObject({ id: row.id, crn: row.crn });
-    printed.completed[0].title = title.replace("Logic", "Robotics");
-    expect(preparePlanImport(printed, original).completed[0].id).not.toBe(row.id);
+    const logic = { ...course("CS 4973", 4, "Special Topics in Computer Science: Logic"), crn: "11111" };
+    original.terms = [term("fall", "fall", 2026, [logic])];
+    original.substitutions = [substitution(rule.id, rule.label, { type: "countCourse", course: logic.key!, rowID: logic.id })];
+
+    for (const text of [degreePlanText(original), await textFromPDF(await renderDegreePlanPDF(original))]) {
+      const printed = parseDegreePlanText(text).plan;
+      expect(printed.terms[0].courses[0].title).toBe(logic.title.slice(0, 30));
+      const updated = preparePlanImport(printed, original);
+      const saved = mergeUserData(JSON.parse(JSON.stringify({ degreePlans: [updated] }))).degreePlans[0];
+      expect(saved.terms[0].courses[0]).toMatchObject(logic);
+      expect(resultFor(runDegreeAudit(saved, req), rule.id)?.used).toMatchObject([{ id: logic.id, bySubstitution: true }]);
+
+      const next = parseDegreePlanText([
+        "Plan Name: Plan", "Fall 2026 (4 Hours)", "CS 4973 (4 Hours) Special Topics in Computer Science: Robotics",
+      ].join("\n")).plan;
+      const changed = preparePlanImport(next, saved);
+      const robotics = changed.terms[0].courses[0];
+      expect(robotics).toMatchObject(next.terms[0].courses[0]);
+      expect(robotics.id).not.toBe(logic.id);
+      expect(robotics.crn).toBeUndefined();
+      const audit = runDegreeAudit(changed, req);
+      expect(audit.unmatchedSubstitutions).toEqual(original.substitutions);
+      expect(resultFor(audit, rule.id)?.used).toEqual([]);
+    }
+  });
+
+  it.each(["saved", "incoming"])("rejects an exact short title that also identifies a longer %s topic", (side) => {
+    const req = requirements();
+    const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
+    const original = emptyPlan();
+    const title = "Special Topics in Computer Science: Robotics";
+    const short = { ...course("CS 4973", 4, title.slice(0, 30)), crn: "11111" };
+    original.completed = [short];
+    original.substitutions = [substitution(rule.id, rule.label, { type: "countCourse", course: short.key!, rowID: short.id })];
+    const incoming = parseDegreePlanText(degreePlanText(original)).plan;
+    const competing = side === "saved" ? original : incoming;
+    competing.completed.push(course("CS 4973", 4, title));
+    const updated = preparePlanImport(incoming, original);
+    expect(updated.completed[0].id).toBe(incoming.completed[0].id);
+    expect(updated.completed[0].crn).toBeUndefined();
+    expect(runDegreeAudit(updated, req).unmatchedSubstitutions).toEqual(original.substitutions);
   });
 
   it("does not assign a deleted semester's row, CRN or substitution to the surviving semester", () => {

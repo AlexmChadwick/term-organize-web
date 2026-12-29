@@ -24,9 +24,16 @@ function restoreRows(incoming: DegreePlanCourse[], previous: DegreePlanCourse[])
 
   function match(row: DegreePlanCourse): DegreePlanCourse | undefined {
     const key = full(row);
+    const prefix = printed(row);
+    const candidates = oldPrinted.get(prefix);
+    const incomingCopies = newPrinted.get(prefix)!;
     const before = oldRows.get(key);
     const after = newRows.get(key)!;
     if (before) {
+      // An exact short title can also be the printed form of another topic.
+      // Distinct full titles remain safe to match even if their prefixes agree.
+      const differentTitle = (other: DegreePlanCourse) => full(other) !== key;
+      if (key === prefix && (candidates?.some(differentTitle) || incomingCopies.some(differentTitle))) return;
       if (before.length === 1 && after.length === 1) return before[0];
       // Pair identical copies in order only when none has disappeared.
       const sameHours = (other: DegreePlanCourse) => other.credits === row.credits;
@@ -35,9 +42,7 @@ function restoreRows(incoming: DegreePlanCourse[], previous: DegreePlanCourse[])
       return oldCopies.length === newCopies.length ? oldCopies[newCopies.indexOf(row)] : undefined;
     }
 
-    const prefix = printed(row);
-    const candidates = oldPrinted.get(prefix);
-    if (candidates?.length !== 1 || newPrinted.get(prefix)?.length !== 1) return;
+    if (candidates?.length !== 1 || incomingCopies.length !== 1) return;
     const old = candidates[0]!;
     if (newRows.has(full(old))) return;
     // At least one title must actually be the shortened form of the other.
@@ -46,7 +51,11 @@ function restoreRows(incoming: DegreePlanCourse[], previous: DegreePlanCourse[])
 
   return incoming.map((row) => {
     const old = match(row);
-    return old ? { ...row, id: old.id, creditLow: old.creditLow, creditHigh: old.creditHigh, crn: old.crn } : row;
+    if (!old) return row;
+    // Keep the known topic so a later update cannot reuse this row for a
+    // different course with the same printed prefix.
+    const title = old.title.length > TITLE_LENGTH && full(row) === printed(old) ? old.title : row.title;
+    return { ...row, title, id: old.id, creditLow: old.creditLow, creditHigh: old.creditHigh, crn: old.crn };
   });
 }
 
