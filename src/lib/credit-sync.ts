@@ -6,10 +6,10 @@
  */
 
 import { bannerCodeForSeason } from "@/lib/degree-format";
-import type { CourseKey, CourseSection } from "@/lib/models";
+import { sameKey, type CourseKey, type CourseSection } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import type { PlanCourse, UserData } from "@/lib/user";
-import { applyChosenCredits, clampChosenCredits, courseCreditBounds, creditMark, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
+import { applyChosenCredits, clampChosenCredits, courseCreditBounds, creditMark, scheduleSelection, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
@@ -43,13 +43,22 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
   });
   if (!term || !course.key) return { ...data, degreePlans };
   const termCode = bannerCodeForSeason(term.season, term.year);
-  const mark = creditMark(course.key, course.crn);
+  const key = course.key;
+  const mark = creditMark(key, course.crn);
   const at = term.courses.findIndex((row) => row.id === courseId);
   const occurrence = term.courses.slice(0, at).filter((row) => row.key && creditMark(row.key, row.crn) === mark).length;
   const plans = data.plans.map((schedule) => {
     if (schedule.termCode !== termCode) return schedule;
+    const generated = term.courses.find((item) =>
+      item.autofillScheduleId === schedule.id && item.key && sameKey(item.key, key) &&
+      item.crn && schedule.selectedCRNs.some((crn) => crn.trim() === item.crn?.trim()),
+    );
+    if (generated && !course.crn) return schedule;
     const same = schedule.courses.flatMap((row, index) => (scheduleMark(row) === mark ? [index] : []));
-    const index = same[occurrence];
+    const source = generated?.id === courseId ? schedule.courses.findIndex((row) =>
+      !row.pinnedCRN?.trim() && sameKey(row.key, key) && scheduleSelection(row, schedule).uniqueRow,
+    ) : -1;
+    const index = source >= 0 ? source : same[occurrence];
     if (index == null) return schedule;
     const courses = schedule.courses.map((row, rowIndex) =>
       rowIndex === index ? { ...row, credits: nextCredits, creditLow: course.creditLow, creditHigh: course.creditHigh } : row,
@@ -60,7 +69,7 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
 }
 
 /** Set one schedule row and the matching degree-plan rows. Other copies are left alone. */
-export function setScheduleRowCredits(data: UserData, scheduleId: string, courseIndex: number, credits: number): UserData {
+export function setScheduleRowCredits(data: UserData, scheduleId: string, courseIndex: number, credits: number, selectedCRN?: string): UserData {
   const schedule = data.plans.find((item) => item.id === scheduleId);
   const course = schedule?.courses[courseIndex];
   if (!schedule || !course) return data;
@@ -70,7 +79,7 @@ export function setScheduleRowCredits(data: UserData, scheduleId: string, course
     const courses = item.courses.map((row, index) => (index === courseIndex ? { ...row, credits: nextCredits } : row));
     return { ...item, courses, updatedAt: Date.now() };
   });
-  const mark = scheduleMark(course);
+  const mark = creditMark(course.key, course.pinnedCRN?.trim() || selectedCRN);
   const occurrence = schedule.courses.slice(0, courseIndex).filter((row) => scheduleMark(row) === mark).length;
   const degreePlans = data.degreePlans.map((plan) => {
     let changed = false;
@@ -111,7 +120,10 @@ export function refreshCreditsFromCatalog(
 
   const plans = data.plans.map((plan) => {
     if (plan.termCode !== termCode) return plan;
-    return { ...plan, courses: plan.courses.map((course) => refresh(course, course.key, course.pinnedCRN)) };
+    return { ...plan, courses: plan.courses.map((course) => {
+      const { crn } = scheduleSelection(course, plan, sectionOf);
+      return refresh(course, course.key, crn);
+    }) };
   });
   const degreePlans = data.degreePlans.map((plan) => ({
     ...plan,

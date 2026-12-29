@@ -11,7 +11,7 @@ import type { CatalogIndex } from "./catalog-index";
 import type { CourseSection, DaySet } from "./models";
 import { instructorDisplayName, sectionIsOnline } from "./models";
 import type { SchedulePlan } from "./user";
-import { generatorCredits } from "./variable-credits";
+import { generatorCredits, scheduleSelection } from "./variable-credits";
 
 export type PreferenceStrength = "preferred" | "required";
 
@@ -537,7 +537,7 @@ export interface PreferencesSurveyContext {
  * A missing catalog yields an empty context.
  */
 export function schedulePreferencesContext(
-  plan: Pick<SchedulePlan, "courses">,
+  plan: Pick<SchedulePlan, "courses"> & Partial<Pick<SchedulePlan, "selectedCRNs">>,
   index: Pick<CatalogIndex, "campusNames" | "course" | "sectionsOf"> | null,
 ): PreferencesSurveyContext {
   const empty: PreferencesSurveyContext = { campusNames: [], instructors: [], optionalCourseCount: 0, requiredCredits: 0, totalCredits: 0 };
@@ -553,8 +553,9 @@ export function schedulePreferencesContext(
   for (const planCourse of plan.courses) {
     const course = index.course(planCourse.key);
     const sections = index.sectionsOf(planCourse.key);
-    const pin = planCourse.pinnedCRN?.trim();
-    const chosen = generatorCredits(planCourse, course, pin ? sections.find((section) => section.crn === pin) : null);
+    const sectionOf = (crn: string) => sections.find((section) => section.crn === crn);
+    const { crn } = scheduleSelection(planCourse, plan, sectionOf);
+    const chosen = generatorCredits(planCourse, course, crn ? sectionOf(crn) : null);
     if (planCourse.isRequired) requiredCredits += chosen;
     else optionalCourseCount += 1;
     totalCredits += chosen;

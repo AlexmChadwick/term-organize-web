@@ -11,7 +11,7 @@
 
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { planTermMatches, scheduleSuggestions, type AutofillSuggestion } from "@/lib/degree-logic";
-import { scheduleCredits } from "@/lib/variable-credits";
+import { savedCreditBounds, scheduleCreditBounds, scheduleCredits, scheduleSelection, type CreditBounds } from "@/lib/variable-credits";
 import type { Course, CourseKey, CourseSection, DaySet, Term } from "@/lib/models";
 import {
   creditsLabel,
@@ -63,6 +63,9 @@ export interface ResolvedEntry {
   course: Course | null;
   allSections: CourseSection[];
   selected: CourseSection[];
+  chosenSection?: CourseSection;
+  creditBounds: CreditBounds | null;
+  credits?: number;
   catalogAvailable: boolean;
   key: CourseKey;
   isMissing: boolean;
@@ -179,18 +182,23 @@ export class ResolvedPlan {
         }
       }
       const course = index?.course(planCourse.key) ?? null;
+      const { crn } = scheduleSelection(planCourse, plan, (id) => index?.sectionByCRN(id));
+      const chosenSection = crn ? all.find((section) => section.crn === crn) : undefined;
       const catalogAvailable = index != null;
       entries.push({
         planCourse,
         course,
         allSections: all,
         selected,
+        chosenSection,
+        creditBounds: scheduleCreditBounds(planCourse, course, chosenSection) ?? savedCreditBounds(planCourse),
+        credits: scheduleCredits(planCourse, course, chosenSection),
         catalogAvailable,
         key: planCourse.key,
         isMissing: catalogAvailable && course == null && all.length === 0,
         hasNoSections: catalogAvailable && course != null && all.length === 0,
         courseCRNs: new Set(all.map((section) => section.crn)),
-        countsTowardsCredits: planCourse.isRequired || selected.length > 0,
+        countsTowardsCredits: planCourse.isRequired || selected.length > 0 || !!chosenSection,
       });
     }
     this.entries = entries;
@@ -210,8 +218,7 @@ export class ResolvedPlan {
     let total = 0;
     for (const entry of entries) {
       if (!entry.countsTowardsCredits) continue;
-      const pin = entry.planCourse.pinnedCRN?.trim();
-      total += scheduleCredits(entry.planCourse, entry.course, pin ? index?.sectionByCRN(pin) : null) ?? 0;
+      total += entry.credits ?? 0;
     }
     this.credits = { min: total, max: total };
   }

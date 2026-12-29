@@ -219,3 +219,51 @@ test("a late Summer A course response cannot change the full summer catalog or s
   await page.getByRole("link", { name: "Schedule", exact: true }).press("Enter");
   await expect(full).toBeVisible();
 });
+
+test("changing a generated week keeps the section, controls, total and imported hours together", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-27T12:00:00-05:00"));
+  const open = { ...base, seatsAvailable: 5, maximumEnrollment: 10 };
+  await catalogFor(page, "202730", [
+    { ...open, courseReferenceNumber: "10001", creditHourLow: 2, creditHourHigh: 4, creditHours: 4,
+      meetingsFaculty: [{ meetingTime: { monday: true, beginTime: "1000", endTime: "1100" } }] },
+    { ...open, courseReferenceNumber: "10002", creditHours: 1,
+      meetingsFaculty: [{ meetingTime: { tuesday: true, beginTime: "1000", endTime: "1100" } }] },
+  ]);
+  const spring = schedule("202730");
+  spring.selectedCRNs = ["10002"];
+  await seed(page, [spring], [], "202730");
+  await page.goto("/schedule");
+  const section = page.getByRole("combobox", { name: "Section", exact: true });
+  const stepper = page.getByRole("spinbutton", { name: /^Credits:/ });
+  await expect(section).toHaveValue("10002");
+  await expect(stepper).toHaveCount(0);
+  await expect(page.getByText("1 credit", { exact: true })).toBeVisible();
+  await expect(page.getByText("Schedule total · 1 credit")).toBeVisible();
+  const degree = page.getByRole("link", { name: "Degree", exact: true });
+  await degree.press("Enter");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(page.getByText("0 completed · 1 planned · 1 total credits")).toBeVisible();
+  const savedRows = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).degreePlans[0].terms[0].courses);
+  const [{ id }] = await savedRows();
+
+  await page.getByRole("link", { name: "Schedule", exact: true }).press("Enter");
+  await page.getByRole("button", { name: "Generate schedules" }).click();
+  const preview = page.getByText(/^CS 8982 1000[12]$/);
+  if ((await preview.innerText()).includes("10002")) await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(preview).toHaveText("CS 8982 10001");
+  await page.getByRole("button", { name: "Use this week" }).click();
+  await expect(section).toHaveValue("10001");
+  await expect(stepper).toHaveAccessibleName("Credits: 4 (2 to 4)");
+  await expect(stepper).toHaveAttribute("min", "2");
+  await expect(stepper).toHaveAttribute("max", "4");
+  await expect(page.getByText("Schedule total · 4 credits")).toBeVisible();
+  await stepper.press("ArrowDown");
+  await expect(page.getByText("Schedule total · 3 credits")).toBeVisible();
+  await page.reload();
+  await expect(stepper).toHaveValue("3");
+  await degree.press("Enter");
+  await page.getByRole("button", { name: "Autofill from schedules" }).click();
+  await expect(page.getByText("0 completed · 3 planned · 3 total credits")).toBeVisible();
+  expect(await savedRows()).toMatchObject([{ id, crn: "10001", credits: 3, creditLow: 2, creditHigh: 4 }]);
+  expect(await savedHours(page)).toEqual({ schedules: [3], semesters: [3] });
+});

@@ -4,7 +4,7 @@ import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type Calenda
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { rowIsVariable, scheduleCredits } from "@/lib/variable-credits";
+import { isVariableCredit } from "@/lib/variable-credits";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -12,7 +12,7 @@ import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
+import { DAY_SHORT, courseColorAt, courseColorIndex, creditsLabel, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
@@ -272,12 +272,11 @@ export default function SchedulePage() {
 
           <section className="card p-4">
             <h2 className="font-semibold">Courses</h2>
+            {resolved?.entries.length ? <p className="text-sm text-muted">Schedule total · {creditsLabel(resolved.credits.min, resolved.credits.max)}</p> : null}
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
-              {(active?.courses ?? []).map((course, courseIndex) => {
-                const listed = index.course(course.key);
-                const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN?.trim()) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+              {resolved?.entries.map((entry, courseIndex) => {
+                const { planCourse: course, course: listed, allSections: sections, chosenSection: chosen, creditBounds: bounds, credits } = entry;
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
@@ -292,14 +291,14 @@ export default function SchedulePage() {
                     </div>
                     <p className="text-sm text-muted">{listed?.title}</p>
                     {courseCpsNote(sections) ? <p className="text-xs text-muted">{courseCpsNote(sections)}</p> : null}
-                    {rowIsVariable(course) ? (
+                    {bounds && isVariableCredit(bounds.low, bounds.high) ? (
                       <CreditStepper
-                        credits={scheduleCredits(course, listed, chosen) ?? course.creditLow!}
-                        low={course.creditLow!}
-                        high={course.creditHigh!}
-                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value))}
+                        credits={credits ?? bounds.low}
+                        low={bounds.low}
+                        high={bounds.high}
+                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value, chosen?.crn))}
                       />
-                    ) : null}
+                    ) : credits != null ? <p className="text-sm text-muted">{creditsLabel(credits, credits)}</p> : null}
                     <label className="mt-1 flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"

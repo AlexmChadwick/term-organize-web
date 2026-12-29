@@ -271,10 +271,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [termCode, ready]);
 
   // Track row identities separately so writing refreshed bounds cannot trigger another refresh.
-  const schedulePins = JSON.stringify(
+  const scheduleSelections = JSON.stringify(
     user.plans
       .filter((plan) => plan.termCode === termCode)
-      .map((plan) => [plan.id, plan.courses.map((row) => creditMark(row.key, row.pinnedCRN))]),
+      .map((plan) => [plan.id, plan.selectedCRNs, plan.courses.map((row) => creditMark(row.key, row.pinnedCRN))]),
   );
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
@@ -282,7 +282,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key), (crn) => index.sectionByCRN(crn));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
-  }, [ready, index, termCode, schedulePins, setUser]);
+  }, [ready, index, termCode, scheduleSelections, setUser]);
 
   useEffect(() => {
     let cancelled = false;

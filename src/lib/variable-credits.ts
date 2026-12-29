@@ -11,7 +11,7 @@
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
 import { keyId, sameKey } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
-import type { PlanCourse } from "@/lib/user";
+import type { PlanCourse, SchedulePlan } from "@/lib/user";
 
 export interface CreditBounds {
   low: number;
@@ -55,7 +55,29 @@ export function sectionCreditBounds(key: CourseKey, section?: SectionCredits | n
 
 type SavedRange = Pick<PlanCourse, "creditLow" | "creditHigh">;
 type ScheduleCreditRow = SavedRange & { key: CourseKey; credits?: number | null; pinnedCRN?: string | null };
-type PinnedSection = SectionCredits & { crn: string };
+type SelectedSection = SectionCredits & { crn: string };
+
+/** Infer a generated section only for a single row with one matching selection. */
+export function scheduleSelection(
+  row: PlanCourse,
+  plan: Pick<SchedulePlan, "courses"> & Partial<Pick<SchedulePlan, "selectedCRNs">>,
+  sectionOf?: (crn: string) => CourseKey | null | undefined,
+) {
+  const pin = row.pinnedCRN?.trim();
+  const uniqueRow = plan.courses.filter((other) => sameKey(other.key, row.key)).length === 1;
+  if (pin || !uniqueRow || !sectionOf) return { crn: pin || undefined, uniqueRow };
+  const matches = plan.selectedCRNs?.filter((crn) => {
+    const section = sectionOf(crn.trim());
+    return section && sameKey(section, row.key);
+  });
+  return { crn: matches?.length === 1 ? matches[0]!.trim() : undefined, uniqueRow };
+}
+
+export function scheduleCreditBounds(row: ScheduleCreditRow, course?: CourseCredits | null, section?: SelectedSection | null) {
+  const pin = row.pinnedCRN?.trim();
+  const selected = !pin || pin === section?.crn ? sectionCreditBounds(row.key, section) : null;
+  return selected ?? courseCreditBounds(course);
+}
 
 export function savedCreditBounds(row: SavedRange): CreditBounds | null {
   if (row.creditLow == null || row.creditHigh == null) return null;
@@ -66,10 +88,9 @@ export function savedCreditBounds(row: SavedRange): CreditBounds | null {
 export function scheduleCredits(
   row: ScheduleCreditRow,
   course?: CourseCredits | null,
-  section?: PinnedSection | null,
+  section?: SelectedSection | null,
 ): number | undefined {
-  const pinned = section && section.crn === row.pinnedCRN?.trim() ? sectionCreditBounds(row.key, section) : null;
-  const bounds = pinned ?? courseCreditBounds(course);
+  const bounds = scheduleCreditBounds(row, course, section);
   if (bounds) return row.credits == null ? defaultChosenCredits(bounds) : clampChosenCredits(row.credits, bounds.low, bounds.high);
   if (row.credits != null || !course) return row.credits ?? undefined;
   const saved = savedCreditBounds(row);
@@ -77,7 +98,7 @@ export function scheduleCredits(
 }
 
 /** The survey and generator count each resolved choice to the nearest whole credit. */
-export function generatorCredits(row: ScheduleCreditRow, course?: CourseCredits | null, section?: PinnedSection | null): number {
+export function generatorCredits(row: ScheduleCreditRow, course?: CourseCredits | null, section?: SelectedSection | null): number {
   const chosen = scheduleCredits(row, course, section);
   return chosen != null && Number.isFinite(chosen) ? Math.round(chosen) : 0;
 }
