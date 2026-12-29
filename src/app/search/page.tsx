@@ -4,14 +4,14 @@ import { courseHref, NuChips, SeatText } from "@/components/bits";
 import { useRovingRows } from "@/components/roving-selection";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
-import { availabilityLabel } from "@/lib/catalog-index";
+import { availabilityLabel, type CatalogIndex } from "@/lib/catalog-index";
 import type { CourseSection, LevelBand, SearchFilters, SearchSort } from "@/lib/models";
 import { DAY_FULL, DAY_SHORT, NU_PATHS, creditsLabel, emptySearchFilters, instructorDisplayName, keyId, searchFilterCount } from "@/lib/models";
 import { courseCpsNote } from "@/lib/restrictions";
 import { searchCatalog, type SearchResult } from "@/lib/search";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 function SearchScreen() {
   const params = useSearchParams();
@@ -312,43 +312,20 @@ function SearchScreen() {
       {shown.length ? (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div role="grid" aria-label="Search results" className="grid gap-2">
-            {shown.map((result, rowIndex) => {
-              const key = { subject: result.course.subject, number: result.course.number };
-              const note = index ? courseCpsNote(index.sectionsOf(key)) : null;
-              const picked = rows.selected === rowIndex;
-              return (
-                <div
-                  key={result.id}
-                  role="row"
-                  aria-selected={picked}
-                  tabIndex={rows.tabIndex(rowIndex)}
-                  ref={(node) => {
-                    rows.itemRefs.current[rowIndex] = node;
-                  }}
-                  className={`card block w-full cursor-pointer p-4 text-left hover:border-accent ${picked ? "border-accent" : ""}`}
-                  onClick={(event) => rows.click(event, rowIndex)}
-                  onKeyDown={(event) => rows.move(event, rowIndex)}
-                >
-                  <div role="gridcell">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div className="font-semibold">
-                        <Link tabIndex={rows.tabIndex(rowIndex)} className="underline" href={courseHref(termCode, key)}>
-                          {keyId(key)}
-                        </Link>{" "}
-                        <span className="font-normal text-muted">{result.course.title}</span>
-                      </div>
-                      <div className="text-sm">{creditsLabel(result.course.minCredits, result.course.maxCredits)}</div>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
-                      <span>{availabilityLabel(result.stats)}</span>
-                      <SeatText remaining={result.stats.seatsRemaining} capacity={result.stats.seatCapacity} />
-                      <NuChips attributes={result.course.attributes} />
-                    </div>
-                    {note ? <p className="mt-2 text-xs text-muted">{note}</p> : null}
-                  </div>
-                </div>
-              );
-            })}
+            {shown.map((result, rowIndex) => (
+              <SearchRow
+                key={result.id}
+                result={result}
+                termCode={termCode}
+                index={index}
+                rowIndex={rowIndex}
+                picked={rows.selected === rowIndex}
+                tabIndex={rows.tabIndex(rowIndex)}
+                itemRefs={rows.itemRefs}
+                click={rows.click}
+                move={rows.move}
+              />
+            ))}
           </div>
           <CourseDetails
             result={selectedCourse}
@@ -361,6 +338,51 @@ function SearchScreen() {
     </div>
   );
 }
+
+// Arrow navigation changes selection and tab stops on only two rows.
+const SearchRow = memo(function SearchRow({
+  result, termCode, index, rowIndex, picked, tabIndex, itemRefs, click, move,
+}: Pick<ReturnType<typeof useRovingRows>, "itemRefs" | "click" | "move"> & {
+  result: SearchResult;
+  termCode: string;
+  index: CatalogIndex | null;
+  rowIndex: number;
+  picked: boolean;
+  tabIndex: number;
+}) {
+  const note = index ? courseCpsNote(index.sectionsOf(result.course)) : null;
+  return (
+    <div
+      role="row"
+      aria-selected={picked}
+      tabIndex={tabIndex}
+      ref={(node) => {
+        itemRefs.current[rowIndex] = node;
+      }}
+      className={`card block w-full cursor-pointer p-4 text-left hover:border-accent ${picked ? "border-accent" : ""}`}
+      onClick={(event) => click(event, rowIndex)}
+      onKeyDown={(event) => move(event, rowIndex)}
+    >
+      <div role="gridcell">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="font-semibold">
+            <Link tabIndex={tabIndex} className="underline" href={courseHref(termCode, result.course)}>
+              {keyId(result.course)}
+            </Link>{" "}
+            <span className="font-normal text-muted">{result.course.title}</span>
+          </div>
+          <div className="text-sm">{creditsLabel(result.course.minCredits, result.course.maxCredits)}</div>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
+          <span>{availabilityLabel(result.stats)}</span>
+          <SeatText remaining={result.stats.seatsRemaining} capacity={result.stats.seatCapacity} />
+          <NuChips attributes={result.course.attributes} />
+        </div>
+        {note ? <p className="mt-2 text-xs text-muted">{note}</p> : null}
+      </div>
+    </div>
+  );
+});
 
 function CourseDetails({
   result,

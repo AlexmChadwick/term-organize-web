@@ -10,13 +10,12 @@
  */
 
 import type { CatalogIndex } from "./catalog-index";
-import type { Course, CourseKey, CourseSection, SearchFilters, SearchSort, Subject } from "./models";
+import type { Course, CourseSection, SearchFilters, SearchSort, Subject } from "./models";
 import {
   compareCourseKeys,
   courseMatchesFilters,
   hasSectionFilters,
   keyId,
-  numericValue,
   sectionMatchesFilters,
 } from "./models";
 
@@ -85,23 +84,8 @@ const ALIASES: Record<string, string> = {
 };
 
 export function normalizeSearch(s: string): string {
-  const folded = s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-  let out = "";
-  let lastWasSpace = true;
-  for (const ch of folded) {
-    if (/[\p{L}\p{N}]/u.test(ch)) {
-      out += ch;
-      lastWasSpace = false;
-    } else if (ch === "&") {
-      if (!lastWasSpace) out += " ";
-      out += "and ";
-      lastWasSpace = true;
-    } else if (!lastWasSpace) {
-      out += " ";
-      lastWasSpace = true;
-    }
-  }
-  return out.trim();
+  return s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 }
 
 export function searchWords(s: string): string[] {
@@ -120,18 +104,25 @@ export function expandAliases(normalized: string, subjectCodes: Set<string>): st
 export function editDistance(a: string, b: string, limit: number): number {
   if (!a.length || !b.length) return Math.max(a.length, b.length);
   if (Math.abs(a.length - b.length) > limit) return limit + 1;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  let curr = new Array<number>(b.length + 1).fill(0);
+  // Only cells within the edit limit of the diagonal can lead to a match.
+  let prev = new Array<number>(b.length + 1);
+  let curr = new Array<number>(b.length + 1);
+  for (let j = 0; j <= Math.min(limit, b.length); j++) prev[j] = j;
   for (let i = 1; i <= a.length; i++) {
-    curr[0] = i;
-    let rowMin = curr[0]!;
-    for (let j = 1; j <= b.length; j++) {
+    const start = Math.max(1, i - limit);
+    const end = Math.min(b.length, i + limit);
+    curr[start - 1] = start === 1 ? i : limit + 1;
+    if (i + limit <= b.length) prev[end] = limit + 1;
+    let rowMin = limit + 1;
+    for (let j = start; j <= end; j++) {
       const cost = a[i - 1] === b[j - 1] ? 0 : 1;
       curr[j] = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost);
       rowMin = Math.min(rowMin, curr[j]!);
     }
     if (rowMin > limit) return limit + 1;
-    [prev, curr] = [curr, prev];
+    const swap = prev;
+    prev = curr;
+    curr = swap;
   }
   return prev[b.length]!;
 }
@@ -149,22 +140,40 @@ function parseCourseCode(normalized: string, subjects: Map<string, Subject>): { 
   return { subject: letters, number: rest };
 }
 
+function prepareQuery(tokens: string[], phrase: string) {
+  const meaningful = tokens.filter((t) => !STOP.has(t));
+  return {
+    phrase,
+    wantsIntro: tokens.some((t) => t === "intro" || t === "introduction" || t === "introductory"),
+    requiredTitleHits: Math.max(1, meaningful.length),
+    tokens: (meaningful.length ? meaningful : tokens).map((token) => ({
+      token,
+      numeric: /^\d+$/.test(token),
+      // A word like "advanced" occurs in many titles. Cache only for this query.
+      fuzzy: new Map<string, boolean>(),
+    })),
+  };
+}
+
+function hasPrefix(words: Iterable<string>, prefix: string) {
+  for (const word of words) if (word.startsWith(prefix)) return true;
+  return false;
+}
+
 function scoreTokens(
-  tokens: string[],
-  phrase: string,
+  query: ReturnType<typeof prepareQuery>,
   doc: CatalogIndex["documents"][number],
 ): { score: number; note?: string } | null {
   let total = 0;
   let titleHits = 0;
   let note: string | undefined;
-  const meaningful = tokens.filter((t) => !STOP.has(t));
-  const wantsIntro = tokens.some((t) => t === "intro" || t === "introduction" || t === "introductory");
-  for (const token of meaningful.length ? meaningful : tokens) {
+  const { phrase, wantsIntro } = query;
+  for (const { token, numeric, fuzzy } of query.tokens) {
     let best = 0;
     let bestNote: string | undefined;
     if (token === doc.subjectLower) best = Math.max(best, 50);
     if (token === doc.numberLower) best = Math.max(best, 60);
-    else if (/^\d+$/.test(token) && doc.numberLower.startsWith(token)) best = Math.max(best, 30);
+    else if (numeric && doc.numberLower.startsWith(token)) best = Math.max(best, 30);
     if (doc.titleWords.includes(token)) {
       best = Math.max(best, 40);
       titleHits++;
@@ -178,30 +187,35 @@ function scoreTokens(
       best = 24;
       bestNote = "Topic match";
     }
-    if (best === 0 && token.length >= 2 && doc.instructorWords.some((w) => w.startsWith(token))) {
-      best = 22;
-      const name = doc.instructorNames.find((n) => searchWords(n).some((w) => w.startsWith(token)));
-      if (name) bestNote = `Taught by ${name}`;
+    if (best === 0 && token.length >= 2) {
+      const instructor = doc.instructors.find((i) => hasPrefix(i.words, token));
+      if (instructor) {
+        best = 22;
+        bestNote = `Taught by ${instructor.name}`;
+      }
     }
     if (
       best === 0 &&
       token.length >= 3 &&
-      (doc.descriptionWords.has(token) || (token.length >= 5 && [...doc.descriptionWords].some((w) => w.startsWith(token))))
+      (doc.descriptionWords.has(token) || (token.length >= 5 && hasPrefix(doc.descriptionWords, token)))
     ) {
       best = 6;
       bestNote = `Description mentions “${token}”`;
     }
     if (best === 0 && token.length >= 4) {
       const limit = token.length >= 7 ? 2 : 1;
-      if (
-        doc.titleWords.some(
-          (w) =>
-            editDistance(w, token, limit) <= limit ||
-            (w.length > token.length && editDistance(w.slice(0, token.length), token, 1) <= 1),
-        )
-      ) {
-        best = 12;
-        titleHits++;
+      for (const word of doc.titleWords) {
+        let hit = fuzzy.get(word);
+        if (hit === undefined) {
+          hit = editDistance(word, token, limit) <= limit ||
+            (word.length > token.length && editDistance(word.slice(0, token.length), token, 1) <= 1);
+          fuzzy.set(word, hit);
+        }
+        if (hit) {
+          best = 12;
+          titleHits++;
+          break;
+        }
       }
     }
     if (best === 0) return null;
@@ -211,7 +225,7 @@ function scoreTokens(
   if (doc.titleNormalized === phrase) total += 150;
   else if (doc.titleNormalized.startsWith(phrase)) total += 80;
   else if (phrase.length >= 4 && doc.titleNormalized.includes(phrase)) total += 50;
-  if (titleHits >= Math.max(1, meaningful.length)) {
+  if (titleHits >= query.requiredTitleHits) {
     total += 25;
     note = undefined;
   }
@@ -220,26 +234,22 @@ function scoreTokens(
   return { score: total, note };
 }
 
-function sortResults(results: SearchResult[], sort: SearchSort): SearchResult[] {
-  const copy = [...results];
+const byTitle = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
+function sortResults(results: SearchResult[], sort: SearchSort): void {
   if (sort === "relevance") {
-    copy.sort((a, b) => (a.score !== b.score ? b.score - a.score : compareCourseKeys(courseKey(a.course), courseKey(b.course))));
+    results.sort((a, b) => (a.score !== b.score ? b.score - a.score : compareCourseKeys(a.course, b.course)));
   } else if (sort === "courseNumber") {
-    copy.sort((a, b) => compareCourseKeys(courseKey(a.course), courseKey(b.course)));
+    results.sort((a, b) => compareCourseKeys(a.course, b.course));
   } else if (sort === "title") {
-    copy.sort((a, b) => a.course.title.localeCompare(b.course.title, undefined, { sensitivity: "base", numeric: true }));
+    results.sort((a, b) => byTitle.compare(a.course.title, b.course.title));
   } else {
-    copy.sort((a, b) =>
+    results.sort((a, b) =>
       a.stats.seatsRemaining !== b.stats.seatsRemaining
         ? b.stats.seatsRemaining - a.stats.seatsRemaining
-        : compareCourseKeys(courseKey(a.course), courseKey(b.course)),
+        : compareCourseKeys(a.course, b.course),
     );
   }
-  return copy;
-}
-
-function courseKey(course: Course): CourseKey {
-  return { subject: course.subject, number: course.number };
 }
 
 export function searchCatalog(
@@ -251,14 +261,14 @@ export function searchCatalog(
   const response: SearchResponse = { results: [], instructors: [], subjects: [] };
   const text = textRaw.trim();
 
-  const passes = (course: Course) => {
-    if (!courseMatchesFilters(course, filters)) return false;
-    if (!hasSectionFilters(filters)) return true;
-    return index.sectionsOf(courseKey(course)).some((s) => sectionMatchesFilters(s, filters));
-  };
-  const statsFor = (course: Course) => {
-    if (!hasSectionFilters(filters)) return index.stats(courseKey(course));
-    return index.statsFrom(index.sectionsOf(courseKey(course)).filter((s) => sectionMatchesFilters(s, filters)));
+  const filterSections = hasSectionFilters(filters);
+  const matchingStats = (course: Course) => {
+    if (!courseMatchesFilters(course, filters)) return null;
+    if (!filterSections) return index.stats(course);
+    const all = index.sectionsOf(course);
+    const matches = all.filter((section) => sectionMatchesFilters(section, filters));
+    if (!matches.length) return null;
+    return matches.length === all.length ? index.stats(course) : index.statsFrom(matches);
   };
 
   if (text.length === 5 && /^\d{5}$/.test(text)) {
@@ -267,11 +277,11 @@ export function searchCatalog(
   }
 
   if (!text) {
-    const scored = index.courses.flatMap((course) => {
-      if (!passes(course)) return [];
-      return [{ course, stats: statsFor(course), score: 0, id: keyId(courseKey(course)) }];
-    });
-    response.results = sortResults(scored, sort === "relevance" ? "courseNumber" : sort);
+    for (const course of index.courses) {
+      const stats = matchingStats(course);
+      if (stats) response.results.push({ course, stats, score: 0, id: keyId(course) });
+    }
+    sortResults(response.results, sort === "relevance" ? "courseNumber" : sort);
     return response;
   }
 
@@ -292,38 +302,37 @@ export function searchCatalog(
 
   const rawTokens = rawNormalized.split(" ").filter(Boolean);
   if (rawTokens.every((t) => t.length >= 2) && !rawTokens.every((t) => /^\d+$/.test(t))) {
-    response.instructors = index.instructors
-      .filter((instructor) => {
-        const words = searchWords(instructor.displayName);
-        return rawTokens.every((t) => words.some((w) => w.startsWith(t)));
-      })
-      .slice(0, 8)
-      .map((i) => ({ name: i.name, displayName: i.displayName, email: i.email }));
+    for (const { name, displayName, email } of index.instructors) {
+      const words = index.instructorWords.get(displayName)!;
+      if (!rawTokens.every((token) => hasPrefix(words, token))) continue;
+      response.instructors.push({ name, displayName, email });
+      if (response.instructors.length === 8) break;
+    }
   }
 
   const code = parseCourseCode(rawNormalized, index.subjectsByCode);
-  const scored: SearchResult[] = [];
-  for (const doc of index.documents) {
-    const course = index.course(doc.key);
-    if (!course) continue;
+  const query = prepareQuery(tokens, normalized);
+  const documents = code ? index.documentsBySubject.get(code.subject) ?? [] : index.documents;
+  for (const doc of documents) {
     let score = 0;
     let note: string | undefined;
     if (code) {
-      if (doc.subjectLower !== code.subject) continue;
-      if (!code.number) score = 600 - numericValue(doc.key) / 100;
+      if (!code.number) score = 600 - doc.numeric / 100;
       else if (doc.numberLower === code.number) score = 2000;
       else if (doc.numberLower.startsWith(code.number)) score = 1200 - (doc.numberLower.length - code.number.length);
       else continue;
     } else {
-      const match = scoreTokens(tokens, normalized, doc);
+      const match = scoreTokens(query, doc);
       if (!match) continue;
       score = match.score;
       note = match.note;
     }
-    if (!passes(course)) continue;
-    scored.push({ course, stats: statsFor(course), score, matchNote: note, id: keyId(doc.key) });
+    const course = index.course(doc.key);
+    if (!course) continue;
+    const stats = matchingStats(course);
+    if (stats) response.results.push({ course, stats, score, matchNote: note, id: keyId(doc.key) });
   }
-  response.results = sortResults(scored, sort);
+  sortResults(response.results, sort);
   return response;
 }
 
