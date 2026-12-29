@@ -417,6 +417,17 @@ export function scheduleReasons(
   const table = new ScheduleBuildingTable();
   const intervals: ScheduleInterval[] = [];
   for (const section of sections) intervals.push(...intervalsFor(section, table));
+  return reasonsForIntervals(sections, intervals, p, maxBenefits, maxCaveats);
+}
+
+/** The generator already has intervals with consistent building IDs. */
+export function reasonsForIntervals(
+  sections: readonly CourseSection[],
+  intervals: readonly ScheduleInterval[],
+  p: SchedulePreferences,
+  maxBenefits = 4,
+  maxCaveats = 2,
+): ScheduleReason[] {
   const options: ScheduleMeasureOptions = { backToBackBelow: 0, travelMinutes: 0, lunch: p.lunch ?? null };
   if (p.breaks === "avoidBackToBack") options.backToBackBelow = BACK_TO_BACK_MINUTES;
   if (p.breaks === "atLeast") options.travelMinutes = p.minimumBreakMinutes;

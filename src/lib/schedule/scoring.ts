@@ -145,9 +145,10 @@ export function emptyMeasure(): ScheduleMeasure {
  * Whether the (start-sorted) intervals of one day leave `lunch.minutes` free
  * in one piece inside the window.
  */
-function hasFreeStretch(dayIntervals: readonly ScheduleInterval[], lunch: LunchBreak): boolean {
+function hasFreeStretch(intervals: readonly ScheduleInterval[], from: number, to: number, lunch: LunchBreak): boolean {
   let cursor = lunch.start;
-  for (const interval of dayIntervals) {
+  for (let i = from; i < to; i++) {
+    const interval = intervals[i]!;
     const start = interval.start;
     const end = interval.end;
     if (!(end > lunch.start && start < lunch.end)) continue;
@@ -204,8 +205,7 @@ export function measureIntervals(
       previous = current;
       m += 1;
     }
-    const daySlice = sorted.slice(k, m);
-    if (options.lunch && !hasFreeStretch(daySlice, options.lunch)) result.lunchMisses += 1;
+    if (options.lunch && !hasFreeStretch(sorted, k, m, options.lunch)) result.lunchMisses += 1;
     result.classDays += 1;
     result.classDayMask |= 1 << day;
     if (onCampus) result.campusDays += 1;
