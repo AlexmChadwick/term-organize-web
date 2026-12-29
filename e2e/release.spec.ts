@@ -1,5 +1,7 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
+import { readFile } from "node:fs/promises";
+import { gunzipSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import manifest from "../package.json";
@@ -25,7 +27,9 @@ for (const path of ["/", "/privacy", "/legal", "/settings"]) {
   test(`accessibility smoke on ${path}`, async ({ page, isMobile }) => {
     if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
     await page.goto(path);
-    await expect(page.getByRole("contentinfo")).toContainText("courses in this snapshot");
+    if (path === "/" || path === "/settings") {
+      await expect(page.getByRole("contentinfo")).toContainText("courses in this snapshot");
+    }
     for (const theme of ["light", "dark"]) {
       if (theme === "dark") {
         await page.getByRole("button", { name: "Switch to dark mode" }).click();
@@ -40,3 +44,31 @@ for (const path of ["/", "/privacy", "/legal", "/settings"]) {
     }
   });
 }
+
+test("direct privacy visits leave saved plans alone and defer course requests", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/")) requests.push(pathname);
+  });
+  await page.route("**/api/catalog/202730", async (route) => {
+    const snapshot = gunzipSync(await readFile("data/term-202730.json.gz"));
+    await route.fulfill({ contentType: "application/json", body: snapshot });
+  });
+  const details = "/api/catalog/202730/details";
+  await page.route(`**${details}`, (route) => route.fulfill({ status: 503, json: {} }));
+  await page.goto("/privacy");
+  await page.getByRole("contentinfo").getByRole("link", { name: "About and license" }).click();
+  await page.getByRole("main").getByRole("link", { name: "GNU Affero General Public License v3.0" }).click();
+  await expect(page.getByRole("main").locator("pre")).toBeVisible();
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBeNull();
+
+  await page.getByRole("link", { name: "Term Organize home" }).click();
+  await expect(page.getByRole("heading", { name: "Busy subjects" })).toBeVisible();
+  expect(requests).toContain("/api/catalog/202730");
+  expect(requests).not.toContain(details);
+  const loading = page.waitForRequest(`**${details}`);
+  await page.getByRole("navigation").getByRole("link", { name: "Search" }).click();
+  expect((await loading).method()).toBe("POST");
+});

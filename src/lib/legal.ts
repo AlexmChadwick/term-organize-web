@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+export function isInformationPage(pathname: string) {
+  return pathname === "/privacy" || pathname === "/legal" || pathname === "/license";
+}
+
 export const APP_NAME = "Term Organize";
 
 export const UNOFFICIAL_NOTICE =

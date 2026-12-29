@@ -4,7 +4,7 @@
 
 ## What changed
 
-- Filter search results by prerequisites and corequisites. Move through results and sections with the arrow keys. On a phone, find Professors and Seat alerts under More.
+- Filter search results by prerequisites and corequisites. Move through results and sections with the arrow keys. On a phone, find Professors and Seat alerts under Settings.
 - See when a waitlist takes priority over available seats. Review full sections, meeting conflicts and classes without meeting times before you register.
 - Export a calendar with New York time and listed final exams. Edit repeated degree courses individually and keep your chosen credits on variable-credit rows.
 

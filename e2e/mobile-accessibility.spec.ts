@@ -12,8 +12,8 @@ test("skip navigation and reach seat alerts from the keyboard", async ({ page, i
     const alerts = page.getByRole("link", { name: "Seat alerts" });
     await expect(alerts).toBeFocused();
     await page.keyboard.press("Shift+Tab");
-    await expect(page.getByRole("link", { name: "More", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("link", { name: "More", exact: true })).toBeFocused();
+    await expect(page.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("link", { name: "Settings", exact: true })).toBeFocused();
     await page.keyboard.press("Tab");
   } else {
     await expect(page.getByRole("combobox", { name: "Appearance" })).toBeFocused();

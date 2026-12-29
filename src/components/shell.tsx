@@ -5,7 +5,7 @@
  */
 
 import { useApp } from "@/lib/app-state";
-import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
+import { isInformationPage, SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { Bell, CalendarDays, DoorOpen, GraduationCap, Moon, Search, Settings, Sun, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -42,16 +42,20 @@ export function Shell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="topbar-tools">
-          <label className="sr-only" htmlFor="term-select">
-            Term
-          </label>
-          <select id="term-select" className="select term-select py-2 text-sm" value={termCode} onChange={(event) => setTermCode(event.target.value)}>
-            {terms.map((term) => (
-              <option key={term.code} value={term.code}>
-                {term.name}
-              </option>
-            ))}
-          </select>
+          {!isInformationPage(pathname) && (
+            <>
+              <label className="sr-only" htmlFor="term-select">
+                Term
+              </label>
+              <select id="term-select" className="select term-select py-2 text-sm" value={termCode} onChange={(event) => setTermCode(event.target.value)}>
+                {terms.map((term) => (
+                  <option key={term.code} value={term.code}>
+                    {term.name}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           <button
             type="button"
             className="btn ghost tiny"
@@ -71,7 +75,7 @@ export function Shell({ children }: { children: ReactNode }) {
         ))}
         <Link href="/settings" aria-current={active("/settings") ? "page" : undefined} data-active={active("/settings") || active("/watchlist") || active("/professors")}>
           <Settings size={16} className="mx-auto mb-0.5" />
-          More
+          Settings
         </Link>
       </nav>
       <main id="main" tabIndex={-1} className="main">

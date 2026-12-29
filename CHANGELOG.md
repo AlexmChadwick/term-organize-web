@@ -14,7 +14,7 @@ Changes since [v1.1.0-rc.1](https://github.com/AlexmChadwick/term-organize-web/t
 
 - Audit imports, saved plans and backups discard student headers and source filenames. The app reports filtered fields. Free-text searches stay out of new links and saved history.
 - The [privacy page](src/app/privacy/page.tsx) explains local storage, public catalog queries and optional Web Push. The footer links to the web source and license information.
-- A skip link, visible keyboard focus and higher dark-theme contrast improve navigation. On small screens, More includes Seat alerts and Professors.
+- A skip link, visible keyboard focus and higher dark-theme contrast improve navigation. On small screens, Settings includes Seat alerts and Professors.
 
 ### Self-hosting
 
