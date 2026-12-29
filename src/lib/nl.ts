@@ -83,11 +83,10 @@ function readBands(text: string, draft: PreferenceDraft) {
   draft.preferredTimes = [...new Set(draft.preferredTimes)].filter((band) => !draft.avoidedTimes.includes(band));
 }
 
-const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{1,2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
 // Take the entire candidate, even "11:345", so we can explain a rejected time.
 const CLOCK_CANDIDATE = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?\w*)(?![\w:])/;
 const QUALIFIER = /(?:in the morning|in the afternoon|in the evening|at night)\b/;
-const BOUND_CLOCK = "(" + CLOCK.source + ")(?: (" + QUALIFIER.source + "))?";
+const BOUND_CLOCK = "(" + CLOCK_CANDIDATE.source + ")(?: (" + QUALIFIER.source + "))?";
 const CLASS_NOUN = "(?:class(?:es)?|sections?|courses?)";
 const NEGATED = "(?:no (?:any |a )?" + CLASS_NOUN + "|nothing|not|no|" + INABILITY.source + "(?: (?:do|take|have|attend))?(?: (?:any |a )?" + CLASS_NOUN + ")?)";
 const START_CUE = NEGATED + " before|start(?:ing)? (?:after|at)|no earlier than|after";
@@ -117,7 +116,7 @@ function rangeStart(first: string, last: string): string | undefined {
 
 type ClockLimits = Pick<PreferenceDraft, "earliestStart" | "latestEnd">;
 
-function extractBounds(text: string, draft: ClockLimits): string {
+function extractBounds(text: string, draft: ClockLimits, notes?: string[]): string {
   // Consume the whole cue once so "nothing after" cannot also match "after".
   const bounds = new RegExp("\\b(?:(" + START_CUE + ")|" + END_CUE + ")\\s+" + BOUND_CLOCK, "g");
   return text.replace(bounds, (_, start: string | undefined, raw: string, qualifier?: string) => {
@@ -125,6 +124,8 @@ function extractBounds(text: string, draft: ClockLimits): string {
     if (clock) {
       if (start) draft.earliestStart ??= clock;
       else draft.latestEnd ??= clock;
+    } else if (notes) {
+      notes.push(`Skipped invalid time ${raw}.`);
     }
     // A clock limit alone does not express a preference for a whole time band.
     return ",";
@@ -200,18 +201,30 @@ interface BlockMatch {
 function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): string {
   const range = "(" + CLOCK_CANDIDATE.source + ") *(?:to|-|\\u2013|until) *(" + CLOCK_CANDIDATE.source + ")(?: (" + QUALIFIER.source + "))?";
   // Stop the name at a connector so "and Choir Tue 6-8pm" leaves prior wishes intact.
-  const label = /(?:my |the )?((?=[a-z])(?:(?!\b(?:and|or|nor|but)\b)[a-z0-9' ]){2,33}?) (?:is |meets |happens |on |from )?/;
+  const label = /(?:my |the )?((?=[a-z])(?:(?!\b(?:and|or|nor|but)\b)[a-z0-9' -]){2,33}?) (?:is |meets |happens |on |from )?/;
   const unavailable = "(?:i'm |i am |i )?(?:" + NEGATED + "|unavailable|not (?:available|free))";
-  const available = /\b(?:available|free|can (?:only )?(?:take|attend|do|have))\b/i;
+  const available = /\b(?:available|availability|free|not busy|open|prefer|want|would like|can (?:only )?(?:take|attend|do|have))\b/i;
   const event = new RegExp("\\b(?:(" + unavailable + ") (?:on )?|" + label.source + ")?(" + DAY_LIST + ") (?:class(?:es)? )?(?:from )?" + range, "gi");
-  return text.replace(event, (match, negative, name, list, first, last, period, offset) => {
+  return text.replace(event, (match, negative, name, list, first, last, period, offset, source) => {
     // Preserve positions for the second pass over weekday exclusions.
     const consumed = ",".padEnd(match.length);
-    if (!negative && (!name || available.test(name))) {
-      notes.push(name
-        ? "Cannot set availability for part of a day. No block was added for this request."
-        : "Skipped an unlabeled range. Name a commitment or say 'no classes' to block it.");
-      return consumed;
+    // Cues earlier in the same clause still count: a label restarts after a
+    // hyphen, a connector, or the length cap and would otherwise lose them.
+    const boundary = Math.max(
+      source.lastIndexOf(",", offset),
+      source.lastIndexOf(";", offset),
+      source.lastIndexOf(".", offset),
+      source.lastIndexOf("\n", offset),
+    );
+    const prefix = source.slice(boundary + 1, offset);
+    if (!negative) {
+      const availability = available.test(name ?? "") || available.test(prefix);
+      if (!name || availability) {
+        notes.push(availability
+          ? "Cannot set availability for part of a day. No block was added for this request."
+          : "Skipped an unlabeled range. Name a commitment or say 'no classes' to block it.");
+        return consumed;
+      }
     }
     const qualifier = period?.toLowerCase();
     const start = qualifier ? scheduleClock(first, qualifier) : rangeStart(first, last);
@@ -326,7 +339,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   const remaining = extractRanges(descriptionText, blocks, draft.notes);
   const globalText = extractExclusions(remaining.toLowerCase(), blocks, draft.notes);
   draft.blockedTimes = blocks.sort((a, b) => a.offset - b.offset).map(({ block }) => block);
-  const text = extractBounds(" " + globalText + " ", draft);
+  const text = extractBounds(" " + globalText + " ", draft, draft.notes);
   readBands(text, draft);
   draft.daysOff = requestedDaysOff(text);
 

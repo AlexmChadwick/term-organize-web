@@ -88,6 +88,15 @@ describe("natural language time bounds", () => {
     },
   );
 
+  it("reports a rejected global clock instead of dropping it silently", () => {
+    const { preferences, summary } = interpretPreferences("No classes before 9:345");
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.blockedTimes).toEqual([]);
+    expect(summary.join(" ")).toContain("9:345");
+  });
+
   it.each([
     ["Ideally nothing before 10 in the morning", 600],
     ["Ideally after 7 in the morning", 420],
@@ -498,6 +507,26 @@ describe("blocked time feedback", () => {
     "I can only attend classes on Tuesdays 6-8pm",
     "I'm free Tuesdays from 6 to 8 in the evening",
   ])("leaves positive availability unblocked in %s", (text) => {
+    const base = interpretPreferences("Mondays off, prefer mornings, " + restriction).preferences;
+    const { preferences, draft, offers, summary } = interpretPreferences(text, base);
+    expect(preferences).toEqual(base);
+    expect(draft.blockedTimes).toEqual([]);
+    expect(offers).toEqual([]);
+    expect(summary.join(" ")).toMatch(/cannot.*availability/i);
+    expect(preferenceRejectionBits(section("1", "CS", "3000", [2], 18, 20), preferences)).toBe(0);
+  });
+
+  it.each([
+    "My availability is Tuesdays from 6pm to 8pm",
+    "I have availability on Tuesdays from 6pm to 8pm",
+    "I can take in-person classes on Tuesdays from 6pm to 8pm",
+    "I'm available part-time on Tuesdays from 6pm to 8pm",
+    "I'm available for CS 3000 and CS 3200 Tuesdays from 6pm to 8pm",
+    "I prefer Tuesdays from 6pm to 8pm",
+    "I want classes on Tuesdays from 6pm to 8pm",
+    "I'm open Tuesdays from 6pm to 8pm",
+    "I am not busy Tuesdays from 6pm to 8pm",
+  ])("leaves reworded availability unblocked in %s", (text) => {
     const base = interpretPreferences("Mondays off, prefer mornings, " + restriction).preferences;
     const { preferences, draft, offers, summary } = interpretPreferences(text, base);
     expect(preferences).toEqual(base);
