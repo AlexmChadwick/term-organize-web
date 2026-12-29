@@ -28,7 +28,8 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           version="${tag#v}"
-          node scripts/package-release.mjs "$version"
+          npm run package:release -- "$version"
+          npm run smoke:release -- "$version"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "archive=term-organize-web-${version}.tar.gz" >> "$GITHUB_OUTPUT"
 

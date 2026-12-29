@@ -10,13 +10,22 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const root = process.cwd();
-const version = process.argv[2] ?? JSON.parse(await readFile(path.join(root, "package.json"), "utf8")).version;
+const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+const lock = JSON.parse(await readFile(path.join(root, "package-lock.json"), "utf8"));
+const version = process.argv[2] ?? manifest.version;
 
 if (typeof version !== "string" || !/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version)) {
   throw new Error(`Refusing version ${JSON.stringify(version)}.`);
 }
 
+if (manifest.version !== lock.version || manifest.version !== lock.packages[""].version ||
+    (version !== manifest.version && !version.startsWith(manifest.version + "-"))) {
+  throw new Error("Release version must match package.json and package-lock.json.");
+}
+
 const standalone = path.join(root, ".next", "standalone");
+const built = JSON.parse(await readFile(path.join(standalone, "package.json"), "utf8"));
+if (built.version !== manifest.version) throw new Error("Rebuild before packaging this version.");
 const folderName = `term-organize-web-${version}`;
 const releaseDir = path.join(root, "release");
 const stage = path.join(releaseDir, folderName);
@@ -24,13 +33,13 @@ const archive = path.join(releaseDir, `${folderName}.tar.gz`);
 
 await rm(stage, { recursive: true, force: true });
 await mkdir(releaseDir, { recursive: true });
-await cp(standalone, stage, { recursive: true });
-
-const serverJs = path.join(stage, "server.js");
-await readFile(serverJs);
-
-await cp(path.join(root, ".next", "static"), path.join(stage, ".next", "static"), { recursive: true });
-await cp(path.join(root, "public"), path.join(stage, "public"), { recursive: true });
+// Never archive the runtime data directory or environment files from a local run.
+for (const name of ["server.js", "package.json", ".next", "node_modules", "public"]) {
+  await cp(path.join(standalone, name), path.join(stage, name), {
+    recursive: true,
+    filter: (source) => source !== path.join(standalone, ".next", "cache"),
+  });
+}
 
 const dataDir = path.join(stage, "data");
 await mkdir(dataDir, { recursive: true });
@@ -52,22 +61,24 @@ console.log(archive);
 function runInstructions(releaseVersion) {
   return `# Term Organize ${releaseVersion}
 
-Next.js standalone server. The browser cannot call Banner directly, so this process proxies class search and serves the bundled catalogs from \`data/\`. It is not a static site.
+Term Organize is unofficial and is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.
 
-Source for this website: https://github.com/AlexmChadwick/term-organize-web
-Upstream app: https://github.com/AlexmChadwick/Northeastern-Term-Organize
+The Next.js server proxies public class searches and serves the bundled catalogs from \`data/\`. Read the privacy notice at /privacy and the license at /license.
+
+- [Web source](https://github.com/AlexmChadwick/term-organize-web)
+- [Upstream app](https://github.com/AlexmChadwick/Northeastern-Term-Organize)
 
 ## Run
 
-Node.js 22.
+Install Node.js 22.13 or newer. From the unpacked directory on Linux, run
 
 \`\`\`bash
-node server.js
+HOSTNAME=127.0.0.1 PORT=3000 node server.js
 \`\`\`
 
-Open http://127.0.0.1:3000. \`PORT\` changes the port (\`PORT=43123 node server.js\`).
+Open http://127.0.0.1:3000. Set HOSTNAME and PORT for your host. Use HTTPS for remote browsers.
 
-The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. It creates \`data/built/\` for catalogs it downloads later.
+The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. Allow one long-running process to write to a private, persistent \`data/built/\` directory for catalogs and optional subscriptions. Keep that directory out of the web root.
 
 Closed-browser seat alerts stay off until \`VAPID_PUBLIC_KEY\`, \`VAPID_PRIVATE_KEY\`, and \`VAPID_SUBJECT\` are set.
 `;

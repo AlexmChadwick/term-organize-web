@@ -9,7 +9,10 @@
   "scripts": {
     "dev": "next dev --port 43123",
     "build": "next build",
-    "start": "next start --port 43123",
+    "postbuild": "node scripts/prepare-standalone.mjs",
+    "start": "node scripts/start.mjs",
+    "package:release": "node scripts/package-release.mjs",
+    "smoke:release": "node scripts/smoke-release.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
