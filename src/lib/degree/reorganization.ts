@@ -7,11 +7,11 @@
 
 import { planCourseRows, planEquivalences, statusOf } from "../degree-logic";
 import { CourseEquivalences } from "../equivalences";
-import { keyId, referencedCourses, type CourseKey, type Requisite } from "../models";
+import { keyId, referencedCourses, termApproximateWindow, type CourseKey, type Requisite } from "../models";
 import { termCredits, termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements } from "../requirements";
 import { alternatives, type Candidate, type Replacement } from "./alternatives";
 import { countedChecks, findMilestone, ruleResults, runDegreeAudit, statusIsSatisfied, type DegreeAudit, type DegreeMilestone } from "./audit";
-import { assessPlan, bannerCode, combinationFits, COOP_CLASS_CREDITS, hasEnded, isCoop, MAX_TERM_CREDITS, semesterName, type Catalogs, type SemesterReport } from "./feasibility";
+import { assessPlan, bannerCode, combinationFits, COOP_CLASS_CREDITS, hasEnded, hasStarted, isCoop, MAX_TERM_CREDITS, semesterName, type Catalogs, type SectionTime, type SemesterReport } from "./feasibility";
 import type { DegreeCourseAttributes } from "./nupath";
 import { OfferingHistory, stableTermID, type OfferingHistoryJSON } from "./reordering";
 
@@ -45,6 +45,19 @@ function chronological(a: DegreePlanTerm, b: DegreePlanTerm) {
 
 function label(row: DegreePlanCourse) {
   return row.key ? keyId(row.key) : row.label;
+}
+
+/**
+ * Sessions whose approximate windows overlap cannot sequence a prerequisite.
+ * Summer A and Summer B of one year are consecutive sessions; full Summer overlaps both.
+ */
+function concurrentTerms(a: DegreePlanTerm, b: DegreePlanTerm): boolean {
+  if (termSortKey(a) === termSortKey(b)) return true;
+  const first = termApproximateWindow(bannerCode(a));
+  const second = termApproximateWindow(bannerCode(b));
+  if (!first || !second || first.start > second.end || second.start > first.end) return false;
+  const pair = [a.season, b.season].sort().join("+");
+  return a.year !== b.year || pair !== "summerA+summerB";
 }
 
 /** Preview and commit use the same operation. Reject a stale selection as a unit. */
@@ -83,20 +96,23 @@ function newTerm(season: PlanSeason, year: number): DegreePlanTerm {
   return { id: stableTermID(`degree-plan-term-${season}-${year}`), season, year, courses: [] };
 }
 
-function additionalTerms(first: DegreePlanTerm, last: DegreePlanTerm, now: number) {
+function additionalTerms(first: DegreePlanTerm, last: DegreePlanTerm, now: number, taken: ReadonlySet<string>) {
   const summers: DegreePlanTerm[] = [];
   const later: DegreePlanTerm[] = [];
+  // Absent fall and spring semesters inside the planned range are tried before a delay.
+  const gaps: DegreePlanTerm[] = [];
   const seasons: PlanSeason[] = ["spring", "summerA", "summerFull", "summerB", "fall"];
   for (let year = first.year; later.length < 8; year++) {
     for (const season of seasons) {
       const term = newTerm(season, year);
-      if (chronological(term, first) < 0 || hasEnded(term, now)) continue;
+      if (chronological(term, first) < 0 || hasEnded(term, now) || hasStarted(term, now)) continue;
       if (season.startsWith("summer")) summers.push(term);
       if (chronological(term, last) > 0 && season !== "summerFull") later.push(term);
+      else if (chronological(term, last) < 0 && (season === "fall" || season === "spring") && !taken.has(bannerCode(term))) gaps.push(term);
       if (later.length === 8) break;
     }
   }
-  return { summers, later };
+  return { summers, later, gaps };
 }
 
 function preservesAudit(base: DegreeAudit, next: DegreeAudit) {
@@ -152,32 +168,39 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   const equivalences = planEquivalences(plan, new CourseEquivalences(input.equivalences));
   const reports = assessPlan(plan, catalogs, history, now);
   if (reports.some((r) => r.incomplete)) return { kind: "limit" };
-  const existing = plan.terms.filter((term) => !hasEnded(term, now));
-  const past = plan.terms.filter((term) => !existing.includes(term));
+  const upcoming = plan.terms.filter((term) => !hasEnded(term, now));
+  // A semester already under way keeps its rows fixed and is not a destination.
+  const active = upcoming.filter((term) => !hasStarted(term, now));
+  const started = upcoming.filter((term) => hasStarted(term, now));
+  const past = plan.terms.filter((term) => hasEnded(term, now));
   const completed = new Set([...plan.completed, ...past.flatMap((t) => t.courses)].filter((r) => r.key).map(label));
   const problemIDs = new Set(reports.flatMap((report) => report.coursesToMove));
 
   // A pending course might still be placed before a dependent. Check again
   // with no pending rows at every leaf, including all the fixed courses.
+  // A prerequisite counts only when its term ends before the dependent's term
+  // starts; overlapping sessions such as full Summer are concurrent, not sequential.
   function missing(terms: DegreePlanTerm[], pending: string[] = []) {
-    const taken = new Set([...completed, ...pending]);
+    const taken: { label: string; term: DegreePlanTerm | null }[] = [...completed, ...pending].map((name) => ({ label: name, term: null }));
     const ids: string[] = [];
     for (const term of terms) {
-      const concurrent = new Set(taken);
+      const available = new Set(taken.filter((t) => !t.term || (termSortKey(t.term) < termSortKey(term) && !concurrentTerms(t.term, term))).map((t) => t.label));
+      const concurrent = new Set(available);
+      for (const t of taken) if (t.term && concurrentTerms(t.term, term)) concurrent.add(t.label);
       for (const row of term.courses) if (row.key) concurrent.add(label(row));
       for (const row of term.courses) {
         if (!row.key || isCoop(row)) continue;
         const facts = requisites.get(label(row));
-        if (statusOf(facts?.prereqs, taken, equivalences).kind === "missing"
+        if (statusOf(facts?.prereqs, available, equivalences).kind === "missing"
           || statusOf(facts?.coreqs, concurrent, equivalences).kind === "missing") ids.push(row.id);
       }
-      for (const row of term.courses) if (row.key) taken.add(label(row));
+      for (const row of term.courses) if (row.key) taken.push({ label: label(row), term });
     }
     return ids;
   }
-  for (const id of missing(existing)) problemIDs.add(id);
+  for (const id of missing(upcoming)) problemIDs.add(id);
   if (!problemIDs.size) return { kind: "unchanged" };
-  const planned = existing.flatMap((home) => home.courses.map((row) => ({ row, home })));
+  const planned = active.flatMap((home) => home.courses.map((row) => ({ row, home })));
   const eligible = planned.filter(({ row }) => row.key && !isCoop(row));
   const moving = new Set(eligible.filter(({ row }) => problemIDs.has(row.id)).map(({ row }) => row.id));
   if (!moving.size) return { kind: "unavailable" };
@@ -193,7 +216,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     }
   }
   const items: Item[] = eligible.filter(({ row }) => moving.has(row.id));
-  const fixed = existing.map((t) => ({ ...t, courses: t.courses.filter((r) => !moving.has(r.id)) }));
+  const fixed = active.map((t) => ({ ...t, courses: t.courses.filter((r) => !moving.has(r.id)) }));
   const attributes = { ...input.attributes, nupaths: new Map(input.attributes.nupaths) };
   for (const [code, candidate] of candidates) {
     if (!attributes.nupaths.has(code)) attributes.nupaths.set(code, new Set(candidate.attributes));
@@ -202,29 +225,39 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   const milestone = requirements && findMilestone(plan, requirements, equivalences, input.attributes);
   const originalFinish = finishTerm(plan, milestone);
   const choices = audit ? items.map((item) => alternatives(item.row, audit, candidates)) : [];
-  const first = existing[0]!;
-  const last = existing[existing.length - 1]!;
-  const { summers, later } = additionalTerms(first, last, now);
+  const first = active[0]!;
+  const last = active[active.length - 1]!;
+  const { summers, later, gaps } = additionalTerms(first, last, now, codes);
 
   function offered(row: DegreePlanCourse, term: DegreePlanTerm) {
     const catalog = catalogs.get(bannerCode(term));
     return catalog ? !!catalog.get(label(row))?.length : history.isLikelyOffered(row.key!, term.season) !== false;
   }
 
-  function fits(term: DegreePlanTerm) {
-    if (term.courses.some(isCoop)) {
-      if (term.courses.reduce((sum, r) => sum + (isCoop(r) ? 0 : r.credits), 0) > COOP_CLASS_CREDITS) return false;
-    } else if (termCredits(term) > MAX_TERM_CREDITS) return false;
-    const catalog = catalogs.get(bannerCode(term));
-    if (!catalog) return true;
-    const groups = term.courses.filter((r) => r.key).map((r) => catalog.get(label(r)) ?? []);
-    return combinationFits(groups) === true;
+  function fits(term: DegreePlanTerm, context: DegreePlanTerm[]) {
+    // Overlapping sessions share one credit load and one set of meeting times.
+    const group = context.filter((t) => t.id === term.id || concurrentTerms(term, t));
+    const courses = group.flatMap((t) => t.courses);
+    if (courses.some(isCoop)) {
+      if (courses.reduce((sum, r) => sum + (isCoop(r) ? 0 : r.credits), 0) > COOP_CLASS_CREDITS) return false;
+    } else if (group.reduce((sum, t) => sum + termCredits(t), 0) > MAX_TERM_CREDITS) return false;
+    const sections: SectionTime[][] = [];
+    for (const t of group) {
+      const catalog = catalogs.get(bannerCode(t));
+      if (!catalog) continue;
+      for (const r of t.courses) {
+        if (!r.key || isCoop(r)) continue;
+        const listed = catalog.get(label(r));
+        if (listed?.length) sections.push(listed);
+      }
+    }
+    return combinationFits(sections) === true;
   }
 
   // Fixed rows cannot be repaired by adding more courses to their semester.
   for (const term of fixed) {
-    if (term.courses.some((r) => r.key && !offered(r, term))) return { kind: "unavailable" };
-    if (term.courses.some(isCoop) && !fits(term)) return { kind: "unavailable" };
+    if (term.courses.some((r) => r.key && !isCoop(r) && !offered(r, term))) return { kind: "unavailable" };
+    if (term.courses.some(isCoop) && !fits(term, [...started, ...fixed])) return { kind: "unavailable" };
   }
 
   function review(changes: Change[], limit: number): SearchResult | null {
@@ -245,9 +278,22 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
         : chronological(finish, originalFinish) === 0 ? ", the same as now" : "";
       outcome = `${subject} ${semesterName(finish)}${comparison}.`;
     }
-    const prereq = late && requisites.get(label(late.replacement?.row ?? late.row))?.prereqs;
+    const lateRow = late?.replacement?.row ?? late?.row;
+    const prereq = late && lateRow ? requisites.get(label(lateRow))?.prereqs : null;
     const needed = prereq && referencedCourses(prereq).find((key) => planned.some(({ row }) => label(row) === keyId(key)));
-    const constraint = needed && late ? `${label(late.replacement?.row ?? late.row)} needs ${keyId(needed)} in an earlier semester.` : late?.reason;
+    let constraint = late?.reason;
+    if (late && lateRow && needed && originalFinish) {
+      // Blame the prerequisite only when it is still unmet at the original finish term.
+      const finishStart = termApproximateWindow(bannerCode(originalFinish))?.start ?? Infinity;
+      const taken = new Set(completed);
+      for (const term of next.terms) {
+        if ((termApproximateWindow(bannerCode(term))?.end ?? -Infinity) >= finishStart) continue;
+        for (const row of term.courses) if (row.key) taken.add(label(row));
+      }
+      if (statusOf(prereq, taken, equivalences).kind === "missing") {
+        constraint = `${label(lateRow)} needs ${keyId(needed)} in an earlier semester.`;
+      }
+    }
     const delay = delayed ? `${constraint ?? "The remaining courses need more time."} No earlier arrangement was found.` : null;
     const uncertain = new Set<string>();
     for (const term of next.terms) {
@@ -266,7 +312,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   // list the original semester first, then existing semesters before new ones.
   let remaining = nodeLimit;
   function search(variant: Item[], slots: DegreePlanTerm[], limit: number): SearchResult | null {
-    const terms = [...slots].sort(chronological);
+    const terms = [...started, ...slots].sort(chronological);
     const order = variant.map((item) => {
       const row = item.replacement?.row ?? item.row;
       const domain = slots.filter((t) => offered(row, t)).sort((a, b) =>
@@ -296,7 +342,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
         if (cost > budget) continue;
         assigned.set(item.row.id, term);
         term.courses.push(row);
-        const found = fits(term) && !missing(terms, pending).length ? visit(index + 1, budget - cost) : null;
+        const found = fits(term, terms) && !missing(terms, pending).length ? visit(index + 1, budget - cost) : null;
         term.courses.pop();
         assigned.delete(item.row.id);
         if (found) return found;
@@ -310,7 +356,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     return null;
   }
 
-  const slots = [...fixed];
+  const slots = [...fixed, ...gaps];
   for (const extra of [null, ...later]) {
     if (extra) slots.push(extra);
     const limit = termSortKey(extra ?? originalFinish ?? last);

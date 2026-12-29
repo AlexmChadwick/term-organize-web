@@ -91,4 +91,24 @@ describe("DegreePlanFeasibility", () => {
     expect(hasEnded(spring, Date.parse("2027-05-01T03:59:59Z"))).toBe(false);
     expect(hasEnded(spring, Date.parse("2027-05-01T04:00:00Z"))).toBe(true);
   });
+
+  it("never checks a co-op row against the catalog or the offering history", () => {
+    const rows = [course("COOP 3945", 0), course("CS 4100")];
+    const sections = new Map([["CS 4100", [section("1")]], ["CS 3386", [section("2", 2)]]]);
+    const catalogs = new Map([["202730", sections]]);
+    const [report] = assessPlan({ ...plan, terms: [{ ...spring, courses: rows }] }, catalogs, history, now);
+    expect(report.problems).toEqual([]);
+    // The co-op credit limit still applies to the classes alongside it.
+    const heavy = [course("COOP 3945", 0), course("CS 4100"), course("CS 3386", 2)];
+    const [over] = assessPlan({ ...plan, terms: [{ ...spring, courses: heavy }] }, catalogs, history, now);
+    expect(over.problems.map((p) => p.kind)).toEqual(["coop"]);
+    // Checked history without the co-op row is not a prediction either.
+    const coopHistory = OfferingHistory.fromJSON({
+      checkedTerms: ["202710", "202630"],
+      checkedKeys: ["COOP 3945", "CS 4100"],
+      offered: { "COOP 3945": [], "CS 4100": ["202630"] },
+    });
+    const [predicted] = assessPlan({ ...plan, terms: [{ ...spring, courses: rows }] }, new Map(), coopHistory, now);
+    expect(predicted.problems).toEqual([]);
+  });
 });

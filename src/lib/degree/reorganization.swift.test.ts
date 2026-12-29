@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dayMask, reqCourse } from "../models";
 import type { DegreePlanTerm, PlanSeason, ProgramRequirements, RequirementRule } from "../requirements";
 import { gatherCandidates } from "./alternatives";
+import type { SectionTime } from "./feasibility";
 import { courseAttributes, EMPTY_ATTRIBUTES } from "./nupath";
 import { applyChanges, reorganize, type ReorganizationInput } from "./reorganization";
 import { course, emptyPlan, key, program, term, year } from "./swift-fixtures";
@@ -28,12 +29,12 @@ function required(...codes: string[]) {
   })));
 }
 
-function input(terms: DegreePlanTerm[], offered: Record<string, string[]>, requirements: ProgramRequirements | null = null): ReorganizationInput {
+function input(terms: DegreePlanTerm[], offered: Record<string, string[]>, requirements: ProgramRequirements | null = null, now = 1_750_000_000_000, checkedTerms?: string[]): ReorganizationInput {
   const plan = { ...emptyPlan(), terms };
   return {
-    plan, now: 1_750_000_000_000, catalogs: new Map(), requisites: new Map(), equivalences: [], requirements,
+    plan, now, catalogs: new Map(), requisites: new Map(), equivalences: [], requirements,
     attributes: EMPTY_ATTRIBUTES, candidates: gatherCandidates(plan, requirements, EMPTY_ATTRIBUTES, new Map()),
-    history: { checkedTerms: [...fall, ...spring, ...summer].sort().reverse(), checkedKeys: Object.keys(offered), offered },
+    history: { checkedTerms: checkedTerms ?? [...fall, ...spring, ...summer].sort().reverse(), checkedKeys: Object.keys(offered), offered },
   };
 }
 
@@ -138,7 +139,12 @@ describe("DegreePlanReorganization", () => {
       ctx.candidates = gatherCandidates(ctx.plan, req, ctx.attributes, courses);
       expect([...ctx.candidates.keys()]).toEqual(["CS 4100"]);
       const found = propose(ctx);
-      expect(found.proposed.terms[0].courses[0]).toMatchObject({ label: "CS 4100", credits: 4, creditLow: 2, creditHigh: 4 });
+      if (kind.type === "choose") {
+        expect(found.proposed.terms[0].courses[0]).toMatchObject({ label: "CS 4100", credits: 2, creditLow: 2, creditHigh: 4 });
+      } else {
+        // The low end of the range no longer satisfies the four-hour elective, so the course moves instead.
+        expect(found.codes).toEqual([[], ["CS 3000"]]);
+      }
     }
   });
 
@@ -195,5 +201,87 @@ describe("DegreePlanReorganization", () => {
     expect(reorganize(ctx).kind).toBe("unavailable");
     ctx.plan.terms.push(semester("fall", []));
     expect(reorganize(ctx).kind).toBe("invalid");
+  });
+
+  it("never treats a co-op row as missing from a catalog or its offering history", () => {
+    const offered = { "COOP 3945": [], "CS 3386": fall, "CS 4100": spring };
+    const terms = () => {
+      const coop = semester("spring", ["COOP 3945"]);
+      coop.courses[0].credits = 0;
+      return [coop, semester("fall", ["CS 3386", "CS 4100"])];
+    };
+    // A loaded catalog without the co-op row must not block a move in another semester.
+    const cataloged = input(terms(), offered);
+    cataloged.catalogs.set("202730", new Map([["CS 4100", [{ crn: "1", weekly: [] }]]]));
+    expect(propose(cataloged).codes).toEqual([["COOP 3945", "CS 4100"], ["CS 3386"]]);
+    // Checked history without the co-op row is not a prediction either.
+    expect(propose(input(terms(), offered)).codes).toEqual([["COOP 3945", "CS 4100"], ["CS 3386"]]);
+  });
+
+  it("does not sequence prerequisites across overlapping summer sessions", () => {
+    // History says nothing is offered anywhere; the catalogs pin the summer 2027 sessions.
+    const checked = ["202730", "202740", "202750", "202760", "202810", "202830", "202840", "202850", "202860"];
+    const summerContext = (sessions: Record<string, string[]>) => {
+      const ctx = input([semester("spring", ["CS 3500", "CS 4500"])], { "CS 3500": [], "CS 4500": [] }, null, 1_750_000_000_000, checked);
+      ctx.requisites.set("CS 4500", { prereqs: reqCourse(key("CS 3500")) });
+      for (const [code, courses] of Object.entries(sessions)) {
+        const sections = new Map<string, SectionTime[]>();
+        courses.forEach((id, index) => sections.set(id, [{ crn: `${code}-${index}`, weekly: [] }]));
+        ctx.catalogs.set(code, sections);
+      }
+      return ctx;
+    };
+    const both = ["CS 3500", "CS 4500"];
+    // Summer A and full Summer both start in May, so A then full cannot meet a prerequisite.
+    expect(reorganize(summerContext({ "202730": [], "202740": both, "202750": both, "202760": [] })).kind).toBe("unavailable");
+    // Full Summer overlaps Summer B, so full then B cannot either.
+    expect(reorganize(summerContext({ "202730": [], "202740": [], "202750": both, "202760": both })).kind).toBe("unavailable");
+    // Summer A then Summer B are consecutive sessions and do work.
+    const found = propose(summerContext({ "202730": [], "202740": both, "202750": [], "202760": both }));
+    expect(found.codes).toEqual([[], ["CS 3500"], ["CS 4500"]]);
+    expect(found.proposed.terms.map((t) => t.season)).toEqual(["spring", "summerA", "summerB"]);
+  });
+
+  it("keeps a semester that is under way fixed and out of the destinations", () => {
+    const now = Date.parse("2026-12-10T12:00:00Z");
+    const ctx = input([semester("fall", ["CS 3000"], 2026), semester("spring", ["CS 3386"]), semester("fall", ["CS 4100"])],
+      { "CS 3000": fall, "CS 3386": fall, "CS 4100": fall }, null, now);
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 3000"], [], ["CS 4100", "CS 3386"]]);
+    expect(found.changes[0].to.year).toBe(2027);
+    expect(found.delay).toBeNull();
+  });
+
+  it("blames a delay on the real cause when the prerequisite is already met", () => {
+    const heavy = semester("fall", ["CS 6000"], 2027);
+    heavy.courses[0].credits = 20;
+    const ctx = input([semester("spring", ["CS 3500"]), heavy, semester("spring", ["CS 4500"], 2028)],
+      { "CS 3500": spring, "CS 6000": fall, "CS 4500": fall });
+    ctx.requisites.set("CS 4500", { prereqs: reqCourse(key("CS 3500")) });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 3500"], ["CS 6000"], [], ["CS 4500"]]);
+    expect(found.delay).toContain("CS 4500 has only been offered in fall");
+    expect(found.delay).not.toContain("needs CS 3500");
+  });
+
+  it("tries an absent spring semester inside the plan before proposing a delay", () => {
+    const ctx = input([semester("fall", ["CS 3500"], 2027), semester("fall", ["CS 4100"], 2028)],
+      { "CS 3500": spring, "CS 4100": fall });
+    const found = propose(ctx);
+    expect(found.delay).toBeNull();
+    expect(found.codes).toEqual([[], ["CS 3500"], ["CS 4100"]]);
+    expect(found.proposed.terms.map((t) => `${t.season} ${t.year}`)).toEqual(["fall 2027", "spring 2028", "fall 2028"]);
+  });
+
+  it("prices a variable-credit replacement at Banner's default hours or the low end", () => {
+    const range = { subject: "CS", lowest: 4000, highest: 4999, except: [], label: "CS electives" };
+    const req = programWith([{ id: "elective", label: "Electives", notes: [], kind: { type: "choose" as const, count: 1, options: [], ranges: [range] } }]);
+    const courses = new Map([
+      ["CS 4100", { ...key("CS 4100"), title: "CS 4100", description: "", minCredits: 2, maxCredits: 6, defaultCredits: 4, attributes: [], postreqs: [], specialTopics: false, detailsLoaded: true }],
+      ["CS 4501", { ...key("CS 4501"), title: "CS 4501", description: "", minCredits: 1, maxCredits: 5, attributes: [], postreqs: [], specialTopics: false, detailsLoaded: true }],
+    ]);
+    const found = gatherCandidates({ ...emptyPlan(), terms: [semester("spring", ["CS 3000"])] }, req, EMPTY_ATTRIBUTES, courses);
+    expect(found.get("CS 4100")).toMatchObject({ credits: 4, creditLow: 2, creditHigh: 6 });
+    expect(found.get("CS 4501")).toMatchObject({ credits: 1, creditLow: 1, creditHigh: 5 });
   });
 });

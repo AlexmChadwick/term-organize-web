@@ -26,6 +26,13 @@ export function hasEnded(term: DegreePlanTerm, now: number): boolean {
   return (termApproximateWindow(bannerCode(term))?.end ?? Infinity) < now;
 }
 
+/** Add-period allowance: a term that started this recently can still be joined. */
+const ADD_PERIOD_MS = 14 * 86_400_000;
+
+export function hasStarted(term: DegreePlanTerm, now: number): boolean {
+  return (termApproximateWindow(bannerCode(term))?.start ?? -Infinity) + ADD_PERIOD_MS <= now;
+}
+
 export function isCoop(row: DegreePlanCourse): boolean {
   return row.key?.subject === "COOP" || /co-?op\s+(?:work\s+)?experience|cooperative\s+education/i.test(row.title);
 }
@@ -122,7 +129,8 @@ export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history
   const groups: Group[] = [];
   let source: SemesterReport["source"] = catalog ? "catalog" : "history";
   for (const row of term.courses) {
-    if (!row.key) continue;
+    // Co-op work experience has no sections in the catalogs; its offering is never checked.
+    if (!row.key || isCoop(row)) continue;
     const label = keyId(row.key);
     if (catalog) {
       const sections = catalog.get(label);

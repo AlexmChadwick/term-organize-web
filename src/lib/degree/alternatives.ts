@@ -7,6 +7,7 @@
 
 import { planCourseRows } from "../degree-logic";
 import { courseKeyOf, keyId, type Course, type CourseKey } from "../models";
+import { defaultChosenCredits } from "../variable-credits";
 import {
   applicableSections, listedCourses, rangeContains, ruleDisplayLabel, ruleTitle,
   type DegreePlan, type DegreePlanCourse, type ProgramRequirements,
@@ -44,7 +45,8 @@ export function gatherCandidates(
     const course = courses.get(id);
     result.set(id, {
       key, title: course?.title || titles[id] || id,
-      credits: course?.maxCredits ?? 4,
+      // Match a hand-added row: Banner's default hours, else the low end of the range.
+      credits: course ? defaultChosenCredits({ low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits }) : 4,
       ...(course && course.minCredits < course.maxCredits ? { creditLow: course.minCredits, creditHigh: course.maxCredits } : {}),
       attributes: course?.attributes ?? [...(attributes.nupaths.get(id) ?? [])],
     });
