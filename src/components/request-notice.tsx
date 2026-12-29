@@ -7,12 +7,15 @@ export function RequestNotice({
   retry,
   label,
   pending = false,
+  background = false,
 }: {
   message: string;
   retry: () => void;
   label: string;
   pending?: boolean;
+  background?: boolean;
 }) {
+  const [attempt, setAttempt] = useState(0);
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     if (!pending) return;
@@ -21,7 +24,9 @@ export function RequestNotice({
       window.clearTimeout(timer);
       setSlow(false);
     };
-  }, [pending, message]);
+  }, [pending, message, attempt]);
+
+  if (pending && background && !slow) return null;
 
   return (
     <div className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
@@ -29,7 +34,16 @@ export function RequestNotice({
         {message}{pending && slow ? " This is taking longer than usual. You can wait or retry." : null}
       </p>
       {!pending || slow ? (
-        <button className="btn" type="button" onClick={retry}>{label}</button>
+        <button
+          className="btn"
+          type="button"
+          onClick={() => {
+            setAttempt((value) => value + 1);
+            retry();
+          }}
+        >
+          {label}
+        </button>
       ) : null}
     </div>
   );

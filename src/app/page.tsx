@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 
 export default function HomePage() {
-  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready } = useApp();
+  const { index, user, updateUser, plan, termCode, ready } = useApp();
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const subjects = index ? popularSubjects(index, 8) : [];
@@ -40,7 +40,6 @@ export default function HomePage() {
             Search
           </button>
         </form>
-        {catalogStatus === "ready" && catalogDetail ? <p className="mt-3 text-sm text-muted">{catalogDetail}</p> : null}
       </section>
 
       {ready && !user.preferences.hasCompletedOnboarding ? (
@@ -58,11 +57,6 @@ export default function HomePage() {
             Got it
           </button>
         </section>
-      ) : null}
-
-      {!index && catalogStatus === "error" ? <p role="alert" className="state text-bad">{catalogError ?? "The catalog did not load. Refresh the page."}</p> : null}
-      {!index && catalogStatus !== "error" ? (
-        <p role="status" className="state text-muted">{catalogStatus === "building" ? (catalogDetail ?? "Downloading every section of this term from Banner…") : "Loading the catalog…"}</p>
       ) : null}
 
       {index ? (

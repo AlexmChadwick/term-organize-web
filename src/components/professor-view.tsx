@@ -6,14 +6,15 @@ import { courseColorAt, distinctCourseColorIndexes, instructorDisplayName, keyId
 import Link from "next/link";
 
 export function ProfessorView({ name }: { name: string }) {
-  const { index, termCode, user } = useApp();
-  if (!index) return <p className="state text-muted">Loading this professor’s sections…</p>;
+  const { index, termCode, user, retryCatalog } = useApp();
+  if (!index) return <h1 className="text-3xl font-semibold tracking-tight">{instructorDisplayName(name)}</h1>;
   const person = index.instructors.find((item) => item.name === name || instructorDisplayName(item.name) === name);
   if (!person) {
     return (
       <div className="card p-5">
         <h1 className="text-2xl font-semibold">Professor not in this snapshot</h1>
-        <p className="mt-2 text-muted">Try the directory search. Names come from Banner’s section list.</p>
+        <p role="status" className="mt-2 text-muted">Try the directory search. Names come from Banner’s section list.</p>
+        <button className="btn mt-3 mr-3" type="button" onClick={retryCatalog}>Retry professor lookup</button>
         <Link className="mt-3 inline-block underline" href="/professors">
           All professors
         </Link>

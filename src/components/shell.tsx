@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { RequestNotice } from "@/components/request-notice";
 import { useApp } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { Bell, CalendarDays, DoorOpen, GraduationCap, Moon, Search, Settings, Sun, Users } from "lucide-react";
@@ -45,6 +46,7 @@ export function Shell({ children }: { children: ReactNode }) {
             Term
           </label>
           <select id="term-select" className="select term-select py-2 text-sm" value={termCode} onChange={(event) => setTermCode(event.target.value)}>
+            {!terms.some((term) => term.code === termCode) ? <option value={termCode}>{termCode}</option> : null}
             {terms.map((term) => (
               <option key={term.code} value={term.code}>
                 {term.name}
@@ -61,9 +63,14 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
-      <main className="main">{children}</main>
+      <main className="main">
+        <div className="grid gap-3 empty:hidden mb-4">
+          <CatalogNotices />
+        </div>
+        {children}
+      </main>
       <p className="footer-note">
-        {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
+        Unofficial. {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
         {index ? ` · ${index.courses.length.toLocaleString()} courses in this snapshot` : ""}.{" "}
         <Link href="/legal" className="underline">
           About and license
@@ -86,5 +93,54 @@ export function Shell({ children }: { children: ReactNode }) {
         </Link>
       </nav>
     </div>
+  );
+}
+
+function CatalogNotices() {
+  const { catalogStatus, catalogError, index, offline, retryCatalog, retryTerms, termsStatus } = useApp();
+  const snapshot = index ? " Showing the last available snapshot. Seats may be out of date." : "";
+  if (offline) {
+    return (
+      <RequestNotice
+        message={`You're offline. Reconnect to update the catalog and live seats.${snapshot}`}
+        label="Retry connection"
+        retry={() => { retryTerms(); retryCatalog(); }}
+      />
+    );
+  }
+
+  const failed = catalogStatus === "empty" || catalogStatus === "error";
+  const message = {
+    empty: "The catalog is empty for this term. Retry or choose another term.",
+    error: catalogError,
+    loading: index ? "Checking for catalog updates..." : "Loading the course catalog...",
+    building: "Downloading this term's sections from Banner...",
+    details: "Loading course descriptions and restrictions from Banner...",
+    ready: "",
+  }[catalogStatus];
+
+  return (
+    <>
+      {message ? (
+        <RequestNotice
+          message={message + (failed ? snapshot : "")}
+          pending={!failed}
+          background={!!index && catalogStatus !== "building"}
+          label="Retry catalog"
+          retry={retryCatalog}
+        />
+      ) : null}
+      {termsStatus !== "ready" ? (
+        <RequestNotice
+          pending={termsStatus === "loading"}
+          background
+          message={termsStatus === "error"
+            ? "Banner is unavailable. The term list may be incomplete. You can still choose a bundled term."
+            : "Checking Banner for more terms..."}
+          label="Retry term list"
+          retry={retryTerms}
+        />
+      ) : null}
+    </>
   );
 }

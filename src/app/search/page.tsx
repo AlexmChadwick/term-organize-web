@@ -16,7 +16,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 function SearchScreen() {
   const params = useSearchParams();
   const router = useRouter();
-  const { index, catalogStatus, catalogDetail, catalogError, rememberSearch, user, updateUser, termCode } = useApp();
+  const { index, rememberSearch, user, updateUser, termCode } = useApp();
   const search = useRef<HTMLInputElement>(null);
   const initial = params.get("q") ?? "";
   const [text, setText] = useState(initial);
@@ -256,11 +256,6 @@ function SearchScreen() {
           </Button>
         </div>
       ) : null}
-
-      {catalogStatus === "loading" && !index ? <p role="status" className="state text-muted">Loading the catalog…</p> : null}
-      {catalogStatus === "building" ? <p role="status" className="state text-muted">{catalogDetail ?? "Downloading every section of this term from Banner…"}</p> : null}
-      {catalogStatus === "ready" && catalogDetail ? <p className="text-sm text-muted">{catalogDetail}</p> : null}
-      {catalogStatus === "error" ? <p role="alert" className="state text-bad">{catalogError ?? "The catalog did not load. Refresh the page."}</p> : null}
 
       {!text.trim() && searchFilterCount(filters) === 0 ? (
         <div className="grid gap-3">

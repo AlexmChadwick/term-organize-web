@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 export default function RoomsPage() {
-  const { index, termCode } = useApp();
+  const { index, termCode, retryCatalog } = useApp();
   const now = momentFromDate(new Date());
   const [date, setDate] = useState(() => {
     const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -25,7 +25,7 @@ export default function RoomsPage() {
     return filterBuildings(rows, query).filter((row) => (onlyFree ? row.free.length > 0 : true));
   }, [index, moment, query, onlyFree]);
 
-  if (!index) return <p className="state text-muted">Loading rooms from the catalog…</p>;
+  if (!index) return <h1 className="text-3xl font-semibold tracking-tight">Free rooms</h1>;
 
   return (
     <div className="grid gap-4">
@@ -90,7 +90,12 @@ export default function RoomsPage() {
           </li>
         ))}
       </ul>
-      {!buildings.length ? <p className="state text-muted">No rooms match. Try another time or clear the building filter.</p> : null}
+      {!index.buildings.length ? (
+        <div>
+          <p role="status">No classroom locations are listed for this term.</p>
+          <button className="btn mt-3" type="button" onClick={retryCatalog}>Retry rooms</button>
+        </div>
+      ) : !buildings.length ? <p role="status" className="state text-muted">No rooms match. Try another time or clear the building filter.</p> : null}
     </div>
   );
 }

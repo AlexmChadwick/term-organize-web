@@ -28,7 +28,7 @@ import { useMemo, useRef, useState } from "react";
 
 export default function SchedulePage() {
   const app = useApp();
-  const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode, catalogStatus, catalogDetail, catalogError } = app;
+  const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode } = app;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
   const [message, setMessage] = useState<string | null>(null);
@@ -136,17 +136,7 @@ export default function SchedulePage() {
     });
   }
 
-  if (!index) {
-    return (
-      <p className="text-muted">
-        {catalogStatus === "building"
-          ? (catalogDetail ?? "Downloading every section of this term from Banner…")
-          : catalogStatus === "error"
-            ? (catalogError ?? "The catalog did not load.")
-            : "Loading the catalog for the schedule builder…"}
-      </p>
-    );
-  }
+  if (!index) return <h1 className="text-3xl font-semibold tracking-tight">Schedule</h1>;
 
   const prefs = active?.preferences ?? emptyPreferences();
   const hours = { start: user.preferences.calendarStartHour, end: user.preferences.calendarEndHour };
