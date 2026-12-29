@@ -69,11 +69,13 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME}"
           version="${{ steps.package.outputs.version }}"
-          notes=$(printf '%s\n\n%s\n\n%s\n' \
-            "Draft build of Term Organize web ${version}." \
-            "Unpack term-organize-web-${version}.tar.gz and run node server.js. See RUN.md in the archive." \
-            "Check the archive with SHA256SUMS and SHA256SUMS.asc.")
-          args=(release create "$tag" --draft --title "$tag" --notes "$notes")
+          args=(release create "$tag" --draft --verify-tag --title "$tag")
+          notes="docs/RELEASE_NOTES_${version}.md"
+          if [[ -f "$notes" ]]; then
+            args+=(--notes-file "$notes")
+          else
+            args+=(--notes "Term Organize web ${version} is unofficial and is not affiliated with Northeastern University or Sandbox. Verify SHA256SUMS.asc and SHA256SUMS before extracting the archive. See RUN.md for setup.")
+          fi
           if [[ "$tag" == *-rc* ]]; then
             args+=(--prerelease)
           fi
