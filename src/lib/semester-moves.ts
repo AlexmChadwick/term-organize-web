@@ -16,10 +16,10 @@ import {
   type ReorderSuggestion,
 } from "@/lib/degree/reordering";
 import { CourseEquivalences } from "@/lib/equivalences";
-import type { CourseKey, CourseSection } from "@/lib/models";
+import type { CourseKey } from "@/lib/models";
 import { keyId, sameKey } from "@/lib/models";
 import { sortPlanTerms, type DegreePlan, type DegreePlanTerm } from "@/lib/requirements";
-import { applyCourseMoves } from "@/lib/schedule/pins";
+import { applyCourseMoves, type SectionCatalog } from "@/lib/schedule/pins";
 import type { SchedulePlan } from "@/lib/user";
 
 export interface MoveOption {
@@ -85,20 +85,23 @@ export function reorderOption(suggestion: ReorderSuggestion, originID: string): 
 export function previewScheduleMove(
   plan: SchedulePlan,
   option: MoveOption,
-  sectionsOf: (key: CourseKey) => readonly CourseSection[],
+  catalog: SectionCatalog,
 ) {
-  const next = applyCourseMoves(plan, option.movedAway, option.movedIn, sectionsOf, option.movedAwayCRNs);
+  const next = applyCourseMoves(plan, option.movedAway, option.movedIn, catalog, option.movedAwayCRNs);
   // Unchanged rows retain their identity even when two entries share a course number.
   const removed = plan.courses.filter((row) => !next.courses.includes(row));
   const added = next.courses.filter((row) => !plan.courses.includes(row));
   const warnings: string[] = [];
   for (const row of removed) {
     const crn = row.pinnedCRN;
-    if (!crn || sectionsOf(row.key).some((section) => section.crn === crn)) continue;
-    const owner = next.courses.find((other) =>
-      sectionsOf(other.key).some((section) => section.crn === crn && sameKey(section, other.key)),
-    );
-    if (owner) warnings.push(`CRN ${crn} now belongs to ${keyId(owner.key)}. Its selection and favorites stay unchanged.`);
+    if (!crn) continue;
+    const section = catalog.sectionByCRN(crn);
+    if (!section || sameKey(section, row.key)) continue;
+    if (plan.selectedCRNs.includes(crn) && !next.selectedCRNs.includes(crn)) {
+      warnings.push(`CRN ${crn} now belongs to ${keyId(section)}. It will be removed from the selected sections.`);
+    } else if (next.courses.some((other) => sameKey(section, other.key))) {
+      warnings.push(`CRN ${crn} now belongs to ${keyId(section)}. Its selection and favorites stay unchanged.`);
+    }
   }
   const lostFavorites = plan.favoriteCombinations.length - next.favoriteCombinations.length;
   if (lostFavorites) warnings.push(lostFavorites === 1 ? "Removes 1 favorite combination." : `Removes ${lostFavorites} favorite combinations.`);

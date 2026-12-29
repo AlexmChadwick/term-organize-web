@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import type { CatalogIndex } from "@/lib/catalog-index";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { sameKey } from "@/lib/models";
 import type { PlanCourse, SchedulePlan } from "@/lib/user";
@@ -43,18 +44,29 @@ export function placePlanCourse(
   return { ...plan, courses: [...plan.courses, course], selectedCRNs };
 }
 
-type ListedSection = Pick<CourseSection, "crn" | "subject" | "number">;
+export type SectionCatalog = Pick<CatalogIndex, "sectionsOf" | "sectionByCRN">;
 
-/** A saved pin alone cannot establish ownership after a catalog reassignment. */
-function ownedCRNs(plan: SchedulePlan, index: number, sections: readonly ListedSection[]): Set<string> {
+/** Remove the edited row's selections without claiming a reassigned CRN's favorites. */
+function choicesAfterEdit(plan: SchedulePlan, index: number, catalog: SectionCatalog | null) {
   const row = plan.courses[index]!;
-  const listed = new Map(sections.filter((section) => sameKey(section, row.key)).map((section) => [section.crn, section]));
-  if (row.pinnedCRN) return new Set(listed.has(row.pinnedCRN) ? [row.pinnedCRN] : []);
-
-  const owners = selectionOwners(plan.courses, plan.selectedCRNs, (crn) => listed.get(crn));
-  const siblings = plan.courses.filter((other, i) => i !== index && sameKey(other.key, row.key));
   const owned = new Set<string>();
-  for (const crn of listed.keys()) {
+  if (!catalog) return { owned, selectedCRNs: plan.selectedCRNs };
+  const owners = selectionOwners(plan.courses, plan.selectedCRNs, (crn) => catalog.sectionByCRN(crn));
+  const pin = row.pinnedCRN;
+  if (pin) {
+    const section = catalog.sectionByCRN(pin);
+    if (section && sameKey(section, row.key)) owned.add(pin);
+    // A stale selection with no current owner would become a new required row
+    // during manual pin migration. Leave other rows' selections alone.
+    const owner = owners.get(pin);
+    const selectedCRNs = owner != null && owner !== index
+      ? plan.selectedCRNs
+      : plan.selectedCRNs.filter((crn) => crn !== pin);
+    return { owned, selectedCRNs };
+  }
+
+  const siblings = plan.courses.filter((other, i) => i !== index && sameKey(other.key, row.key));
+  for (const { crn } of catalog.sectionsOf(row.key)) {
     const owner = owners.get(crn);
     if (owner != null) {
       if (owner === index) owned.add(crn);
@@ -64,7 +76,7 @@ function ownedCRNs(plan: SchedulePlan, index: number, sections: readonly ListedS
     const shared = siblings.some((other) => other.pinnedCRN ? other.pinnedCRN === crn : !other.excludedCRNs.includes(crn));
     if (!shared) owned.add(crn);
   }
-  return owned;
+  return { owned, selectedCRNs: plan.selectedCRNs.filter((crn) => !owned.has(crn)) };
 }
 
 /**
@@ -76,7 +88,7 @@ export function selectSectionOnPlan(
   plan: SchedulePlan,
   courseIndex: number,
   crn: string,
-  sectionsOfCourse: readonly ListedSection[] = [],
+  catalog: SectionCatalog | null,
 ): SchedulePlan {
   const current = plan.courses[courseIndex];
   if (!current) return plan;
@@ -84,10 +96,9 @@ export function selectSectionOnPlan(
     plan.courses.flatMap((course, index) => (index !== courseIndex && course.pinnedCRN && sameKey(course.key, current.key) ? [course.pinnedCRN] : [])),
   );
   if (crn ? siblingPins.has(crn) : siblingPins.size > 0) return plan;
-  const owned = ownedCRNs(plan, courseIndex, sectionsOfCourse);
-  if (crn && plan.selectedCRNs.includes(crn) && !owned.has(crn)) return plan;
-  const selectedCRNs = plan.selectedCRNs.filter((id) => !owned.has(id));
-  if (crn) selectedCRNs.push(crn);
+  const remaining = choicesAfterEdit(plan, courseIndex, catalog).selectedCRNs;
+  if (crn && remaining.includes(crn)) return plan;
+  const selectedCRNs = crn ? [...remaining, crn] : remaining;
   const courses = plan.courses.map((course, index) => index === courseIndex
     ? { ...course, pinnedCRN: crn || undefined, generatedCRN: undefined }
     : course);
@@ -95,14 +106,14 @@ export function selectSectionOnPlan(
 }
 
 /** "Use this section": pin the open entry, or add another entry when the CRN is new. */
-export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string, sectionsOfCourse: readonly ListedSection[] = []): SchedulePlan {
+export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string, catalog: SectionCatalog | null): SchedulePlan {
   const same = plan.courses.filter((course) => sameKey(course.key, key));
   if (same.some((course) => course.pinnedCRN === crn)) {
     return plan.selectedCRNs.includes(crn) ? plan : { ...plan, selectedCRNs: [...plan.selectedCRNs, crn] };
   }
   if (same.length === 1 && !same[0]!.pinnedCRN) {
     const index = plan.courses.indexOf(same[0]!);
-    return selectSectionOnPlan(plan, index, crn, sectionsOfCourse);
+    return selectSectionOnPlan(plan, index, crn, catalog);
   }
   return placePlanCourse(plan, key, crn);
 }
@@ -110,15 +121,15 @@ export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string
 export function removePlanEntry(
   plan: SchedulePlan,
   courseIndex: number,
-  sectionsOfCourse: readonly ListedSection[] = [],
+  catalog: SectionCatalog | null,
 ): SchedulePlan {
   if (!plan.courses[courseIndex]) return plan;
-  const drop = ownedCRNs(plan, courseIndex, sectionsOfCourse);
+  const { owned, selectedCRNs } = choicesAfterEdit(plan, courseIndex, catalog);
   return {
     ...plan,
     courses: plan.courses.filter((_, index) => index !== courseIndex),
-    selectedCRNs: plan.selectedCRNs.filter((crn) => !drop.has(crn)),
-    favoriteCombinations: plan.favoriteCombinations.filter((combo) => !combo.some((crn) => drop.has(crn))),
+    selectedCRNs,
+    favoriteCombinations: plan.favoriteCombinations.filter((combo) => !combo.some((crn) => owned.has(crn))),
   };
 }
 
@@ -271,7 +282,7 @@ export function applyCourseMoves(
   plan: SchedulePlan,
   movedAway: readonly CourseKey[],
   movedIn: readonly CourseKey[],
-  sectionsOf: (key: CourseKey) => readonly CourseSection[],
+  catalog: SectionCatalog,
   movedAwayCRNs?: readonly (string | null | undefined)[],
 ): SchedulePlan {
   let next = plan;
@@ -279,10 +290,10 @@ export function applyCourseMoves(
     const crn = movedAwayCRNs?.[index]?.trim() || null;
     let at = next.courses.findIndex((course) => sameKey(course.key, key) && (crn ? course.pinnedCRN === crn : !course.pinnedCRN));
     if (at < 0 && !crn) at = next.courses.findIndex((course) => sameKey(course.key, key));
-    if (at >= 0) next = removePlanEntry(next, at, sectionsOf(key));
+    if (at >= 0) next = removePlanEntry(next, at, catalog);
   });
   for (const key of movedIn) {
-    if (sectionsOf(key).length) next = placePlanCourse(next, key);
+    if (catalog.sectionsOf(key).length) next = placePlanCourse(next, key);
   }
   return next;
 }

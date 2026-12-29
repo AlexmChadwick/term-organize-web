@@ -72,7 +72,7 @@ export function SemesterMoves({
       <h3 className="text-sm font-semibold">Rearrange your degree plan</h3>
       {phase === "loading" ? <p className="text-sm text-muted">Checking when these courses are usually offered…</p> : null}
       {phase === "ready" && options.map((option, position) => {
-        const preview = schedule && index ? previewScheduleMove(schedule, option, (key) => index.sectionsOf(key)) : null;
+        const preview = schedule && index ? previewScheduleMove(schedule, option, index) : null;
         const id = `${movesId}-move-${position}`;
         const action = preview && preview.next === schedule ? "Apply to degree plan only" : "Apply to degree plan";
         return (

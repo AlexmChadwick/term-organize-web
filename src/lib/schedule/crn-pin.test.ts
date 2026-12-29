@@ -140,10 +140,10 @@ describe("CRN pins", () => {
   it("auto-pick does not trade a pin for a section with more seats", () => {
     const result = generate([{ ...course("CS", "5976", topics), pinnedCRN: "111" }]);
     expect(result.schedules.every((item) => item.crns.length === 1 && item.crns[0] === "111")).toBe(true);
-    const open = pinSectionOnPlan(schedule([entry("CS", "5976")]), { subject: "CS", number: "5976" }, "222");
+    const open = pinSectionOnPlan(schedule([entry("CS", "5976")]), { subject: "CS", number: "5976" }, "222", topicsIndex());
     expect(open.courses).toHaveLength(1);
     expect(open.courses[0]!.pinnedCRN).toBe("222");
-    const second = pinSectionOnPlan(open, { subject: "CS", number: "5976" }, "111");
+    const second = pinSectionOnPlan(open, { subject: "CS", number: "5976" }, "111", topicsIndex());
     expect(second.courses.map((item) => item.pinnedCRN)).toEqual(["222", "111"]);
   });
 
@@ -294,7 +294,7 @@ describe("CRN pins", () => {
       plan,
       [parseCourseKey("CS 5976")!],
       [],
-      (key) => (key.number === "5976" ? topics : [section("M1", "MATH", "2331", [4], 9, 10)]),
+      topicsIndex([...topics, section("M1", "MATH", "2331", [4], 9, 10)]),
       ["111"],
     );
     expect(next.courses.map((item) => item.pinnedCRN)).toEqual(["222", "M1"]);
@@ -452,7 +452,7 @@ describe("resolved pins", () => {
     expect(resolved.selectedSections.map((item) => item.crn)).toEqual(["222"]);
     expect(resolved.fullSections).toEqual([]);
     expect(resolved.credits).toEqual({ min: 4, max: 4 });
-    const restored = pinSectionOnPlan(resolved.plan, full, "111");
+    const restored = pinSectionOnPlan(resolved.plan, full, "111", index);
     expect(restored.selectedCRNs).toEqual(["222", "111"]);
     expect(restored.courses).toHaveLength(2);
   });
@@ -479,23 +479,61 @@ describe("resolved pins", () => {
     expect(resolved.entries.map((item) => item.selected.map((section) => section.crn))).toEqual([[], ["111"]]);
   });
 
+  it.each([
+    { migrated: false, hasOwner: false },
+    { migrated: false, hasOwner: true },
+    { migrated: true, hasOwner: false },
+    { migrated: true, hasOwner: true },
+  ])("edits a reassigned pin before searching (migrated: $migrated, owner: $hasOwner)", ({ migrated, hasOwner }) => {
+    const index = topicsIndex([
+      section("111", "B", "2", [1], 10, 11),
+      section("222", "C", "3", [2], 10, 11),
+      section("333", "A", "1", [3], 10, 11),
+    ]);
+    const old = entry("A", "1", "111");
+    const rows = [old, entry("C", "3", "222")];
+    if (hasOwner) rows.push(entry("B", "2"));
+    const plan = schedule(rows, ["111", "222"]);
+    plan.manualPinsMigrated = migrated;
+    plan.favoriteCombinations = [["111", "222"], ["222"]];
+    const option = reorderOption({
+      id: "move", title: "Move A 1", reasons: [], addsSemester: null,
+      moves: [{ course: old.key, from: "fall", to: "spring", crn: "111" }],
+    }, "fall");
+    const removed = removePlanEntry(plan, 0, index);
+    const preview = previewScheduleMove(plan, option, index);
+    expect(preview.next).toEqual(removed);
+    expect(preview.warnings).toEqual([hasOwner
+      ? "CRN 111 now belongs to B 2. Its selection and favorites stay unchanged."
+      : "CRN 111 now belongs to B 2. It will be removed from the selected sections."]);
+    for (const next of [removed, selectSectionOnPlan(plan, 0, "", index), selectSectionOnPlan(plan, 0, "333", index)]) {
+      expect(next.selectedCRNs.includes("111")).toBe(hasOwner);
+      expect(next.selectedCRNs).toContain("222");
+      if (hasOwner) expect(next.favoriteCombinations).toEqual(plan.favoriteCombinations);
+      const saved = mergeUserData(JSON.parse(JSON.stringify({ plans: [next] }))).plans[0]!;
+      const resolved = generateWeek(saved, index);
+      expect(resolved.plan.courses.map((row) => keyId(row.key))).toEqual(next.courses.map((row) => keyId(row.key)));
+      expect(resolved.plan.selectedCRNs.includes("111")).toBe(hasOwner);
+    }
+    expect(selectSectionOnPlan(plan, 0, "333", index).selectedCRNs).toContain("333");
+  });
+
   it("keeps the new owner's applied CRN and favorites when editing or moving an unavailable pin", () => {
     const old = { ...entry("A", "1", "111"), isRequired: false };
     const index = topicsIndex([topics[0]!, section("444", "A", "1", [2], 10, 11)]);
     const { plan } = generateWeek(schedule([old, entry("CS", "5976")]), index);
     plan.favoriteCombinations = [["111"], ["111", "222"], ["333"]];
-    const listed = index.sectionsOf(old.key);
     const option = reorderOption({
       id: "move", title: "Move A 1 to Spring 2027", reasons: [], addsSemester: null,
       moves: [{ course: old.key, from: "fall", to: "spring", crn: "111" }],
     }, "fall");
-    const preview = previewScheduleMove(plan, option, (key) => index.sectionsOf(key));
+    const preview = previewScheduleMove(plan, option, index);
     expect(preview.warnings).toEqual(["CRN 111 now belongs to CS 5976. Its selection and favorites stay unchanged."]);
-    const removed = removePlanEntry(plan, 0, listed);
+    const removed = removePlanEntry(plan, 0, index);
     expect(preview.next).toEqual(removed);
     expect(removed.courses.map((row) => keyId(row.key))).toEqual(["CS 5976"]);
-    const changed = selectSectionOnPlan(plan, 0, "444", listed);
-    const unlocked = selectSectionOnPlan(plan, 0, "", listed);
+    const changed = selectSectionOnPlan(plan, 0, "444", index);
+    const unlocked = selectSectionOnPlan(plan, 0, "", index);
     expect(changed.selectedCRNs).toEqual(["111", "444"]);
     expect(unlocked.courses[0]?.pinnedCRN).toBeUndefined();
     const store = new PlanDataStore();
@@ -509,7 +547,7 @@ describe("resolved pins", () => {
       expect(saved.favoriteCombinations).toEqual(plan.favoriteCombinations);
       expect(new ResolvedPlan(saved, index).entryFor(topics[0]!)?.selected).toEqual([topics[0]]);
     }
-    const withoutOwner = removePlanEntry(plan, 1, index.sectionsOf(topics[0]!));
+    const withoutOwner = removePlanEntry(plan, 1, index);
     expect(withoutOwner.selectedCRNs).toEqual([]);
     expect(withoutOwner.favoriteCombinations).toEqual([["333"]]);
   });
@@ -519,8 +557,8 @@ describe("resolved pins", () => {
     const plan = generateWeek(schedule([entry("CS", "5976"), entry("CS", "5976")]), index).plan;
     const sibling = plan.courses[1]!.generatedCRN!;
     plan.favoriteCombinations = [[sibling]];
-    expect(removePlanEntry(plan, 0, topics)).toMatchObject({ selectedCRNs: [sibling], favoriteCombinations: [[sibling]] });
-    expect(selectSectionOnPlan(plan, 0, "333", topics).selectedCRNs).toEqual([sibling, "333"]);
+    expect(removePlanEntry(plan, 0, index)).toMatchObject({ selectedCRNs: [sibling], favoriteCombinations: [[sibling]] });
+    expect(selectSectionOnPlan(plan, 0, "333", topicsIndex()).selectedCRNs).toEqual([sibling, "333"]);
   });
 
   it("shows each generated section once for repeated unpinned degree rows", () => {

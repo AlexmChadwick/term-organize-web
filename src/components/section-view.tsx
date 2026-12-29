@@ -71,7 +71,7 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
             type="button"
             onClick={() => {
               const current = plan ?? ensurePlan();
-              updatePlan(current.id, (item) => pinSectionOnPlan(item, key, crn, index.sectionsOf(key)));
+              updatePlan(current.id, (item) => pinSectionOnPlan(item, key, crn, index));
             }}
           >
             Use this section

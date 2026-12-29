@@ -327,7 +327,7 @@ export default function SchedulePage() {
                         {keyId(course.key)}
                         {course.pinnedCRN ? <span className="text-muted"> · CRN {course.pinnedCRN}</span> : null}
                       </Link>
-                      <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections))}>
+                      <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, index))}>
                         Remove
                       </button>
                     </div>
@@ -356,7 +356,7 @@ export default function SchedulePage() {
                         value={course.pinnedCRN ?? chosen?.crn ?? ""}
                         onChange={(event) => {
                           const crn = event.target.value;
-                          updatePlan(active!.id, (item) => selectSectionOnPlan(item, courseIndex, crn, sections));
+                          updatePlan(active!.id, (item) => selectSectionOnPlan(item, courseIndex, crn, index));
                         }}
                       >
                         <option value="">Not chosen</option>

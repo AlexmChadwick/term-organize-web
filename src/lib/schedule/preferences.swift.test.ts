@@ -1372,6 +1372,13 @@ describe("SchedulePreferencesContextTests", () => {
 });
 
 describe("ScheduleReorderBridgeTests", () => {
+  function moveCatalog(...sections: CourseSection[]) {
+    return CatalogIndex.build({
+      version: 1, term: { code: "202710", bannerDescription: "Fall 2026" },
+      generatedAt: 0, sectionsUpdatedAt: 0, courses: [], sections, subjects: [], attributes: [], campuses: [],
+    });
+  }
+
   function scheduleWith(...rows: [string, string?][]) {
     const schedule = makePlan("Plan", "202710");
     schedule.courses = rows.map(([code, pinnedCRN], colorIndex) => ({
@@ -1390,7 +1397,7 @@ describe("ScheduleReorderBridgeTests", () => {
     const option = reorderOption(suggestion!, "fall");
     const schedule = scheduleWith(["CS 3386", "222"], ["CS 3800", "111"]);
     schedule.favoriteCombinations = [["222", "111"]];
-    const preview = previewScheduleMove(schedule, option, () => []);
+    const preview = previewScheduleMove(schedule, option, moveCatalog());
     expect(preview.next).toBe(schedule);
     expect(preview.warnings).toEqual(["CS 3386 (CRN 111) has no matching pin on this schedule. The schedule keeps CRN 222."]);
     expect(preview.effect).toBe("This schedule stays unchanged.");
@@ -1412,7 +1419,7 @@ describe("ScheduleReorderBridgeTests", () => {
     expect(option.appliedText).toBe("Moved CS 3386 to Spring 2027");
     expect(option.movedAway.map((key) => keyId(key))).toEqual(["CS 3386"]);
     expect(option.movedIn).toEqual([]);
-    const preview = previewScheduleMove(scheduleWith(["CS 3386"], ["CS 3800"]), option, () => []);
+    const preview = previewScheduleMove(scheduleWith(["CS 3386"], ["CS 3800"]), option, moveCatalog());
     expect(preview.effect).toBe("CS 3386 comes out of this schedule.");
     expect(preview.next.courses.map((row) => keyId(row.key))).toEqual(["CS 3800"]);
     expect(option.reasons[0]).toBe("Offered every spring");
@@ -1436,10 +1443,10 @@ describe("ScheduleReorderBridgeTests", () => {
     expect(option.movedAway.map((key) => keyId(key))).toEqual(["CS 3386"]);
     expect(option.movedIn.map((key) => keyId(key))).toEqual(["CS 4100"]);
     const schedule = scheduleWith(["CS 3386"]);
-    const offered = previewScheduleMove(schedule, option, () => [section("123", "CS", "4100", [1], 9, 10)]);
+    const offered = previewScheduleMove(schedule, option, moveCatalog(section("123", "CS", "4100", [1], 9, 10)));
     expect(offered.effect).toBe("CS 3386 comes out of this schedule. CS 4100 will be added to this schedule.");
     expect(offered.next.courses.map((row) => keyId(row.key))).toEqual(["CS 4100"]);
-    expect(previewScheduleMove(schedule, option, () => []).effect).toBe("CS 3386 comes out of this schedule.");
+    expect(previewScheduleMove(schedule, option, moveCatalog()).effect).toBe("CS 3386 comes out of this schedule.");
   });
 
   it("aNewSemesterIsFlagged", () => {
@@ -1485,7 +1492,10 @@ describe("ScheduleReorderBridgeTests", () => {
     expect(option.movedAwayCRNs).toEqual(["111", null]);
     expect(option.reasons).toEqual(["Offering history unknown"]);
     const schedule = scheduleWith(["AA 1000", "111"], ["CC 1000"]);
-    const preview = previewScheduleMove(schedule, option, (key) => [section(key.subject === "AA" ? "111" : key.subject, key.subject, key.number, [1], 9, 10)]);
+    const catalog = moveCatalog(...["AA", "BB", "CC", "DD"].map((subject) =>
+      section(subject === "AA" ? "111" : subject, subject, "1000", [1], 9, 10),
+    ));
+    const preview = previewScheduleMove(schedule, option, catalog);
     expect(preview.effect).toBe("AA 1000 (CRN 111) and CC 1000 come out of this schedule. BB 1000 and DD 1000 will be added to this schedule.");
     expect(preview.next.selectedCRNs).toEqual([]);
     expect(preview.warnings).toEqual([]);
@@ -1494,7 +1504,7 @@ describe("ScheduleReorderBridgeTests", () => {
   it("titlesThatAreNotMovesStillReadSensibly", () => {
     const option = reorderOption({ id: "x", title: "Something else", reasons: [], addsSemester: null, moves: [] }, "fall");
     expect(option.appliedText).toBe("Updated your degree plan");
-    expect(previewScheduleMove(scheduleWith(), option, () => []).effect).toBe("This schedule stays unchanged.");
+    expect(previewScheduleMove(scheduleWith(), option, moveCatalog()).effect).toBe("This schedule stays unchanged.");
   });
 });
 

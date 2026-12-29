@@ -589,11 +589,10 @@ export class PlanDataStore {
    * Removes the unpinned entry, or the entry pinned to `pinnedCRN`.
    * Other sections of the same course number stay.
    */
-  removeCourse(key: CourseKey, planID: string, sectionsOfCourse: readonly string[] = [], pinnedCRN?: string | null): void {
-    const sections = sectionsOfCourse.map((crn) => ({ ...key, crn }));
+  removeCourse(key: CourseKey, planID: string, catalog: CatalogIndex | null, pinnedCRN?: string | null): void {
     this.updatePlan(planID, (plan) => {
       const index = plan.courses.findIndex((course) => sameKey(course.key, key) && (pinnedCRN ? course.pinnedCRN === pinnedCRN : !course.pinnedCRN));
-      if (index >= 0) Object.assign(plan, removePlanEntry(plan, index, sections));
+      if (index >= 0) Object.assign(plan, removePlanEntry(plan, index, catalog));
     });
   }
 }
@@ -613,7 +612,7 @@ export function removePlanCourse(
   store: PlanDataStore,
 ): PlanCourseRemoval {
   const indexInPlan = plan.courses.indexOf(entry.planCourse);
-  const next = removePlanEntry(plan, indexInPlan, index?.sectionsOf(entry.key) ?? entry.allSections);
+  const next = removePlanEntry(plan, indexInPlan, index);
   const removal: PlanCourseRemoval = {
     course: entry.planCourse,
     index: indexInPlan < 0 ? plan.courses.length : indexInPlan,
@@ -652,7 +651,6 @@ export function addAutofill(courses: readonly CourseKey[], planID: string, store
 /** Takes out just the courses an autofill added. */
 export function undoAutofill(keys: readonly CourseKey[], planID: string, index: CatalogIndex | null, store: PlanDataStore): void {
   for (const key of keys) {
-    const crns = index?.sectionsOf(key).map((section) => section.crn) ?? [];
-    store.removeCourse(key, planID, crns);
+    store.removeCourse(key, planID, index);
   }
 }
