@@ -14,7 +14,7 @@ import {
   daysDisjoint,
   instructorDisplayName,
   meetingIsOnline,
-  openSeats,
+  sectionIsFull,
   sectionIsOnline,
   timeLabel,
   weeklyMeetings,
@@ -105,13 +105,7 @@ export function sectionHasNoCampus(section: CourseSection): boolean {
   return section.campus.toLowerCase().includes("no campus");
 }
 
-/**
- * A section with a seat limit and no seats left. Sections listed without any limit
- * (independent study) are never full.
- */
-export function sectionIsFull(section: CourseSection): boolean {
-  return section.seatCapacity > 0 && openSeats(section) <= 0;
-}
+export { sectionIsFull } from "@/lib/models";
 
 /**
  * Swift `SchedulePreferences == SchedulePreferences()`. Field equality, not JSON key order.

@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { Button, Modal, Select, TextInput } from "@/components/ui";
+import { Modal } from "@/components/modal";
+import { Button, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, mergeUserData } from "@/lib/user";

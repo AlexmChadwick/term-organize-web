@@ -5,20 +5,18 @@ import { Day, keyId, parseCourseKey, scheduleSummary } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
-import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
+import { ScheduleNoResultsText, analyzeEmptyResult, applyPlanEdit, makePlanCoursesOptional } from "@/lib/schedule/no-results";
 import {
   PlanDataStore,
   ResolvedPlan,
   addAutofill,
   addDismissal,
-  applyPlanEdit,
   autofillSourceName,
   autofillSuggestions,
   blockedTimeListDetail,
   courseCountLabel,
   dismissalKey,
   isAutofillDismissed,
-  makePlanCoursesOptional,
   parseDroppedCourses,
   removePlanCourse,
   removeStaleCRNs,

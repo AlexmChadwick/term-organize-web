@@ -7,11 +7,15 @@
 
 import type { CourseKey, ScheduleFilters } from "@/lib/models";
 import { keyId, sameKey, timeLabel } from "@/lib/models";
+import type { SchedulePlan } from "@/lib/user";
 import type { SchedulePreferences } from "@/lib/preferences";
 import { emptyPreferences } from "@/lib/preferences";
 import {
   ScheduleBlockerAnalysis,
   analyzeBlockers,
+  applyRelaxation,
+  makeCoursesOptional,
+  type ScheduleRelaxation,
   suggestRelaxations,
   type ConflictPair,
   type CountProblem,
@@ -23,6 +27,16 @@ import {
   type ScheduleSuggestion,
 } from "@/lib/schedule/generator";
 import { formatTitle, type ScheduleFilterReason } from "@/lib/schedule/preference-rules";
+
+/** Applies one "no schedules fit" suggestion to the plan's courses, filters, or preferences. */
+export function applyPlanEdit(relaxation: ScheduleRelaxation, plan: SchedulePlan): void {
+  applyRelaxation(relaxation, plan);
+}
+
+/** Makes courses optional, so they are only added to a schedule when they fit. */
+export function makePlanCoursesOptional(keys: readonly CourseKey[], plan: SchedulePlan): void {
+  makeCoursesOptional(keys, plan.courses);
+}
 
 /** Everything worth saying about an empty result: why, which courses block it, and what would help. */
 export interface ScheduleNoResults {

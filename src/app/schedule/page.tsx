@@ -5,7 +5,6 @@ import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
-import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import type { CatalogIndex } from "@/lib/catalog-index";
@@ -17,15 +16,17 @@ import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, emptySearchFilt
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
-import { generateOffThread } from "@/lib/schedule/generate-client";
-import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
+import type { ScheduleGenerationResult, ScheduleNoResults, ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { newId, type PlanCourse } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
+
+const EmptyGeneration = dynamic(() => import("@/components/empty-generation"));
 
 export default function SchedulePage() {
   const app = useApp();
@@ -109,32 +110,37 @@ export default function SchedulePage() {
     updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
   }
 
-  function run() {
+  async function run() {
     if (!index || generating) return;
     const target = ensureManualPins(current(), (crn) => index.sectionByCRN(crn));
     if (target !== current()) updatePlan(target.id, () => target);
-    const inputs = courseInputsFor(target.courses, {
-      course: (key) => index.course(key) ?? null,
-      sectionsFor: (key) => index.sectionsOf(key),
-      sectionByCrn: (crn) => index.sectionByCRN(crn),
-    });
     const id = ++generation.current;
     setGenerating(true);
     setMessage("Generating schedules…");
     setEmptyHelp(null);
-    void generateOffThread({
-      courses: inputs,
-      filters: target.filters,
-      preferences: target.preferences ?? emptyPreferences(),
-      sort,
-      termLabel: termName(index.catalog.term),
-    }).then((outcome) => {
+    try {
+      const { courseInputsFor, generateOffThread } = await import("@/lib/schedule/generate-client");
+      const inputs = courseInputsFor(target.courses, {
+        course: (key) => index.course(key) ?? null,
+        sectionsFor: (key) => index.sectionsOf(key),
+        sectionByCrn: (crn) => index.sectionByCRN(crn),
+      });
+      const outcome = await generateOffThread({
+        courses: inputs,
+        filters: target.filters,
+        preferences: target.preferences ?? emptyPreferences(),
+        sort,
+        termLabel: termName(index.catalog.term),
+      });
       if (id !== generation.current) return;
       setResults({ ...outcome.result, generation: id });
       setEmptyHelp(outcome.empty);
       setMessage(outcome.message);
-      setGenerating(false);
-    });
+    } catch {
+      if (id === generation.current) setMessage("Could not generate schedules. Please try again.");
+    } finally {
+      if (id === generation.current) setGenerating(false);
+    }
   }
 
   if (!index) {
@@ -697,41 +703,6 @@ function ScheduleOption({ schedules, onUse }: {
           Copy CRNs
         </Button>
       </div>
-    </div>
-  );
-}
-
-function EmptyGeneration({
-  help,
-  termLabel,
-  onOptional,
-  degree,
-  semesterID,
-  index,
-  onMove,
-}: {
-  help: ScheduleNoResults;
-  termLabel: string;
-  onOptional: (keys: CourseKey[]) => void;
-  degree: import("@/lib/requirements").DegreePlan | null;
-  semesterID: string | null;
-  index: CatalogIndex;
-  onMove: (option: MoveOption) => void;
-}) {
-  const blocking = help.blockers.allBlockingCourses.slice(0, 4);
-  return (
-    <div className="grid gap-3">
-      {help.blockers.options.slice(0, 4).map((option) => (
-        <div key={option.id} className="rounded-2xl border border-line p-3">
-          <strong className="text-sm">Works without {ScheduleNoResultsText.list(option.courses)}</strong>
-          <p className="mt-1 text-sm text-muted">{ScheduleNoResultsText.detail(option, help.blockers, termLabel)}</p>
-          <Button className="tiny mt-2" type="button" onClick={() => onOptional(option.courses)}>
-            {option.courses.length === 1 ? "Make optional" : "Make all optional"}
-          </Button>
-        </div>
-      ))}
-      {!degree && blocking.length ? <p className="text-sm text-muted">Import a degree plan to get suggestions for moving a course to another semester.</p> : null}
-      {degree && semesterID && blocking.length ? <SemesterMoves plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
     </div>
   );
 }

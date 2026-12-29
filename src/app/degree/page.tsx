@@ -16,7 +16,6 @@ import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquival
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { duplicateAddNote, duplicateAddPlace, duplicatePlanNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, planPrerequisites, planRowIndex, type PrerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
-import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -236,8 +235,14 @@ export default function DegreePage() {
             link.click();
             URL.revokeObjectURL(url);
           }}
-          onExportPDF={() => {
-            void renderDegreePlanPDF(plan, new Date(), true).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
+          onExportPDF={async () => {
+            try {
+              const { downloadBytes, renderDegreePlanPDF } = await import("@/lib/degree-pdf");
+              const bytes = await renderDegreePlanPDF(plan, new Date(), true);
+              downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf");
+            } catch {
+              setNotice("Could not export the PDF. Try again or export text.");
+            }
           }}
           onAutofill={() => {
             const draft = newDegreePlanDraft(plan.name, plan, user.plans, (term, key) => {

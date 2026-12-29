@@ -21,6 +21,7 @@ import {
   meetingOverlaps,
   parseCourseKey,
   rangeLabel,
+  sectionIsFull,
   sameKey,
   waitlistLabel,
   weeklyMeetings,
@@ -28,13 +29,7 @@ import {
 import type { BlockedTime } from "@/lib/preferences";
 import { blockedTimeIsValid } from "@/lib/preferences";
 import type { DegreePlan } from "@/lib/requirements";
-import {
-  applyRelaxation,
-  makeCoursesOptional,
-  type GeneratedSchedule,
-  type ScheduleRelaxation,
-} from "@/lib/schedule/generator";
-import { sectionIsFull } from "@/lib/schedule/preference-rules";
+import type { GeneratedSchedule } from "@/lib/schedule/generator";
 import { canPlacePlanCourse } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
@@ -396,16 +391,6 @@ export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan): Sc
     ...plan,
     selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn)),
   };
-}
-
-/** Applies one "no schedules fit" suggestion to the plan's courses, filters, or preferences. */
-export function applyPlanEdit(relaxation: ScheduleRelaxation, plan: SchedulePlan): void {
-  applyRelaxation(relaxation, plan);
-}
-
-/** Makes courses optional, so they are only added to a schedule when they fit. */
-export function makePlanCoursesOptional(keys: readonly CourseKey[], plan: SchedulePlan): void {
-  makeCoursesOptional(keys, plan.courses);
 }
 
 /** How a blocked time reads in a list. */

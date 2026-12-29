@@ -750,9 +750,10 @@ export function makeCoursesOptional(
   keys: readonly CourseKey[],
   courses: { key: CourseKey; isRequired: boolean }[],
 ): void {
-  for (const key of keys) {
-    const course = courses.find((entry) => sameKey(entry.key, key));
-    if (course) course.isRequired = false;
+  const remaining = new Set(keys.map(keyId));
+  for (const course of courses) {
+    // Preserve the first matching copy when multiple rows share a key.
+    if (remaining.delete(keyId(course.key))) course.isRequired = false;
   }
 }
 
