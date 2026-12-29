@@ -37,17 +37,26 @@ export default function SettingsPage() {
   }
 
   async function importBackup(file: File) {
+    let json: string;
     try {
-      const parsed = importUserData(await file.text());
-      if (!window.confirm("Replace all local data with this backup? Export first to keep a copy.")) {
-        setNotice("Import canceled. Your data is unchanged.");
-        return;
-      }
-      const saved = await replaceUser(parsed);
-      setNotice(saved ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
+      json = await file.text();
+    } catch {
+      setNotice("Could not read this file. Try again or choose another file. Your data is unchanged.");
+      return;
+    }
+    let parsed;
+    try {
+      parsed = importUserData(json);
     } catch {
       setNotice("Invalid or unsupported Term Organize backup. Your data is unchanged.");
+      return;
     }
+    if (!window.confirm("Replace all local data with this backup? Export first to keep a copy.")) {
+      setNotice("Import canceled. Your data is unchanged.");
+      return;
+    }
+    const saved = await replaceUser(parsed);
+    setNotice(saved ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
   }
 
   return (

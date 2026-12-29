@@ -188,6 +188,7 @@ test.describe("Settings backups", () => {
   const duplicateRows = { ...degree, completed: [row], terms: [semester] };
   const hugeElective = { ...row, key: { subject: "TEST", number: "1000" }, credits: 3_000_000_000 };
   for (const [scenario, json, message, confirmations] of [
+    ["unreadable file", JSON.stringify(emptyUserData()), /Could not read.*Try again/, 0],
     ["invalid JSON", "{", /Invalid or unsupported/, 0],
     ["fractional color index", JSON.stringify({ ...emptyUserData(), plans: [badColor] }), /Invalid or unsupported/, 0],
     ["duplicate schedules", JSON.stringify({ ...emptyUserData(), plans: [plan, plan] }), /Invalid or unsupported/, 0],
@@ -203,6 +204,11 @@ test.describe("Settings backups", () => {
       await expect.poll(async () => JSON.parse((await stored(page))!).preferences.showWeekends).toBe(true);
       const original = await stored(page);
       if (scenario === "failed replacement") await denyWrites(page);
+      if (scenario === "unreadable file") {
+        await page.evaluate(() => {
+          File.prototype.text = async () => { throw new DOMException("Read failed", "NotReadableError"); };
+        });
+      }
       let prompts = 0;
       page.on("dialog", async (dialog) => {
         prompts++;
