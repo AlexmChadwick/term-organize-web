@@ -1,8 +1,8 @@
 "use client";
 
-import { clampChosenCredits, creditsCaption } from "@/lib/variable-credits";
+import { clampChosenCredits, creditsCaption, orderedCreditBounds } from "@/lib/variable-credits";
 
-/** Native whole-number stepper for one variable-credit row. */
+/** Whole-number stepper or endpoint picker for one variable-credit row. */
 export function CreditStepper({
   credits,
   low,
@@ -14,21 +14,32 @@ export function CreditStepper({
   high: number;
   onChange: (credits: number) => void;
 }) {
-  const caption = creditsCaption(credits, low, high);
+  const bounds = orderedCreditBounds(low, high);
+  const min = Math.ceil(bounds.low);
+  const max = Math.floor(bounds.high);
+  const value = clampChosenCredits(credits, low, high);
+  const caption = creditsCaption(value, low, high);
   return (
     <label className="inline-flex items-center gap-2 text-sm text-muted">
       <span>{caption}</span>
-      <input
-        className="field w-20 py-1"
-        type="number"
-        inputMode="numeric"
-        min={Math.ceil(low)}
-        max={Math.floor(high)}
-        step={1}
-        value={credits}
-        aria-label={caption}
-        onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
-      />
+      {min > max ? (
+        <select className="select w-24 py-1" aria-label={caption} value={value} onChange={(event) => onChange(Number(event.target.value))}>
+          <option value={bounds.low}>{bounds.low}</option>
+          <option value={bounds.high}>{bounds.high}</option>
+        </select>
+      ) : (
+        <input
+          className="field w-20 py-1"
+          type="number"
+          inputMode="numeric"
+          min={min}
+          max={max}
+          step={1}
+          value={value}
+          aria-label={caption}
+          onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
+        />
+      )}
     </label>
   );
 }

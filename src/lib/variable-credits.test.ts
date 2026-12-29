@@ -8,7 +8,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
+import { applyChosenCredits, bannerCreditBounds, clampChosenCredits, creditsCaption, defaultChosenCredits, migrateDegreeCourse, migratePlanCourse } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -202,4 +202,17 @@ it("keeps fractional credits when the Banner span has no whole choice and accept
   expect(clampChosenCredits(0.5, 0.25, 0.75)).toBe(0.25);
   expect(clampChosenCredits(0.7, 0.75, 0.25)).toBe(0.75);
   expect(clampChosenCredits(3.4, 4, 1)).toBe(3);
+});
+
+it.each([
+  { low: 4, high: 1, choice: 3.4, credits: 3, caption: "Credits: 3 (1 to 4)" },
+  { low: 0.75, high: 0.25, choice: 0.7, credits: 0.75, caption: "Credits: 0.75 (0.25 to 0.75)" },
+  { low: 0.25, high: 0.75, choice: 0.5, credits: 0.25, caption: "Credits: 0.25 (0.25 to 0.75)" },
+])("orders the bounds and preserves an allowed choice for $caption", ({ low, high, choice, credits, caption }) => {
+  const expected = { credits, creditLow: Math.min(low, high), creditHigh: Math.max(low, high) };
+  expect(creditsCaption(credits, low, high)).toBe(caption);
+  expect(bannerCreditBounds({ creditHourLow: low, creditHourHigh: high })).toMatchObject({ low: expected.creditLow, high: expected.creditHigh });
+  expect(applyChosenCredits({ credits: choice }, { low, high })).toEqual(expected);
+  expect(migratePlanCourse(row("8982", choice, [low, high]))).toMatchObject(expected);
+  expect(migrateDegreeCourse({ ...course("CS 8982", choice, "Readings"), creditLow: low, creditHigh: high })).toMatchObject(expected);
 });
