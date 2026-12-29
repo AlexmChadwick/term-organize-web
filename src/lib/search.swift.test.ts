@@ -1,8 +1,16 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { CatalogIndex } from "./catalog-index";
+import { decodeEntities } from "./html";
+import { suggestedPrograms } from "./degree/catalog-parser";
+import { uniqueName } from "./degree/plan-edit";
+import { normalizePreferences, emptyPreferences } from "./preferences";
+import { sectionScore } from "./schedule/preference-rules";
+import { graphemePrefix } from "./unicode";
 import { loadBundledCatalog } from "./catalog-store";
 import {
   Day,
+  compareCourseKeys,
+  instructorDisplayName,
   courseMatchesFilters,
   emptySearchFilters,
   keyId,
@@ -235,5 +243,55 @@ describe("Unicode course and room search", () => {
     const building = availabilityOf({ code: "AB", name: "École 南館", rooms: [] }, roomMoment(1, 500));
     expect(filterBuildings([building], "eco 南")).toEqual([building]);
     expect(filterBuildings([building], "école")).toEqual([building]);
+  });
+});
+
+describe("Directory names and numeric collation", () => {
+  it("keeps equivalent names together without conflating accents or losing suffixes", () => {
+    const catalog = tinyCatalog([listed({ subject: "CS", number: "1000", title: "Seminar" })]);
+    const first = catalog.sections[0]!;
+    first.instructors = [{ name: "Test, É, Jr.", primary: true }];
+    catalog.sections.push({
+      ...first, crn: "20000", instructors: [
+        { name: "Test, E\u0301, Jr.", primary: true },
+        { name: "Test, E, Jr.", primary: false },
+      ],
+    });
+    const tiny = CatalogIndex.build(catalog);
+    expect(tiny.instructors.map((i) => i.crns)).toEqual([["10000", "20000"], ["20000"]]);
+    expect(tiny.stats(first).instructorNames).toEqual(["É Test, Jr.", "E Test, Jr."]);
+    expect(instructorDisplayName("林，明")).toBe("明 林");
+    expect(graphemePrefix("👩🏾‍💻 Test", 1)).toBe("👩🏾‍💻");
+    expect(graphemePrefix("E\u0301 Test", 1)).toBe("E\u0301");
+    expect(decodeEntities("&Eacute; &#x20000; &#xD800; &#9999999;")).toBe("É 𠀀 &#xD800; &#9999999;");
+    expect(uniqueName("Test É", ["test e\u0301"])).toBe("Test É 2");
+
+    const prefs = normalizePreferences({
+      ...emptyPreferences(), preferredInstructors: ["TEST, E\u0301, JR.", "Test, É, Jr."],
+      avoidedInstructors: ["Test, É, Jr.", "Test, E, Jr."],
+    });
+    expect(prefs.preferredInstructors).toHaveLength(1);
+    expect(prefs.avoidedInstructors).toEqual(["Test, E, Jr."]);
+    expect(sectionScore(first, [], prefs)).toBeGreaterThan(0);
+  });
+
+  it("sorts numeric substrings across catalog views and preserves distinct IDs", () => {
+    const catalog = tinyCatalog(["10", "2"].map((n) =>
+      listed({ subject: "CS", number: "1A" + n, title: "Étude " + n })));
+    for (const [i, s] of catalog.sections.entries()) {
+      const n = i ? "2" : "10";
+      s.instructors = [{ name: "講師" + n, primary: true }];
+      s.meetings = [{ kind: "Class", start: 600, end: 650, days: Day.monday, buildingCode: n, building: "Hall " + n, room: "A" + n }];
+    }
+    const tiny = CatalogIndex.build(catalog);
+    expect(tiny.instructors.map((i) => i.name)).toEqual(["講師2", "講師10"]);
+    expect(tiny.buildings.map((b) => b.name)).toEqual(["Hall 2", "Hall 10"]);
+    for (const sort of ["title", "courseNumber"] as const) {
+      expect(searchCatalog(tiny, "", emptySearchFilters(), sort).results.map((r) => r.id)).toEqual(["CS 1A2", "CS 1A10"]);
+    }
+    expect(compareCourseKeys({ subject: "CS", number: "2" }, { subject: "CS", number: "02" })).not.toBe(0);
+    expect(compareCourseKeys({ subject: "CS", number: "2" }, { subject: "CS", number: "１０" })).toBeLessThan(0);
+    const programs = ["10", "2"].map((n) => ({ title: "Étude " + n + ", BS", path: n }));
+    expect(suggestedPrograms("X-BS", programs).map((p) => p.path)).toEqual(["2", "10"]);
   });
 });

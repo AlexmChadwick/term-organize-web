@@ -1,8 +1,9 @@
 "use client";
 
+import { foldSearch, graphemePrefix } from "@/lib/unicode";
 import { useApp } from "@/lib/app-state";
 import { TextInput } from "@/components/ui";
-import { courseColorForCode, instructorDisplayName } from "@/lib/models";
+import { courseColorForCode } from "@/lib/models";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
@@ -13,7 +14,7 @@ function ProfessorMark({ name }: { name: string }) {
       className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-semibold"
       style={{ background: color.fill, color: color.stroke, boxShadow: `inset 0 0 0 1px ${color.stroke}` }}
     >
-      {instructorDisplayName(name).slice(0, 1)}
+      {graphemePrefix(name, 1)}
     </span>
   );
 }
@@ -23,9 +24,9 @@ export default function ProfessorsPage() {
   const [query, setQuery] = useState("");
   const people = useMemo(() => {
     if (!index) return [];
-    const text = query.trim().toLowerCase();
+    const text = foldSearch(query.trim());
     const list = text
-      ? index.instructors.filter((person) => person.displayName.toLowerCase().includes(text) || person.name.toLowerCase().includes(text) || (person.email ?? "").toLowerCase().includes(text))
+      ? index.instructors.filter((person) => [person.displayName, person.name, person.email ?? ""].some((value) => foldSearch(value).includes(text)))
       : index.instructors;
     return list.slice(0, 80);
   }, [index, query]);
@@ -45,7 +46,7 @@ export default function ProfessorsPage() {
             <Link className="card flex items-center gap-3 p-4 hover:border-accent" href={`/professor/${encodeURIComponent(person.name)}`}>
               <ProfessorMark name={person.displayName} />
               <div className="min-w-0">
-                <div className="font-semibold">{instructorDisplayName(person.name)}</div>
+                <div className="font-semibold">{person.displayName}</div>
                 <div className="text-sm text-muted">
                   {person.courseKeys.length} course{person.courseKeys.length === 1 ? "" : "s"} · {person.crns.length} sections
                   {person.email ? ` · ${person.email}` : ""}

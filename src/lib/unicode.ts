@@ -27,3 +27,6 @@ export function foldSearch(text: string): string {
 export function isSearchPrefix(text: string, length = graphemes(text).length): boolean {
   return length >= 2 || /[\p{Ideographic}\p{Script=Hangul}]/u.test(text);
 }
+
+/** Reuse the runtime locale's numeric ordering for user-facing lists. */
+export const compareLabels = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;

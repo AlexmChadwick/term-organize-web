@@ -8,6 +8,7 @@
  * ProfessorPage, and CourseDegreePlanStanding.
  */
 
+import { compareLabels } from "@/lib/unicode";
 import type { CatalogIndex, InstructorSummary } from "@/lib/catalog-index";
 import {
   COURSE_PALETTE,
@@ -212,7 +213,7 @@ export function searchExamples(index: CatalogIndex): SearchExample[] {
         return instructor ? [instructor.name] : [];
       })[0]
     : undefined;
-  const named = teacherName ? index.instructors.find((person) => person.name === teacherName) : undefined;
+  const named = teacherName ? index.instructors.find((person) => person.name.normalize() === teacherName.normalize()) : undefined;
   let busiest: InstructorSummary | undefined;
   if (!named) {
     for (const person of index.instructors) {
@@ -239,7 +240,7 @@ export function professorSections(summary: InstructorSummary, index: CatalogInde
     .sort((left, right) => {
       const byCourse = compareCourseKeys(sectionKey(left), sectionKey(right));
       if (byCourse !== 0) return byCourse;
-      return left.sectionNumber.localeCompare(right.sectionNumber, undefined, { numeric: true, sensitivity: "base" });
+      return compareLabels(left.sectionNumber, right.sectionNumber);
     });
 }
 

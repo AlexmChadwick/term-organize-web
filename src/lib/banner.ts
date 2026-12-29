@@ -11,6 +11,7 @@
  * to TypeScript for the web app.
  */
 
+import { caseKey, compareLabels } from "./unicode";
 import { decodeEntities, plainText, tableRows } from "./html";
 import { publishedInstructorEmail } from "./instructor-email";
 import type { AttributeInfo, Campus, Course, CourseKey, CourseSection, Instructor, Meeting, Requisite, Subject, Term, TermCatalog } from "./models";
@@ -24,17 +25,17 @@ export interface SubjectLookup {
 export function subjectLookup(subjects: { code: string; name: string }[]): SubjectLookup {
   const byName = new Map<string, string>();
   for (const s of subjects) {
-    byName.set(s.name.toLowerCase(), s.code);
-    byName.set(s.code.toLowerCase(), s.code);
+    byName.set(caseKey(s.name), s.code);
+    byName.set(caseKey(s.code), s.code);
   }
   return {
     code(name: string) {
       const trimmed = name.trim();
-      const direct = byName.get(trimmed.toLowerCase());
+      const direct = byName.get(caseKey(trimmed));
       if (direct) return direct;
       const m = trimmed.match(/\s+-\s+[A-Z]{2,5}$/);
       if (m) {
-        const base = trimmed.slice(0, trimmed.length - m[0].length).toLowerCase();
+        const base = caseKey(trimmed.slice(0, trimmed.length - m[0].length));
         const code = byName.get(base);
         if (code) return code;
       }
@@ -468,7 +469,7 @@ export function stubCourses(banner: BannerSection[]): { courses: Course[]; attri
   }
   return {
     courses: order.map((id) => courses.get(id)!),
-    attributes: [...attributes.entries()].map(([code, name]) => ({ code, name })).sort((a, b) => a.code.localeCompare(b.code)),
+    attributes: [...attributes.entries()].map(([code, name]) => ({ code, name })).sort((a, b) => compareLabels(a.code, b.code)),
   };
 }
 
@@ -529,9 +530,9 @@ export function mergeCatalog(options: {
     generatedAt: existing?.generatedAt ?? now,
     sectionsUpdatedAt: now,
     courses: [...courses].sort((a, b) => compareCourseKeys(a, b)),
-    sections: [...sections].sort((a, b) => compareCourseKeys(a, b) || a.sectionNumber.localeCompare(b.sectionNumber)),
+    sections: [...sections].sort((a, b) => compareCourseKeys(a, b) || compareLabels(a.sectionNumber, b.sectionNumber)),
     subjects: options.subjects ?? existing?.subjects ?? [],
-    attributes: [...mergedAttributes.values()].sort((a, b) => a.code.localeCompare(b.code)),
+    attributes: [...mergedAttributes.values()].sort((a, b) => compareLabels(a.code, b.code)),
     campuses: options.campuses ?? existing?.campuses ?? [],
   };
   recomputePostreqs(catalog);

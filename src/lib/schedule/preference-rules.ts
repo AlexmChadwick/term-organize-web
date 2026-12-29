@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { caseKey } from "@/lib/unicode";
 import type { CourseSection, DaySet, Meeting } from "@/lib/models";
 import {
   DAY_FULL,
@@ -301,12 +302,12 @@ export function sectionScore(
   }
 
   if (p.preferredInstructors.length > 0 || p.avoidedInstructors.length > 0) {
-    const names = new Set((section.instructors ?? []).map((instructor) => instructor.name.toLowerCase()));
+    const names = new Set((section.instructors ?? []).map((instructor) => caseKey(instructor.name)));
     if (names.size > 0) {
-      if (p.preferredInstructors.some((name) => names.has(name.toLowerCase()))) {
+      if (p.preferredInstructors.some((name) => names.has(caseKey(name)))) {
         score += PREFERRED_INSTRUCTOR_PER_SECTION;
       }
-      if (p.avoidedInstructors.some((name) => names.has(name.toLowerCase()))) {
+      if (p.avoidedInstructors.some((name) => names.has(caseKey(name)))) {
         score += AVOIDED_INSTRUCTOR_PER_SECTION;
       }
     }
@@ -379,11 +380,11 @@ function minutesIn(intervals: readonly ScheduleInterval[], bands: readonly TimeB
 }
 
 function namesMatching(sections: readonly CourseSection[], wanted: readonly string[]): string[] {
-  const set = new Set(wanted.map((name) => name.toLowerCase()));
+  const set = new Set(wanted.map(caseKey));
   const result: string[] = [];
   for (const section of sections) {
     for (const instructor of section.instructors ?? []) {
-      if (!set.has(instructor.name.toLowerCase())) continue;
+      if (!set.has(caseKey(instructor.name))) continue;
       const display = instructorDisplayName(instructor.name);
       if (!result.includes(display)) result.push(display);
     }

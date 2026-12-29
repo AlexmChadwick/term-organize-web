@@ -9,7 +9,7 @@
  * must match.
  */
 
-import { foldSearch, graphemes, isSearchPrefix } from "./unicode";
+import { compareLabels, foldSearch, graphemes, isSearchPrefix } from "./unicode";
 import type { CatalogIndex } from "./catalog-index";
 import type { Course, CourseKey, CourseSection, SearchFilters, SearchSort, Subject } from "./models";
 import {
@@ -240,7 +240,7 @@ function sortResults(results: SearchResult[], sort: SearchSort): SearchResult[] 
   } else if (sort === "courseNumber") {
     copy.sort((a, b) => compareCourseKeys(courseKey(a.course), courseKey(b.course)));
   } else if (sort === "title") {
-    copy.sort((a, b) => a.course.title.localeCompare(b.course.title, undefined, { sensitivity: "base", numeric: true }));
+    copy.sort((a, b) => compareLabels(a.course.title, b.course.title) || compareCourseKeys(a.course, b.course));
   } else {
     copy.sort((a, b) =>
       a.stats.seatsRemaining !== b.stats.seatsRemaining
