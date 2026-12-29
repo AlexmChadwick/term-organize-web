@@ -97,6 +97,21 @@ test("copy a schedule or choose the closest semester without reusing its section
   await expect(section).toHaveValue("31308");
 });
 
+test("copy both manual selections from a legacy schedule before generating it", async ({ page }) => {
+  const first = schedule("First", true);
+  const legacy = {
+    ...first, manualPinsMigrated: undefined, selectedCRNs: ["31308", "31897"],
+    courses: [{ ...first.courses[0], pinnedCRN: undefined }],
+  };
+  const card = await openSchedule(page, { plans: [legacy] });
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(card.getByRole("listitem")).toContainText(["CRN 31308", "CRN 31897"]);
+  await card.getByRole("button", { name: "Add 2 courses" }).click();
+  const sections = page.getByRole("combobox", { name: "Section", exact: true });
+  await expect(sections.first()).toHaveValue("31308");
+  await expect(sections.last()).toHaveValue("31897");
+});
+
 test("add and undo a second planned section without changing the first pin", async ({ page }) => {
   const card = await openSchedule(page, {
     plans: [schedule("First", true)],

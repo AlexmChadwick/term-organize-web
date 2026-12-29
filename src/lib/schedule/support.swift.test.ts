@@ -100,6 +100,13 @@ function clashingIndex(): CatalogIndex {
   );
 }
 
+function topicsIndex(): CatalogIndex {
+  return indexOf(
+    [catalogCourse("CS", "5976")],
+    [section("111", "CS", "5976", [1], 8, 9), section("222", "CS", "5976", [2], 8, 9)],
+  );
+}
+
 function lookup(index: CatalogIndex) {
   return {
     course: (key: CourseKey) => index.course(key) ?? null,
@@ -408,10 +415,7 @@ describe("ScheduleSupportTests", () => {
   });
 
   it("offers just the other planned section of a pinned course on a partial schedule", () => {
-    const index = indexOf(
-      [catalogCourse("CS", "5976")],
-      [section("111", "CS", "5976", [1], 8, 9), section("222", "CS", "5976", [2], 8, 9)],
-    );
+    const index = topicsIndex();
     const target = plan(["CS 5976"], ["111"]);
     target.courses[0].pinnedCRN = "111";
     const degree = emptyPlan("Topics");
@@ -425,6 +429,35 @@ describe("ScheduleSupportTests", () => {
     expect(next.courses.map((row) => row.pinnedCRN)).toEqual(["111", "222"]);
     expect(next.selectedCRNs).toEqual(["111", "222"]);
     expect(nudge(next)).toBeUndefined();
+  });
+
+  it("previews and adds both legacy manual selections without migrating the source in place", () => {
+    const index = topicsIndex();
+    const target = plan([]);
+    const source = plan(["CS 5976"], ["111", "222"]);
+    const before = structuredClone(source);
+    const preview = autofillPreview(autofillSuggestions({
+      plan: target, terms: [], degreePlans: [], schedulePlans: [source], index,
+    }));
+    expect(preview?.crns).toEqual(["111", "222"]);
+    const { next } = prepareAutofill(target, preview!, index);
+    expect(next.courses.map((row) => row.pinnedCRN)).toEqual(["111", "222"]);
+    expect(next.selectedCRNs).toEqual(["111", "222"]);
+    expect(source).toEqual(before);
+  });
+
+  it("leaves a generated selection unpinned when copying a migrated schedule", () => {
+    const index = topicsIndex();
+    const target = plan([]);
+    const source = plan(["CS 5976"], ["111"]);
+    source.manualPinsMigrated = true;
+    const preview = autofillPreview(autofillSuggestions({
+      plan: target, terms: [], degreePlans: [], schedulePlans: [source], index,
+    }));
+    expect(preview?.crns).toEqual([null]);
+    const { next } = prepareAutofill(target, preview!, index);
+    expect(next.courses.map((row) => row.pinnedCRN)).toEqual([undefined]);
+    expect(next.selectedCRNs).toEqual([]);
   });
 
   it("prepares required rows once with the preview colors, variable credits and valid same-term pins", () => {

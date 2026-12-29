@@ -13,7 +13,7 @@ import type { CourseKey, Requisite, Term } from "./models";
 import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
-import { canPlacePlanCourse } from "./schedule/pins";
+import { canPlacePlanCourse, ensureManualPins } from "./schedule/pins";
 import type { PlanCourse, SchedulePlan } from "./user";
 import { newId } from "./user";
 
@@ -437,7 +437,8 @@ export function scheduleSuggestions(options: {
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 2)
     .flatMap((plan) => {
-      const entries = plan.courses.flatMap((course) => missing(course.key, course.pinnedCRN));
+      const source = catalog ? ensureManualPins(plan, (crn) => catalog.sectionByCRN(crn)) : plan;
+      const entries = source.courses.flatMap((course) => missing(course.key, course.pinnedCRN));
       if (!entries.length) return [];
       return [
         {
