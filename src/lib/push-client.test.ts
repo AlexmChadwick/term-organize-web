@@ -143,3 +143,13 @@ it("does not report removal when the browser lookup fails or the server does not
   expect(await disableClosedAlerts()).toEqual({ browserRemoved: false, serverRemoved: false });
   expect(pendingRemoval()).toBe(endpoint);
 });
+
+it("never enrolls a browser while explicit removal is pending", async () => {
+  const fetch = vi.fn(async () => Response.json({}, { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+  await disableClosedAlerts();
+  expect(pendingRemoval()).toBe(endpoint);
+  expect(await enableClosedAlerts()).toContain("Finish removing");
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(pendingRemoval()).toBe(endpoint);
+});

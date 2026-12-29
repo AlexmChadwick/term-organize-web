@@ -4,7 +4,7 @@ import { courseHref, sectionHref } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
-import { currentSubscription, disableClosedAlerts, enableClosedAlerts, pendingRemoval, pushConfigured } from "@/lib/push-client";
+import { disableClosedAlerts, enableClosedAlerts, pendingRemoval, pushConfigured, readPushState } from "@/lib/push-client";
 import { watchlistDetail, watchlistStatus } from "@/lib/watchlist";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -16,13 +16,15 @@ export default function WatchlistPage() {
   const [subscribed, setSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(true);
   const [retryRemoval, setRetryRemoval] = useState(false);
+  const [retryEnrollment, setRetryEnrollment] = useState(false);
   useEffect(() => {
     let cancelled = false;
     void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
-    void currentSubscription().catch(() => null).then(subscription => {
+    void readPushState().then(result => {
       if (cancelled) return;
       const pending = !!pendingRemoval();
-      setSubscribed(!!subscription || pending);
+      setSubscribed(result.status === "shared");
+      setRetryEnrollment(!pending && (result.status === "missing" || result.status === "unavailable"));
       setRetryRemoval(pending);
       setPushBusy(false);
     });
@@ -33,6 +35,7 @@ export default function WatchlistPage() {
     setPushBusy(true);
     try {
       if (!enabled) {
+        setRetryEnrollment(false);
         setStatus("Turning off closed-browser alerts…");
         const { browserRemoved, serverRemoved } = await disableClosedAlerts();
         if (!browserRemoved || !serverRemoved) {
@@ -50,11 +53,13 @@ export default function WatchlistPage() {
       const error = await enableClosedAlerts();
       if (error) {
         setStatus(error);
+        setRetryEnrollment(!pendingRemoval());
         return;
       }
+      setRetryEnrollment(false);
       setSubscribed(true);
       updateUser(prev => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
-      setStatus("This browser will get a seat alert even when it is closed.");
+      setStatus("Closed-browser alerts are enabled.");
     } finally {
       setPushBusy(false);
     }
@@ -101,12 +106,19 @@ export default function WatchlistPage() {
         <input
           type="checkbox"
           checked={subscribed}
-          disabled={pushBusy || (!pushReady && !subscribed)}
+          disabled={pushBusy || retryRemoval || (!pushReady && !subscribed)}
           onChange={(event) => void changeClosedAlerts(event.target.checked)}
         />
         Also alert when this browser is closed
       </label>
       <p aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{status}</p>
+      {retryEnrollment ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm">Could not confirm closed-browser alerts with the server.</p>
+          <Button type="button" disabled={pushBusy || !pushReady} onClick={() => void changeClosedAlerts(true)}>Retry enrollment</Button>
+          <Button type="button" disabled={pushBusy} onClick={() => void changeClosedAlerts(false)}>Remove subscription</Button>
+        </div>
+      ) : null}
       {retryRemoval ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm">Could not confirm removal. Closed-browser alerts may still be active.</p>

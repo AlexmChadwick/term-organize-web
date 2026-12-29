@@ -57,10 +57,12 @@ async function activeRegistration() {
   return registration?.active ? registration : null;
 }
 
-export async function currentSubscription(): Promise<PushSubscription | null> {
-  if (!("PushManager" in window)) return null;
+async function currentSubscription(): Promise<PushSubscription | null> {
+  if (!navigator.serviceWorker || !("PushManager" in window)) return null;
   const registration = await activeRegistration();
-  return registration ? bounded(registration.pushManager.getSubscription()) : null;
+  const lookup = registration && await bounded(registration.pushManager.getSubscription().then(subscription => ({ subscription })));
+  if (!lookup) throw new Error("Could not confirm browser subscription.");
+  return lookup.subscription;
 }
 
 // The site has one worker subscription. Queue before even looking it up, since
@@ -92,6 +94,7 @@ export async function enableClosedAlerts(): Promise<string | null> {
   const failed = "Could not save the push subscription.";
   const revision = nextRevision();
   return queueUpdate(async () => {
+    if (pendingRemoval()) return "Finish removing closed-browser alerts before enabling them again.";
     const res = await fetch("/api/push/vapid", { signal: AbortSignal.timeout(syncTimeout) });
     const body = (await res.json()) as { configured?: boolean; publicKey?: string | null } | null;
     if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
@@ -108,7 +111,7 @@ export async function enableClosedAlerts(): Promise<string | null> {
     const current = await requestChecks(subscription);
     const { watchlist, preferences, watchRevision } = loadUserData();
     const saved = await syncSubscription(subscription, watchlist, preferences.watchlistIntervalMinutes, revision, current?.revision ?? 0);
-    if (!saved) return failed;
+    if (!saved || pendingRemoval() || Number(localStorage.getItem(disabledKey)) > revision) return failed;
     const latest = loadUserData();
     if (latest.watchRevision === watchRevision) {
       saveUserData({ ...latest, watchlist: reconcileWatchChecks(latest.watchlist, saved) });
@@ -141,13 +144,25 @@ async function requestChecks(subscription: PushSubscription, checks?: WatchItem[
   return body;
 }
 
-/** A check never allocates an edit revision or replaces the subscription list. */
-export async function checkClosedAlerts(checks?: WatchItem[]): Promise<PushChecks | null> {
-  if (!navigator.serviceWorker || !("PushManager" in window)) return null;
-  return bounded(queueUpdate(async () => {
+type PushState =
+  | { status: "local" | "missing" | "unavailable" }
+  | { status: "shared"; snapshot: PushChecks };
+
+/** A browser subscription alone cannot confirm enrollment on this server. */
+export async function readPushState(checks?: WatchItem[]): Promise<PushState> {
+  const result = await bounded(queueUpdate(async (): Promise<PushState> => {
+    if (pendingRemoval()) return { status: "unavailable" };
     const subscription = await currentSubscription();
-    return subscription ? requestChecks(subscription, checks) : null;
+    if (!subscription) return { status: "local" };
+    const snapshot = await requestChecks(subscription, checks);
+    return snapshot ? { status: "shared", snapshot } : { status: "missing" };
   })).catch(() => null);
+  return result ?? { status: "unavailable" };
+}
+
+export async function checkClosedAlerts(checks?: WatchItem[]): Promise<PushChecks | null> {
+  const result = await readPushState(checks);
+  return result.status === "shared" ? result.snapshot : null;
 }
 
 /** Only the latest shared edit may publish membership, including after a reload. */
@@ -165,6 +180,7 @@ export async function syncClosedAlerts(revision: number) {
 }
 
 const removalKey = "term-organize.pending-unsubscribe";
+const disabledKey = "term-organize.push-disabled-revision";
 
 export function pendingRemoval(): string | null {
   const endpoint = localStorage.getItem(removalKey);
@@ -188,6 +204,7 @@ async function removeFromServer(endpoint: string, revision: number): Promise<boo
 
 export async function disableClosedAlerts(): Promise<RemovalResult> {
   const revision = nextRevision();
+  localStorage.setItem(disabledKey, String(revision));
   return queueUpdate(async () => {
     const registration = await activeRegistration();
     // A timeout or failed lookup cannot confirm that the browser is unsubscribed.
@@ -222,5 +239,5 @@ async function syncSubscription(subscription: PushSubscription, watchlist: Watch
   });
   if (!res.ok) return null;
   const body = await res.json();
-  return Array.isArray(body?.watchlist) && body.watchlist.every(isWatchItem) ? body.watchlist as WatchItem[] : null;
+  return body?.ok === true && Array.isArray(body.watchlist) && body.watchlist.every(isWatchItem) ? body.watchlist as WatchItem[] : null;
 }

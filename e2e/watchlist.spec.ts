@@ -216,6 +216,7 @@ test("closed-browser removal stays retryable after a server failure and reload",
   await page.addInitScript(() => {
     const subscription = {
       endpoint: "https://push.example/retry",
+      toJSON: () => ({ endpoint: "https://push.example/retry" }),
       unsubscribe: async () => {
         localStorage.setItem("test-unsubscribed", "true");
         return true;
@@ -231,6 +232,7 @@ test("closed-browser removal stays retryable after a server failure and reload",
     Object.defineProperty(window, "PushManager", { value: {} });
   });
   const attempts: string[] = [];
+  await page.route("**/api/push/check", route => route.fulfill({ json: { revision: 1, watchlist: [], accepted: [] } }));
   await page.route("**/api/push/vapid", route => route.fulfill({ json: { configured: true } }));
   await page.route("**/api/push/unsubscribe", route => {
     attempts.push(route.request().postDataJSON().endpoint);
@@ -254,4 +256,67 @@ test("closed-browser removal stays retryable after a server failure and reload",
   await expect(retry).toHaveCount(0);
   expect(attempts).toEqual(["https://push.example/retry", "https://push.example/retry"]);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).preferences.backgroundRefreshEnabled)).toBe(false);
+});
+
+test("a failed first enrollment stays unchecked across reload and can be retried or removed", async ({ page }) => {
+  await page.addInitScript(watch => {
+    if (!localStorage.getItem("term-organize.user.v1")) {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({
+        preferences: { selectedTermCode: watch.termCode, autoRefreshSeats: false },
+        watchlist: [watch],
+      }));
+    }
+    const endpoint = "https://push.example/enroll";
+    const subscription = {
+      endpoint, toJSON: () => ({ endpoint }),
+      unsubscribe: async () => { localStorage.removeItem("browser-push"); return true; },
+    };
+    const registration = { active: {}, pushManager: {
+      subscribe: async () => { localStorage.setItem("browser-push", "yes"); return subscription; },
+      getSubscription: async () => localStorage.getItem("browser-push") ? subscription : null,
+    } };
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => registration, getRegistration: async () => registration,
+    } });
+    Object.defineProperty(window, "PushManager", { value: {} });
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+  }, watch);
+  let enrollment = 0;
+  let saves = 0;
+  await page.route("**/api/push/vapid", route => route.fulfill({ json: { configured: true, publicKey: "test" } }));
+  await page.route("**/api/push/check", route => enrollment
+    ? route.fulfill({ json: { revision: enrollment, watchlist: [{ ...watch, checkGeneration: enrollment, checkVersion: 1 }], accepted: [] } })
+    : route.fulfill({ status: 404, json: {} }));
+  await page.route("**/api/push/subscribe", route => {
+    if (++saves === 1) return route.fulfill({ status: 503, json: {} });
+    const body = route.request().postDataJSON();
+    enrollment = body.revision;
+    return route.fulfill({ json: { ok: true, watchlist: [{ ...watch, checkGeneration: enrollment, checkVersion: 1 }] } });
+  });
+  await page.route("**/api/push/unsubscribe", route => {
+    enrollment = 0;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/watchlist");
+  const toggle = page.getByRole("checkbox", { name: "Also alert when this browser is closed" });
+  await toggle.click();
+  await expect(page.getByText("Could not save the push subscription.")).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  await page.reload();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await page.getByRole("button", { name: "Retry enrollment" }).click();
+  await expect(toggle).toBeChecked();
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist[0].checkGeneration)).toBe(enrollment);
+  await toggle.click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  await page.reload();
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).not.toBeChecked();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  expect(enrollment).toBe(0);
+  expect(saves).toBe(2);
 });
