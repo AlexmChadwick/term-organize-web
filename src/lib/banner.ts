@@ -44,9 +44,23 @@ export function subjectLookup(subjects: { code: string; name: string }[]): Subje
   };
 }
 
-export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null {
+/** A missing or partial table is a failed read. Only Banner's explicit
+ * no-data message can clear a previously known requisite. */
+function requisiteRows(html: string, kind: "prerequisite" | "corequisite"): string[][] | null {
+  const message = plainText(html.replace(/<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/gi, "")).toLowerCase().replace(/\.$/, "");
+  if (!/<table\b/i.test(html) && (message === "no information available" || message === "no " + kind + " information available")) return null;
   const rows = tableRows(html);
-  if (!rows || rows.length === 0) return null;
+  const body = html.match(/<table\b[^>]*>[\s\S]*?<tbody\b[^>]*>([\s\S]*?)<\/tbody>[\s\S]*?<\/table>/i)?.[1];
+  if (!body || !rows?.length || rows.length !== body.match(/<tr\b/gi)?.length ||
+      rows.reduce((sum, row) => sum + row.length, 0) !== body.match(/<td\b/gi)?.length) {
+    throw new Error("Banner returned an incomplete " + kind + " table.");
+  }
+  return rows;
+}
+
+export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null {
+  const rows = requisiteRows(html, "prerequisite");
+  if (!rows) return null;
 
   type Item = { leaf: Requisite } | { node: Condition };
   type Condition = { isAnd: boolean; items: Item[] };
@@ -69,8 +83,12 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
 
   for (const cells of rows) {
     const cell = (i: number) => (i < cells.length ? cells[i]!.trim() : "");
-    if (cells.length < 6) continue;
     const andOr = cell(0).toLowerCase();
+    if (cells.length < 9 || (andOr && andOr !== "and" && andOr !== "or") ||
+        (cell(1) && cell(1) !== "(") || (cell(8) && cell(8) !== ")") ||
+        Boolean(cell(4)) !== Boolean(cell(5)) || !(cell(1) || cell(2) || cell(4) || cell(8))) {
+      throw new Error("Banner returned an invalid prerequisite row.");
+    }
     if (andOr === "and") current.isAnd = true;
     else if (andOr === "or") current.isAnd = false;
     if (cell(1)) {
@@ -89,17 +107,19 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
     if (subjectName && number) {
       current.items.push({ leaf: reqCourse({ subject: subjects.code(subjectName), number }) });
     }
-    if (cell(8) && stack.length > 1) {
+    if (cell(8)) {
+      if (stack.length === 1 || !current.items.length) throw new Error("Banner returned an invalid prerequisite group.");
       stack.pop();
       current = stack[stack.length - 1]!;
     }
   }
   const built = build(root);
-  return built ? simplifyRequisite(built) : null;
+  if (!built || stack.length !== 1) throw new Error("Banner returned incomplete prerequisites.");
+  return simplifyRequisite(built);
 }
 
 export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null {
-  const rows = tableRows(html);
+  const rows = requisiteRows(html, "corequisite");
   if (!rows) return null;
   const items: Requisite[] = [];
   for (const cells of rows) {
@@ -111,19 +131,21 @@ export function parseCorequisites(html: string, subjects: SubjectLookup): Requis
     } else if (cells.length >= 4) {
       subjectName = cells[1] ?? "";
       number = cells[2] ?? "";
-    } else continue;
-    if (!subjectName || !number) continue;
+    }
+    if (!subjectName || !isCourseNumber(number)) throw new Error("Banner returned an invalid corequisite row.");
     items.push(reqCourse({ subject: subjects.code(subjectName), number }));
   }
-  if (items.length === 0) return null;
   if (items.length === 1) return items[0]!;
   return reqAnd(items);
 }
 
 export function parseDescription(html: string): string {
   const text = plainText(html);
-  const lowered = text.toLowerCase();
-  if (lowered.startsWith("no course description") || lowered.includes("no information available")) return "";
+  if (/^no (?:course description(?: information)?|information) available\.?$/i.test(text)) return "";
+  if (!text || (/</.test(html) && !/<section\b[^>]*>[\s\S]*?<\/section>/i.test(html)) ||
+      /^(?:your )?session (?:has )?expired\b/i.test(text)) {
+    throw new Error("Banner returned an invalid course description.");
+  }
   return text;
 }
 
@@ -189,13 +211,17 @@ export function parseCatalogDetails(html: string): CatalogDetails {
     return parts.join(" ");
   };
   const credits = value("Credit Hours:") ? creditRange(value("Credit Hours:")!) : null;
-  return {
+  const details = {
     title: value("Title:"),
     college: expandCollegeName(strip(value("College:")) ?? "") || undefined,
     department: expandCollegeName(strip(value("Department:")) ?? "") || undefined,
     minCredits: credits?.low,
     maxCredits: credits?.high,
   };
+  if (!Object.values(details).some((field) => field != null) && !/^no (?:catalog )?information available\.?$/i.test(lines.join(" "))) {
+    throw new Error("Banner returned invalid catalog details.");
+  }
+  return details;
 }
 
 function isCourseNumber(text: string): boolean {

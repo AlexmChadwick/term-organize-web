@@ -426,7 +426,11 @@ describe("Banner detail failures and live refreshes", () => {
     return catalog;
   }
 
-  it.each([403, " ", "<html><body>Session expired</body></html>"])(
+  it.each([403, " ", "<html><body>Session expired</body></html>", "<div>Session expired</div>",
+    "<section>No corequisite information available.</section>", "<table><tbody></tbody></table>",
+    "<table><tbody><tr><td>And</td></tr></tbody></table>",
+    "<table><tbody><tr><td></td><td></td><td></td><td></td><td>ITC</td><td>5000</td></tr></tbody></table>",
+  ])(
     "keeps a failed fragment pending and retries without changing course credits (%s)", async (failure) => {
       const term = "209935";
       const original = seed(term);
@@ -450,6 +454,33 @@ describe("Banner detail failures and live refreshes", () => {
         title: "New", description: "Refreshed & verified", detailsLoaded: true, prereqs: null, minCredits: 0, maxCredits: 6,
       });
       expect(original.courses[0]?.description).toBe("Saved");
+    },
+  );
+
+  it.each([
+    ["getSectionPrerequisites", "209810"], ["getCorequisites", "209830"],
+    ["getCourseDescription", "209835"], ["getSectionCatalogDetails", "209850"],
+  ])(
+    "rejects a 200 error fragment from %s in both stored and live reads", async (endpoint, term) => {
+      const original = seed(term);
+      const fallback = mockBannerFetch({ "ITC 6000": [bannerSection("60001", "ITC", "6000")] }, {});
+      let failed = true;
+      vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+        if (url.endsWith(endpoint) && failed) return fakeResponse("<div>Session expired</div>");
+        if (url.endsWith("getSectionPrerequisites")) return fakeResponse("<section>No prerequisite information available.</section>");
+        if (url.endsWith("getCorequisites")) return fakeResponse("<section>No corequisite information available.</section>");
+        return fallback(url, init);
+      });
+      const pending = await fillTermCourseDetails(term);
+      expect(pending).toMatchObject({ filled: 0, remaining: 1 });
+      expect(pending?.catalog.courses).toEqual(original.courses);
+      const live = await refreshCourse(term, course.subject, course.number);
+      expect(live.coursePatch).toEqual({});
+      expect(live.sections[0]?.seatsRemaining).toBe(5);
+      failed = false;
+      expect((await refreshCourse(term, course.subject, course.number)).coursePatch)
+        .toMatchObject({ detailsLoaded: true, prereqs: null, coreqs: null });
+      expect(await fillTermCourseDetails(term)).toMatchObject({ filled: 1, remaining: 0 });
     },
   );
 

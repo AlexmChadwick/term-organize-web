@@ -582,7 +582,9 @@ async function postForm(path: string, term: string, crn: string): Promise<string
     body: new URLSearchParams({ term, courseReferenceNumber: crn }),
   });
   const html = await res.text();
-  if (!html.trim() || /<(?:!doctype|html|body)\b/i.test(html)) throw new Error("Banner did not return a course detail fragment.");
+  if (!html.trim() || /<(?:!doctype|html|body)\b/i.test(html) || (/<section\b/i.test(html) && !/<\/section>/i.test(html))) {
+    throw new Error("Banner did not return a course detail fragment.");
+  }
   return html;
 }
 
