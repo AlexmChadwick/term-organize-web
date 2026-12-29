@@ -8,7 +8,7 @@
 import { calendarName, downloadBlob, scheduleFileName } from "../ics";
 import {
   DAY_SHORT, courseColorAt, creditsLabel, dayCompactLabel, instructorLabel, keyId,
-  meetingIsOnline, meetingLocation, meetingTimeLabel, scheduleSummary, sectionIsOnline, termName,
+  meetingAttendance, meetingTimeLabel, scheduleSummary, termName,
   termShortName, timeLabel, weeklyMeetings, withAsciiHyphens, type CourseSection, type Term,
 } from "../models";
 import { placeColumns, weeklyBlocks } from "./calendar-layout";
@@ -21,10 +21,10 @@ export function registrationText(sections: CourseSection[]): string {
 function legendDetails(section: CourseSection): string[] {
   const weekly = weeklyMeetings(section);
   if (!weekly.length) return [scheduleSummary(section)];
-  const lines = weekly.map((meeting) => {
-    const online = meetingIsOnline(meeting) || (!meeting.buildingCode && !meeting.building && sectionIsOnline(section));
-    const location = online ? "Online" : meetingLocation(meeting);
-    return `${dayCompactLabel(meeting.days)} ${meetingTimeLabel(meeting)} · ${location}`;
+  const lines = weekly.flatMap((meeting) => {
+    const { short, warning } = meetingAttendance(section, meeting);
+    const line = `${dayCompactLabel(meeting.days)} ${meetingTimeLabel(meeting)} · ${short}`;
+    return warning ? [line, warning] : [line];
   });
   return [...new Set(lines)];
 }

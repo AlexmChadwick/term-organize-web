@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { blocksFromSections } from "@/components/bits";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { sectionsToICS } from "@/lib/ics";
@@ -656,7 +657,27 @@ describe("schedule picture", () => {
     ]));
   }, 60_000);
 
-  it("deduplicates complete meeting lines and leaves space for the next section", async () => {
+  it("keeps the Oakland room and flags the online section label for Fall 2026 CS 6983", async () => {
+    const catalog = await loadBundledCatalog("202710");
+    const index = CatalogIndex.build(catalog!);
+    const resolved = new ResolvedPlan(plan(["CS 6983"], ["24544"]), index);
+    const grid = blocksFromSections(resolved.selectedSections, () => 0, term.code);
+    expect(grid.map((block) => block.detail)).toEqual(["M54 027", "M54 027"]);
+    const warning = "Online section lists M54 027. Confirm attendance with the instructor.";
+    expect(scheduleNotices(resolved, "Fall 2026", false)).toContainEqual(expect.objectContaining({
+      id: "locations", severity: "warning", lines: [`CS 6983 (CRN 24544) · ${warning}`],
+    }));
+    const calendar = sectionsToICS(resolved.selectedSections, "Week", "plan").replace(/\r\n /g, "");
+    expect(calendar).toContain("LOCATION:Lucie Stern 027\r\n");
+    expect(calendar).not.toContain("LOCATION:Online");
+    expect(calendar).toContain(warning);
+    const { labels } = await draw(resolved);
+    expect(labels.map(({ text }) => text)).toEqual(expect.arrayContaining([
+      "TF 10:35 AM - 12:15 PM · M54 027", warning,
+    ]));
+  }, 60_000);
+
+  it("keeps a virtual Friday online across formats and leaves space for the next section", async () => {
     const mixed = section("A1", "CS", "3000", [1], 10, 11, { instructors: ["Instructor"] });
     const first = mixed.meetings[0];
     mixed.meetings.push(
@@ -666,7 +687,14 @@ describe("schedule picture", () => {
     );
     const next = section("B1", "MATH", "2331", [2], 9, 10);
     const item = plan(["CS 3000", "MATH 2331"], ["A1", "B1"]);
-    const { labels, height } = await draw(new ResolvedPlan(item, indexOf([], [mixed, next])));
+    const resolved = new ResolvedPlan(item, indexOf([], [mixed, next]));
+    const grid = blocksFromSections([mixed], () => 0, term.code);
+    expect(grid.map(({ day, detail }) => [day, detail])).toEqual([[1, "WVH 210"], [1, "WVH 211"], [5, "Online"]]);
+    const calendar = sectionsToICS([mixed], "Week", "plan");
+    expect(calendar.match(/^LOCATION:.*$/gm)).toEqual([
+      "LOCATION:West Village H 210", "LOCATION:West Village H 210", "LOCATION:West Village H 211", "LOCATION:Online",
+    ]);
+    const { labels, height } = await draw(resolved);
     const legend = labels.filter(({ x }) => x === 30);
     expect(legend.slice(2, 6).map(({ text }) => text)).toEqual([
       "M 10:00 - 11:00 AM · WVH 210",

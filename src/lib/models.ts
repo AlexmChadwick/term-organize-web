@@ -608,6 +608,23 @@ export function sectionIsOnline(s: CourseSection): boolean {
   );
 }
 
+/** Explicit virtual meetings take priority over room fields. A physical room
+ * overrides a section-wide online label, but both facts matter for attendance. */
+export function meetingAttendance(section: CourseSection, meeting: Meeting) {
+  const onlineSection = sectionIsOnline(section);
+  const hasLocation = meeting.buildingCode || meeting.building || meeting.room;
+  if (meetingIsOnline(meeting) || (onlineSection && !hasLocation)) {
+    return { short: "Online", long: "Online", warning: null };
+  }
+  const roomOnly = !meeting.building && !meeting.buildingCode && meeting.room ? `Room ${meeting.room}` : null;
+  const short = roomOnly ?? meetingLocation(meeting);
+  const long = roomOnly ?? meetingLongLocation(meeting);
+  const warning = onlineSection
+    ? `Online section lists ${short}. Confirm attendance with the instructor.`
+    : null;
+  return { short, long, warning };
+}
+
 export function weeklyMeetings(s: CourseSection): Meeting[] {
   return s.meetings.filter((m) => !isFinalExam(m) && meetingHasTime(m));
 }

@@ -18,6 +18,7 @@ import {
   dayShortLabel,
   isDigit,
   keyId,
+  meetingAttendance,
   meetingOverlaps,
   parseCourseKey,
   rangeLabel,
@@ -322,6 +323,23 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
         `CRN ${section.crn} was pinned to ${keyId(key)} and now belongs to ${keyId(section)}. Remove the old pin or choose the section on its new course.`,
       ),
       ...noticeFix([...reassigned]),
+    });
+  }
+  const locations = new Set<string>();
+  for (const section of resolved.selectedSections) {
+    for (const meeting of weeklyMeetings(section)) {
+      const { warning } = meetingAttendance(section, meeting);
+      if (warning) locations.add(`${keyId(section)} (CRN ${section.crn}) · ${warning}`);
+    }
+  }
+  if (locations.size) {
+    items.push({
+      id: "locations",
+      severity: "warning",
+      title: "Check the meeting location",
+      lines: [...locations],
+      fix: null,
+      fixTitle: null,
     });
   }
   if (resolved.fullSections.length > 0) {

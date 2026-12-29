@@ -11,10 +11,8 @@ import {
   instructorLabel,
   isFinalExam,
   keyId,
+  meetingAttendance,
   meetingHasTime,
-  meetingIsOnline,
-  meetingLongLocation,
-  sectionIsOnline,
   sectionKey,
   weeklyMeetings,
 } from "./models";
@@ -122,13 +120,7 @@ function utcStamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
-function eventLocation(section: CourseSection, meeting: Meeting): string | null {
-  if (meetingIsOnline(meeting) || sectionIsOnline(section)) return "Online";
-  const location = meetingLongLocation(meeting);
-  return location === "Location TBA" ? null : location;
-}
-
-function eventDescription(section: CourseSection, title: string, final: boolean): string {
+function eventDescription(section: CourseSection, title: string, final: boolean, warning: string | null): string {
   const sectionTitle = section.sectionNumber
     ? `${section.classType} ${section.sectionNumber}`
     : section.classType;
@@ -136,6 +128,7 @@ function eventDescription(section: CourseSection, title: string, final: boolean)
   if (section.instructors?.length) {
     notes.push(`Instructor: ${instructorLabel(section)}`);
   }
+  if (warning) notes.push(warning);
   notes.push("Added from Term Organize");
   if (final) notes.unshift("Final exam");
   return notes.join("\n");
@@ -171,8 +164,8 @@ function eventForWeekly(
   const code = keyId(sectionKey(section));
   const uid = `${calendarId}-${section.crn}-${index}@neuclasssearch`;
   const summary = escapeText(`${code} ${section.classType}`);
-  const description = escapeText(eventDescription(section, title, false));
-  const location = eventLocation(section, meeting);
+  const { long: location, warning } = meetingAttendance(section, meeting);
+  const description = escapeText(eventDescription(section, title, false, warning));
 
   const lines = [
     "BEGIN:VEVENT",
@@ -182,7 +175,7 @@ function eventForWeekly(
     `DTSTART;TZID=America/New_York:${icsDateTime(firstDate, meeting.start)}`,
     `DTEND;TZID=America/New_York:${icsDateTime(firstDate, meeting.end)}`,
     `RRULE:FREQ=WEEKLY;BYDAY=${days};UNTIL=${untilStamp(meeting.endDate)}`,
-    ...(location ? [`LOCATION:${escapeText(location)}`] : []),
+    ...(location !== "Location TBA" ? [`LOCATION:${escapeText(location)}`] : []),
     `DESCRIPTION:${description}`,
     "TRANSP:OPAQUE",
     "END:VEVENT",
@@ -201,8 +194,8 @@ function eventForFinal(
   const code = keyId(sectionKey(section));
   const uid = `${calendarId}-${section.crn}-final@neuclasssearch`;
   const summary = escapeText(`${code} Final Exam`);
-  const description = escapeText(eventDescription(section, title, true));
-  const location = eventLocation(section, exam);
+  const { long: location, warning } = meetingAttendance(section, exam);
+  const description = escapeText(eventDescription(section, title, true, warning));
 
   const timed = exam.start != null && exam.end != null;
   const lines = [
@@ -225,7 +218,7 @@ function eventForFinal(
   }
 
   lines.push(
-    ...(location ? [`LOCATION:${escapeText(location)}`] : []),
+    ...(location !== "Location TBA" ? [`LOCATION:${escapeText(location)}`] : []),
     `DESCRIPTION:${description}`,
     "TRANSP:OPAQUE",
     "END:VEVENT",

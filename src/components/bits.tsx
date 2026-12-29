@@ -14,7 +14,7 @@ import {
   isReqOr,
   isReqTest,
   keyId,
-  meetingLocation,
+  meetingAttendance,
   meetingTimeLabel,
   nupathsFromAttributes,
   scheduleSummary,
@@ -289,5 +289,5 @@ export function readableInk(text: string, stroke: string, surface: string): stri
 export function meetingLabel(section: CourseSection): string {
   const weekly = weeklyMeetings(section);
   if (!weekly.length) return scheduleSummary(section);
-  return weekly.map((meeting) => `${dayCompactLabel(meeting.days)} ${meetingTimeLabel(meeting)} · ${meetingLocation(meeting)}`).join(" · ");
+  return weekly.map((meeting) => `${dayCompactLabel(meeting.days)} ${meetingTimeLabel(meeting)} · ${meetingAttendance(section, meeting).short}`).join(" · ");
 }

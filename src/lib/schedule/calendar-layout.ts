@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { dayIndices, meetingLocation, weeklyMeetings, type CourseSection } from "../models";
+import { dayIndices, meetingAttendance, weeklyMeetings, type CourseSection } from "../models";
 
 interface TimeBlock {
   day: number;
@@ -20,7 +20,7 @@ export function weeklyBlocks(section: CourseSection) {
   for (const meeting of weeklyMeetings(section)) {
     const { start, end } = meeting;
     if (start == null || end == null) continue;
-    const location = meetingLocation(meeting);
+    const location = meetingAttendance(section, meeting).short;
     for (const day of dayIndices(meeting.days)) {
       const key = `${day}|${start}|${end}|${location}`;
       if (seen.has(key)) continue;
