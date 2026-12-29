@@ -11,6 +11,53 @@ import { planCourseKeys } from "@/lib/degree/suggestions";
 import { course, emptyPlan, key, requirements, term } from "@/lib/degree/swift-fixtures";
 import { degreeAttributesForPlan, factsSignature, loadCourseFacts } from "@/lib/plan-course-info";
 
+it("reuses course suggestions after moving, reordering or repeating the same courses", async () => {
+  const plan = emptyPlan();
+  const seminar = course("CS 4973", 4, "Seminar");
+  const data = course("DS 3000", 4, "Data science");
+  const fall = term("fall", "fall", 2026, [seminar, data]);
+  const spring = term("spring", "spring", 2027);
+  plan.terms = [fall, spring];
+  const request = () => ({ keys: planCourseKeys(plan), plan, attributes: true, suggest: true });
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
+    courses: ["CS 4973", "DS 3000"].map((id) => ({ id, kind: "notFound" })),
+    attributes: ["CS 4973", "DS 3000"].map((id) => ({ id, type: "notFound" })),
+  }));
+  try {
+    await loadCourseFacts(request());
+    fall.courses.reverse();
+    await loadCourseFacts(request());
+    spring.courses.push(fall.courses.pop()!);
+    await loadCourseFacts(request());
+    plan.completed.push(course("CS 4973", 4, "Seminar"));
+    await loadCourseFacts(request());
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    seminar.title = "Directed study";
+    await loadCourseFacts(request());
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body)).plan.terms).toEqual([
+      { courses: [{ key: data.key, title: "Data science" }] },
+      { courses: [{ key: seminar.key, title: "Directed study" }] },
+    ]);
+  } finally {
+    fetcher.mockRestore();
+  }
+});
+
+it("keys suggestions by distinct equivalence pairs regardless of declaration order", () => {
+  const plan = emptyPlan();
+  const writing = { id: "a", course: key("TRNS 1111"), countsAs: key("ENGW 1111"), note: "" };
+  const math = { id: "b", course: key("TRNS 1234"), countsAs: key("MATH 1341"), note: "" };
+  plan.courseEquivalences = [writing, math];
+  const request = { keys: [writing.course, math.course], plan, attributes: true, suggest: true };
+  const signature = factsSignature(request);
+  plan.courseEquivalences = [math, writing, { ...math, id: "c" }];
+  expect(factsSignature(request)).toBe(signature);
+  writing.countsAs = key("ENGW 3302");
+  expect(factsSignature(request)).not.toBe(signature);
+});
+
 it("requests attributes for an equivalent without sending plan headers, notes or unkeyed rows", async () => {
   const plan = emptyPlan("Local plan");
   plan.importedFrom = "local-file.pdf";

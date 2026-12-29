@@ -13,6 +13,7 @@
 
 import type { CatalogIndex } from "@/lib/catalog-index";
 import type { CourseLookupPlan } from "@/lib/course-info";
+import { planCourseRows } from "@/lib/degree-logic";
 import { courseAttributes, type DegreeCourseAttributes } from "@/lib/degree/nupath";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
@@ -109,14 +110,22 @@ function lookupPlan(plan: DegreePlan | null | undefined): CourseLookupPlan | nul
   };
 }
 
+function sortedUnique(values: string[]): string[] {
+  return [...new Set(values)].sort();
+}
+
+/** Moving a row leaves the lookup unchanged. Keep distinct titles for the same course number. */
 export function factsSignature(request: CourseFactsRequest): string {
+  const rows = request.plan ? planCourseRows(request.plan) : [];
+  const pairs = request.plan?.courseEquivalences ?? [];
   return JSON.stringify({
-    keys: request.keys.map((key) => keyId(key)).sort(),
+    keys: sortedUnique(request.keys.map(keyId)),
     attributes: request.attributes,
     suggest: request.suggest,
-    plan: lookupPlan(request.plan),
+    titles: sortedUnique(rows.flatMap(({ key, title }) => key ? [JSON.stringify([keyId(key), title])] : [])),
+    equivalences: sortedUnique(pairs.map(({ course, countsAs }) => JSON.stringify([keyId(course), keyId(countsAs)]))),
     catalogTitles: request.catalogTitles ?? {},
-    also: (request.alsoComparing ?? []).map((key) => keyId(key)).sort(),
+    also: sortedUnique((request.alsoComparing ?? []).map(keyId)),
   });
 }
 
