@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { TERM_CODE_PATTERN } from "./bundled-terms";
 import { emptyPreferences } from "./preferences";
-import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
+import { MAX_COURSE_CREDITS, migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 
 const text = z.string();
 const id = text.min(1);
@@ -11,7 +11,11 @@ const number = z.number();
 const bool = z.boolean();
 const termCode = text.regex(TERM_CODE_PATTERN);
 const strength = z.enum(["preferred", "required"]);
-const credits = { creditLow: number.nullish(), creditHigh: number.nullish() };
+const courseCredits = number.min(0).max(MAX_COURSE_CREDITS);
+const credits = { creditLow: courseCredits.nullish(), creditHigh: courseCredits.nullish() };
+function orderedCredits({ creditLow, creditHigh }: { creditLow?: number | null; creditHigh?: number | null }) {
+  return creditLow == null || creditHigh == null || creditLow <= creditHigh;
+}
 const now = () => Date.now() / 1000;
 
 // Local saves retain additive fields. Portable files and push requests use
@@ -101,8 +105,8 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     courses: rows(object({
       key, isRequired: bool.default(true), excludedCRNs: collection(text),
       colorIndex: recovering ? colorIndex.catch(0) : colorIndex,
-      pinnedCRN: text.optional(), credits: number.optional(), ...credits,
-    }).transform(migratePlanCourse)),
+      pinnedCRN: text.optional(), credits: courseCredits.optional(), ...credits,
+    }).refine(orderedCredits).transform(migratePlanCourse)),
     selectedCRNs: collection(text), filters: filters.prefault({}),
     preferences: (recovering ? schedulePreferences.catch(emptyPreferences) : schedulePreferences).nullish(),
     favoriteCombinations: collection(z.array(text)), manualPinsMigrated: bool.optional(),
@@ -110,8 +114,8 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
   });
 
   const course = object({
-    id, key: key.nullish(), label: text, title: text, credits: number.default(4), ...credits, crn: text.nullish(),
-  }).transform(migrateDegreeCourse);
+    id, key: key.nullish(), label: text, title: text, credits: courseCredits.default(4), ...credits, crn: text.nullish(),
+  }).refine(orderedCredits).transform(migrateDegreeCourse);
   const replacement = object({
     count: number.nullish(), hours: number.nullish(), likeRuleID: text.nullish(), likeRuleTitle: text.nullish(),
     courses: z.array(key), courseNumbers: z.union([

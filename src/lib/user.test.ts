@@ -2,6 +2,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planCourseRows, removePlanCourseRow } from "./degree-logic";
+import { runDegreeAudit } from "./degree/audit";
+import { requirements } from "./degree/swift-fixtures";
 import { courseColorAt } from "./models";
 import { emptyPreferences } from "./preferences";
 import {
@@ -104,6 +106,38 @@ describe("browser persistence", () => {
     expect(JSON.parse(map.get(storageKey)!)).toMatchObject({
       version: 1, extra: 2, preferences: { extra: 3, showWeekends: true }, plans: [{ extra: 4 }], searchHistory: ["edit"],
     });
+  });
+
+  it.each([
+    { credits: 3_000_000_000 }, { credits: -1 }, { credits: 100 },
+    { creditLow: -1, creditHigh: 4 }, { creditLow: 1, creditHigh: 100 },
+    { creditLow: 4, creditHigh: 1 },
+  ])("rejects unsafe elective credits and audits the surviving rows (%#)", async (patch) => {
+    const user = fixture();
+    const plan = user.degreePlans[0]!;
+    Object.assign(plan.completed[0]!, patch);
+    const raw = JSON.stringify(user);
+    expect(() => importUserData(raw)).toThrow();
+    const map = install(raw);
+    const recovered = readUserStorage();
+    expect(recovered.protected).toBe(true);
+    const degree = recovered.data.degreePlans[0]!;
+    expect(degree.completed).toEqual([]);
+    expect(runDegreeAudit(degree, requirements()).generalElectives.map((use) => use.id)).toEqual(["next"]);
+    expect(await saveUserData(recovered.data, recovered)).toBeNull();
+    expect(map.get(storageKey)).toBe(raw);
+
+    const schedule = fixture();
+    Object.assign(schedule.plans[0]!.courses[0]!, patch);
+    expect(() => importUserData(JSON.stringify(schedule))).toThrow();
+  });
+
+  it("keeps fractional and boundary credits without a variable range", () => {
+    for (const credits of [0, 0.5, 99]) {
+      const user = fixture();
+      user.degreePlans[0]!.completed[0]!.credits = credits;
+      expect(importUserData(JSON.stringify(user))).toEqual(user);
+    }
   });
 
   it("rejects a fractional palette index and recovers the course without replacing the original", async () => {

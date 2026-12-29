@@ -13,6 +13,8 @@ import { keyId } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse } from "@/lib/user";
 
+export const MAX_COURSE_CREDITS = 99;
+
 export interface CreditBounds {
   low: number;
   high: number;

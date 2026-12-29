@@ -9,7 +9,7 @@ import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import type { PlanCourse, SchedulePlan, UserData } from "@/lib/user";
-import { clampChosenCredits, creditMark, refreshRowCredits } from "@/lib/variable-credits";
+import { clampChosenCredits, creditMark, MAX_COURSE_CREDITS, refreshRowCredits } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
@@ -34,7 +34,7 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
     }
   }
   if (!course) return data;
-  const nextCredits = course.creditLow != null && course.creditHigh != null ? clampChosenCredits(credits, course.creditLow, course.creditHigh) : clampChosenCredits(credits, 0, 99);
+  const nextCredits = course.creditLow != null && course.creditHigh != null ? clampChosenCredits(credits, course.creditLow, course.creditHigh) : clampChosenCredits(credits, 0, MAX_COURSE_CREDITS);
   const degreePlans = data.degreePlans.map((item) => {
     if (item.id !== planId) return item;
     const write = (row: DegreePlanCourse) => (row.id === courseId ? { ...row, credits: nextCredits } : row);
@@ -67,7 +67,7 @@ export function setScheduleRowCredits(data: UserData, scheduleId: string, course
   const schedule = data.plans.find((item) => item.id === scheduleId);
   const course = schedule?.courses[courseIndex];
   if (!schedule || !course) return data;
-  const nextCredits = course.creditLow != null && course.creditHigh != null ? clampChosenCredits(credits, course.creditLow, course.creditHigh) : clampChosenCredits(credits, 0, 99);
+  const nextCredits = course.creditLow != null && course.creditHigh != null ? clampChosenCredits(credits, course.creditLow, course.creditHigh) : clampChosenCredits(credits, 0, MAX_COURSE_CREDITS);
   const plans = data.plans.map((item) => {
     if (item.id !== scheduleId) return item;
     const courses = item.courses.map((row, index) => (index === courseIndex ? { ...row, credits: nextCredits } : row));

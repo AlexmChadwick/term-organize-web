@@ -1639,6 +1639,9 @@ export function fewestCredits(uses: readonly CourseUse[], need: number): Set<str
   const largest = weights.reduce((max, weight) => Math.max(max, weight), 0);
   if (total < target || largest === 0) return null;
   const cap = target + largest;
+  // Half-credit buckets. Even callers outside storage validation must not
+  // allocate an unbounded table from a course or requirement value.
+  if (!Number.isSafeInteger(cap) || cap > 2048) return null;
   interface Pick { completed: number; count: number; order: number; items: number[] }
   const best: (Pick | null)[] = Array.from({ length: cap + 1 }, () => null);
   best[0] = { completed: 0, count: 0, order: 0, items: [] };

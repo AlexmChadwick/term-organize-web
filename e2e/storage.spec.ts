@@ -186,6 +186,7 @@ test.describe("Settings backups", () => {
   const semester = { id: "term", year: 2027, season: "fall", courses: [row] };
   const duplicateTerms = { ...degree, terms: [semester, { ...semester, season: "spring", courses: [] }] };
   const duplicateRows = { ...degree, completed: [row], terms: [semester] };
+  const hugeElective = { ...row, key: { subject: "TEST", number: "1000" }, credits: 3_000_000_000 };
   for (const [scenario, json, message, confirmations] of [
     ["invalid JSON", "{", /Invalid or unsupported/, 0],
     ["fractional color index", JSON.stringify({ ...emptyUserData(), plans: [badColor] }), /Invalid or unsupported/, 0],
@@ -193,6 +194,7 @@ test.describe("Settings backups", () => {
     ["duplicate degrees", JSON.stringify({ ...emptyUserData(), degreePlans: [degree, degree] }), /Invalid or unsupported/, 0],
     ["duplicate semesters", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateTerms] }), /Invalid or unsupported/, 0],
     ["duplicate rows", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateRows] }), /Invalid or unsupported/, 0],
+    ["excessive elective credits", JSON.stringify({ ...emptyUserData(), degreePlans: [{ ...degree, completed: [hugeElective] }] }), /Invalid or unsupported/, 0],
     ["cancellation", JSON.stringify(emptyUserData()), /Import canceled/, 1],
     ["failed replacement", JSON.stringify(emptyUserData()), /Could not save/, 1],
   ] as const) {
@@ -214,6 +216,25 @@ test.describe("Settings backups", () => {
       expect(await stored(page)).toBe(original);
     });
   }
+});
+
+test("the degree editor rejects unsafe credits and saves a fractional edit", async ({ page }) => {
+  const row = { id: "row", key: { subject: "TEST", number: "1000" }, label: "TEST 1000", title: "Example", credits: 4 };
+  const raw = JSON.stringify({ ...emptyUserData(), degreePlans: [{ id: "degree", completed: [row] }] });
+  await page.addInitScript(({ key, raw }) => {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, raw);
+  }, { key: storageKey, raw });
+  await page.goto("/degree");
+  const credits = page.getByLabel("Credits for TEST 1000");
+  await expect(credits).toHaveValue("4");
+  for (const invalid of ["3000000000", "-1"]) {
+    await credits.fill(invalid);
+    await expect(credits).toHaveValue("4");
+  }
+  await credits.fill("0.5");
+  await expect.poll(async () => JSON.parse((await stored(page))!).degreePlans[0].completed[0].credits).toBe(0.5);
+  await page.reload();
+  await expect(credits).toHaveValue("0.5");
 });
 
 test("removing a recovered semester leaves its sibling and the original save intact", async ({ page }) => {
