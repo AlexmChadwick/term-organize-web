@@ -35,6 +35,7 @@ test("preview sources, skip unavailable courses and add the first schedule in on
   const card = await openSchedule(page, {
     degreePlans: [
       degree("Unavailable", [row("9999")]),
+      degree("Stale", [row("1800", "31308")]),
       {
         ...degree("Main", [row("3000", "31308"), row("1800"), row("3200"), row("9999")]),
         isPrimary: false, completed: [row("1800")],
@@ -48,6 +49,11 @@ test("preview sources, skip unavailable courses and add the first schedule in on
   await expect(card).toContainText("CS 3200 Introduction to Databases");
   await expect(card).not.toContainText("CS 1800");
   await expect(card).toContainText("Not offered this term · CS 9999");
+  await expect(picker.locator('option[value="degree-Stale-spring"]')).toHaveText("“Stale” · Spring 2027 · nothing to add");
+  await picker.selectOption("degree-Stale-spring");
+  await expect(card).toContainText("Section unavailable · CS 1800 CRN 31308");
+  await expect(card).not.toContainText("Not offered this term");
+  await expect(card.getByRole("button", { name: "Nothing to add" })).toBeDisabled();
   await picker.selectOption("degree-Unavailable-spring");
   await expect(card.getByRole("button", { name: "Nothing to add" })).toBeDisabled();
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans)).toEqual([]);

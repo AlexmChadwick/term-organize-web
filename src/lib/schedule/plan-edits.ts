@@ -508,12 +508,12 @@ export function autofillSuggestions(options: {
   });
 }
 
-/** An explicit choice can preview even a semester with nothing offered. */
+/** An explicit choice can preview even a source with nothing to add. */
 export function autofillPreview(suggestions: readonly AutofillSuggestion[], choice?: string) {
   return suggestions.find((item) => item.id === choice) ?? suggestions.find((item) => item.courses.length) ?? suggestions[0];
 }
 
-/** Partly built schedules only offer missing courses from this exact semester. */
+/** Partly built schedules offer missing courses and distinct pins from a matching semester. */
 export function autofillNudge(suggestions: readonly AutofillSuggestion[], planID: string, dismissed: string) {
   return suggestions.find((item) =>
     item.source.type === "degree" && item.isExactTerm && item.courses.length > 0 &&

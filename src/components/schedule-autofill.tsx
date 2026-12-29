@@ -99,7 +99,7 @@ function PlanAutofill({ index, onEdit, courseHeading, target }: Props & { target
                 {suggestions.map((option) => (
                   <option key={option.id} value={option.id}>
                     {autofillSourceName(option)}
-                    {option.id !== source.id ? ` · ${option.courses.length ? courseCountLabel(option.courses.length) : "none offered"}` : null}
+                    {option.id !== source.id ? ` · ${option.courses.length ? courseCountLabel(option.courses.length) : "nothing to add"}` : null}
                   </option>
                 ))}
               </Select>

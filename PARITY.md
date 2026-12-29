@@ -13,7 +13,7 @@ This site ports the user-facing behavior of Term Organize that a browser can do.
 | Course page: description, requisite trees, postreqs, sections, seats | `/course/[term]/[subject]/[number]` | Ported. Opening a course refreshes seats from Banner. A course the open term does not list is read from Banner’s course catalog (`CourseCatalogEntryView`): title, credits, prerequisites, and corequisites, with a note when it is not offered this term or was retired. |
 | Section page and CRN links | `/section/[term]/[crn]` | Ported. Opening a term that is not on disk builds that term’s catalog, then the CRN is resolved in it. |
 | Schedule plans, week calendar, conflicts | `/schedule` | Ported |
-| Schedule autofill (`DegreePlanAutofill`, `ScheduleAutofillSupport`, `ScheduleAutofillCard`, `ScheduleAutofillBanner`) | `/schedule`, `src/components/schedule-autofill.tsx`, `src/lib/degree-logic.ts`, `src/lib/schedule/plan-edits.ts` | Ported. An empty schedule previews the first source with courses to add. Sources are matching semesters from degree plans, up to two recent schedules for this term, then the nearest semester from each remaining plan. Previews show course colors, default credit totals when known and unavailable courses. A partial schedule offers only missing courses planned for this term. Dismissals are saved per schedule and source. Undo is available until the next course or section edit, plan switch or reload. |
+| Schedule autofill (`DegreePlanAutofill`, `ScheduleAutofillSupport`, `ScheduleAutofillCard`, `ScheduleAutofillBanner`) | `/schedule`, `src/components/schedule-autofill.tsx`, `src/lib/degree-logic.ts`, `src/lib/schedule/plan-edits.ts` | Ported. An empty schedule previews the first source with courses to add. Sources are matching semesters from degree plans, up to two recent schedules for this term, then the nearest semester from each remaining plan. Previews show course colors, default credit totals when known and unavailable courses or sections. A partial schedule offers missing courses and distinct pinned sections from a matching degree semester. Dismissals are saved per schedule and source. Undo is available until the next course or section edit, plan switch or reload. |
 | Constraint generator, scoring, reasons, empty explanations, relaxations | `src/lib/schedule/*` | Ported. The page uses the Swift limits (5,000 results, 0.9s exhaustive pass, then a sample) and runs the search in a Web Worker. The week is browsed one option at a time. Very large combinations can be sampled, and the page says when the search was not exhaustive. |
 | Preferences survey | `/schedule` | Ported. Time of day, limits and how strict they are, days off, class-day layout, blocked times, breaks, gaps, lunch length, classes and hours per day, format, seats, campus, professors, a credit target, and hide-full. |
 | Natural-language preferences (`ScheduleAssistant`, Apple Intelligence) | `src/lib/nl.ts` | Web substitute. A deterministic reader uses the same cues (times, days off, lunch, format, seats). It does not call a model. |
@@ -44,7 +44,7 @@ This site ports the user-facing behavior of Term Organize that a browser can do.
 | Mac-only windows, menus, and multi-window course UI | Responsive pages | Omitted. The same tasks are pages. |
 | Catalog snapshot tool (`Tools/CatalogSnapshot`) | `data/term-202710.json.gz`, `data/term-202730.json.gz`, `POST /api/catalog/[term]`, `POST /api/catalog/[term]/details` | Fall 2026 and Spring 2027 ship with descriptions. Another term’s sections are downloaded on demand, then each course’s description, requisites, and catalog title are read from that term’s Banner pages (a batch at a time) and stored. Catalog archives are JSON, not LZFSE. |
 
-**Schedule autofill on the web.** Swift autofill copies course codes. Web also keeps distinct manual CRNs when the same term lists those sections for the course. It flags stale pins on the preview and drops pins when using a different semester.
+**Schedule autofill on the web.** Swift autofill copies course codes. Web also keeps distinct manual CRNs when the same term lists those sections for the course. A second row for a course requires a different pin on each row. Copying an older schedule resolves its manual selections against that term's catalog without changing the source. Generated selections on migrated schedules stay unpinned. The preview flags stale pins and drops pins from other semesters. The picker labels other sources with no usable rows "nothing to add".
 
 ## Tests
 
@@ -52,7 +52,7 @@ The full Vitest suite covers core models, Banner parsers, search, catalog and sh
 
 Playwright (`e2e/main.spec.ts`) covers home, search, a course, a section, a schedule, rooms, settings, legal text, professors, the watchlist, and a degree-plan PDF import/export plus an audit.
 
-`src/lib/schedule/support.swift.test.ts` and `e2e/schedule-autofill.spec.ts` cover source selection, completed and duplicate courses, availability, one-step Add and Undo, keyboard focus and dismissal after reload.
+`src/lib/schedule/support.swift.test.ts` and `e2e/schedule-autofill.spec.ts` cover source selection, completed and duplicate courses, distinct pins on partial schedules, legacy copies, generated selections, stale sections, unavailable courses, one-step Add and Undo, keyboard focus and dismissal after reload.
 
 ## Still not the iOS app
 
