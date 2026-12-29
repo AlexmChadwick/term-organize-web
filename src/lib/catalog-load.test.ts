@@ -107,6 +107,19 @@ describe("term catalog loading", () => {
     expect(idbSetCatalog).toHaveBeenCalledExactlyOnceWith(term, partial);
   });
 
+  it("keeps more known restrictions when a shorter detail snapshot has just as few pending reads", async () => {
+    const shorter = catalog(term, false);
+    const cached = structuredClone(shorter);
+    cached.sections.push({ ...cached.sections[0]!, crn: "10002" });
+    vi.mocked(idbGetCatalog).mockResolvedValue(cached);
+    vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/details")
+      ? { catalog: shorter, remaining: 0, filled: 0 } : shorter));
+    const events = callbacks();
+    await loadCatalogForTerm(term, events);
+    expect(events.onCatalog).toHaveBeenCalledExactlyOnceWith(cached);
+    expect(idbSetCatalog).not.toHaveBeenCalled();
+  });
+
   it("finishes 25 restrictions across three productive passes with 1, 1 and 0 courses remaining", async () => {
     const termCatalog = catalog();
     termCatalog.sections = Array.from({ length: 25 }, (_, i) => ({

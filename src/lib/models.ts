@@ -789,6 +789,11 @@ export function catalogIsNewer(candidate: TermCatalog, baseline: TermCatalog): b
   const candidateDetails = candidate.courses.filter((course) => !needsCourseDetails(course)).length;
   const baselineDetails = baseline.courses.filter((course) => !needsCourseDetails(course)).length;
   if (candidateDetails !== baselineDetails) return candidateDetails > baselineDetails;
+  // A shorter snapshot can have fewer outstanding reads simply because it
+  // lost sections. Compare known lists before considering refresh markers.
+  const candidateKnown = candidate.sections.filter((section) => section.restrictions != null).length;
+  const baselineKnown = baseline.sections.filter((section) => section.restrictions != null).length;
+  if (candidateKnown !== baselineKnown) return candidateKnown > baselineKnown;
   return pendingSectionReads(candidate.sections) < pendingSectionReads(baseline.sections);
 }
 
