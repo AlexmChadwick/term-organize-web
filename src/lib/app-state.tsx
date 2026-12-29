@@ -42,6 +42,7 @@ interface AppContextValue {
   user: UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
   storageStatus: "loading" | "saved" | "failed" | "changed";
+  replacementPending: boolean;
   replaceUser: (user: UserData) => Promise<boolean>;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
@@ -100,6 +101,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const storage = useRef<UserStorage | null>(null);
   const writes = useRef(Promise.resolve(false));
+  const replacing = useRef(false);
+  const [replacementPending, setReplacementPending] = useState(false);
   const [lastSave, setLastSave] = useState<UserData | "loading" | "failed" | "changed">("loading");
   const [user, setUser] = useState<UserData>(emptyUserData());
   const userRef = useRef(user);
@@ -144,8 +147,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const persist = useCallback((next: UserData, replace = false) => {
-    // Use the revision from the preceding save in this tab. Skip edits superseded
-    // while waiting, including edits to the old profile during a replacement.
+    // Use the revision from the preceding save in this tab. Skip autosaves
+    // superseded by a newer edit while waiting.
     writes.current = writes.current.then(async () => {
       const previous = storage.current;
       if (!previous || (!replace && next !== userRef.current)) return false;
@@ -268,13 +271,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [termCode, ready]);
 
+  // Guard callbacks immediately, including background work and a second
+  // confirmation before React has rendered the pending state.
+  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
+    if (!replacing.current) setUser(fn);
+  }, []);
+
+  const replaceUser = useCallback(async (next: UserData) => {
+    if (replacing.current) return false;
+    replacing.current = true;
+    setReplacementPending(true);
+    try {
+      return await persist(next, true);
+    } finally {
+      replacing.current = false;
+      setReplacementPending(false);
+    }
+  }, [persist]);
+
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
-    setUser((prev) => {
+    updateUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
-  }, [ready, index, termCode, setUser]);
+  }, [ready, index, termCode, updateUser]);
 
   useEffect(() => {
     let cancelled = false;
@@ -290,12 +311,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
-    setUser((prev) => fn(prev));
-  }, []);
-
-  const replaceUser = useCallback((next: UserData) => persist(next, true), [persist]);
-
   const setTheme = useCallback((next: ThemeChoice) => {
     setThemeState(next);
     try {
@@ -308,8 +323,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setTermCode = useCallback((code: string) => {
     if (!TERM_CODE_PATTERN.test(code)) return;
-    setUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
-  }, []);
+    updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
+  }, [updateUser]);
 
   const rebuildTerm = useCallback(async () => {
     setCatalogStatus("building");
@@ -341,7 +356,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const ensurePlan = useCallback(() => {
     let created: SchedulePlan | null = null;
-    setUser((prev) => {
+    updateUser((prev) => {
       const existing = prev.plans.find((item) => item.termCode === termCode && item.isPrimary) ?? prev.plans.find((item) => item.termCode === termCode);
       if (existing) {
         created = existing;
@@ -352,18 +367,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return { ...prev, plans: keepOnePrimaryPlan([...prev.plans, fresh], termCode, fresh.id) };
     });
     return created ?? makePlan(termCode);
-  }, [termCode]);
+  }, [updateUser, termCode]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
-    setUser((prev) => ({
+    updateUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
-  }, []);
+  }, [updateUser]);
 
   const addCourseToPlan = useCallback(
     (key: CourseKey, planId?: string) => {
-      setUser((prev) => {
+      updateUser((prev) => {
         let plans = prev.plans;
         let target = planId ? plans.find((item) => item.id === planId) : plans.find((item) => item.termCode === termCode && item.isPrimary) ?? plans.find((item) => item.termCode === termCode);
         if (!target) {
@@ -379,12 +394,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ...prev, plans: plans.map((item) => (item.id === target!.id ? next : item)) };
       });
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const toggleSaved = useCallback(
     (key: CourseKey) => {
-      setUser((prev) => {
+      updateUser((prev) => {
         const id = `${termCode}|${keyId(key)}`;
         const exists = prev.saved.some((item) => `${item.termCode}|${keyId(item.key)}` === id);
         return {
@@ -393,7 +408,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       });
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const isSaved = useCallback(
@@ -403,33 +418,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const rememberCourse = useCallback(
     (key: CourseKey) => {
-      setUser((prev) => {
+      updateUser((prev) => {
         const rest = prev.recents.filter((item) => !(item.termCode === termCode && sameKey(item.key, key)));
         return { ...prev, recents: [{ termCode, key, viewedAt: Date.now() }, ...rest].slice(0, 24) };
       });
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const rememberSearch = useCallback((query: string) => {
     const text = query.trim();
     if (text.length < 2) return;
-    setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
-  }, []);
+    updateUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
+  }, [updateUser]);
 
   const watchSection = useCallback((section: CourseSection) => {
     const item = newWatchItem(section, termCode, Date.now());
-    setUser((prev) => {
+    updateUser((prev) => {
       const rest = prev.watchlist.filter((watched) => !(watched.termCode === termCode && watched.crn === section.crn));
       return { ...prev, watchlist: [item, ...rest] };
     });
-  }, [termCode]);
+  }, [updateUser, termCode]);
 
   const unwatch = useCallback(
     (crn: string) => {
-      setUser((prev) => ({ ...prev, watchlist: prev.watchlist.filter((item) => !(item.termCode === termCode && item.crn === crn)) }));
+      updateUser((prev) => ({ ...prev, watchlist: prev.watchlist.filter((item) => !(item.termCode === termCode && item.crn === crn)) }));
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const isWatched = useCallback(
@@ -444,7 +459,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const savedInterval = committed?.preferences.watchlistIntervalMinutes;
   const canSyncWatchlist = useCallback(() => {
     const saved = storage.current;
-    return saved?.data === userRef.current && saved.data.watchlist === savedWatchlist &&
+    return !replacing.current && saved?.data === userRef.current && saved.data.watchlist === savedWatchlist &&
       saved.data.preferences.watchlistIntervalMinutes === savedInterval &&
       storageIsCurrent(saved);
   }, [savedWatchlist, savedInterval]);
@@ -500,8 +515,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     const outcome = compareWatchlist(user.watchlist, live);
     // A response for an old watchlist must not undo an import or erase.
-    if (userRef.current.watchlist !== user.watchlist) return null;
-    setUser((prev) => prev.watchlist === user.watchlist ? { ...prev, watchlist: outcome.items } : prev);
+    if (replacing.current || userRef.current.watchlist !== user.watchlist) return null;
+    updateUser((prev) => prev.watchlist === user.watchlist ? { ...prev, watchlist: outcome.items } : prev);
     if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {
@@ -510,7 +525,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
     return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
-  }, [user.watchlist, user.preferences.notificationsEnabled]);
+  }, [updateUser, user.watchlist, user.preferences.notificationsEnabled]);
 
   useEffect(() => {
     if (!committed?.preferences.autoRefreshSeats || !savedWatchlist?.length) return;
@@ -533,6 +548,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     user,
     updateUser,
     storageStatus,
+    replacementPending,
     replaceUser,
     theme,
     setTheme,

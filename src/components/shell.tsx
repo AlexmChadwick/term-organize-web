@@ -23,11 +23,11 @@ const LINKS = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { storageStatus, terms, termCode, setTermCode, theme, setTheme, index } = useApp();
+  const { storageStatus, replacementPending, terms, termCode, setTermCode, theme, setTheme, index } = useApp();
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
-  return (
-    <div className="app-shell">
+  const shell = (
+    <div className="app-shell" inert={replacementPending}>
       <header className="topbar">
         <Link href="/" className="wordmark">
           <span className="mark">T</span>
@@ -44,7 +44,7 @@ export function Shell({ children }: { children: ReactNode }) {
           <label className="sr-only" htmlFor="term-select">
             Term
           </label>
-          <select id="term-select" className="select term-select py-2 text-sm" value={termCode} onChange={(event) => setTermCode(event.target.value)}>
+          <select id="term-select" disabled={replacementPending} className="select term-select py-2 text-sm" value={termCode} onChange={(event) => setTermCode(event.target.value)}>
             {terms.map((term) => (
               <option key={term.code} value={term.code}>
                 {term.name}
@@ -97,5 +97,17 @@ export function Shell({ children }: { children: ReactNode }) {
         </Link>
       </nav>
     </div>
+  );
+  return (
+    <>
+      {shell}
+      <div aria-live="polite" aria-atomic="true">
+        {replacementPending && (
+          <div className="fixed inset-0 z-[80] grid place-items-center bg-black/30">
+            <p className="card p-4">Saving your data. Editing is paused.</p>
+          </div>
+        )}
+      </div>
+    </>
   );
 }

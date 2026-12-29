@@ -12,8 +12,9 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 
 export default function SettingsPage() {
-  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
+  const { user, updateUser, replaceUser, replacementPending, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const [eraseOpen, setEraseOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const prefs = user.preferences;
@@ -37,12 +38,16 @@ export default function SettingsPage() {
   }
 
   async function importBackup(file: File) {
+    if (reading || replacementPending) return;
+    setReading(true);
     let json: string;
     try {
       json = await file.text();
     } catch {
       setNotice("Could not read this file. Try again or choose another file. Your data is unchanged.");
       return;
+    } finally {
+      setReading(false);
     }
     let parsed;
     try {
@@ -65,7 +70,7 @@ export default function SettingsPage() {
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
         <p className="text-muted">{UNOFFICIAL_NOTICE}</p>
       </header>
-      <section className="card grid gap-3 p-5">
+      <fieldset disabled={replacementPending} className="card grid gap-3 p-5">
         <label className="label">
           Appearance
           <Select value={theme} onChange={(event) => setTheme(event.target.value as ThemeChoice)}>
@@ -106,8 +111,8 @@ export default function SettingsPage() {
         <Button variant="ghost" type="button" onClick={() => void rebuildTerm()} disabled={catalogStatus === "building"}>
           {catalogStatus === "building" ? "Downloading this term…" : "Rebuild this term from Banner"}
         </Button>
-      </section>
-      <section className="card grid gap-3 p-5">
+      </fieldset>
+      <fieldset disabled={reading || replacementPending} className="card grid gap-3 p-5">
         <h2 className="font-semibold">Your data</h2>
         <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and the sections you watch. iCloud sync is part of the iOS and Mac apps.</p>
         <p className="text-sm text-muted">Keep your backup private. It includes search history, notes, and watched sections. Student name and ID fields and source filenames are omitted. Import replaces this browser’s data.</p>
@@ -141,9 +146,9 @@ export default function SettingsPage() {
               <Button
                 type="button"
                 onClick={async () => {
+                  setEraseOpen(false);
                   const saved = await replaceUser(emptyUserData());
                   setNotice(saved ? "Cleared local data." : "Could not clear local data.");
-                  setEraseOpen(false);
                 }}
               >
                 Erase
@@ -152,7 +157,7 @@ export default function SettingsPage() {
           </Modal>
         </div>
         <p role="status" className="text-sm">{notice}</p>
-      </section>
+      </fieldset>
       <section className="card grid gap-2 p-5 text-sm">
         <h2 className="font-semibold">About</h2>
         <p>{UNOFFICIAL_NOTICE}</p>

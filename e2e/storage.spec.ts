@@ -218,6 +218,7 @@ test.describe("Settings backups", () => {
       await page.locator('input[type="file"]').setInputFiles(backupFile(json));
       await expect(page.getByRole("status")).toHaveText(message);
       expect(prompts).toBe(confirmations);
+      await expect(page.getByLabel("Show Saturday")).toBeEnabled();
       await expect(page.getByLabel("Show Saturday")).toBeChecked();
       expect(await stored(page)).toBe(original);
     });
@@ -346,6 +347,43 @@ test("rapid edits queued in one tab save against the preceding revision", async 
 });
 
 for (const action of ["import", "erase"]) {
+  test(`a confirmed ${action} pauses edits and other replacements until the write settles`, async ({ page }) => {
+    await page.goto("/settings");
+    await expect.poll(() => stored(page)).toBeTruthy();
+    await holdWrites(page);
+    const original = await stored(page);
+    const weekends = page.getByLabel("Show Saturday");
+    const erase = page.getByRole("button", { name: "Erase local data", includeHidden: true });
+    if (action === "import") {
+      page.once("dialog", (dialog) => dialog.accept());
+      const data = { ...emptyUserData(), searchHistory: ["replacement"] };
+      await page.locator('input[type="file"]').setInputFiles(backupFile(JSON.stringify(data)));
+    } else {
+      await erase.click();
+      await page.getByRole("button", { name: "Erase", exact: true }).click();
+    }
+    await expect.poll(() => pendingWrites(page)).toBe(1);
+    await expect(page.getByText("Saving your data. Editing is paused.")).toBeVisible();
+    await expect(weekends).toBeDisabled();
+    await expect(page.locator("#term-select")).toBeDisabled();
+    await expect(page.locator('input[type="file"]')).toBeDisabled();
+    await expect(erase).toBeDisabled();
+    // Try the edit at its on-screen location and verify keyboard focus is blocked too.
+    await weekends.click({ force: true });
+    await weekends.focus();
+    await expect(weekends).not.toBeFocused();
+    await expect(weekends).not.toBeChecked();
+    expect(await stored(page)).toBe(original);
+    await page.evaluate(() => window.dispatchEvent(new Event("releaseWrites")));
+    await expect(page.getByRole("status")).toHaveText(action === "import" ? "Imported your data." : "Cleared local data.");
+    await expect(weekends).toBeEnabled();
+    await page.reload();
+    await expect(weekends).not.toBeChecked();
+    expect(JSON.parse((await stored(page))!).searchHistory).toEqual(action === "import" ? ["replacement"] : []);
+    await weekends.check();
+    await expect.poll(async () => JSON.parse((await stored(page))!).preferences.showWeekends).toBe(true);
+  });
+
   test(`another tab cannot overwrite a confirmed ${action} with an overlapping or later edit`, async ({ page, context }) => {
     await page.clock.install();
     await seedWatchlist(page);
@@ -374,6 +412,7 @@ for (const action of ["import", "erase"]) {
     }
     // Both tabs have the same revision. Neither writer can commit until we release the lock.
     await expect.poll(() => pendingWrites(page)).toBe(1);
+    await expect(page.getByText("Saving your data. Editing is paused.")).toBeVisible();
     await expect(page.getByRole("status", { includeHidden: true })).toBeEmpty();
     await expect(page.getByLabel("Show Saturday")).toBeChecked();
     await stale.getByLabel("Calendar starts").fill("9");
