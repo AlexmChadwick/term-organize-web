@@ -247,6 +247,61 @@ describe("days off", () => {
   });
 
   it.each([
+    "No classes before 9am, and on Fridays after 3pm",
+    "No classes before 9am, and Fridays after 3pm",
+  ])("keeps a comma-broken leading day list on its own clock in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "required" });
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start: 900, end: 1440 }]);
+  });
+
+  it("stops trailing days at a following classes request", () => {
+    const { preferences } = interpretPreferences("No classes after 3pm on Fridays and Monday classes before 9am");
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.blockedTimes).toMatchObject([
+      { days: Day.friday, start: 900, end: 1440 },
+      { days: Day.monday, start: 0, end: 540 },
+    ]);
+  });
+
+  it("reads a comma-separated weekday limit as its own block", () => {
+    const { preferences } = interpretPreferences("No classes on Fridays after 3pm, Mondays before 9am");
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.blockedTimes).toMatchObject([
+      { days: Day.friday, start: 900, end: 1440 },
+      { days: Day.monday, start: 0, end: 540 },
+    ]);
+  });
+
+  it.each([
+    ["No classes on Fridays earlier than 9am", 0, 540],
+    ["No classes on Fridays starting before 9am", 0, 540],
+    ["No classes on Fridays later than 3pm", 900, 1440],
+    ["No classes on Fridays starting after 3pm", 900, 1440],
+  ] as const)("reads %s as a partial day", (text, start, end) => {
+    const { preferences, draft, summary } = interpretPreferences(text);
+    expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start, end }]);
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(draft.daysOff).toEqual([]);
+    expect(summary).toEqual(["1 blocked time"]);
+  });
+
+  it("reports an invalid earlier-than clock without saving the day off", () => {
+    const base = interpretPreferences("Mondays off").preferences;
+    const { preferences, summary } = interpretPreferences("No classes on Fridays earlier than 9:345", base);
+    expect(preferences).toEqual(base);
+    expect(summary.join(" ")).toContain("9:345");
+  });
+
+  it.each([
     "on Fridays after 9:345", "on Fridays before 9:", "before 9:345 on Fridays",
     "on Fridays after 25:00", "on Fri and Sat before 10abc", "on Fridays after", "on Fridays before",
   ])("rejects a malformed weekday limit %s without changing saved days", (limit) => {
