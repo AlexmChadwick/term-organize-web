@@ -9,6 +9,7 @@ import { CourseInfoRepository } from "./course-info";
 import { parseDegreePlanText } from "./degree-format";
 import { CourseAttributeRepository } from "./degree/attributes";
 import { planCourseKeys } from "./degree/suggestions";
+import { PRIVACY_NOTICE } from "./legal";
 import { keyId } from "./models";
 import { loadCourseFacts } from "./plan-course-info";
 
@@ -37,11 +38,18 @@ CS 2484 (4 Hours) Principles of Human Computer Interaction`, "FILE_MARKER.txt");
   const course = { ...plan.completed[0]!.key!, extra: "KEY_MARKER" };
   plan.completed[0]!.key = course;
   plan.courseEquivalences.push({ id: "PAIR_MARKER", course, countsAs: { subject: "IS", number: "4200" }, note: "NOTE_MARKER" });
+  plan.courseEquivalences.push({
+    id: "UNRELATED_MARKER", course: { subject: "CS", number: "2500" }, countsAs: { subject: "CS", number: "2510" }, note: "OTHER_NOTE_MARKER",
+  });
   plan.substitutions.push({ id: "SUB_MARKER", ruleID: "rule", ruleTitle: "title", change: { type: "waive" }, note: "PRIVATE", createdAt: 1 });
   return plan;
 }
 
-it("posts only course codes and options, and matches imported titles locally", async () => {
+it("discloses that attribute checks send all declared course-code pairs", () => {
+  expect(PRIVACY_NOTICE).toContain("When checking course attributes, the browser also sends all course-code pairs you marked as equivalent on this plan.");
+});
+
+it("posts only codes and options including unrelated pairs for attributes, and matches imported titles locally", async () => {
   const plan = importedPlan();
   expect(plan).toMatchObject({ studentName: "NAME_MARKER", studentID: "ID_MARKER", importedFrom: "FILE_MARKER.txt" });
   const keys = planCourseKeys(plan);
@@ -64,9 +72,9 @@ it("posts only course codes and options, and matches imported titles locally", a
   expect(init.method).toBe("POST");
   expect(JSON.parse(String(init.body))).toEqual({
     keys: ["IS 4300", "CS 2484"], attributes: true, suggest: true,
-    attributeEquivalences: [["IS 4300", "IS 4200"]], alsoComparing: ["CS 3500"],
+    attributeEquivalences: [["IS 4300", "IS 4200"], ["CS 2500", "CS 2510"]], alsoComparing: ["CS 3500"],
   });
-  expect(attributes.mock.calls[0]![0].map(keyId)).toContain("IS 4200");
+  expect(attributes.mock.calls[0]![0].map(keyId).sort()).toEqual(["CS 2484", "IS 4200", "IS 4300"]);
   expect(facts.suggestions(keys[0]!).map((item) => keyId(item.candidate))).toEqual(["CS 2484"]);
 });
 

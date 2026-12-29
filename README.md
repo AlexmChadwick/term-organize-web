@@ -114,7 +114,7 @@ Student addresses such as `husky.neu.edu` are not stored with instructor emails.
 
 There are no accounts or analytics. The browser reads imported PDFs and text files locally. Opening or editing a degree plan can trigger course lookups on the app server.
 
-- `POST /api/banner/course-info` sends course codes from completed and planned courses, any other codes needed for comparison, and flags for attributes and suggestions. NUpath lookups can include pairs of course codes you marked as equivalent. The browser compares course titles locally.
+- `POST /api/banner/course-info` sends course codes from completed and planned courses, any other codes needed for comparison, and flags for attributes and suggestions. Each NUpath attribute lookup sends all course-code pairs you marked as equivalent on this plan, even pairs unrelated to the courses being checked. The browser compares course titles locally.
 - `POST /api/banner/offerings` sends course codes to check when courses are usually offered. The server can query Banner for public course information.
 
 These lookups exclude the imported file and filename, student name and ID, plan name, semester assignments, credits, and notes. The saved plan can include imported names and student IDs. Check PDF, text, and Settings JSON exports for those fields before sharing.
