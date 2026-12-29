@@ -441,6 +441,8 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       creditHours: s.creditHours,
       creditHourIndicator: s.creditHourIndicator,
       restrictions: prior?.restrictions,
+      ...(prior?.restrictionsPending && { restrictionsPending: true }),
+      ...(prior?.pendingDetails && { pendingDetails: prior.pendingDetails }),
     };
   });
 }

@@ -25,7 +25,9 @@ vi.mock("@/lib/catalog-store", async (importOriginal) => {
   };
 });
 
-import { fillTermCourseDetails, refreshCourse } from "@/lib/banner-server";
+import { buildTermCatalog, fillTermCourseDetails, refreshCourse } from "@/lib/banner-server";
+import { missingDetails } from "@/lib/catalog-load";
+import { catalogIsNewer } from "@/lib/models";
 
 const UC = "CPS - Undergraduate Semester (UC)";
 
@@ -425,6 +427,57 @@ describe("Banner detail failures and live refreshes", () => {
     store.catalogs.set(term, catalog);
     return catalog;
   }
+
+  it("retains section details through a rebuild and retries only the fields that failed", async () => {
+    const term = "209855";
+    const original = seed(term);
+    Object.assign(original.courses[0]!, { specialTopics: true, detailsLoaded: true });
+    const known = {
+      description: "Saved topic", prereqs: { s: "ITC", n: "5000" }, coreqs: { s: "ITC", n: "6001" },
+      restrictions: [{ kind: "must" as const, category: "Levels", values: [UC] }],
+    };
+    original.sections.push({ ...fixtureSection("60002", "ITC", "6000", []), ...known });
+    const rows = original.sections.map((s) => bannerSection(s.crn, s.subject, s.number));
+    const fallback = mockBannerFetch({}, {});
+    const requests: string[] = [];
+    let failed = true;
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith("/searchResults/searchResults")) {
+        return Response.json({ totalCount: rows.length, data: rows.slice(0, Number(searchParams.get("pageMaxSize"))) });
+      }
+      if (init.body instanceof URLSearchParams && init.body.get("courseReferenceNumber") === "60002") {
+        const endpoint = pathname.split("/").at(-1)!;
+        requests.push(endpoint);
+        if (endpoint === "getRestrictions") return failed ? errorResponse(429) : fakeResponse(OPEN_HTML);
+        if (endpoint === "getCourseDescription") return failed ? errorResponse(404) : fakeResponse("<section>New topic</section>");
+        if (endpoint === "getSectionPrerequisites" && failed) return fakeResponse("<div>Session expired</div>");
+      }
+      return fallback(url, init);
+    });
+    const rebuilt = await buildTermCatalog(term, true);
+    expect(rebuilt.sections[1]).toMatchObject(known);
+    expect(rebuilt.courses[0]).toMatchObject({ description: "Saved", detailsLoaded: true });
+    expect(missingDetails(rebuilt)).toBe(true);
+    expect(original.sections[1]).not.toHaveProperty("pendingDetails");
+    // Simulate a process restart between the rebuild and the background request.
+    store.catalogs.set(term, JSON.parse(JSON.stringify(rebuilt)));
+    const partial = await fillTermCourseDetails(term);
+    expect(partial).toMatchObject({ remaining: 1, filled: 1 });
+    expect(partial!.catalog.sections[1]).toMatchObject({ ...known, coreqs: null, pendingDetails: ["description", "prereqs"] });
+    expect(missingDetails(partial!.catalog)).toBe(true);
+    expect(catalogIsNewer(partial!.catalog, rebuilt)).toBe(true);
+    requests.length = 0;
+    failed = false;
+    const complete = await fillTermCourseDetails(term);
+    expect(complete).toMatchObject({ remaining: 0, filled: 1 });
+    expect(requests).toEqual(["getCourseDescription", "getSectionPrerequisites", "getRestrictions"]);
+    expect(complete!.catalog.sections[1]).toMatchObject({ description: "New topic", prereqs: null, coreqs: null });
+    expect(sectionIsCpsOnly(complete!.catalog.sections[1]?.restrictions)).toBe(false);
+    expect(missingDetails(complete!.catalog)).toBe(false);
+    expect(catalogIsNewer(complete!.catalog, partial!.catalog)).toBe(true);
+    expect(original.sections[1]).toMatchObject(known);
+  });
 
   it.each([403, " ", "<html><body>Session expired</body></html>", "<div>Session expired</div>",
     "<section>No corequisite information available.</section>", "<table><tbody></tbody></table>",

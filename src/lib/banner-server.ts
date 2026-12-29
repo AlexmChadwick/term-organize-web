@@ -15,7 +15,7 @@ import type { CourseInfo } from "./course-info";
 import { OfferingHistory } from "./degree/reordering";
 import { decodeEntities } from "./html";
 import type { AttributeInfo, Campus, Course, CourseKey, CourseSection, Subject, Term, TermCatalog } from "./models";
-import { HONORS_ATTRIBUTE, keyId, recomputePostreqs, termCollege } from "./models";
+import { HONORS_ATTRIBUTE, keyId, needsCourseDetails, needsRestrictions, pendingSectionReads, recomputePostreqs, termCollege } from "./models";
 import { OfferingHistoryRepository, type OfferingIndex } from "./offering-history";
 
 const BASE = "https://nubanner.neu.edu/StudentRegistrationSsb/ssb/";
@@ -228,12 +228,15 @@ export function buildTermCatalog(termCode: string, refreshDetails = false): Prom
   return job;
 }
 
-function invalidateCourseDetails(catalog: TermCatalog): TermCatalog {
-  return {
-    ...catalog,
-    courses: catalog.courses.map((course) => ({ ...course, detailsLoaded: false })),
-    sections: catalog.sections.map((section) => ({ ...section, description: null, prereqs: null, coreqs: null, restrictions: null })),
-  };
+function scheduleDetailRefresh(catalog: TermCatalog) {
+  for (const course of catalog.courses) {
+    if (course.detailsLoaded) course.refreshPending = true;
+  }
+  for (const section of catalog.sections) {
+    if (section.restrictions != null) section.restrictionsPending = true;
+    const fields = (["description", "prereqs", "coreqs"] as const).filter((field) => section[field] != null);
+    if (fields.length) section.pendingDetails = fields;
+  }
 }
 
 async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): Promise<TermCatalog> {
@@ -248,13 +251,14 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
   if (!sections.length && stored?.sections.length) throw new Error("Banner returned no sections for a previously populated term.");
   const term = listed.find((item) => item.code === termCode) ?? stored?.term ?? { code: termCode, bannerDescription: termCode };
   const catalog = normalizeBundledCatalog(mergeCatalog({
-    existing: refreshDetails && stored ? invalidateCourseDetails(stored) : stored,
+    existing: stored,
     fresh: sections,
     term,
     subjects,
     campuses,
     attributes,
   }));
+  if (refreshDetails) scheduleDetailRefresh(catalog);
   await saveBuiltCatalog(catalog);
   return catalog;
 }
@@ -353,7 +357,7 @@ function rememberRestrictions(term: string, section: CourseSection, restrictions
 async function loadSectionRestrictions(term: string, sections: CourseSection[], budget?: { left: number }): Promise<void> {
   let requested = 0;
   for (const section of sections) {
-    if (section.restrictions != null) continue;
+    if (!needsRestrictions(section)) continue;
     if (requested >= RESTRICTION_SECTION_CAP) break;
     if (budget) {
       if (budget.left <= 0) break;
@@ -365,6 +369,7 @@ async function loadSectionRestrictions(term: string, sections: CourseSection[], 
       const parsed = parseRestrictions(html);
       if (parsed == null) break;
       section.restrictions = parsed;
+      delete section.restrictionsPending;
       rememberRestrictions(term, section, parsed);
     } catch {
       break;
@@ -373,13 +378,33 @@ async function loadSectionRestrictions(term: string, sections: CourseSection[], 
   }
 }
 
-/** Course keys that have at least one section whose restrictions are not loaded yet. */
-function courseKeysMissingRestrictions(catalog: TermCatalog): Set<string> {
+function pendingSectionCourses(catalog: TermCatalog, includeRestrictions: boolean): Set<string> {
   const missing = new Set<string>();
   for (const section of catalog.sections) {
-    if (section.restrictions == null) missing.add(keyId(section));
+    if (section.pendingDetails?.length || (includeRestrictions && needsRestrictions(section))) missing.add(keyId(section));
   }
   return missing;
+}
+
+/** The first section already supplied the course patch. Other sections can
+ * have their own topic descriptions and requisites. Retry only failed fields. */
+async function refreshSectionDetails(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>, patch?: Partial<Course>) {
+  const failed: NonNullable<CourseSection["pendingDetails"]> = [];
+  for (const field of section.pendingDetails ?? []) {
+    try {
+      if (field === "description") {
+        section.description = patch ? patch.description : parseDescription(await postForm("searchResults/getCourseDescription", term, section.crn));
+      } else if (field === "prereqs") {
+        section.prereqs = patch ? patch.prereqs : parsePrerequisites(await postForm("searchResults/getSectionPrerequisites", term, section.crn), lookup);
+      } else {
+        section.coreqs = patch ? patch.coreqs : parseCorequisites(await postForm("searchResults/getCorequisites", term, section.crn), lookup);
+      }
+    } catch {
+      failed.push(field);
+    }
+  }
+  if (failed.length) section.pendingDetails = failed;
+  else delete section.pendingDetails;
 }
 
 async function fillTermCourseDetailsOnce(termCode: string, limit: number, restrictionBudget: number): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
@@ -390,18 +415,16 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
     courses: source.courses.map((course) => ({ ...course, postreqs: [...course.postreqs] })),
     sections: source.sections.map((section) => ({ ...section, meetings: section.meetings.map((meeting) => ({ ...meeting })) })),
   };
-  // A course needs a pass when its details are missing OR any of its sections still has
-  // unknown restrictions; bundled catalogs ship detailsLoaded with restrictions unloaded.
-  // Once the per-term budget is spent, only missing details count; the rest wait for a live refresh.
+  // Once the per-term restriction budget is spent, other detail reads can still proceed.
   const budget = { left: restrictionBudget - (fillBudgetUsed.get(termCode) ?? 0) };
   const budgetStart = budget.left;
   const stalls = fillStalls.get(termCode) ?? new Map<string, number>();
   fillStalls.set(termCode, stalls);
-  const needsPass = (course: Course, missing: Set<string>) => !course.detailsLoaded || (budget.left > 0 && missing.has(keyId(course)));
-  const missingRestrictions = courseKeysMissingRestrictions(catalog);
+  const needsPass = (course: Course, missing: Set<string>) => needsCourseDetails(course) || missing.has(keyId(course));
+  const missing = pendingSectionCourses(catalog, budget.left > 0);
   // Courses that made no progress in an earlier call go last, so an unreadable head cannot block the rest.
   const pending = catalog.courses
-    .filter((course) => needsPass(course, missingRestrictions))
+    .filter((course) => needsPass(course, missing))
     .map((course, index) => ({ course, index, stalled: stalls.get(keyId(course)) ?? 0 }))
     .sort((a, b) => a.stalled - b.stalled || a.index - b.index)
     .map((item) => item.course);
@@ -410,31 +433,34 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
   const subjects = catalog.subjects.length ? catalog.subjects : await fetchSubjects(termCode).catch(() => [] as Subject[]);
   const lookup = subjectLookup(subjects);
   if (!catalog.subjects.length && subjects.length) catalog.subjects = subjects;
-  const unknownCount = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
   let filled = 0;
   await mapPool(batch, 4, async (course) => {
     const sections = catalog.sections.filter((section) => section.subject === course.subject && section.number === course.number);
     const crn = sections[0]?.crn;
-    const detailsBefore = course.detailsLoaded;
-    const unknown = unknownCount(sections);
-    if (crn && !detailsBefore) {
+    const needsPatch = needsCourseDetails(course);
+    const before = pendingSectionReads(sections);
+    let patch: Partial<Course> | undefined;
+    if (crn && needsPatch) {
       try {
-        const patch = await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics);
+        patch = await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics);
+        Object.assign(course, patch);
+        delete course.refreshPending;
         if (course.specialTopics) {
           for (const section of sections) {
-            if (section.description != null) continue;
-            section.description = section.crn === crn ? patch.description
-              : parseDescription(await postForm("searchResults/getCourseDescription", termCode, section.crn));
+            if (section.description == null) section.pendingDetails = [...(section.pendingDetails ?? []), "description"];
           }
         }
-        Object.assign(course, patch);
       } catch {
         // A failed fragment means the course is still pending. Other courses
         // and this section's independent restriction lookup can still succeed.
       }
     }
+    for (const section of sections) {
+      if (!section.pendingDetails?.length || (section.crn === crn && needsPatch && !patch)) continue;
+      await refreshSectionDetails(termCode, section, lookup, section.crn === crn ? patch : undefined);
+    }
     await loadSectionRestrictions(termCode, sections, budget);
-    if ((!detailsBefore && course.detailsLoaded) || unknownCount(sections) < unknown) {
+    if (patch || pendingSectionReads(sections) < before) {
       filled += 1;
       stalls.delete(keyId(course));
     } else {
@@ -444,7 +470,7 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
   fillBudgetUsed.set(termCode, (fillBudgetUsed.get(termCode) ?? 0) + (budgetStart - budget.left));
   recomputePostreqs(catalog);
   await saveBuiltCatalog(catalog);
-  const stillMissing = courseKeysMissingRestrictions(catalog);
+  const stillMissing = pendingSectionCourses(catalog, budget.left > 0);
   const remaining = catalog.courses.filter((course) => needsPass(course, stillMissing)).length;
   return { filled, remaining, catalog };
 }

@@ -1,9 +1,9 @@
 import { normalizeBundledCatalog } from "./catalog-normalize";
 import { idbGetCatalog, idbSetCatalog } from "./idb";
-import { catalogIsNewer, type TermCatalog } from "./models";
+import { catalogIsNewer, needsCourseDetails, needsRestrictions, type TermCatalog } from "./models";
 
 export function missingDetails(catalog: TermCatalog): boolean {
-  return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
+  return catalog.courses.some(needsCourseDetails) || catalog.sections.some((section) => needsRestrictions(section) || section.pendingDetails?.length);
 }
 
 export async function fetchCatalog(term: string, signal?: AbortSignal): Promise<TermCatalog | null> {

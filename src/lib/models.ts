@@ -390,6 +390,8 @@ export interface Course {
   college?: string | null;
   department?: string | null;
   detailsLoaded: boolean;
+  /** Keep the loaded values usable during a manual rebuild. */
+  refreshPending?: boolean;
 }
 
 export function courseKeyOf(course: Pick<Course, "subject" | "number">): CourseKey {
@@ -553,6 +555,21 @@ export interface CourseSection {
   creditHourIndicator?: string | null;
   /** Loaded restriction lists. Null or omitted means not loaded yet. */
   restrictions?: import("./restrictions").SectionRestriction[] | null;
+  /** Fields awaiting a successful replacement, persisted across detail passes. */
+  pendingDetails?: ("description" | "prereqs" | "coreqs")[];
+  restrictionsPending?: boolean;
+}
+
+export function needsRestrictions(section: CourseSection): boolean {
+  return section.restrictions == null || !!section.restrictionsPending;
+}
+
+export function needsCourseDetails(course: Course): boolean {
+  return !course.detailsLoaded || !!course.refreshPending;
+}
+
+export function pendingSectionReads(sections: CourseSection[]): number {
+  return sections.reduce((sum, section) => sum + Number(needsRestrictions(section)) + (section.pendingDetails?.length ?? 0), 0);
 }
 
 export function sectionKey(s: Pick<CourseSection, "subject" | "number">): CourseKey {
@@ -769,11 +786,10 @@ export function catalogIsNewer(candidate: TermCatalog, baseline: TermCatalog): b
   const candidateAt = candidate.sectionsUpdatedAt ?? 0;
   const baselineAt = baseline.sectionsUpdatedAt ?? 0;
   if (candidateAt !== baselineAt) return candidateAt > baselineAt;
-  const candidateDetails = candidate.courses.filter((course) => course.detailsLoaded).length;
-  const baselineDetails = baseline.courses.filter((course) => course.detailsLoaded).length;
+  const candidateDetails = candidate.courses.filter((course) => !needsCourseDetails(course)).length;
+  const baselineDetails = baseline.courses.filter((course) => !needsCourseDetails(course)).length;
   if (candidateDetails !== baselineDetails) return candidateDetails > baselineDetails;
-  const knownRestrictions = (catalog: TermCatalog) => catalog.sections.filter((section) => section.restrictions != null).length;
-  return knownRestrictions(candidate) > knownRestrictions(baseline);
+  return pendingSectionReads(candidate.sections) < pendingSectionReads(baseline.sections);
 }
 
 export function termIsViewOnly(term: Term): boolean {
