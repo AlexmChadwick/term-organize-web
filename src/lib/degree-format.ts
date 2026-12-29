@@ -8,7 +8,7 @@
  * reimplemented from Northeastern's planner export; no audit-system code is included.
  */
 
-import type { CourseKey } from "./models";
+import { creditNumber, type CourseKey } from "./models";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
@@ -151,9 +151,9 @@ export function normalizePlanLine(line: string): string {
     else text += ch;
   }
   text = text.replace(/ {2,}/g, " ").trim();
-  const bullets = new Set(["-", "•", "–", "—"]);
+  const bullets = new Set(["-", "•", "\u2013", "\u2014"]);
   if (text && bullets.has(text[0]!) && !isSeparator(text)) {
-    text = text.replace(/^[-•–—]+/, "").trim();
+    text = text.replace(/^[-•\u2013\u2014]+/, "").trim();
   }
   return text;
 }
@@ -206,7 +206,7 @@ export function parsePrintedDate(value: string): number | null {
 }
 
 export function hoursLabel(credits: number): string {
-  const number = credits.toFixed(1);
+  const number = Number.isInteger(credits) ? credits.toFixed(1) : creditNumber(credits);
   return `(${number} ${credits === 1 ? "Hour" : "Hours"})`;
 }
 

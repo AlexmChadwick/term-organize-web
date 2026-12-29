@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
+import { course, emptyPlan, term } from "@/lib/degree/swift-fixtures";
 import {
   DEGREE_SEPARATOR,
   DegreeImportError,
+  bodyLines,
   courseLine,
   degreePlanText,
   parseDegreePlanText,
@@ -21,6 +23,7 @@ import {
 import { renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { textFromPDF } from "@/lib/pdf-text";
 import {
+  creditsLabel,
   keyId,
   reqAnd,
   reqCourse,
@@ -183,6 +186,37 @@ describe("DegreePlanTests", () => {
     expect(text.includes("StudentID")).toBe(false);
     expect(text).toContain("Degree Audit Plan Name:\tNew Plan");
     expect(text).toContain("Program:\t\tCS-B-CSCI-BSCS");
+  });
+
+  it("preserves fractional choices in course lines, semester headers and text and PDF imports", async () => {
+    const plan = emptyPlan("Fractional credits");
+    plan.completed = [course("CS 2500", 4, "Completed")];
+    plan.terms = [
+      term("spring", "spring", 2027, [course("CS 8982", 0.25, "Readings"), course("CS 8983", 0.75, "Research")]),
+      term("fall", "fall", 2027, [course("CS 8984", 0.125, "Topics")]),
+    ];
+    const lines = bodyLines(plan).map(({ text }) => text.trim());
+    expect(lines).toEqual(expect.arrayContaining([
+      "CS  2500 (4.0 Hours) Completed",
+      "Spring  2027 (1.0 Hour)",
+      "CS  8982 (0.25 Hours) Readings",
+      "CS  8983 (0.75 Hours) Research",
+      "Fall  2027 (0.125 Hours)",
+      "CS  8984 (0.125 Hours) Topics",
+    ]));
+    const pdfText = await textFromPDF(await renderDegreePlanPDF(plan));
+    for (const text of [degreePlanText(plan), pdfText]) {
+      const imported = parseDegreePlanText(text);
+      expect(imported.skippedLines).toEqual([]);
+      expect(imported.plan.terms.map((semester) => semester.courses.map((row) => row.credits))).toEqual([[0.25, 0.75], [0.125]]);
+      expect(imported.plan.terms.map(termCredits)).toEqual([1, 0.125]);
+    }
+  });
+
+  it("shows the exact fractional endpoints in search labels", () => {
+    expect(creditsLabel(0.25, 0.75)).toBe("0.25 to 0.75 credits");
+    expect(creditsLabel(0.125, 0.125)).toBe("0.125 credits");
+    expect(creditsLabel(1, 1)).toBe("1 credit");
   });
 
   it("pdfRoundTrip", async () => {

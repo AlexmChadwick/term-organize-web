@@ -227,8 +227,11 @@ export function hourAxisLabel(hour: number): string {
   return `${h12}${hour < 12 || hour === 24 ? "a" : "p"}`;
 }
 
+// Use plain decimal digits even for small fractions. The plan reader accepts no exponents.
+const creditFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+
 export function creditNumber(value: number): string {
-  return value % 1 === 0 ? String(Math.trunc(value)) : value.toFixed(1);
+  return creditFormat.format(value);
 }
 
 export function creditsLabel(min: number | null, max: number | null): string {

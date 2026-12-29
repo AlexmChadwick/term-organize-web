@@ -22,7 +22,7 @@ const INDENT_X = [36, 96, 126];
 
 export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date(), includeStudent = false): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  doc.setTitle(`Degree Audit Plan – ${plan.name}`);
+  doc.setTitle(`Degree Audit Plan - ${plan.name}`);
   doc.setCreator("Term Organize");
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const header = await doc.embedFont(StandardFonts.HelveticaBoldOblique);
