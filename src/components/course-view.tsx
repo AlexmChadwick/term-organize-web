@@ -14,12 +14,11 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 export function CourseView({ term, subject, number }: { term: string; subject: string; number: string }) {
-  const { index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
+  const { index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, liveCourse, applyLive } = useApp();
   const key = useMemo(() => ({ subject, number }), [subject, number]);
-  const catalogCourse = index?.course(key);
-  const catalogSections = index?.sectionsOf(key) ?? [];
-  const [liveCourse, setLiveCourse] = useState<Partial<Course> | null>(null);
-  const [liveSections, setLiveSections] = useState<CourseSection[] | null>(null);
+  const indexMatches = index?.catalog.term.code === term;
+  const catalogCourse = indexMatches ? index.course(key) : undefined;
+  const live = liveCourse(term, key);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "live">("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -31,14 +30,13 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     rememberCourse(key);
   }, [key, rememberCourse]);
 
-  const indexMatches = index?.catalog.term.code === term;
   const missingFromTerm = indexMatches && !catalogCourse;
   const facts = useCourseFacts(missingFromTerm ? { keys: [key], attributes: false, suggest: false } : null);
   const entry = facts.info(key);
   const entryState = facts.state(key);
 
-  const course = catalogCourse ? { ...catalogCourse, ...liveCourse } : liveCourse;
-  const sections = sortSections(liveSections ?? catalogSections);
+  const course = catalogCourse ?? live?.coursePatch;
+  const sections = sortSections(indexMatches ? index.sectionsOf(key) : live?.sections ?? []);
   const termLabel = terms.find((item) => item.code === term)?.name ?? term;
 
   async function refresh() {
@@ -48,8 +46,6 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       const res = await fetch(`/api/banner/course?term=${term}&subject=${subject}&number=${number}`);
       const body = (await res.json()) as { sections?: CourseSection[]; coursePatch?: Partial<Course>; error?: string };
       if (!res.ok) throw new Error(body.error || "Banner did not return this course.");
-      setLiveSections(body.sections ?? []);
-      setLiveCourse(body.coursePatch ?? {});
       applyLive(term, key, { coursePatch: body.coursePatch ?? {}, sections: body.sections ?? [] });
       setStatus("live");
     } catch (err) {
@@ -65,7 +61,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   }, [term, subject, number]);
 
   const dependents = indexMatches ? index.dependentsOf(key) : [];
-  const hasLiveSections = (liveSections?.length ?? 0) > 0;
+  const hasLiveSections = (live?.sections.length ?? 0) > 0;
   if (missingFromTerm && !hasLiveSections) {
     if (status === "idle" || status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
     return (

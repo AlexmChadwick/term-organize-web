@@ -4,7 +4,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { missingDetails } from "./app-state";
+import { makePlan, missingDetails } from "./app-state";
+import { emptyPlan, key } from "./degree/swift-fixtures";
+import { prerequisiteStatus } from "./degree-logic";
+import { catalogReducer, type CatalogState } from "./live-catalog";
 import type { Course, CourseSection, TermCatalog } from "./models";
 
 function course(detailsLoaded: boolean): Course {
@@ -75,5 +78,78 @@ describe("missingDetails", () => {
 
   it("is true for bundled catalogs whose sections still have unknown restrictions", () => {
     expect(missingDetails(catalog([course(true)], [section(null)]))).toBe(true);
+  });
+});
+
+describe("live course updates", () => {
+  const term = "202730";
+  const target = key("ITC 1000");
+  const prior = { s: "ITC", n: "0900" };
+  const snapshot = catalog([{ ...course(true), prereqs: prior }], [{ ...section([]), prereqs: prior }]);
+  const clear = {
+    coursePatch: { prereqs: null, detailsLoaded: true },
+    sections: [{ ...section(null), prereqs: null, prereqsLoaded: true }],
+  };
+
+  it.each(["before", "after"])("retains confirmed removals %s the initial snapshot and through a later seat-only update", (order) => {
+    let state: CatalogState = { index: null, liveByTerm: new Map() };
+    const install = () => {
+      state = catalogReducer(state, { type: "snapshot", catalog: snapshot, plans: [] });
+    };
+    if (order === "after") install();
+    state = catalogReducer(state, { type: "live", term, key: target, live: clear, plans: [] });
+    if (order === "before") install();
+    const seats = { coursePatch: {}, sections: [{ ...section(null), seatsRemaining: 2 }] };
+    state = catalogReducer(state, { type: "live", term, key: target, live: seats, plans: [] });
+    install();
+    const index = state.index!;
+    expect(index.course(target)?.prereqs).toBeNull();
+    expect(index.sectionByCRN("90001")).toMatchObject({ prereqs: null, prereqsLoaded: true, seatsRemaining: 2, restrictions: [] });
+    expect(index.dependentsOf(key("ITC 0900"))).toEqual([]);
+    for (const crn of [undefined, "90001"]) {
+      expect(prerequisiteStatus(target, 0, emptyPlan(), index, undefined, undefined, crn)).toEqual({ kind: "met" });
+    }
+    expect(snapshot.courses[0]?.prereqs).toEqual(prior);
+    expect(snapshot.sections[0]?.prereqs).toEqual(prior);
+  });
+
+  it("keeps pending updates separate by term and course, preserving pins when installing the matching term", () => {
+    const other = key("ITC 2000");
+    const fall = { ...snapshot, term: { code: "202710", bannerDescription: "Fall 2026 Semester" } };
+    let state = catalogReducer({ index: null, liveByTerm: new Map() }, { type: "snapshot", catalog: fall, plans: [] });
+    const fallIndex = state.index;
+    state = catalogReducer(state, { type: "live", term, key: target, live: clear, plans: [] });
+    const rule = { s: "Information Technology", n: "1000" };
+    const live = { coursePatch: { prereqs: rule, detailsLoaded: true }, sections: [] };
+    state = catalogReducer(state, { type: "live", term, key: other, live, plans: [] });
+    expect(state.index).toBe(fallIndex);
+    expect(state.index?.dependentsOf(key("ITC 0900"))).toEqual([target]);
+
+    const spring = catalog([...snapshot.courses, { ...course(false), ...other }], [...snapshot.sections, { ...section([]), ...other, crn: "90002" }]);
+    spring.subjects = [{ code: "ITC", name: "Information Technology" }];
+    const plan = makePlan(term);
+    plan.courses = [{ key: other, pinnedCRN: "90002", isRequired: true, excludedCRNs: [], colorIndex: 0 }];
+    state = catalogReducer(state, { type: "loading" });
+    state = catalogReducer(state, { type: "snapshot", catalog: spring, plans: [plan] });
+    expect(state.index?.course(target)?.prereqs).toBeNull();
+    expect(state.index?.course(other)?.prereqs).toEqual({ s: "ITC", n: "1000" });
+    expect(state.index?.dependentsOf(target)).toEqual([other]);
+    expect(state.index?.sectionByCRN("90002")).toMatchObject(other);
+    expect(prerequisiteStatus(other, 0, emptyPlan(), state.index)).toEqual({ kind: "missing", text: "ITC 1000" });
+  });
+
+  it("lets an explicit rebuild replace earlier results while retaining a refresh that arrived during the rebuild", () => {
+    const first = catalogReducer({ index: null, liveByTerm: new Map() }, { type: "live", term, key: target, live: clear, plans: [] });
+    const beforeRebuild = first.liveByTerm.get(term);
+    const result = { type: "snapshot", catalog: snapshot, plans: [], beforeRebuild } as const;
+    expect(catalogReducer(first, result).index?.course(target)?.prereqs).toEqual(prior);
+
+    const replacement = { s: "ITC", n: "0800" };
+    const live = { coursePatch: { prereqs: replacement }, sections: [{ ...section([]), prereqs: replacement }] };
+    const refreshed = catalogReducer(first, { type: "live", term, key: target, live, plans: [] });
+    const rebuilt = catalogReducer(refreshed, result);
+    expect(rebuilt.index?.course(target)?.prereqs).toEqual(replacement);
+    expect(rebuilt.index?.dependentsOf(key("ITC 0800"))).toEqual([target]);
+    expect(rebuilt.index?.dependentsOf(key("ITC 0900"))).toEqual([]);
   });
 });

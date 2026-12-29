@@ -1,0 +1,95 @@
+/**
+ * Copyright (C) 2026 Term Organize contributors.
+ * SPDX-License-Identifier: AGPL-3.0-only
+ */
+
+import type { LiveCourse } from "./banner-server";
+import { CatalogIndex } from "./catalog-index";
+import { keyId, type CourseKey, type CourseSection, type TermCatalog } from "./models";
+import { mergeRefreshedSections } from "./schedule/pins";
+import type { SchedulePlan } from "./user";
+
+export type CourseUpdates = ReadonlyMap<string, LiveCourse>;
+
+export interface CatalogState {
+  index: CatalogIndex | null;
+  liveByTerm: ReadonlyMap<string, CourseUpdates>;
+}
+
+type CatalogAction =
+  | { type: "loading" }
+  | { type: "snapshot"; catalog: TermCatalog; plans: readonly SchedulePlan[]; beforeRebuild?: CourseUpdates }
+  | { type: "live"; term: string; key: CourseKey; live: LiveCourse; plans: readonly SchedulePlan[] };
+
+function pinsFor(plans: readonly SchedulePlan[], term: string, id: string): string[] {
+  return plans.flatMap((plan) => {
+    if (plan.termCode !== term) return [];
+    const pinned = plan.courses.flatMap((course) => course.pinnedCRN && keyId(course.key) === id ? [course.pinnedCRN] : []);
+    // mergeRefreshedSections only retains selected CRNs from this course.
+    return [...pinned, ...plan.selectedCRNs];
+  });
+}
+
+/** Apply all matching updates before normalizing subjects and building reverse links once. */
+function buildIndex(catalog: TermCatalog, updates: CourseUpdates | undefined, plans: readonly SchedulePlan[]): CatalogIndex {
+  if (!updates?.size) return CatalogIndex.build(catalog);
+  const courses = catalog.courses.map((course) => {
+    const update = updates.get(keyId(course));
+    return update ? { ...course, ...update.coursePatch } : course;
+  });
+  const previous = new Map<string, CourseSection[]>();
+  const sections: CourseSection[] = [];
+  for (const section of catalog.sections) {
+    const id = keyId(section);
+    if (!updates.has(id)) {
+      sections.push(section);
+      continue;
+    }
+    const list = previous.get(id) ?? [];
+    list.push(section);
+    previous.set(id, list);
+  }
+  for (const [id, live] of updates) {
+    const pins = pinsFor(plans, catalog.term.code, id);
+    sections.push(...mergeRefreshedSections(previous.get(id) ?? [], live.sections, pins));
+  }
+  return CatalogIndex.build({ ...catalog, courses, sections });
+}
+
+export function applyLiveCourse(index: CatalogIndex, term: string, key: CourseKey, live: LiveCourse, plans: readonly SchedulePlan[]): CatalogIndex {
+  if (index.catalog.term.code !== term) return index;
+  return buildIndex(index.catalog, new Map([[keyId(key), live]]), plans);
+}
+
+/** A snapshot can arrive before or after a course refresh, including during a detail fill. */
+export function catalogReducer(state: CatalogState, action: CatalogAction): CatalogState {
+  if (action.type === "loading") return { ...state, index: null };
+  if (action.type === "snapshot") {
+    const { catalog, plans, beforeRebuild } = action;
+    const term = catalog.term.code;
+    const liveByTerm = new Map(state.liveByTerm);
+    // A successful manual rebuild supersedes only updates that predate its request.
+    if (beforeRebuild) {
+      const updates = new Map(liveByTerm.get(term));
+      for (const [id, old] of beforeRebuild) {
+        if (updates.get(id) === old) updates.delete(id);
+      }
+      liveByTerm.set(term, updates);
+    }
+    return { liveByTerm, index: buildIndex(catalog, liveByTerm.get(term), plans) };
+  }
+
+  const { term, key, live, plans } = action;
+  const id = keyId(key);
+  const updates = new Map(state.liveByTerm.get(term));
+  const previous = updates.get(id);
+  // A later seat-only response can omit a previously confirmed rule, including an explicit null.
+  updates.set(id, previous ? {
+    coursePatch: { ...previous.coursePatch, ...live.coursePatch },
+    sections: mergeRefreshedSections(previous.sections, live.sections, pinsFor(plans, term, id)),
+  } : live);
+  return {
+    index: state.index && applyLiveCourse(state.index, term, key, live, plans),
+    liveByTerm: new Map(state.liveByTerm).set(term, updates),
+  };
+}

@@ -4,8 +4,9 @@ import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions
 import type { LiveCourse } from "@/lib/banner-server";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
-import { CatalogIndex } from "@/lib/catalog-index";
+import type { CatalogIndex } from "@/lib/catalog-index";
 import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
+import { catalogReducer, type CourseUpdates } from "@/lib/live-catalog";
 import type { CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { catalogIsNewer, courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
 import { emptyPreferences } from "@/lib/preferences";
@@ -22,32 +23,14 @@ import {
   type SchedulePlan,
   type UserData,
 } from "@/lib/user";
-import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
+import { canPlacePlanCourse } from "@/lib/schedule/pins";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
 export function missingDetails(catalog: TermCatalog): boolean {
   return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
-}
-
-export function applyLiveCourse(index: CatalogIndex, term: string, key: CourseKey, live: LiveCourse, plans: readonly SchedulePlan[]): CatalogIndex {
-  // The user may have switched terms while the request was in flight.
-  if (index.catalog.term.code !== term) return index;
-  const pins = plans.flatMap((plan) => {
-    if (plan.termCode !== term) return [];
-    const pinned = plan.courses.flatMap((course) => (course.pinnedCRN && sameKey(course.key, key) ? [course.pinnedCRN] : []));
-    const selected = plan.selectedCRNs.filter((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section != null && sameKey(section, key);
-    });
-    return [...pinned, ...selected];
-  });
-  const merged = mergeRefreshedSections(index.sectionsOf(key), live.sections, pins);
-  const existing = index.course(key);
-  const course = existing ? { ...existing, ...live.coursePatch } : null;
-  return index.replaceCourse(key, course, merged);
 }
 
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
@@ -82,6 +65,7 @@ interface AppContextValue {
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
+  liveCourse: (term: string, key: CourseKey) => LiveCourse | undefined;
   applyLive: (term: string, key: CourseKey, live: LiveCourse) => void;
   refreshWatchlist: () => Promise<string | null>;
 }
@@ -117,6 +101,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
   const [user, setUserState] = useState<UserData>(emptyUserData());
+  const userRef = useRef(user);
+  userRef.current = user;
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     setUserState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
@@ -125,7 +111,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
-  const [index, setIndex] = useState<CatalogIndex | null>(null);
+  const [{ index, liveByTerm }, dispatchCatalog] = useReducer(catalogReducer, { index: null, liveByTerm: new Map() });
+  const installCatalog = useCallback((catalog: TermCatalog, beforeRebuild?: CourseUpdates) => {
+    dispatchCatalog({ type: "snapshot", catalog, plans: userRef.current.plans, beforeRebuild });
+  }, []);
+  const catalogLoad = useRef(0);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
   const [catalogDetail, setCatalogDetail] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -165,7 +155,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       await idbSetCatalog(code, body.catalog);
       if (isCancelled()) return;
-      setIndex(CatalogIndex.build(body.catalog));
+      installCatalog(body.catalog);
       const remaining = body.remaining ?? 0;
       if (remaining <= 0) {
         setCatalogDetail(null);
@@ -182,17 +172,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    let cancelled = false;
+    const load = ++catalogLoad.current;
+    const cancelledCheck = () => load !== catalogLoad.current;
     setCatalogStatus("loading");
     setCatalogDetail(null);
     setCatalogError(null);
-    setIndex(null);
+    dispatchCatalog({ type: "loading" });
     (async () => {
       try {
         const cached = await idbGetCatalog(termCode);
-        if (cancelled) return;
+        if (cancelledCheck()) return;
         if (cached) {
-          setIndex(CatalogIndex.build(cached));
+          installCatalog(cached);
           setCatalogStatus("ready");
         }
         let remote: TermCatalog | null = null;
@@ -201,9 +192,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         } catch (error) {
           if (!cached) throw error;
         }
-        if (cancelled) return;
+        if (cancelledCheck()) return;
         if (remote && (!cached || catalogIsNewer(remote, cached))) {
-          setIndex(CatalogIndex.build(remote));
+          installCatalog(remote);
           setCatalogStatus("ready");
           void idbSetCatalog(termCode, remote);
           if (missingDetails(remote)) void fillDescriptions(termCode, cancelledCheck);
@@ -216,13 +207,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         await installBuiltCatalog(termCode, cancelledCheck);
       } catch (error) {
-        if (cancelled) return;
+        if (cancelledCheck()) return;
         setCatalogStatus("error");
         setCatalogError(error instanceof Error ? error.message : "Couldn't load the catalog.");
-      }
-
-      function cancelledCheck() {
-        return cancelled;
       }
 
       async function installBuiltCatalog(code: string, isCancelled: () => boolean) {
@@ -234,14 +221,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
         await idbSetCatalog(code, body);
         if (isCancelled()) return;
-        setIndex(CatalogIndex.build(body));
+        installCatalog(body);
         setCatalogStatus("ready");
         setCatalogDetail(null);
         if (missingDetails(body)) void fillDescriptions(code, isCancelled);
       }
     })();
     return () => {
-      cancelled = true;
+      catalogLoad.current++;
     };
   }, [termCode, ready]);
 
@@ -286,6 +273,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const rebuildTerm = useCallback(async () => {
+    const load = ++catalogLoad.current;
+    const isCancelled = () => load !== catalogLoad.current;
+    const beforeRebuild = liveByTerm.get(termCode);
     setCatalogStatus("building");
     setCatalogDetail("Downloading every section of this term from Banner…");
     setCatalogError(null);
@@ -296,17 +286,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         body: JSON.stringify({ refreshDetails: true }),
       });
       const body = (await res.json().catch(() => ({}))) as TermCatalog & { error?: string };
+      if (isCancelled()) return;
       if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
       await idbSetCatalog(termCode, body);
-      setIndex(CatalogIndex.build(body));
+      if (isCancelled()) return;
+      installCatalog(body, beforeRebuild);
       setCatalogStatus("ready");
       setCatalogDetail(null);
-      if (missingDetails(body)) void fillDescriptions(termCode, () => false);
+      if (missingDetails(body)) void fillDescriptions(termCode, isCancelled);
     } catch (error) {
+      if (isCancelled()) return;
       setCatalogStatus("error");
       setCatalogError(error instanceof Error ? error.message : "Couldn't download that term.");
     }
-  }, [termCode]);
+  }, [termCode, liveByTerm, installCatalog]);
 
   const plan = useMemo(
     () => user.plans.find((item) => item.termCode === termCode && item.isPrimary) ?? user.plans.find((item) => item.termCode === termCode) ?? null,
@@ -411,11 +404,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.watchlist, termCode],
   );
 
-  const userRef = useRef(user);
-  userRef.current = user;
-
   const applyLive = useCallback((term: string, key: CourseKey, live: LiveCourse) => {
-    setIndex((prev) => prev && applyLiveCourse(prev, term, key, live, userRef.current.plans));
+    dispatchCatalog({ type: "live", term, key, live, plans: userRef.current.plans });
   }, []);
 
   const refreshWatchlist = useCallback(async () => {
@@ -500,6 +490,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     watchSection,
     unwatch,
     isWatched,
+    liveCourse: (term, key) => liveByTerm.get(term)?.get(keyId(key)),
     applyLive,
     refreshWatchlist,
   };

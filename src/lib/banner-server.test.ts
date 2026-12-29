@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyLiveCourse } from "@/lib/app-state";
+import { applyLiveCourse } from "@/lib/live-catalog";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { course as plannedCourse, emptyPlan, key } from "@/lib/degree/swift-fixtures";

@@ -17,6 +17,7 @@ vi.mock("@/lib/app-state", () => ({
   useApp: () => ({
     termCode: term,
     terms: [],
+    liveCourse: () => undefined,
     index: {
       catalog: { term: { code: term } },
       course: () => ({ title: "Example" }),
