@@ -143,3 +143,79 @@ test("keyboard autofill announces unavailable catalogs and keeps saved credits c
   await page.reload();
   await verifyCredits();
 });
+
+const fourCredits = { ...base, courseReferenceNumber: "10001", creditHours: 4 };
+const oneCreditLive = {
+  coursePatch: { title: "Live readings", minCredits: 1, maxCredits: 1, defaultCredits: 1 },
+  sections: sectionsFromBanner([{ ...fourCredits, creditHours: 1 }]),
+};
+
+async function savedHours(page: Page) {
+  return page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem("term-organize.user.v1")!);
+    return {
+      schedules: data.plans.map((plan: SchedulePlan) => plan.courses[0]!.credits),
+      semesters: data.degreePlans[0].terms.map((item: DegreePlan["terms"][number]) => item.courses[0]!.credits),
+    };
+  });
+}
+
+for (const first of ["catalog", "live course"]) {
+  test(`direct course load saves the live credits when the ${first} arrives first`, async ({ page }) => {
+    const plan = emptyPlan("Spring");
+    plan.terms = [term("spring", "spring", 2027, [course("CS 8982", 4)])];
+    await seed(page, [schedule("202730", { credits: 4 })], [plan], "202730");
+    const release = Promise.withResolvers<void>();
+    await catalogFor(page, "202730", [fourCredits]);
+    await page.route("**/api/catalog/202730", async (route) => {
+      if (first !== "catalog") await release.promise;
+      await route.fallback();
+    });
+    await page.route("**/api/banner/course?term=202730&*", async (route) => {
+      if (first === "catalog") await release.promise;
+      await route.fulfill({ json: oneCreditLive });
+    });
+    await page.goto("/course/202730/CS/8982");
+    await expect(page.getByRole("heading", { name: first === "catalog" ? "Readings" : "Live readings" })).toBeVisible();
+    release.resolve();
+    await expect(page.getByText("Seats refreshed from Banner.")).toBeVisible();
+    await expect.poll(() => savedHours(page), { timeout: 8000 }).toEqual({ schedules: [1], semesters: [1] });
+  });
+}
+
+test("a late Summer A course response cannot change the full summer catalog or saved credits", async ({ page }) => {
+  const plan = emptyPlan("Summer");
+  plan.terms = [
+    term("a", "summerA", 2027, [course("CS 8982", 4)]),
+    term("full", "summerFull", 2027, [course("CS 8982", 4)]),
+  ];
+  await seed(page, [schedule("202740", { credits: 4 }), schedule("202750", { credits: 4 })], [plan], "202740");
+  await page.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [
+    { code: "202740", name: "Summer A" }, { code: "202750", name: "Summer Full" },
+  ] } }));
+  await catalogFor(page, "202740", [fourCredits]);
+  await catalogFor(page, "202750", [{ ...fourCredits, courseTitle: "Full summer readings" }]);
+  const release = Promise.withResolvers<void>();
+  const live = "**/api/banner/course?term=202740&*";
+  await page.route(live, async (route) => {
+    await release.promise;
+    await route.fulfill({ json: oneCreditLive });
+  });
+  await page.goto("/schedule");
+  const request = page.waitForRequest(live);
+  await page.getByRole("link", { name: "CS 8982" }).click();
+  await request;
+  await page.getByRole("link", { name: "Schedule", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible();
+  await page.locator("#term-select").selectOption("202750");
+  const full = page.getByText("Full summer readings", { exact: true });
+  await expect(full).toBeVisible();
+  const response = page.waitForResponse(live);
+  release.resolve();
+  await (await response).finished();
+  await page.getByRole("link", { name: "Degree", exact: true }).press("Enter");
+  await expect(page.getByText("0 completed · 8 planned · 8 total credits")).toBeVisible({ timeout: 8000 });
+  expect(await savedHours(page)).toEqual({ schedules: [4, 4], semesters: [4, 4] });
+  await page.getByRole("link", { name: "Schedule", exact: true }).press("Enter");
+  await expect(full).toBeVisible();
+});

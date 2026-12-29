@@ -65,7 +65,7 @@ interface AppContextValue {
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
-  applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
+  applyLive: (term: string, key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
   refreshWatchlist: () => Promise<string | null>;
 }
 
@@ -96,6 +96,34 @@ function applyTheme(theme: ThemeChoice) {
   document.documentElement.classList.toggle("dark", dark);
 }
 
+interface LiveCourse {
+  key: CourseKey;
+  patch: Partial<Course>;
+  sections: CourseSection[];
+}
+
+interface OpenCatalog {
+  term: string;
+  index: CatalogIndex | null;
+  live: LiveCourse[];
+}
+
+function mergeLiveCourse(index: CatalogIndex, { key, patch, sections }: LiveCourse, plans: SchedulePlan[]) {
+  const pins = plans.flatMap((plan) => {
+    if (plan.termCode !== index.catalog.term.code) return [];
+    const pinned = plan.courses.flatMap((course) => (course.pinnedCRN && sameKey(course.key, key) ? [course.pinnedCRN] : []));
+    const selected = plan.selectedCRNs.filter((crn) => {
+      const section = index.sectionByCRN(crn);
+      return section != null && sameKey({ subject: section.subject, number: section.number }, key);
+    });
+    return [...pinned, ...selected];
+  });
+  const merged = mergeRefreshedSections(index.sectionsOf(key), sections, pins);
+  const existing = index.course(key);
+  const course = existing ? { ...existing, ...patch, postreqs: patch.postreqs ?? existing.postreqs } : null;
+  return index.replaceCourse(key, course, merged);
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
@@ -108,13 +136,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
-  const [index, setIndex] = useState<CatalogIndex | null>(null);
+  const [catalog, setCatalog] = useState<OpenCatalog>({ term: "", index: null, live: [] });
+  const userRef = useRef(user);
+  userRef.current = user;
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
   const [catalogDetail, setCatalogDetail] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [terms, setTerms] = useState<TermOption[]>(bundledTermOptions());
 
   const termCode = initialTermCode(user.preferences.selectedTermCode);
+  const index = catalog.term === termCode ? catalog.index : null;
+
+  // Live data can arrive before the snapshot, or between a cached snapshot and its details.
+  const installCatalog = useCallback((snapshot: TermCatalog, rebuild = false) => {
+    const plans = userRef.current.plans;
+    setCatalog((current) => {
+      if (current.term !== snapshot.term.code) return current;
+      const live = rebuild ? [] : current.live;
+      const index = live.reduce((base, update) => mergeLiveCourse(base, update, plans), CatalogIndex.build(snapshot));
+      return { term: current.term, index, live };
+    });
+  }, []);
 
   useEffect(() => {
     const stored = loadUserData();
@@ -148,7 +190,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       await idbSetCatalog(code, body.catalog);
       if (isCancelled()) return;
-      setIndex(CatalogIndex.build(body.catalog));
+      installCatalog(body.catalog);
       const remaining = body.remaining ?? 0;
       if (remaining <= 0) {
         setCatalogDetail(null);
@@ -169,13 +211,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setCatalogStatus("loading");
     setCatalogDetail(null);
     setCatalogError(null);
-    setIndex(null);
+    setCatalog({ term: termCode, index: null, live: [] });
     (async () => {
       try {
         const cached = await idbGetCatalog(termCode);
         if (cancelled) return;
         if (cached) {
-          setIndex(CatalogIndex.build(cached));
+          installCatalog(cached);
           setCatalogStatus("ready");
         }
         let remote: TermCatalog | null = null;
@@ -186,7 +228,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
         if (cancelled) return;
         if (remote && (!cached || catalogIsNewer(remote, cached))) {
-          setIndex(CatalogIndex.build(remote));
+          installCatalog(remote);
           setCatalogStatus("ready");
           void idbSetCatalog(termCode, remote);
           if (missingDetails(remote)) void fillDescriptions(termCode, cancelledCheck);
@@ -217,7 +259,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
         await idbSetCatalog(code, body);
         if (isCancelled()) return;
-        setIndex(CatalogIndex.build(body));
+        installCatalog(body);
         setCatalogStatus("ready");
         setCatalogDetail(null);
         if (missingDetails(body)) void fillDescriptions(code, isCancelled);
@@ -287,7 +329,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const body = (await res.json().catch(() => ({}))) as TermCatalog & { error?: string };
       if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
       await idbSetCatalog(termCode, body);
-      setIndex(CatalogIndex.build(body));
+      installCatalog(body, true);
       setCatalogStatus("ready");
       setCatalogDetail(null);
       if (missingDetails(body)) void fillDescriptions(termCode, () => false);
@@ -400,25 +442,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.watchlist, termCode],
   );
 
-  const userRef = useRef(user);
-  userRef.current = user;
-
-  const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
-    setIndex((prev) => {
-      if (!prev) return prev;
-      const pins = userRef.current.plans.flatMap((plan) => {
-        if (plan.termCode !== prev.catalog.term.code) return [];
-        const pinned = plan.courses.flatMap((course) => (course.pinnedCRN && sameKey(course.key, key) ? [course.pinnedCRN] : []));
-        const selected = plan.selectedCRNs.filter((crn) => {
-          const section = prev.sectionByCRN(crn);
-          return section != null && sameKey({ subject: section.subject, number: section.number }, key);
-        });
-        return [...pinned, ...selected];
-      });
-      const merged = mergeRefreshedSections(prev.sectionsOf(key), sections, pins);
-      const existing = prev.course(key);
-      const course = existing ? { ...existing, ...patch, postreqs: patch.postreqs ?? existing.postreqs } : null;
-      return prev.replaceCourse(key, course, merged);
+  const applyLive = useCallback((term: string, key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
+    const update = { key, patch, sections };
+    const plans = userRef.current.plans;
+    setCatalog((current) => {
+      if (current.term !== term || (current.index && current.index.catalog.term.code !== term)) return current;
+      const live = [...current.live.filter((item) => !sameKey(item.key, key)), update];
+      const index = current.index && mergeLiveCourse(current.index, update, plans);
+      return { term, index, live };
     });
   }, []);
 
