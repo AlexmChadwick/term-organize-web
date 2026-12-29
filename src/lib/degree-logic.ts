@@ -8,6 +8,7 @@
  */
 
 import type { CatalogIndex } from "./catalog-index";
+import { isCoopCourse } from "./degree/audit";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
 import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
@@ -223,12 +224,19 @@ export function courseCopyLabel(plan: DegreePlan, course: DegreePlanCourse): str
   return `${id} (${earlier.length + 2})`;
 }
 
-const CREDIT_ONLY = "Only copies with credit can fill course requirements.";
+function duplicateCreditSuffix(copies: readonly DegreePlanCourse[], current?: DegreePlanCourse): string {
+  const uncredited = copies.filter((row) => row.credits <= 0);
+  if (uncredited.length === 0) return " Each copy still counts.";
+  // A zero-credit co-op can satisfy an experience check. Only warn about ordinary courses.
+  const relevant = current ? [current] : uncredited;
+  if (relevant.every(({ key, title }) => key && isCoopCourse({ key, title }))) return "";
+  return " Only copies with credit can fill course requirements.";
+}
 
 /** Plan header. `count` is the number of course numbers that appear more than once. */
-export function duplicatePlanNote(count: number, includesNoCredit = false): string {
+export function duplicatePlanNote(count: number, copies: readonly DegreePlanCourse[] = []): string {
   const courses = count === 1 ? "course appears" : "courses appear";
-  return `${count} ${courses} more than once in this plan. ${includesNoCredit ? CREDIT_ONLY : "Each copy still counts."}`;
+  return `${count} ${courses} more than once in this plan.${duplicateCreditSuffix(copies)}`;
 }
 
 /** Shown when a course number is added somewhere it already exists. */
@@ -245,20 +253,21 @@ export function duplicateAddNote(term: string): string {
 export function duplicateRowNote(plan: DegreePlan, course: DegreePlanCourse, termName?: string): string | null {
   if (!course.key || !duplicateKeys(plan).has(keyId(course.key))) return null;
   const key = course.key;
-  if (planCourseRows(plan).some((row) => row.key && sameKey(row.key, key) && row.credits <= 0)) return CREDIT_ONLY;
+  const copies = planCourseRows(plan).filter((row) => row.key && sameKey(row.key, key));
+  const suffix = duplicateCreditSuffix(copies, course);
   const named = (term: DegreePlanTerm) => `${PLAN_SEASON_SHORT[term.season]} ${term.year}`;
   const holds = (courses: readonly DegreePlanCourse[]) => courses.some((item) => item.id !== course.id && item.key != null && sameKey(item.key, key));
   if (plan.completed.some((item) => item.id === course.id)) {
     const planned = plan.terms.filter((term) => holds(term.courses));
     return planned.length > 0
-      ? `Also planned in ${planned.map(named).join(", ")}. Each copy still counts.`
-      : "Listed more than once in completed courses. Each copy still counts.";
+      ? `Also planned in ${planned.map(named).join(", ")}.${suffix}`
+      : `Listed more than once in completed courses.${suffix}`;
   }
-  if (holds(plan.completed)) return "Already in your completed courses. Each copy still counts.";
+  if (holds(plan.completed)) return `Already in your completed courses.${suffix}`;
   const ownTerm = plan.terms.find((term) => term.courses.some((item) => item.id === course.id));
-  if (ownTerm && holds(ownTerm.courses)) return `Listed more than once in ${termName ?? named(ownTerm)}. Each copy still counts.`;
+  if (ownTerm && holds(ownTerm.courses)) return `Listed more than once in ${termName ?? named(ownTerm)}.${suffix}`;
   const others = plan.terms.filter((term) => term !== ownTerm && holds(term.courses));
-  if (others.length > 0) return `Also planned in ${others.map(named).join(", ")}. Each copy still counts.`;
+  if (others.length > 0) return `Also planned in ${others.map(named).join(", ")}.${suffix}`;
   return null;
 }
 

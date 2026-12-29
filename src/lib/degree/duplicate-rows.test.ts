@@ -50,8 +50,39 @@ describe("degree plan duplicate rows", () => {
     expect(courseCopyLabel(plan, planned)).toBe("CS 3000 (2)");
     expect(courseUseName(core.used[0]!)).toBe(courseCopyLabel(plan, planned));
     expect(duplicateKeys(plan)).toEqual(new Set(["CS 3000"]));
-    expect(duplicatePlanNote(1, true)).toContain("Only copies with credit");
-    expect(duplicateRowNote(plan, planned)).toContain("Only copies with credit");
+    expect(duplicatePlanNote(1, [withdrawn, placeholder, planned])).toContain("Only copies with credit");
+    expect(duplicateRowNote(plan, withdrawn)).toBe("Also planned in Summer A 2027. Only copies with credit can fill course requirements.");
+    expect(duplicateRowNote(plan, planned)).toBe("Already in your completed courses. Only copies with credit can fill course requirements.");
+  });
+
+  it("keeps the other location in warnings for no-credit copies within and across terms", () => {
+    const plan = emptyPlan();
+    const first = course("CS 3000", 0);
+    const second = course("CS 3000");
+    plan.terms = [term("fall", "fall", 2026, [first]), term("spring", "spring", 2027, [second])];
+    const credit = "Only copies with credit can fill course requirements.";
+    expect(duplicateRowNote(plan, first)).toBe(`Also planned in Spring 2027. ${credit}`);
+    expect(duplicateRowNote(plan, second)).toBe(`Also planned in Fall 2026. ${credit}`);
+    plan.terms = [term("fall", "fall", 2026, [first, second])];
+    expect(duplicateRowNote(plan, first)).toBe(`Listed more than once in Fall 2026. ${credit}`);
+    plan.terms = [];
+    plan.completed = [first, second];
+    expect(duplicateRowNote(plan, second)).toBe(`Listed more than once in completed courses. ${credit}`);
+  });
+
+  it.each([
+    ["COOP 3946", "Work placement"],
+    ["EECE 3946", "Co-op Work Experience"],
+  ])("omits credit guidance for repeated zero-credit co-ops identified by subject or title (%s)", (code, title) => {
+    const plan = emptyPlan();
+    const done = course(code, 0, title);
+    const planned = course(code, 0, title);
+    plan.completed = [done];
+    plan.terms = [term("fall", "fall", 2026, [planned])];
+    expect(duplicateRowNote(plan, done)).toBe("Also planned in Fall 2026.");
+    expect(duplicateRowNote(plan, planned)).toBe("Already in your completed courses.");
+    expect(duplicatePlanNote(1, [done, planned])).toBe("1 course appears more than once in this plan.");
+    expect(duplicatePlanNote(2, [done, planned, course("CS 3000", 0), course("CS 3000")])).toContain("Only copies with credit");
   });
 
   it("ties the note to the counted row even with identical credits and semester", () => {

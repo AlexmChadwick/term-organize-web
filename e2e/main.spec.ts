@@ -134,6 +134,8 @@ test("the audit counts a planned retake and a zero-credit co-op without offering
       CS 3000 (4.0 Hours) Algorithms and Data`),
   });
   await expect(page.getByText(/1 course appears more than once.*Only copies with credit/)).toBeVisible();
+  await expect(page.getByText("Also planned in Fall 2026. Only copies with credit can fill course requirements.")).toBeVisible();
+  await expect(page.getByText("Already in your completed courses. Only copies with credit can fill course requirements.")).toBeVisible();
   await page.getByRole("button", { name: "Load programs" }).click();
   await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
   const algorithms = page.getByRole("listitem").filter({ has: page.locator("strong", { hasText: "CS 3000" }) });

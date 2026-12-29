@@ -3,6 +3,23 @@ import { expect, test } from "@playwright/test";
 const header = "1 course appears more than once in this plan. Each copy still counts.";
 const added = "Already in Fall 2026. Adding it again keeps both copies.";
 
+test("duplicate zero-credit co-ops show both locations without a credit warning", async ({ page }) => {
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: {} }));
+  await page.goto("/degree");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "coops.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(`Completed Courses:
+      COOP 3946 (0.0 Hours) Co-op Work Experience
+      Fall 2026 (0.0 Hours)
+      COOP 3946 (0.0 Hours) Co-op Work Experience`),
+  });
+  await expect(page.getByText("1 course appears more than once in this plan.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Also planned in Fall 2026.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Already in your completed courses.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Only copies with credit/)).toHaveCount(0);
+});
+
 test("duplicate degree-plan rows count and warn in light and dark", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop screenshots only");
   await page.addInitScript(() => {

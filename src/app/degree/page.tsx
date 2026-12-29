@@ -461,7 +461,7 @@ function PlanEditor({
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
-  const includesNoCredit = planCourseRows(plan).some((row) => row.key && row.credits <= 0 && duplicates.has(keyId(row.key)));
+  const duplicateRows = planCourseRows(plan).filter((row) => row.key && duplicates.has(keyId(row.key)));
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
   function addCourse(where: "completed" | number) {
@@ -496,7 +496,7 @@ function PlanEditor({
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
       </p>
-      {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size, includesNoCredit)}</p> : null}
+      {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size, duplicateRows)}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" type="button" onClick={onExportPDF}>Export PDF</Button>
         <Button variant="ghost" type="button" onClick={onExportText}>Export text</Button>
