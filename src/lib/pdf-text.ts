@@ -7,6 +7,7 @@
 
 interface PdfTextItem {
   str: string;
+  dir?: string;
   transform?: number[];
   hasEOL?: boolean;
 }
@@ -51,12 +52,13 @@ export async function textFromPDF(data: ArrayBuffer | Uint8Array): Promise<strin
  * plan parser already strips.
  */
 function pageText(items: unknown[]): string {
-  const glyphs: { str: string; x: number; y: number; hasEOL: boolean }[] = [];
+  const glyphs: { str: string; x: number; y: number; rtl: boolean; hasEOL: boolean }[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object" || !("str" in item)) continue;
     const text = item as PdfTextItem;
     glyphs.push({
       str: text.str,
+      rtl: text.dir === "rtl",
       x: text.transform?.[4] ?? 0,
       y: text.transform?.[5] ?? 0,
       hasEOL: text.hasEOL === true,
@@ -70,22 +72,35 @@ function pageText(items: unknown[]): string {
   const lines: string[] = [];
   let line = "";
   let lastY: number | null = null;
+  // PDF.js resolves direction inside each item. When it returns separate
+  // Arabic or Hebrew words, read the whole run from right to left.
+  let rtl: string[] = [];
+  function append(text: string) {
+    if (line && text && !line.endsWith(" ") && !text.startsWith(" ")) line += " ";
+    line += text;
+  }
+  function flushRun() {
+    if (!rtl.length) return;
+    append(rtl.reverse().join(" "));
+    rtl = [];
+  }
+  function flushLine() {
+    flushRun();
+    if (line) lines.push(line);
+    line = "";
+    lastY = null;
+  }
   for (const glyph of glyphs) {
-    if (lastY != null && Math.abs(glyph.y - lastY) > 2) {
-      lines.push(line);
-      line = "";
-    }
-    if (line && glyph.str && !line.endsWith(" ") && !glyph.str.startsWith(" ")) line += " ";
-    line += glyph.str;
-    if (glyph.hasEOL) {
-      lines.push(line);
-      line = "";
-      lastY = null;
-      continue;
+    if (lastY != null && Math.abs(glyph.y - lastY) > 2) flushLine();
+    if (glyph.rtl) rtl.push(glyph.str);
+    else if (!rtl.length || glyph.str.trim()) {
+      flushRun();
+      append(glyph.str);
     }
     lastY = glyph.y;
+    if (glyph.hasEOL) flushLine();
   }
-  if (line) lines.push(line);
+  flushLine();
   return lines.join("\n");
 }
 

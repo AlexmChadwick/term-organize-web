@@ -83,7 +83,8 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
-  await page.getByLabel("Plan name").fill("Audit plan");
+  const planName = "Audit plan 計画 👩🏽‍🔬";
+  await page.getByLabel("Plan name").fill(planName);
   await page.getByPlaceholder("CS 2500").fill("CS 3000");
   await page.getByRole("button", { name: "Add completed" }).click();
   await expect(page.getByRole("link", { name: "CS 3000" })).toBeVisible();
@@ -94,9 +95,11 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   expect(download.suggestedFilename()).toMatch(/\.pdf$/);
   const pdfPath = await download.path();
   expect(pdfPath).toBeTruthy();
+  await page.getByLabel("Plan name").fill("Different plan");
 
   await page.locator('input[type="file"]').setInputFiles(pdfPath!);
   await expect(page.getByText(/Imported/)).toBeVisible();
+  await expect(page.getByLabel("Plan name")).toHaveValue(planName);
   await expect(page.getByRole("link", { name: "CS 3000" }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Load programs" }).click();

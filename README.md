@@ -70,7 +70,7 @@ A variable-credit course, where Banner’s low and high differ, gets a whole-num
 
 ### Degree plan
 
-Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export the same A4 Helvetica layout as a PDF or as text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
+Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export an A4 PDF or a text file. The PDF uses Helvetica where possible. For other scripts and emoji the browser uses local fonts and adds selectable Unicode text for search and re-import. The appearance of those characters depends on the fonts installed on the exporting device. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
 

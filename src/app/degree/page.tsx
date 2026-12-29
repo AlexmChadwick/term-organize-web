@@ -207,7 +207,9 @@ export default function DegreePage() {
             URL.revokeObjectURL(url);
           }}
           onExportPDF={() => {
-            void renderDegreePlanPDF(plan, new Date(), true).then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"));
+            void renderDegreePlanPDF(plan, new Date(), true)
+              .then((bytes) => downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf"))
+              .catch(() => setNotice("Could not create the PDF. You can still export the plan as text."));
           }}
           onAutofill={() => {
             const draft = newDegreePlanDraft(plan.name, plan, user.plans, (term, key) => {

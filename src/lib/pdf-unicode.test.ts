@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { PDFDocument } from "pdf-lib";
+import { parseDegreePlanText } from "./degree-format";
+import { renderDegreePlanPDF } from "./degree-pdf";
+import { textFromPDF } from "./pdf-text";
+
+describe("Unicode degree PDF", () => {
+  it("preserves mixed scripts, joining controls and complete titles through PDF extraction", async () => {
+    const plan = parseDegreePlanText([
+      "Plan Name: 計画 👩🏽‍🔬",
+      "Program: Études 日本語",
+      "Student: مثال تجريبي",
+      "Completed Courses:",
+      "CS 1000 (4 Hours) 数学と計算",
+      "CS 2000 (4 Hours) Пример e\u0301",
+      "CS 3000 (4 Hours) साहित्य परीक्षण",
+      "CS 4000 (4 Hours) اللغة العربية",
+      "CS 5000 (4 Hours) العربيةُ",
+      "CS 6000 (4 Hours) בדיקת טקסט",
+      "CS 7000 (4 Hours) " + "計".repeat(29) + "👩🏽‍🔬",
+      "CS 8000 (4 Hours) می\u200cروم",
+      "CS 9000 (4 Hours) Εισαγωγή 𠀀",
+      "CS 9010 (4 Hours) مُدَرِّس",
+      "CS 9020 (4 Hours) Plan العربية",
+      "CS 9030 (4 Hours) Test 👩🏻‍💻 🇨🇦",
+    ].join("\n")).plan;
+    const pdf = await renderDegreePlanPDF(plan, new Date(), true);
+    const text = await textFromPDF(pdf);
+    const result = parseDegreePlanText(text).plan;
+    expect((await PDFDocument.load(pdf)).getTitle()).toBe("Degree Audit Plan - " + plan.name);
+    expect(result.name).toBe(plan.name);
+    expect(result.studentName).toBe(plan.studentName);
+    expect(result.program).toBe(plan.program);
+    expect(result.completed.map((c) => c.title)).toEqual(plan.completed.map((c) => c.title));
+  }, 30_000);
+
+  it("omits excluded student fields from the text layer", async () => {
+    const plan = parseDegreePlanText("Plan Name: テスト\nStudent: 示例\nStudentID: SAMPLE").plan;
+    const output = await textFromPDF(await renderDegreePlanPDF(plan));
+    expect(output).toContain(plan.name);
+    expect(output).not.toMatch(/Student|示例|SAMPLE/);
+  }, 30_000);
+});
