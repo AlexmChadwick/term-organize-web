@@ -5,19 +5,17 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { bannerCodeForSeason } from "../degree-format";
 import { keyId, meetingOverlaps, termApproximateWindow, type Meeting } from "../models";
-import { PLAN_SEASON_SHORT, termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason } from "../requirements";
+import { PLAN_SEASON_SHORT, termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm } from "../requirements";
 import type { DegreeMilestone } from "./audit";
 import type { OfferingHistory } from "./reordering";
 
 export const COOP_CLASS_CREDITS = 4;
 export const MAX_TERM_CREDITS = 20;
-const SUFFIX: Record<PlanSeason, string> = {
-  fall: "10", winter: "20", spring: "30", summerA: "40", summerFull: "50", summerB: "60",
-};
 
 export function bannerCode(term: DegreePlanTerm): string {
-  return `${term.year + Number(term.season === "fall")}${SUFFIX[term.season]}`;
+  return bannerCodeForSeason(term.season, term.year);
 }
 
 export function semesterName(term: DegreePlanTerm): string {
