@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { DAILY_CLASS_LIMIT, DAILY_MINUTE_LIMIT } from "@/lib/preferences";
+import { DAILY_CLASS_LIMIT, DAILY_MINUTE_LIMIT, workloadEditValue } from "@/lib/preferences";
 import type { SchedulePreferences, PreferenceStrength, PreferencesSurveyContext } from "@/lib/preferences";
 
 function hoursLabel(minutes: number): string {
@@ -36,7 +36,8 @@ function WorkloadInput({ value, min, max, onChange }: {
         }
       }}
       onBlur={() => {
-        if (pending) onChange(Math.min(max, Math.max(min, Math.round(Number(pending)))));
+        const value = workloadEditValue(pending ?? "", min, max);
+        if (value != null) onChange(value);
         setPending(undefined);
       }}
     />

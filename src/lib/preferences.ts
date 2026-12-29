@@ -211,6 +211,13 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(Math.max(n, lo), hi);
 }
 
+/** The value a workload edit commits on blur, or null when the text is not a finite number. */
+export function workloadEditValue(pending: string, min: number, max: number): number | null {
+  const parsed = Number(pending);
+  if (!pending || !Number.isFinite(parsed)) return null;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
 export function normalizePreferences(input: SchedulePreferences): SchedulePreferences {
   const p: SchedulePreferences = {
     ...input,
@@ -221,8 +228,8 @@ export function normalizePreferences(input: SchedulePreferences): SchedulePrefer
   };
   if (p.earliestStart) p.earliestStart = { ...p.earliestStart, minutes: clamp(p.earliestStart.minutes, 0, 23 * 60 + 45) };
   if (p.latestEnd) p.latestEnd = { ...p.latestEnd, minutes: clamp(p.latestEnd.minutes, 30, 24 * 60) };
-  if (p.maxClassesPerDay != null && (p.maxClassesPerDay < DAILY_CLASS_LIMIT.min || p.maxClassesPerDay > DAILY_CLASS_LIMIT.max)) p.maxClassesPerDay = null;
-  if (p.maxMinutesPerDay != null && (p.maxMinutesPerDay < DAILY_MINUTE_LIMIT.min || p.maxMinutesPerDay > DAILY_MINUTE_LIMIT.max)) p.maxMinutesPerDay = null;
+  if (p.maxClassesPerDay != null && (!Number.isFinite(p.maxClassesPerDay) || p.maxClassesPerDay < DAILY_CLASS_LIMIT.min || p.maxClassesPerDay > DAILY_CLASS_LIMIT.max)) p.maxClassesPerDay = null;
+  if (p.maxMinutesPerDay != null && (!Number.isFinite(p.maxMinutesPerDay) || p.maxMinutesPerDay < DAILY_MINUTE_LIMIT.min || p.maxMinutesPerDay > DAILY_MINUTE_LIMIT.max)) p.maxMinutesPerDay = null;
   p.minimumBreakMinutes = clamp(p.minimumBreakMinutes, 5, 90);
   if (p.lunch) {
     const start = clamp(p.lunch.start, 9 * 60, 15 * 60);
