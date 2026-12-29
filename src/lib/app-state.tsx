@@ -24,7 +24,7 @@ import {
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
-import { checkClosedAlerts, displayWatchAlert, nextRevision, retryUntilConfirmed, syncClosedAlerts } from "@/lib/push-client";
+import { displayWatchAlert, nextRevision, readPushState, retryUntilConfirmed, syncClosedAlerts } from "@/lib/push-client";
 import { compareCurrentWatches, fetchWatchlist, sameWatchBaseline } from "@/lib/watch-refresh";
 import { newWatchItem, withWatchCheck } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -67,7 +67,7 @@ interface AppContextValue {
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
-  refreshWatchlist: () => Promise<void>;
+  refreshWatchlist: () => Promise<boolean>;
   watchCheckStatus: string;
   checkingWatches: boolean;
 }
@@ -426,12 +426,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [watchCheckStatus, setWatchCheckStatus] = useState("");
   const [checkingWatches, setCheckingWatches] = useState(false);
-  const pendingCheck = useRef<Promise<void> | null>(null);
+  const [retryCheck, setRetryCheck] = useState(false);
+  const pendingCheck = useRef<Promise<boolean> | null>(null);
   const refreshWatchlist = useCallback(() => {
     if (pendingCheck.current) return pendingCheck.current;
     const { watchlist: start, preferences } = loadUserData();
     const check = async () => {
-      const snapshot = preferences.backgroundRefreshEnabled && start.length ? await checkClosedAlerts() : null;
+      const defer = () => {
+        setWatchCheckStatus("Could not confirm seat checks with the server. This tab will retry automatically.");
+        setRetryCheck(true);
+        return false;
+      };
+      const push = preferences.backgroundRefreshEnabled && start.length ? await readPushState() : null;
+      if (push?.status === "unavailable") return defer();
+      const snapshot = push?.status === "shared" ? push.snapshot : null;
       const { live, failedTerms } = await fetchWatchlist(start, async (term, courses) => {
         const res = await fetch("/api/banner/watch", {
           method: "POST",
@@ -447,7 +455,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const change = outcome.changes.get(watchId(item));
         return change?.addedAt === item.addedAt ? [change] : [];
       }) ?? [];
-      const saved = submitted.length ? await checkClosedAlerts(submitted) : null;
+      const commit = submitted.length ? await readPushState(submitted) : null;
+      if (commit && commit.status !== "shared") return defer();
+      const saved = commit?.status === "shared" ? commit.snapshot : null;
       // A competing check may have won while Banner or the server was busy.
       // Use its baseline and only announce openings this check actually claimed.
       const rejected = new Set(saved ? submitted.map(watchId).filter(id => !saved.accepted.includes(id)) : []);
@@ -480,6 +490,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (count) messages.push(`${count} seat alert${count === 1 ? "" : "s"}.`);
       if (failedTerms.length) messages.push(`Could not check ${failedTerms.join(", ")}. Try again later.`);
       setWatchCheckStatus(messages.join(" ") || "Checked. No new openings.");
+      setRetryCheck(false);
+      return true;
     };
     setCheckingWatches(true);
     pendingCheck.current = check().finally(() => {
@@ -488,6 +500,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     return pendingCheck.current;
   }, [setUser]);
+
+  useEffect(() => {
+    if (retryCheck && user.watchlist.length) return retryUntilConfirmed(refreshWatchlist, false);
+  }, [retryCheck, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;

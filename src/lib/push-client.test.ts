@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkClosedAlerts, disableClosedAlerts, enableClosedAlerts, nextRevision, pendingRemoval, retryUntilConfirmed, syncClosedAlerts } from "./push-client";
+import { disableClosedAlerts, enableClosedAlerts, nextRevision, pendingRemoval, readPushState, retryUntilConfirmed, syncClosedAlerts } from "./push-client";
 import { loadUserData, STORAGE_KEY } from "./user";
 
 const watch = {
@@ -90,9 +90,13 @@ it("checks without assigning edit revisions and rejects invalid server state", a
     .mockResolvedValueOnce(Response.json(snapshot));
   vi.stubGlobal("fetch", fetch);
   const before = storage.get("term-organize.push-revision");
-  expect(await checkClosedAlerts()).toBeNull();
-  expect(await checkClosedAlerts()).toBeNull();
-  expect(await checkClosedAlerts()).toEqual(snapshot);
+  expect(await readPushState()).toEqual({ status: "unavailable" });
+  expect(await readPushState()).toEqual({ status: "unavailable" });
+  expect(await readPushState()).toEqual({ status: "shared", snapshot });
+  getSubscription.mockResolvedValueOnce(null);
+  expect(await readPushState()).toEqual({ status: "local" });
+  getSubscription.mockRejectedValueOnce(new Error("Worker unavailable"));
+  expect(await readPushState()).toEqual({ status: "unavailable" });
   expect(storage.get("term-organize.push-revision")).toBe(before);
   for (const [url, init] of fetch.mock.calls) {
     expect(url).toBe("/api/push/check");

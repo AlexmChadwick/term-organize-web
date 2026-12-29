@@ -385,3 +385,41 @@ for (const retry of ["online", "timer", "reload"]) {
     expect(attempts).toHaveLength(2);
   });
 }
+
+for (const failure of ["read", "commit"]) {
+  test(`a failed reconciliation ${failure} retries without repeating a competing push`, async ({ page }) => {
+    await page.clock.install();
+    await installPushBrowser(page);
+    const initial = { ...watch, checkGeneration: 1, checkVersion: 1 };
+    const pushed = { ...initial, checkVersion: 3, lastSeatsRemaining: 1, lastNotifiedAt: 42 };
+    let competingPush = false;
+    let checking = false;
+    await page.route("**/api/push/check", route => {
+      const { checks } = route.request().postDataJSON();
+      if (checking && !competingPush && (failure === "read" || checks)) {
+        competingPush = true;
+        return failure === "read" ? route.abort("timedout") : route.fulfill({ status: 503 });
+      }
+      if (checks) {
+        expect(checks[0]).toMatchObject({ checkVersion: 3, lastNotifiedAt: 42 });
+        expect(checks[0].pendingDelivery).toBeUndefined();
+      }
+      const item = checks ? { ...pushed, checkVersion: 4 } : competingPush ? pushed : initial;
+      return route.fulfill({ json: { revision: 1, watchlist: [item], accepted: checks ? ["202730|12345"] : [] } });
+    });
+    await page.route("**/api/banner/watch", route => route.fulfill({ json: { sections: [section] } }));
+    await page.goto("/watchlist");
+    await expect(page.getByRole("checkbox", { name: "Also alert when this browser is closed" })).toBeChecked();
+    checking = true;
+    await page.getByRole("button", { name: "Check now" }).click();
+    const status = page.getByRole("status");
+    await expect(status).toContainText("Could not confirm seat checks");
+    expect(competingPush).toBe(true);
+    await expect(page.getByText("Full", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("displays"))).toBeNull();
+    await page.clock.fastForward(3_000);
+    await expect(status).toHaveText("Checked. No new openings.");
+    await expect(page.getByText("1 of 20 open")).toBeVisible();
+    expect(await page.evaluate(() => sessionStorage.getItem("displays"))).toBeNull();
+  });
+}

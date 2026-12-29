@@ -137,7 +137,7 @@ async function requestChecks(subscription: PushSubscription, checks?: WatchItem[
   if (!res.ok) throw new Error("Could not check the push subscription.");
   const body = await res.json();
   if ((body?.revision !== 0 && !isPushRevision(body?.revision)) ||
-      !Array.isArray(body.watchlist) || !body.watchlist.every(isWatchItem) ||
+      !Array.isArray(body.watchlist) || !body.watchlist.every((item: unknown) => isWatchItem(item) && item.checkVersion !== undefined) ||
       !Array.isArray(body.accepted) || !body.accepted.every((id: unknown) => typeof id === "string")) {
     throw new Error("Invalid seat check response.");
   }
@@ -158,11 +158,6 @@ export async function readPushState(checks?: WatchItem[]): Promise<PushState> {
     return snapshot ? { status: "shared", snapshot } : { status: "missing" };
   })).catch(() => null);
   return result ?? { status: "unavailable" };
-}
-
-export async function checkClosedAlerts(checks?: WatchItem[]): Promise<PushChecks | null> {
-  const result = await readPushState(checks);
-  return result.status === "shared" ? result.snapshot : null;
 }
 
 function sameMembership(local: WatchItem[], saved: WatchItem[]) {
