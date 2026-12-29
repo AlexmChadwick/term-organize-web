@@ -103,7 +103,7 @@ function captures(pattern: RegExp, text: string): string[] {
   return out;
 }
 
-export function tableRows(html: string): string[][] | null {
+export function tableRows(html: string, options?: { requireComplete?: boolean }): string[][] | null {
   const bodyStart = html.search(/<tbody/i);
   if (bodyStart < 0) return null;
   const openEnd = html.indexOf(">", bodyStart);
@@ -111,9 +111,16 @@ export function tableRows(html: string): string[][] | null {
   const bodyEnd = html.toLowerCase().indexOf("</tbody>", openEnd);
   if (bodyEnd < 0) return null;
   const body = html.slice(openEnd + 1, bodyEnd);
-  return captures(/<tr[^>]*>([\s\S]*?)<\/tr>/gi, body).map((row) =>
+  const rows = captures(/<tr[^>]*>([\s\S]*?)<\/tr>/gi, body).map((row) =>
     captures(/<td[^>]*>([\s\S]*?)<\/td>/gi, row).map(plainText),
   );
+  // The captures above skip unclosed rows and cells. A partial rule cannot
+  // safely replace the last complete prerequisite tree.
+  if (options?.requireComplete) {
+    const cells = rows.reduce((sum, row) => sum + row.length, 0);
+    if ((body.match(/<tr\b/gi)?.length ?? 0) !== rows.length || (body.match(/<td\b/gi)?.length ?? 0) !== cells) return null;
+  }
+  return rows;
 }
 
 /** Anchor href + inner HTML, in document order. */

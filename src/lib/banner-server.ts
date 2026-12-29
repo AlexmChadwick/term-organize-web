@@ -14,7 +14,7 @@ import { listStoredTermCodes, loadBestCatalog, normalizeBundledCatalog, saveBuil
 import { publishedInstructorEmail } from "./instructor-email";
 import type { CourseInfo } from "./course-info";
 import { OfferingHistory } from "./degree/reordering";
-import { decodeEntities, plainText, tableRows } from "./html";
+import { decodeEntities } from "./html";
 import type { AttributeInfo, Campus, Course, CourseKey, CourseSection, Subject, Term, TermCatalog } from "./models";
 import { HONORS_ATTRIBUTE, keyId, recomputePostreqs, termCollege } from "./models";
 import { OfferingHistoryRepository, type OfferingIndex } from "./offering-history";
@@ -245,22 +245,13 @@ function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** An unreadable response leaves the previous tree and its loaded state intact. */
-function prerequisiteDetail(html: string, lookup: ReturnType<typeof subjectLookup>): Course["prereqs"] {
-  const tree = parsePrerequisites(html, lookup);
-  if (tree) return tree;
-  if (!html.trim() || /no prerequisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
-  if (/basePreqTable/i.test(html) && tableRows(html)?.length === 0) return null;
-  return undefined;
-}
-
 /** Update only the queried section's rule and return the details used for the course. */
 async function loadSectionDetails(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
   const crn = section.crn;
   const [descriptionHTML, prereqs, coreqHTML, detailsHTML] = await Promise.all([
     postForm("searchResults/getCourseDescription", term, crn).catch(() => ""),
     postForm("searchResults/getSectionPrerequisites", term, crn)
-      .then((html) => prerequisiteDetail(html, lookup))
+      .then((html) => parsePrerequisites(html, lookup))
       .catch(() => undefined),
     postForm("searchResults/getCorequisites", term, crn).catch(() => ""),
     postForm("searchResults/getSectionCatalogDetails", term, crn).catch(() => ""),
@@ -516,12 +507,14 @@ export async function fetchCatalogEntry(course: CourseKey, term: string): Promis
   ]);
   const lookup = subjectLookup(subjects);
   const details = parseCatalogDetails(detailsHTML);
+  const prerequisites = parsePrerequisites(prerequisitesHTML, lookup);
+  if (prerequisites === undefined) throw new Error("Could not read the course prerequisites from Banner.");
   return {
     key: course,
     title: details.title ?? "",
     minCredits: details.minCredits ?? null,
     maxCredits: details.maxCredits ?? null,
-    prerequisites: parsePrerequisites(prerequisitesHTML, lookup),
+    prerequisites,
     corequisites: parseCorequisites(corequisitesHTML, lookup),
     equivalents: parseMutualExclusions(exclusionsHTML, lookup),
     sourceTerm: term,

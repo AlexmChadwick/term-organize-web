@@ -43,9 +43,14 @@ export function subjectLookup(subjects: { code: string; name: string }[]): Subje
   };
 }
 
-export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null {
-  const rows = tableRows(html);
-  if (!rows || rows.length === 0) return null;
+/** Null means confirmed empty. Undefined leaves an unreadable rule eligible for retry. */
+export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null | undefined {
+  const rows = tableRows(html, { requireComplete: true });
+  if (!rows?.length) {
+    if (rows && /basePreqTable/i.test(html)) return null;
+    if (!html.trim() || /no prerequisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
+    return undefined;
+  }
 
   // Each parenthesized group is a list of alternatives. AND extends the
   // current run, while OR starts a new one before any opening parentheses.
@@ -56,37 +61,45 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
 
   for (const cells of rows) {
     const cell = (i: number) => (i < cells.length ? cells[i]!.trim() : "");
-    if (cells.length < 6) continue;
+    if (cells.length < 6) return undefined;
+    const connector = cell(0).toLowerCase();
+    const opens = cell(1).replace(/\s/g, "");
+    const closes = cell(8).replace(/\s/g, "");
+    const testName = cell(2);
+    const subjectName = cell(4);
+    const number = cell(5);
+    if (connector && connector !== "and" && connector !== "or") return undefined;
+    if (/[^(]/.test(opens) || /[^)]/.test(closes)) return undefined;
+    if (!!subjectName !== !!number || (cell(3) && !testName)) return undefined;
+    // Banner also emits standalone opening and closing rows around groups.
+    if (!testName && !subjectName && !opens && (!closes || connector)) return undefined;
     const add = (item: Requisite) => {
       const run = current.or.at(-1);
-      if (run && cell(0).toLowerCase() === "and") run.and.push(item);
+      if (run && connector === "and") run.and.push(item);
       else current.or.push({ and: [item] });
     };
-    const opens = cell(1).match(/\(/g)?.length ?? (cell(1) ? 1 : 0);
-    for (let i = 0; i < opens; i++) {
+    for (let i = 0; i < opens.length; i++) {
       const child: Group = { or: [] };
       add(child);
       stack.push(child);
       current = child;
     }
-    const testName = cell(2);
     if (testName) {
       const score = cell(3) ? Number(cell(3)) : NaN;
       add({ test: testName, ...(Number.isFinite(score) ? { score } : {}) });
     }
     // Swift models course completion only. Level and minimum grade are not leaves.
-    const subjectName = cell(4);
-    const number = cell(5);
     if (subjectName && number) {
       add(reqCourse({ subject: subjects.code(subjectName), number }));
     }
-    const closes = cell(8).match(/\)/g)?.length ?? (cell(8) ? 1 : 0);
-    for (let i = 0; i < closes && stack.length > 1; i++) {
+    for (let i = 0; i < closes.length; i++) {
+      if (stack.length === 1 || !current.or.length) return undefined;
       stack.pop();
       current = stack[stack.length - 1]!;
     }
   }
-  return simplifyRequisite(root);
+  if (stack.length !== 1) return undefined;
+  return simplifyRequisite(root) ?? undefined;
 }
 
 export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null {

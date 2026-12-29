@@ -30,7 +30,7 @@ vi.mock("@/lib/catalog-store", async (importOriginal) => {
   };
 });
 
-import { fillTermCourseDetails, refreshCourse } from "@/lib/banner-server";
+import { fetchCatalogEntry, fillTermCourseDetails, refreshCourse } from "@/lib/banner-server";
 
 const UC = "CPS - Undergraduate Semester (UC)";
 
@@ -255,6 +255,64 @@ describe("prerequisite detail refresh", () => {
     expect(current.dependentsOf(earlier)).toEqual([]);
     expect(prerequisiteStatus(later, 0, emptyPlan(), current)).toEqual({ kind: "met" });
     expect(original.dependentsOf(earlier)).toEqual([later]);
+  });
+
+  it("keeps both prerequisites through a partial table and accepts the next complete refresh", async () => {
+    const term = "202745";
+    const later = key("CS 3000");
+    const first = key("CS 1800");
+    const second = key("CS 2100");
+    const rule = { and: [{ s: "CS", n: "1800" }, { s: "CS", n: "2100" }] };
+    const course = { ...fixtureCourse("CS", "3000", true), prereqs: rule };
+    const section = { ...fixtureSection("91002", "CS", "3000", []), prereqs: rule, prereqsLoaded: true };
+    const original = CatalogIndex.build(fixtureCatalog(term, [course], [section]));
+    const plan = emptyPlan();
+    plan.completed = [plannedCourse("CS 1800")];
+    const row = (op: string, number: string) =>
+      `<tr><td>${op}</td><td></td><td></td><td></td><td>CS</td><td>${number}</td><td>Undergraduate</td><td>D-</td><td></td></tr>`;
+    const responses = [
+      `<table class="basePreqTable"><tbody>${row("", "1800")}${row("And", "")}</tbody></table>`,
+      `<table class="basePreqTable"><tbody>${row("", "1800")}</tbody></table>`,
+    ];
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection(section.crn, "CS", "3000")] }, {}, undefined, () => fakeResponse(responses.shift()!),
+    ));
+
+    const partial = await refreshCourse(term, "CS", "3000", []);
+    expect(partial.coursePatch).not.toHaveProperty("prereqs");
+    expect(partial.coursePatch).not.toHaveProperty("detailsLoaded");
+    expect(partial.sections[0]?.prereqsLoaded).toBeUndefined();
+    const retained = applyLiveCourse(original, term, later, partial, []);
+    expect(retained.course(later)).toMatchObject({ prereqs: rule, detailsLoaded: true });
+    expect(retained.sectionByCRN(section.crn)).toMatchObject({ prereqs: rule, prereqsLoaded: true });
+    expect(retained.dependentsOf(first)).toEqual([later]);
+    expect(retained.dependentsOf(second)).toEqual([later]);
+    const complete = await refreshCourse(term, "CS", "3000", []);
+    const updated = applyLiveCourse(retained, term, later, complete, []);
+    expect(updated.course(later)?.prereqs).toEqual(rule.and[0]);
+    expect(updated.sectionByCRN(section.crn)?.prereqs).toEqual(rule.and[0]);
+    expect(updated.dependentsOf(first)).toEqual([later]);
+    expect(updated.dependentsOf(second)).toEqual([]);
+    for (const crn of [undefined, section.crn]) {
+      expect(prerequisiteStatus(later, 0, plan, retained, undefined, undefined, crn)).toEqual({ kind: "missing", text: "CS 2100" });
+      expect(prerequisiteStatus(later, 0, plan, updated, undefined, undefined, crn)).toEqual({ kind: "met" });
+    }
+  });
+
+  it("does not return partial prerequisites as a catalog entry for an absent course", async () => {
+    vi.stubGlobal("fetch", async (input: string) => {
+      const path = new URL(input).pathname;
+      if (path.endsWith("/get_subjectcoursecombo")) return fakeResponse('[{"code":"CS3000"}]');
+      if (path.endsWith("/get_subject")) return fakeResponse("[]");
+      if (path.endsWith("/getPrerequisites")) {
+        return fakeResponse(`<table><tbody>
+          <tr><td></td><td></td><td></td><td></td><td>CS</td><td>1800</td></tr>
+          <tr><td>And</td><td></td><td></td><td></td><td>CS</td><td></td></tr>
+        </tbody></table>`);
+      }
+      return fakeResponse("");
+    });
+    await expect(fetchCatalogEntry(key("CS 3000"), "202746")).rejects.toThrow("prerequisites");
   });
 
   it("keeps an unloaded course unknown and retries it in the next detail pass", async () => {
