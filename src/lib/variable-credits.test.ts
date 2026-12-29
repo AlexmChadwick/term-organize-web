@@ -8,7 +8,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
+import { clampChosenCredits, creditMark, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -74,6 +74,39 @@ describe("variable credits", () => {
       creditHigh: 8,
     }));
     expect(draft.terms[0]!.courses.map((item) => [item.credits, item.creditLow, item.creditHigh])).toEqual([[6, 1, 8]]);
+  });
+
+  it.each([
+    { raw: " 111 ", expected: "111" },
+    { raw: "   ", expected: undefined },
+  ])("syncs both ways and reuses the right schedule row after reloading CRN '$raw'", ({ raw, expected }) => {
+    const plan = emptyPlan("Readings");
+    const target = { ...course("CS 8982", 2, "Readings"), creditLow: 1, creditHigh: 4, crn: raw };
+    const other = { ...course("CS 8982", 1, "Readings"), crn: "222" };
+    plan.completed = [{ ...course("CS 8982", 3, "Readings"), crn: raw }];
+    plan.terms = [term("fall", "fall", 2026, [other, target])];
+    const schedule = makeSchedule([
+      { ...row("8982", 2, [1, 4]), pinnedCRN: raw },
+      { ...row("8982", 1), pinnedCRN: "222" },
+    ]);
+    const saved = mergeUserData(JSON.parse(JSON.stringify(withData(plan, [schedule]))));
+    const degree = saved.degreePlans[0]!;
+    const semester = degree.terms[0]!;
+    expect(degree.completed[0]!.crn).toBe(expected);
+    expect(semester.courses[1]!.crn).toBe(expected);
+    expect(saved.plans[0]!.courses[0]!.pinnedCRN).toBe(expected);
+    expect(creditMark(target.key!, raw)).toBe(creditMark(target.key!, expected));
+
+    const fromSchedule = setScheduleRowCredits(saved, schedule.id, 0, 4);
+    expect(fromSchedule.degreePlans[0]!.terms[0]!.courses.map((item) => item.credits)).toEqual([1, 4]);
+    const fromDegree = setDegreeRowCredits(saved, plan.id, target.id, 3);
+    expect(fromDegree.plans[0]!.courses.map((item) => item.credits)).toEqual([3, 1]);
+
+    saved.plans[0]!.courses[0]!.credits = 4;
+    const reused = scheduleForDegreePlan(saved.plans, semester, schedule.termCode);
+    expect(reused?.isNew).toBe(false);
+    expect(saved.plans).toHaveLength(1);
+    expect(reused?.plan.courses.map((item) => item.credits)).toEqual([2, 1]);
   });
 
   it("uses the chosen value for schedule totals and overload", () => {

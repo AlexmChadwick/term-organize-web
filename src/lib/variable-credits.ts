@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey } from "@/lib/models";
-import { keyId } from "@/lib/models";
+import { keyId, normalizedCRN } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse } from "@/lib/user";
 
@@ -92,7 +92,8 @@ export function refreshRowCredits<T extends { credits?: number; creditLow?: numb
 }
 
 export function creditMark(key: CourseKey, crn?: string | null): string {
-  return crn ? `${keyId(key)}#${crn}` : keyId(key);
+  const pin = normalizedCRN(crn);
+  return pin ? `${keyId(key)}#${pin}` : keyId(key);
 }
 
 /** Pair rows with the same course number and CRN, in order. Unmatched rows stay unmatched. */
@@ -155,8 +156,9 @@ export function pushCreditsToDegree(degreeCourses: DegreePlanCourse[], scheduleC
 
 export function migrateDegreeCourse(course: DegreePlanCourse): DegreePlanCourse {
   const credits = Number.isFinite(course.credits) ? course.credits : 4;
-  if (course.creditLow == null || course.creditHigh == null) return { ...course, credits };
-  return { ...course, credits: clampChosenCredits(credits, course.creditLow, course.creditHigh) };
+  const crn = normalizedCRN(course.crn);
+  if (course.creditLow == null || course.creditHigh == null) return { ...course, crn, credits };
+  return { ...course, crn, credits: clampChosenCredits(credits, course.creditLow, course.creditHigh) };
 }
 
 export function migratePlanCourse(course: PlanCourse): PlanCourse {

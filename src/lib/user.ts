@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey, LevelBand } from "./models";
-import { COURSE_PALETTE, keyId, sameKey } from "./models";
+import { COURSE_PALETTE, keyId, normalizedCRN, sameKey } from "./models";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan } from "./requirements";
@@ -218,16 +218,14 @@ export function mergeUserData(raw: unknown): UserData {
   base.recents = arrayOf(o.recents);
   base.plans = arrayOf<SchedulePlan>(o.plans).flatMap((plan) => {
     if (!plan || !Array.isArray(plan.courses)) return [];
-    const selected = arrayOf<unknown>(plan.selectedCRNs).flatMap((crn) =>
-      typeof crn === "string" && crn.trim() ? [crn.trim()] : [],
-    );
+    const selected = arrayOf<unknown>(plan.selectedCRNs).flatMap((crn) => normalizedCRN(crn) ?? []);
     const courses = plan.courses.map((course) => {
-      const pin = typeof course.pinnedCRN === "string" ? course.pinnedCRN.trim() : "";
-      const generated = typeof course.generatedCRN === "string" ? course.generatedCRN.trim() : "";
+      const pin = normalizedCRN(course.pinnedCRN);
+      const generated = normalizedCRN(course.generatedCRN);
       return migratePlanCourse({
         ...course,
-        pinnedCRN: pin || undefined,
-        generatedCRN: !pin && selected.includes(generated) ? generated : undefined,
+        pinnedCRN: pin,
+        generatedCRN: !pin && generated && selected.includes(generated) ? generated : undefined,
       });
     });
     return [{ ...plan, courses, selectedCRNs: [...new Set(selected)] }];
