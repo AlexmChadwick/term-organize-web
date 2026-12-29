@@ -307,6 +307,30 @@ describe("schedule credits in degree autofill", () => {
     expect(runDegreeAudit(draft, requirements()).completedHours).toBe(0);
   });
 
+  it.each([4, undefined])("keeps a withdrawal and a planned retake separate across reloads (choice %s)", (credits) => {
+    const draft = emptyPlan("Retake");
+    const withdrawal = course("CS 4535", 0);
+    draft.completed = [{ ...withdrawal }];
+    const spring = CatalogIndex.build(mergeCatalog({
+      term: { code: "202730", bannerDescription: "Spring" },
+      fresh: [{ ...base, courseNumber: "4535", courseReferenceNumber: "10004", creditHourLow: 1, creditHourHigh: 4, creditHours: 3 }],
+    }));
+    let data = withData(draft, [makeSchedule([row("4535", credits)], "202730")]);
+    let retakeId: string | undefined;
+    for (let pass = 0; pass < 2; pass++) {
+      addScheduleCourses(data.degreePlans[0]!, data.plans, () => spring);
+      data = mergeUserData(JSON.parse(JSON.stringify(data)));
+      const plan = data.degreePlans[0]!;
+      expect(plan.completed).toEqual([withdrawal]);
+      expect(plan.terms).toMatchObject([{ season: "spring", year: 2027, courses: [{ credits: credits ?? 3, key: withdrawal.key }] }]);
+      const retake = plan.terms[0]!.courses[0]!;
+      retakeId ??= retake.id;
+      expect(retake.id).toBe(retakeId);
+      expect(retake.id).not.toBe(withdrawal.id);
+      expect(runDegreeAudit(plan, requirements())).toMatchObject({ completedHours: 0, plannedHours: credits ?? 3 });
+    }
+  });
+
   it("keeps the last moment of the term in campus time eligible", () => {
     const schedules = [makeSchedule([row("8982", 4)])];
     vi.setSystemTime(new Date("2026-12-24T04:59:59Z"));

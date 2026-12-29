@@ -517,7 +517,8 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
       termPosition = draft.terms.length - 1;
     }
     const courses = draft.terms[termPosition]!.courses;
-    const unmatched = [...courses, ...draft.completed];
+    // A retake belongs in this semester. Never turn a zero-hour attempt into earned credit.
+    const unmatched = [...courses, ...draft.completed.filter((item) => item.credits > 0)];
     for (const row of plan.courses) {
       const pin = chosenCRN(row, plan, index);
       const mark = creditMark(row.key, pin);
