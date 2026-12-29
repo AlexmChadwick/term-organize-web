@@ -44,6 +44,12 @@ npx playwright install chromium
 npm run e2e
 ```
 
+### Serving the planner
+
+Next.js renders each page with a [fresh script nonce](https://nextjs.org/docs/15/app/guides/content-security-policy). If you use a reverse proxy, preserve the Content-Security-Policy header and avoid sharing cached HTML between requests. Static assets can still be cached.
+
+Pages and [workers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#csp_in_workers) restrict network connections to this server. Inline styles support the calendar and dialogs. Only the development bundler needs script evaluation. The academic catalog proxy requests paths on the catalog site and returns markup as plain text for the degree parser.
+
 ## What it does
 
 Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. Any other term Banner lists is downloaded the first time you open it, with that term’s course descriptions, then cached in this browser (IndexedDB).
@@ -81,6 +87,8 @@ Free rooms are the classrooms with no meeting in the current snapshot at the tim
 Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
 Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
+
+Settings accepts JSON backups up to 16 MiB. Imports keep this browser’s seat check interval, automatic checks and notification settings. If either watchlist has entries, choose which list to keep. Automatic checks send course codes to this server. An active Web Push subscription also syncs the chosen sections.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
