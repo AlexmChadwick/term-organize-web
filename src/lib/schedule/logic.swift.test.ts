@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Meeting } from "@/lib/models";
-import * as models from "@/lib/models";
-import { dateWindowsOverlap, dayMask, meetingOverlaps, termCalendarYear, termSeason } from "@/lib/models";
+import { activePrimaryPlan } from "@/lib/widget-schedule";
+import { dateWindowsOverlap, dayMask, meetingOverlaps, termApproximateWindow, termCalendarYear, termSeason } from "@/lib/models";
 import { upcomingClasses } from "@/lib/upcoming";
 import { emptyPlanFilters, newId, type SchedulePlan } from "@/lib/user";
 import { emptyPreferences } from "@/lib/preferences";
@@ -20,11 +20,6 @@ function meeting(days: number[], start: number, end: number, from: string | null
     startDate: from,
     endDate: to,
   };
-}
-
-function approximateWindow(code: string): { start: number; end: number } | null {
-  const fn = (models as { termApproximateWindow?: (termCode: string) => { start: number; end: number } | null }).termApproximateWindow;
-  return fn ? fn(code) : null;
 }
 
 function nyParts(ms: number): { year: number; month: number } {
@@ -49,22 +44,6 @@ function plan(name: string, termCode: string, selected: string[]): SchedulePlan 
     createdAt: now,
     updatedAt: now,
   };
-}
-
-/** Swift `UserDataStore.activePrimaryPlan`, using the exported term window when it exists. */
-function activePrimaryPlan(plans: SchedulePlan[], now: number): SchedulePlan | null {
-  const candidates = plans.flatMap((item) => {
-    if (!item.isPrimary || item.selectedCRNs.length === 0) return [];
-    const window = approximateWindow(item.termCode);
-    if (!window) return [];
-    return [{ plan: item, window }];
-  });
-  const current = candidates.filter((item) => item.window.start <= now && now <= item.window.end);
-  if (current.length) return [...current].sort((a, b) => b.plan.selectedCRNs.length - a.plan.selectedCRNs.length)[0]!.plan;
-  const next = candidates.filter((item) => item.window.start > now).sort((a, b) => a.window.start - b.window.start)[0];
-  if (next) return next.plan;
-  const cutoff = now - 14 * 24 * 3600 * 1000;
-  return candidates.filter((item) => item.window.end >= cutoff).sort((a, b) => b.window.end - a.window.end)[0]?.plan ?? null;
 }
 
 describe("ScheduleLogicTests", () => {
@@ -103,8 +82,8 @@ describe("ScheduleLogicTests", () => {
   });
 
   it("termWindowsAreSensible", () => {
-    const fall = approximateWindow("202710");
-    const spring = approximateWindow("202730");
+    const fall = termApproximateWindow("202710");
+    const spring = termApproximateWindow("202730");
     expect(termCalendarYear("202710")).toBe(2026);
     expect(termSeason("202710")).toBe("fall");
     expect(termCalendarYear("202730")).toBe(2027);
