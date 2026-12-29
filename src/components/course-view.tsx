@@ -243,7 +243,7 @@ export function SectionsGrid({
               <th role="columnheader">When</th>
               <th role="columnheader">Instructor</th>
               <th role="columnheader">Seats</th>
-              <th role="columnheader">
+              <th role="columnheader" className="relative">
                 <span className="sr-only">Watch</span>
               </th>
             </tr>
