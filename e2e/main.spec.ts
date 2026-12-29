@@ -154,19 +154,25 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
 });
 
-test("waivers and course substitutions update only the selected audit requirements", async ({ page }) => {
+async function loadAudit(page: Page) {
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const heading = page.getByRole("heading", { name: "Substitutions, petitions, and waivers" });
+  await expect(heading).toBeVisible();
+  return heading;
+}
+
+async function openAuditWithCompletedCourse(page: Page) {
   await mockAuditCatalog(page);
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
-  await page.getByPlaceholder("CS 2500").fill("CS 3200");
+  await page.getByLabel("Course to add").fill("CS 3200");
   await page.getByRole("button", { name: "Add completed" }).click();
+  return loadAudit(page);
+}
 
-  async function loadAudit() {
-    await page.getByRole("button", { name: "Load programs" }).click();
-    await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
-    await expect(page.getByRole("heading", { name: "Substitutions, petitions, and waivers" })).toBeVisible();
-  }
-  await loadAudit();
+test("waivers and course substitutions update only the selected audit requirements", async ({ page }) => {
+  await openAuditWithCompletedCourse(page);
   const rule = (code: string) => page.getByRole("listitem").filter({
     has: page.getByText(code, { exact: true }),
   });
@@ -194,16 +200,86 @@ test("waivers and course substitutions update only the selected audit requiremen
   await expect(algorithms).toContainText("CS 3200");
 
   await page.reload();
-  await loadAudit();
+  await loadAudit(page);
   await expect(software).toContainText("waived");
   await expect(algorithms).toContainText("complete");
   const waiver = page.getByRole("listitem").filter({ hasText: "Waiver example" });
   const substitution = page.getByRole("listitem").filter({ hasText: "Substitution example" });
-  await waiver.getByRole("button", { name: "Remove" }).click();
+  await waiver.getByRole("button", { name: "Remove waiver for CS 4500" }).press("Enter");
   await expect(software).toContainText("missing");
   await expect(algorithms).toContainText("complete");
-  await substitution.getByRole("button", { name: "Remove" }).click();
+  await expect(add).toBeFocused();
+  await substitution.getByRole("button", { name: "Remove substitution for CS 3000" }).press("Enter");
   await expect(algorithms).toContainText("missing");
+  await expect(add).toBeFocused();
   await expect(algorithms).not.toContainText("CS 3200");
   await expect(page.getByRole("link", { name: "CS 3200" })).toBeVisible();
+});
+
+async function mockSuggestions(page: Page, source: string, candidates: string[]) {
+  await page.route("**/api/banner/course-info", (route) => {
+    const { plan } = route.request().postDataJSON();
+    const suggestions = plan.courseEquivalences.length ? [] : candidates.map((number) => ({
+      course: { subject: "CS", number: source }, candidate: { subject: "CS", number }, together: 1, total: 1,
+    }));
+    return route.fulfill({ json: { suggestions: [{ id: `CS ${source}`, suggestions }] } });
+  });
+}
+
+test("plan equivalence suggestions return focus beside the remaining suggestions", async ({ page }) => {
+  await mockSuggestions(page, "9998", ["3000", "3200"]);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByLabel("Course to add").fill("CS 9998");
+  await page.getByRole("button", { name: "Add completed" }).click();
+  const addSemester = page.getByRole("button", { name: "Add semester" });
+  await page.getByRole("button", { name: "Dismiss suggestion for CS 9998 and CS 3000" }).press("Enter");
+  const confirm = page.getByRole("button", { name: "Confirm that CS 9998 counts as CS 3200" });
+  await expect(confirm).toBeVisible();
+  await expect(addSemester).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("CS 9998 now counts as CS 3200")).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await expect(addSemester).toBeFocused();
+});
+
+test("audit suggestions and equivalence removal keep keyboard focus in the audit", async ({ page }) => {
+  await mockSuggestions(page, "4500", ["3200"]);
+  const heading = await openAuditWithCompletedCourse(page);
+  const confirm = page.getByRole("button", { name: "Confirm that CS 3200 counts as CS 4500" });
+  await confirm.press("Enter");
+  await expect(confirm).toHaveCount(0);
+  await expect(heading).toBeFocused();
+  const remove = page.getByRole("button", { name: "Remove equivalence for CS 3200 and CS 4500" });
+  await remove.press("Enter");
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add equivalence" })).toBeFocused();
+  const dismiss = page.getByRole("button", { name: "Dismiss suggestion for CS 3200 and CS 4500" });
+  await dismiss.press("Enter");
+  await expect(dismiss).toHaveCount(0);
+  await expect(heading).toBeFocused();
+});
+
+test("renumbering decisions return focus to the substitutions heading", async ({ page }) => {
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({
+    json: {
+      courses: ["3000", "4500"].map((number) => ({
+        id: `CS ${number}`, kind: "found", info: { isRetired: true, sourceTerm: "202510" },
+      })),
+    },
+  }));
+  const heading = await openAuditWithCompletedCourse(page);
+  await page.getByRole("combobox", { name: "Change" }).selectOption({ label: "Count a course" });
+  for (const [code, decision] of [["CS 3000", "Keep as substitution"], ["CS 4500", "Same course, new number"]]) {
+    await page.getByRole("combobox", { name: "Requirement" }).selectOption({ label: code });
+    await page.getByRole("button", { name: "Add to the plan" }).click();
+    const button = page.getByRole("button", { name: decision });
+    await button.press("Enter");
+    await expect(button).toHaveCount(0);
+    await expect(heading).toBeFocused();
+  }
+  await expect(page.getByRole("button", { name: "Remove substitution for CS 3000" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove equivalence for CS 3200 and CS 4500" })).toBeVisible();
 });

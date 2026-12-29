@@ -23,7 +23,7 @@ import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type RefObject } from "react";
 
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
 
@@ -31,6 +31,7 @@ export default function DegreePage() {
   const { ready, user, updateUser, index, termCode } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
   const newPlan = useRef<HTMLButtonElement>(null);
+  const substitutionHeading = useRef<HTMLHeadingElement>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [requirements, setRequirements] = useState<ProgramRequirements | null>(null);
   const [programs, setPrograms] = useState<CatalogProgram[]>([]);
@@ -396,11 +397,18 @@ export default function DegreePage() {
                   const prompt = prompts.forListed(key);
                   return prompt ? [prompt] : [];
                 }).filter((prompt, position, all) => all.findIndex((item) => item.id === prompt.id) === position).map((prompt) => (
-                  <EquivalencePrompt key={prompt.id} prompt={prompt} onConfirm={confirmEquivalence} onDismiss={(item) => { core.dismiss(item.course, item.countsAs); extra.dismiss(item.course, item.countsAs); }} />
+                  <EquivalencePrompt
+                    key={prompt.id}
+                    prompt={prompt}
+                    focusTarget={substitutionHeading}
+                    onConfirm={confirmEquivalence}
+                    onDismiss={(item) => { core.dismiss(item.course, item.countsAs); extra.dismiss(item.course, item.countsAs); }}
+                  />
                 ))
               : null}
             {plan && requirements ? (
               <SubstitutionForm
+                headingRef={substitutionHeading}
                 plan={plan}
                 requirements={requirements}
                 onChange={save}
@@ -526,7 +534,7 @@ function PlanEditor({
         <div className="grid gap-2">
           <h3 className="font-semibold">Course equivalences</h3>
           {prompts.map((prompt) => (
-            <EquivalencePrompt key={prompt.id} prompt={prompt} onConfirm={onConfirmEquivalence} onDismiss={onDismissEquivalence} />
+            <EquivalencePrompt key={prompt.id} prompt={prompt} focusTarget={addSemester} onConfirm={onConfirmEquivalence} onDismiss={onDismissEquivalence} />
           ))}
         </div>
       ) : null}
@@ -697,6 +705,7 @@ function CourseList({
 }
 
 function SubstitutionForm({
+  headingRef,
   plan,
   requirements,
   onChange,
@@ -704,6 +713,7 @@ function SubstitutionForm({
   onRenumber,
   onKeepSubstitution,
 }: {
+  headingRef: RefObject<HTMLHeadingElement | null>;
   plan: DegreePlan;
   requirements: ProgramRequirements;
   onChange: (plan: DegreePlan) => void;
@@ -712,6 +722,8 @@ function SubstitutionForm({
   onKeepSubstitution: (item: LikelyRenumbering) => void;
 }) {
   const rules = requirements.sections.flatMap((section) => section.groups.flatMap((group) => group.rules));
+  const addSubstitution = useRef<HTMLButtonElement>(null);
+  const addEquivalence = useRef<HTMLButtonElement>(null);
   const [ruleID, setRuleID] = useState(rules[0]?.id ?? "");
   const [kind, setKind] = useState<"waive" | "countCourse" | "replace">("waive");
   const [courseText, setCourseText] = useState("");
@@ -723,14 +735,20 @@ function SubstitutionForm({
 
   return (
     <div className="grid gap-3 rounded-2xl border border-line p-3">
-      <h3 className="font-semibold">Substitutions, petitions, and waivers</h3>
+      <h3 ref={headingRef} tabIndex={-1} className="font-semibold">Substitutions, petitions, and waivers</h3>
       {renumberings.map((item) => (
         <div key={item.id} className="grid gap-1 rounded-xl border border-line p-3 text-sm">
           <strong>{item.question}</strong>
           <p className="text-muted">{item.explanation}</p>
           <div className="flex flex-wrap gap-2">
-            <Button className="tiny" type="button" onClick={() => onRenumber(item)}>Same course, new number</Button>
-            <Button className="tiny" variant="ghost" type="button" onClick={() => onKeepSubstitution(item)}>Keep as substitution</Button>
+            <Button className="tiny" type="button" onClick={() => {
+              headingRef.current?.focus();
+              onRenumber(item);
+            }}>Same course, new number</Button>
+            <Button className="tiny" variant="ghost" type="button" onClick={() => {
+              headingRef.current?.focus();
+              onKeepSubstitution(item);
+            }}>Keep as substitution</Button>
           </div>
         </div>
       ))}
@@ -776,6 +794,7 @@ function SubstitutionForm({
         </label>
       </div>
       <Button
+        ref={addSubstitution}
         variant="soft"
         type="button"
         onClick={() => {
@@ -815,7 +834,15 @@ function SubstitutionForm({
               {item.change.type === "countCourse" ? ` · ${keyId(item.change.course)}` : ""}
               {item.note ? ` · ${item.note}` : ""}
             </span>
-            <button type="button" aria-label={`Remove ${item.change.type === "waive" ? "waiver" : "substitution"} for ${item.ruleTitle}`} className="text-muted" onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
+            <button
+              type="button"
+              aria-label={`Remove ${item.change.type === "waive" ? "waiver" : "substitution"} for ${item.ruleTitle}`}
+              className="text-muted"
+              onClick={() => {
+                addSubstitution.current?.focus();
+                onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) });
+              }}
+            >
               Remove
             </button>
           </li>
@@ -828,6 +855,7 @@ function SubstitutionForm({
         <span className="self-center text-sm">counts as</span>
         <TextInput aria-label="Equivalent course" className="max-w-[140px]" value={equivTo} onChange={(event) => setEquivTo(event.target.value)} placeholder="CS 2510" />
         <Button
+          ref={addEquivalence}
           variant="ghost"
           type="button"
           onClick={() => {
@@ -846,7 +874,15 @@ function SubstitutionForm({
         {plan.courseEquivalences.map((item) => (
           <li key={item.id}>
             {keyId(item.course)} counts as {keyId(item.countsAs)}{" "}
-            <button type="button" aria-label={`Remove equivalence for ${keyId(item.course)} and ${keyId(item.countsAs)}`} className="text-muted" onClick={() => onChange({ ...plan, courseEquivalences: plan.courseEquivalences.filter((entry) => entry.id !== item.id) })}>
+            <button
+              type="button"
+              aria-label={`Remove equivalence for ${keyId(item.course)} and ${keyId(item.countsAs)}`}
+              className="text-muted"
+              onClick={() => {
+                addEquivalence.current?.focus();
+                onChange({ ...plan, courseEquivalences: plan.courseEquivalences.filter((entry) => entry.id !== item.id) });
+              }}
+            >
               Remove
             </button>
           </li>
@@ -858,22 +894,29 @@ function SubstitutionForm({
 
 function EquivalencePrompt({
   prompt,
+  focusTarget,
   onConfirm,
   onDismiss,
 }: {
   prompt: DegreeEquivalencePrompt;
+  focusTarget: RefObject<HTMLElement | null>;
   onConfirm: (prompt: DegreeEquivalencePrompt) => void;
   onDismiss: (prompt: DegreeEquivalencePrompt) => void;
 }) {
+  function respond(action: (prompt: DegreeEquivalencePrompt) => void) {
+    focusTarget.current?.focus();
+    action(prompt);
+  }
+
   return (
     <div className="grid gap-1 rounded-xl border border-line p-3 text-sm">
       <strong>{prompt.question}</strong>
       {prompt.evidence ? <p className="text-muted">{prompt.evidence}</p> : null}
       <div className="flex flex-wrap gap-2">
-        <Button className="tiny" type="button" onClick={() => onConfirm(prompt)} aria-label={`Confirm that ${keyId(prompt.course)} counts as ${keyId(prompt.countsAs)}`}>
+        <Button className="tiny" type="button" onClick={() => respond(onConfirm)} aria-label={`Confirm that ${keyId(prompt.course)} counts as ${keyId(prompt.countsAs)}`}>
           Confirm
         </Button>
-        <Button className="tiny" variant="ghost" type="button" onClick={() => onDismiss(prompt)} aria-label={`Dismiss suggestion for ${keyId(prompt.course)} and ${keyId(prompt.countsAs)}`}>
+        <Button className="tiny" variant="ghost" type="button" onClick={() => respond(onDismiss)} aria-label={`Dismiss suggestion for ${keyId(prompt.course)} and ${keyId(prompt.countsAs)}`}>
           Dismiss
         </Button>
       </div>
