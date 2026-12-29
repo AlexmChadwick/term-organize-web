@@ -490,11 +490,8 @@ export function newDegreePlanDraft(
   return draft;
 }
 
-/** A generated choice identifies a section only when both the row and the selection are unique. */
-function chosenCRN(row: PlanCourse, plan: SchedulePlan, index: ReturnType<IndexForTerm>): string | undefined {
-  const pin = row.pinnedCRN?.trim();
-  if (pin) return pin;
-  if (!index || plan.courses.filter((other) => sameKey(other.key, row.key)).length !== 1) return;
+/** Only called for a unique unpinned row. */
+function generatedCRN(row: PlanCourse, plan: SchedulePlan, index: AutofillCatalog): string | undefined {
   const matches = plan.selectedCRNs.filter((crn) => {
     const section = index.sectionsByCRN.get(crn.trim());
     return section && sameKey(section, row.key);
@@ -520,19 +517,36 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
     // A retake belongs in this semester. Never turn a zero-hour attempt into earned credit.
     const unmatched = [...courses, ...draft.completed.filter((item) => item.credits > 0)];
     for (const row of plan.courses) {
-      const pin = chosenCRN(row, plan, index);
+      const manual = row.pinnedCRN?.trim();
+      const unique = !manual && plan.courses.filter((other) => sameKey(other.key, row.key)).length === 1;
+      // Generated CRNs can change or be unavailable. Match the source before consuming
+      // an unrelated attempt with the same course number and no CRN.
+      const source = unique ? courses.find((item) =>
+        item.autofillScheduleId === plan.id && item.key && sameKey(item.key, row.key),
+      ) : undefined;
+      const previous = source?.crn?.trim();
+      if (!index && source && previous && plan.selectedCRNs.some((crn) => crn.trim() === previous)) {
+        // Preserve the last resolved section. Fixed hours beat an offline course choice.
+        const bounds = savedCreditBounds(source);
+        if (bounds && row.credits != null) Object.assign(source, applyChosenCredits({ credits: row.credits }, bounds));
+        continue;
+      }
+      const pin = manual || (unique && index ? generatedCRN(row, plan, index) : undefined);
       const mark = creditMark(row.key, pin);
-      const match = unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
+      const match = source ? unmatched.indexOf(source) : unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
       const matched = match < 0 ? undefined : unmatched.splice(match, 1)[0];
-      if (matched && row.credits == null) continue;
+      const changedSection = source && previous !== pin;
+      if (unique && matched && courses.includes(matched)) matched.autofillScheduleId = plan.id;
+      if (matched && row.credits == null && !changedSection) continue;
       const course = index?.coursesByKey.get(keyId(row.key));
       const section = pin ? index?.sectionsByCRN.get(pin) : null;
       const bounds = sectionCreditBounds(row.key, section) ?? courseCreditBounds(course)
-        ?? savedCreditBounds(row) ?? (matched && savedCreditBounds(matched));
+        ?? savedCreditBounds(row) ?? (matched && !changedSection ? savedCreditBounds(matched) : null);
       const choice = bounds
         ? applyChosenCredits({ credits: row.credits ?? defaultChosenCredits(bounds) }, bounds)
-        : { credits: row.credits ?? 4 };
+        : { credits: row.credits ?? 4, creditLow: undefined, creditHigh: undefined };
       if (matched) {
+        if (changedSection) matched.crn = pin;
         Object.assign(matched, choice);
         continue;
       }
@@ -541,6 +555,7 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
         key: row.key,
         label: keyId(row.key),
         title: (course?.title ?? keyId(row.key)).slice(0, 30),
+        ...(unique ? { autofillScheduleId: plan.id } : {}),
         ...choice,
         ...(pin ? { crn: pin } : {}),
       });

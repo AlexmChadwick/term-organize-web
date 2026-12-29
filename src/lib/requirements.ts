@@ -359,6 +359,8 @@ export interface DegreePlanCourse {
   creditHigh?: number | null;
   /** Set when the student picked a section. Two entries may share a course number only when these differ. */
   crn?: string | null;
+  /** With the course key, identifies a unique unpinned schedule row across generated section changes. */
+  autofillScheduleId?: string;
 }
 
 export interface DegreePlanTerm {

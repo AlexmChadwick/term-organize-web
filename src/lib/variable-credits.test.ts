@@ -418,6 +418,51 @@ describe("schedule credits in degree autofill", () => {
     expect(fromSchedule()[0]).toMatchObject({ crn: "10001", credits: 4, creditLow: 2, creditHigh: 4 });
   });
 
+  it.each([undefined, 4])("reconciles a generated row across failure, recovery and failure (choice %s)", (credits) => {
+    const schedule = makeSchedule([row("8982", credits)]);
+    schedule.selectedCRNs = ["10002"];
+    let data = withData(emptyPlan("Retry"), [schedule]);
+    let id: string | undefined;
+    for (const [catalog, expected] of [[null, 4], [fall, 1], [null, 1], [fall, 1]] as const) {
+      addScheduleCourses(data.degreePlans[0]!, data.plans, () => catalog);
+      data = mergeUserData(JSON.parse(JSON.stringify(data)));
+      const plan = data.degreePlans[0]!;
+      const rows = plan.terms[0]!.courses;
+      id ??= rows[0]!.id;
+      expect(rows).toMatchObject([{ id, credits: expected }]);
+      expect(rows[0]!.crn).toBe(expected === 1 ? "10002" : undefined);
+      expect(runDegreeAudit(plan, requirements()).plannedHours).toBe(expected);
+    }
+  });
+
+  it("keeps an intentional repeat separate when a generated choice goes offline", () => {
+    const schedule = makeSchedule([row("8982", 4)]);
+    schedule.selectedCRNs = ["10002"];
+    const draft = emptyPlan("Repeated readings");
+    const separate = course("CS 8982", 3, "Other readings");
+    draft.terms = [term("fall", "fall", 2026, [{ ...separate }])];
+    addScheduleCourses(draft, [schedule], () => fall);
+    const id = draft.terms[0]!.courses[1]!.id;
+    for (const catalog of [null, fall]) {
+      addScheduleCourses(draft, [schedule], () => catalog);
+      expect(draft.terms[0]!.courses).toMatchObject([separate, { id, crn: "10002", credits: 1 }]);
+      expect(runDegreeAudit(draft, requirements()).plannedHours).toBe(4);
+    }
+  });
+
+  it("remembers a matched variable section and its limits on an offline retry", () => {
+    const plan = makeSchedule([row("8982")]);
+    plan.selectedCRNs = ["10001"];
+    const draft = emptyPlan("Existing");
+    const existing = { ...course("CS 8982", 3), crn: "10001", creditLow: 2, creditHigh: 4 };
+    draft.terms = [term("fall", "fall", 2026, [{ ...existing }])];
+    addScheduleCourses(draft, [plan], () => fall);
+    expect(draft.terms[0]!.courses).toMatchObject([existing]);
+    plan.courses[0]!.credits = 1;
+    addScheduleCourses(draft, [plan], () => null);
+    expect(draft.terms[0]!.courses).toMatchObject([{ ...existing, credits: 2 }]);
+  });
+
   it("does not guess a section for ambiguous selections or sibling rows", () => {
     const plan = makeSchedule([row("8982")]);
     plan.selectedCRNs = ["10001", "10002"];
