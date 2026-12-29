@@ -41,7 +41,7 @@ it("persists a new enrollment's baseline before the next check", async () => {
   const baseline = [{ ...watch, checkGeneration: 4, checkVersion: 1 }];
   vi.stubGlobal("fetch", vi.fn()
     .mockResolvedValueOnce(Response.json({ configured: true, publicKey: "test" }))
-    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ missing: true }, { status: 404 }))
     .mockResolvedValueOnce(Response.json({ ok: true, watchlist: baseline })));
   expect(await enableClosedAlerts()).toBeNull();
   expect(loadUserData().watchlist).toEqual(baseline);
@@ -58,7 +58,7 @@ it("orders edits and unsubscribe before asynchronous lookup and delivery", async
     }
     sent.push(body);
     if (sent.length === 1) await blocked;
-    return Response.json({ ok: true, watchlist: body.watchlist });
+    return Response.json({ ok: true, watchlist: body.watchlist?.map((item: typeof watch) => ({ ...item, checkVersion: 1 })) });
   }));
   const first = nextRevision();
   storage.set("term-organize.user.v1", JSON.stringify({ watchRevision: first, watchlist: [watch] }));
@@ -71,7 +71,7 @@ it("orders edits and unsubscribe before asynchronous lookup and delivery", async
   expect(getSubscription).toHaveBeenCalledTimes(1);
   expect(subscription.unsubscribe).not.toHaveBeenCalled();
   finish();
-  expect(await Promise.all([populated, empty, removed])).toEqual([[watch], [], { browserRemoved: true, serverRemoved: true }]);
+  expect(await Promise.all([populated, empty, removed])).toEqual([[{ ...watch, checkVersion: 1 }], [], { browserRemoved: true, serverRemoved: true }]);
   expect(sent).toMatchObject([
     { subscription: { endpoint }, watchlist: [watch], baseRevision: 1 },
     { subscription: { endpoint }, watchlist: [], baseRevision: first },
@@ -187,4 +187,22 @@ it("rereads the latest edit after lookup and recognizes an acknowledged removal 
   expect(await syncClosedAlerts(3)).toEqual([]);
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch).toHaveBeenCalledWith("/api/push/check", expect.anything());
+});
+
+it("does not treat a missing route as an absent subscription or a removal acknowledgment", async () => {
+  storage.set(STORAGE_KEY, JSON.stringify({ watchRevision: 2, watchlist: [], watchSyncPending: true }));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("Not found", { status: 404 })));
+  expect(await readPushState()).toEqual({ status: "unavailable" });
+  expect(await syncClosedAlerts(2)).toBeNull();
+});
+
+it("requires the server to issue a baseline before reporting enrollment success", async () => {
+  storage.set(STORAGE_KEY, JSON.stringify({ watchlist: [watch] }));
+  vi.stubGlobal("Notification", { permission: "granted" });
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ configured: true, publicKey: "test" }))
+    .mockResolvedValueOnce(Response.json({ missing: true }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ ok: true, watchlist: [watch] })));
+  expect(await enableClosedAlerts()).toContain("Could not save");
+  expect(loadUserData().watchlist).toEqual([watch]);
 });

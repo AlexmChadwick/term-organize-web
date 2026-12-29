@@ -99,7 +99,9 @@ it("only accepts checks for a known subscription and observed watch creation", a
   const initial = await subscribe(request({ subscription, baseRevision: 0, watchlist: [{ ...watch, checkVersion: 99 }], revision: 1 }));
   expect((await initial.json()).watchlist[0].checkVersion).toBe(1);
   expect((await check(request({ subscription, checks: [watch] }))).status).toBe(400);
-  expect((await check(request({ subscription: { ...subscription, keys: { ...subscription.keys, auth: "other" } } }))).status).toBe(404);
+  const missing = await check(request({ subscription: { ...subscription, keys: { ...subscription.keys, auth: "other" } } }));
+  expect(missing.status).toBe(404);
+  expect(await missing.json()).toMatchObject({ missing: true });
   const checks = [{ ...watch, checkVersion: 1, addedAt: 2, lastSeatsRemaining: 5 }];
   const stale = await check(request({ subscription, checks }));
   expect(await stale.json()).toMatchObject({ accepted: [], watchlist: [{ lastSeatsRemaining: 0, checkVersion: 1 }] });

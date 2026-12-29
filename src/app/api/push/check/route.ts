@@ -16,6 +16,6 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid seat checks." }, { status: 400 });
   }
   const result = await reconcilePushChecks(record, checks, receipts);
-  if (!result) return NextResponse.json({ error: "Subscription not found." }, { status: 404 });
+  if (!result) return NextResponse.json({ missing: true, error: "Subscription not found." }, { status: 404 });
   return NextResponse.json(result);
 }

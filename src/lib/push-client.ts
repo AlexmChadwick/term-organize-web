@@ -133,6 +133,10 @@ interface PushChecks {
   tokens?: Record<string, string>;
 }
 
+function issuedWatchlist(value: unknown): value is WatchItem[] {
+  return Array.isArray(value) && value.every(item => isWatchItem(item) && item.checkVersion !== undefined);
+}
+
 async function requestChecks(subscription: PushSubscription, checks?: WatchItem[], receipts?: DeliveryReceipt[]): Promise<PushChecks | null> {
   const res = await fetch("/api/push/check", {
     method: "POST",
@@ -140,11 +144,12 @@ async function requestChecks(subscription: PushSubscription, checks?: WatchItem[
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ subscription: subscription.toJSON(), checks, receipts }),
   });
-  if (res.status === 404) return null;
+  // A generic proxy or routing error says nothing about server membership.
+  if (res.status === 404 && (await res.json())?.missing === true) return null;
   if (!res.ok) throw new Error("Could not check the push subscription.");
   const body = await res.json();
   if ((body?.revision !== 0 && !isPushRevision(body?.revision)) ||
-      !Array.isArray(body.watchlist) || !body.watchlist.every((item: unknown) => isWatchItem(item) && item.checkVersion !== undefined) ||
+      !issuedWatchlist(body.watchlist) ||
       !Array.isArray(body.accepted) || !body.accepted.every((id: unknown) => typeof id === "string") ||
       (body.tokens !== undefined && (!body.tokens || typeof body.tokens !== "object" || Array.isArray(body.tokens) ||
         !Object.entries(body.tokens).every(([id, token]) => isReceipt({ id, token, delivered: false }))))) {
@@ -279,6 +284,6 @@ async function syncSubscription(subscription: PushSubscription, watchlist: Watch
   });
   if (!res.ok) return null;
   const body = await res.json();
-  return body?.ok === true && Array.isArray(body.watchlist) && body.watchlist.every(isWatchItem) &&
-    sameMembership(watchlist, body.watchlist) ? body.watchlist as WatchItem[] : null;
+  return body?.ok === true && issuedWatchlist(body.watchlist) &&
+    sameMembership(watchlist, body.watchlist) ? body.watchlist : null;
 }

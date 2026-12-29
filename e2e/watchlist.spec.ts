@@ -293,7 +293,7 @@ test("a failed first enrollment stays unchecked across reload and can be retried
   await page.route("**/api/push/vapid", route => route.fulfill({ json: { configured: true, publicKey: "test" } }));
   await page.route("**/api/push/check", route => enrollment
     ? route.fulfill({ json: { revision: enrollment, watchlist: [{ ...watch, checkGeneration: enrollment, checkVersion: 1 }], accepted: [] } })
-    : route.fulfill({ status: 404, json: {} }));
+    : route.fulfill({ status: 404, json: { missing: true } }));
   await page.route("**/api/push/subscribe", route => {
     if (++saves === 1) return route.fulfill({ status: 503, json: {} });
     const body = route.request().postDataJSON();
