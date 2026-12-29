@@ -144,6 +144,8 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     courseEquivalences: collection(object({ id, course: key, countsAs: key, note: text })),
   }).transform((plan, ctx) => {
     checkDegreeIds(plan.terms, "Semester", ctx);
+    checkDegreeIds(plan.substitutions, "Substitution", ctx);
+    checkDegreeIds(plan.courseEquivalences, "Course equivalence", ctx);
     checkDegreeIds([...plan.completed, ...plan.terms.flatMap((term) => term.courses)], "Course row", ctx);
     return plan;
   });

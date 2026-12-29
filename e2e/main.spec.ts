@@ -154,6 +154,29 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
 });
 
+test("removing one recovered waiver or equivalence preserves its sibling and the saved bytes", async ({ page }) => {
+  await mockAuditCatalog(page);
+  const substitutions = ["CS 3000", "CS 4500"].map((ruleTitle) => ({
+    id: "shared", ruleID: ruleTitle, ruleTitle, change: { type: "waive" }, note: "", createdAt: 1,
+  }));
+  const courseEquivalences = ["1000", "2000"].map((number) => ({
+    id: "shared", course: { subject: "TEST", number }, countsAs: { subject: "TEST", number: number + "A" }, note: "",
+  }));
+  const raw = JSON.stringify({ degreePlans: [{ id: "degree", substitutions, courseEquivalences }] });
+  await page.addInitScript((data) => localStorage.setItem("term-organize.user.v1", data), raw);
+  await page.goto("/degree");
+  await expect(page.getByText(/Changes are only in this tab/)).toBeVisible();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  for (const [first, second] of [["waive · CS 3000", "waive · CS 4500"], ["TEST 1000 counts as", "TEST 2000 counts as"]]) {
+    const removal = (value: string) => page.getByRole("listitem").filter({ hasText: value }).getByRole("button", { name: "Remove" });
+    await removal(first).click();
+    await expect(removal(first)).toHaveCount(0);
+    await expect(removal(second)).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(raw);
+  }
+});
+
 test("waivers and course substitutions update only the selected audit requirements", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");

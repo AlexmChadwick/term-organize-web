@@ -214,8 +214,32 @@ describe("browser persistence", () => {
     },
   );
 
-  it("allows different degrees to reuse semester and course IDs", () => {
+  it.each(["substitutions", "courseEquivalences"] as const)(
+    "rejects duplicate %s IDs and keeps both exceptions in protected recovery", async (field) => {
+      const user = fixture();
+      const plan = user.degreePlans[0]!;
+      if (field === "substitutions") {
+        plan.substitutions.push({ ...plan.substitutions[0]!, ruleID: "another" });
+      } else {
+        plan.courseEquivalences.push({ ...plan.courseEquivalences[0]!, course: other, countsAs: key });
+      }
+      const raw = JSON.stringify(user);
+      expect(() => importUserData(raw)).toThrow(/unique/);
+      const map = install(raw);
+      const recovered = readUserStorage();
+      expect(recovered.protected).toBe(true);
+      const entries = recovered.data.degreePlans[0]![field];
+      expect(entries).toHaveLength(2);
+      expect(new Set(entries.map((item) => item.id)).size).toBe(2);
+      expect(importUserData(exportUserData(recovered.data))).toEqual(recovered.data);
+      expect(await saveUserData(recovered.data, recovered)).toBeNull();
+      expect(map.get(storageKey)).toBe(raw);
+    },
+  );
+
+  it("allows ID reuse across degrees and between exception collections", () => {
     const user = fixture();
+    user.degreePlans[0]!.courseEquivalences[0]!.id = user.degreePlans[0]!.substitutions[0]!.id;
     user.degreePlans.push({ ...user.degreePlans[0]!, id: "other" });
     expect(importUserData(JSON.stringify(user))).toEqual(user);
   });
