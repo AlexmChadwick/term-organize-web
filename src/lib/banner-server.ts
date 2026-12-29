@@ -168,22 +168,22 @@ export async function fetchAllSections(term: string, parallelism = 4): Promise<B
   const pages: BannerSection[][] = [];
   let nextPage = 0;
   let failed = false;
+  async function load(cookie: string, page: number) {
+    const result = await searchPage(cookie, term, page * pageSize, pageSize);
+    if (result.totalCount !== total) throw new Error("Banner section count changed during the download.");
+    return result.data;
+  }
   async function worker(slot: number) {
     let cookie = sessions[slot]!;
     while (!failed && nextPage < pageCount) {
       const page = nextPage;
       nextPage += 1;
-      const load = async () => {
-        const result = await searchPage(cookie, term, page * pageSize, pageSize);
-        if (result.totalCount !== total) throw new Error("Banner section count changed during the download.");
-        return result.data;
-      };
       try {
-        pages[page] = await load();
+        pages[page] = await load(cookie, page);
       } catch {
         if (failed) return;
         cookie = await openSession(term);
-        pages[page] = await load();
+        pages[page] = await load(cookie, page);
       }
     }
   }
@@ -194,17 +194,20 @@ export async function fetchAllSections(term: string, parallelism = 4): Promise<B
     throw error;
   }
 
-  const seen = new Set<string>();
-  const all: BannerSection[] = [];
-  for (const page of pages) {
-    for (const section of page ?? []) {
-      if (!seen.has(section.courseReferenceNumber)) {
-        seen.add(section.courseReferenceNumber);
-        all.push(section);
-      }
+  // Check in offset order, independent of which worker finished first. A
+  // full page can still be a repeat of an earlier page in the same search.
+  const all = new Map<string, BannerSection>();
+  for (const [index, page] of pages.entries()) {
+    const crns = new Set(page.map((row) => row.courseReferenceNumber));
+    const overlaps = crns.size !== page.length || page.some((row) => all.has(row.courseReferenceNumber));
+    const rows = overlaps ? await load(await openSession(term), index) : page;
+    for (const row of rows) {
+      if (all.has(row.courseReferenceNumber)) throw new Error("Banner did not return unique sections.");
+      all.set(row.courseReferenceNumber, row);
     }
   }
-  return all;
+  if (all.size !== total) throw new Error("Banner did not return the expected number of unique sections.");
+  return [...all.values()];
 }
 
 const builds = new Map<string, Promise<TermCatalog>>();

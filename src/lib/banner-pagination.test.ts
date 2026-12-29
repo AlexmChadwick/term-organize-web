@@ -63,24 +63,41 @@ function installBanner(search: (request: Search) => unknown, resetStatus = 200) 
 }
 
 describe("Banner section pagination", () => {
-  it("assigns independent term sessions, preserves page order and keeps the first occurrence of each CRN", async () => {
+  it("preserves page order and retries an overlapping page in a fresh session", async () => {
     let release!: () => void;
     const last = new Promise<void>((resolve) => { release = resolve; });
     const data = rows(1001);
-    data[500] = row(0, { courseTitle: "Later duplicate" });
-    const { sessions, searches } = installBanner(async ({ size, offset }) => {
+    const { sessions, searches } = installBanner(async ({ size, offset, cookie }) => {
       if (size === 1) return { totalCount: data.length };
       if (offset === 0) await last;
       if (offset === 1000) release();
-      return { totalCount: data.length, data: data.slice(offset, offset + size) };
+      const page = data.slice(offset, offset + size);
+      if (offset === 500 && cookie === "session=2") page[0] = row(0);
+      return { totalCount: data.length, data: page };
     });
     const result = await fetchAllSections(term, 2);
-    expect(sessions).toEqual([term, term]);
+    expect(sessions).toEqual([term, term, term]);
     expect(searches.map(({ offset, size, cookie }) => [offset, size, cookie])).toEqual([
       [0, 1, "session=1"], [0, 500, "session=1"], [500, 500, "session=2"], [1000, 500, "session=2"],
+      [500, 500, "session=3"],
     ]);
     expect(searches.every(({ params }) => params.get("txt_term") === term)).toBe(true);
-    expect(result).toEqual(data.filter((_, index) => index !== 500));
+    expect(result).toEqual(data);
+  });
+
+  it("keeps all 1000 stored sections when Banner repeatedly serves page zero at offset 500", async () => {
+    const existing = mergeCatalog({ term: { code: term, bannerDescription: "Spring" }, fresh: rows(1000) });
+    store.set(term, existing);
+    const { searches } = installBanner(({ size }) => ({ totalCount: 1000, data: rows(size) }));
+    await expect(buildTermCatalog(term, true)).rejects.toThrow(/unique/);
+    expect(searches.filter(({ offset }) => offset === 500).map(({ cookie }) => cookie)).toEqual(["session=2", "session=3"]);
+    expect(store.get(term)).toBe(existing);
+    expect(existing.sections).toHaveLength(1000);
+  });
+
+  it("rejects duplicates within a single page too", async () => {
+    installBanner(({ size }) => ({ totalCount: 2, data: size === 1 ? [row(0)] : [row(0), row(0)] }));
+    await expect(fetchAllSections(term)).rejects.toThrow(/unique/);
   });
 
   it("renews a failed session once at the same offset and uses the replacement for the next page", async () => {
