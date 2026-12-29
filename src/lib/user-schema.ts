@@ -18,6 +18,23 @@ function orderedCredits({ creditLow, creditHigh }: { creditLow?: number | null; 
 }
 const now = () => Date.now() / 1000;
 
+// A malformed attempt or even a malformed semester can disappear in recovery.
+// Count IDs before decoding so its substitution cannot attach to another row.
+function rawCourseIds(raw: unknown): string[] {
+  const ids: string[] = [];
+  function collect(rows: unknown) {
+    if (!Array.isArray(rows)) return;
+    for (const row of rows) if (typeof row?.id === "string") ids.push(row.id);
+  }
+  if (raw && typeof raw === "object") {
+    if ("completed" in raw) collect(raw.completed);
+    if ("terms" in raw && Array.isArray(raw.terms)) {
+      for (const term of raw.terms) collect(term?.courses);
+    }
+  }
+  return ids;
+}
+
 // Local saves retain additive fields. Portable files and push requests use
 // only known fields. Recovery skips bad rows, while import fails atomically.
 export function userSchemas(mode: "local" | "recover" | "portable", newId: () => string) {
@@ -40,12 +57,12 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
   function degreeRows<T>(schema: z.ZodType<T>) {
     return rows(schema).nullish().transform((items) => items ?? []);
   }
-  function checkDegreeIds(items: { id: string }[], label: string, ctx: z.RefinementCtx) {
+  function checkDegreeIds(items: { id: string }[], label: string, ctx: z.RefinementCtx, ids = items.map((item) => item.id)) {
     const used = new Set<string>();
     const duplicates = new Set<string>();
-    for (const item of items) {
-      if (used.has(item.id)) duplicates.add(item.id);
-      used.add(item.id);
+    for (const id of ids) {
+      if (used.has(id)) duplicates.add(id);
+      used.add(id);
     }
     if (!duplicates.size) return;
     if (!recovering) {
@@ -130,7 +147,7 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
       object({ type: z.literal("countCourse"), course: key, rowID: text.nullish() }),
     ]),
   });
-  const degree = object({
+  const degreeFields = object({
     id: id.default(newId), name: text.default("Degree Plan"), program: text.nullish(),
     studentName: text.nullish(), studentID: text.nullish(), importedFrom: text.nullish(), printedAt: number.nullish(),
     completed: degreeRows(course),
@@ -142,11 +159,15 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     catalogYear: number.nullish(), catalogProgramPath: text.nullish(), catalogProgramTitle: text.nullish(),
     concentrationID: text.nullish(), substitutions: collection(substitution),
     courseEquivalences: collection(object({ id, course: key, countsAs: key, note: text })),
-  }).transform((plan, ctx) => {
+  });
+  const degree = z.preprocess(
+    (raw) => ({ plan: raw, rowIds: recovering ? rawCourseIds(raw) : undefined }),
+    z.object({ plan: degreeFields, rowIds: z.array(text).optional() }),
+  ).transform(({ plan, rowIds }, ctx) => {
     checkDegreeIds(plan.terms, "Semester", ctx);
     checkDegreeIds(plan.substitutions, "Substitution", ctx);
     checkDegreeIds(plan.courseEquivalences, "Course equivalence", ctx);
-    checkDegreeIds([...plan.completed, ...plan.terms.flatMap((term) => term.courses)], "Course row", ctx);
+    checkDegreeIds([...plan.completed, ...plan.terms.flatMap((term) => term.courses)], "Course row", ctx, rowIds);
     return plan;
   });
   const watch = object({
