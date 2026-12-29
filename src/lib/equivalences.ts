@@ -7,12 +7,13 @@
  * Web port of Core/Models/CourseEquivalences.swift. Groups are symmetric and transitive.
  */
 
+import { caseKey } from "./unicode";
 import type { CatalogIndex } from "./catalog-index";
 import type { CourseKey } from "./models";
 import { compareCourseKeys, keyId, sameKey } from "./models";
 
 function normalizeTitle(title: string): string {
-  return title.split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  return caseKey(title.split(/\s+/).filter(Boolean).join(" "));
 }
 
 class DisjointSets {

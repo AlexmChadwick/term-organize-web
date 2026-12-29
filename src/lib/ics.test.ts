@@ -219,6 +219,31 @@ describe("iCalendar export", () => {
     }
   });
 
+  it("folds before whole graphemes and round-trips escaped names in classes and finals", () => {
+    const base = makeSection();
+    const section = makeSection({
+      title: "数学;計算",
+      meetings: [...base.meetings, { days: 0, startDate: "2026-12-14", kind: "Final Exam" }],
+      instructors: [{ name: "林, 明, Jr.", primary: true }, { name: "مُدرّس", primary: false }],
+    });
+    const prefix = "A".repeat(74 - "X-WR-CALNAME:".length);
+    for (const cluster of ["e\u0301", "👩🏽‍🔬", "🇯🇵"]) {
+      const ics = sectionsToICS([section], prefix + cluster + ", 秋", "plan", now);
+      expect(ics).toContain(prefix + "\r\n " + cluster);
+      const unfolded = ics.replaceAll("\r\n ", "");
+      expect(unfolded).toContain("X-WR-CALNAME:" + prefix + cluster + "\\, 秋");
+      expect(unfolded.split("Instructor: 明 林\\, Jr.\\, مُدرّس")).toHaveLength(3);
+      expect(unfolded.split("数学\\;計算")).toHaveLength(3);
+    }
+  });
+
+  it("splits a cluster too large for a continuation only between code points", () => {
+    const name = "Z" + "\u0301".repeat(90);
+    const ics = sectionsToICS([], name, "plan", now);
+    for (const line of ics.split("\r\n")) expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+    expect(ics.replaceAll("\r\n ", "")).toContain("X-WR-CALNAME:" + name);
+  });
+
   it("computes UNTIL numerically on the EDT side of a term", () => {
     const section = makeSection({
       meetings: [{
