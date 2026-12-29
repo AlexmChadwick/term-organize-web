@@ -56,8 +56,8 @@ export default function HomePage() {
           <h2 className="text-lg font-semibold">Before you register</h2>
           <ul className="mt-2 grid gap-1 text-sm leading-snug text-muted">
             <li>Unofficial tool. It reads public Banner and catalog pages. It cannot enroll you.</li>
-            <li>Schedules, plans, and seat alerts stay in this browser until you export them.</li>
-            <li>Fall 2026 and Spring 2027 are already downloaded. Any other term Banner lists is fetched the first time you open it, including that term’s own course descriptions.</li>
+            <li>Schedules and plans stay in this browser. Optional closed-browser alerts share watched sections with this server. <Link className="underline" href="/privacy">How privacy works</Link></li>
+            <li>Fall 2026 and Spring 2027 are already downloaded. Any other term Banner lists is fetched the first time you open it, with course details loaded in batches.</li>
           </ul>
           <button className="btn mt-3" type="button" onClick={() => {
             updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, hasCompletedOnboarding: true } }));

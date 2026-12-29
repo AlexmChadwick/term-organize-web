@@ -91,6 +91,10 @@ export function Shell({ children }: { children: ReactNode }) {
       <footer className="footer-note">
         {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
         {index ? ` · ${index.courses.length.toLocaleString()} courses in this snapshot` : ""}.{" "}
+        <Link href="/privacy" className="underline">
+          Privacy
+        </Link>
+        {" · "}
         <Link href="/legal" className="underline">
           About and license
         </Link>
