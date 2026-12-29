@@ -746,7 +746,7 @@ function CourseList({
                 {copy}
               </Link>
             ) : (
-              <span className="font-semibold">{course.label}</span>
+              <span className="font-semibold">{copy}</span>
             )}
             {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
             <TextInput

@@ -27,8 +27,10 @@ test("repeated fixed-credit fields name the copy and describe only its own warni
     name: "copies.txt",
     mimeType: "text/plain",
     buffer: Buffer.from([
-      "Plan Name: Credits", "Spring 2027 (5 Hours)",
+      "Plan Name: Credits", "Completed Courses:", "Elective (4 Hours) Studio",
+      "Spring 2027 (13 Hours)",
       "CS 3000 (2 Hours) First title", "CS 3000 (3 Hours) Second title",
+      "Elective (4 Hours) Seminar", "Elective (4 Hours) Workshop",
     ].join("\n")),
   });
   const field = (name: string) => page.getByRole("textbox", { name, exact: true });
@@ -41,6 +43,14 @@ test("repeated fixed-credit fields name the copy and describe only its own warni
   await second.fill("4");
   await expect(second).toHaveAccessibleDescription("");
   await expect(first).toHaveAccessibleDescription(/Kept 2 imported credits/);
+
+  await expect(field("Title for Elective")).toHaveValue("Studio");
+  await expect(field("Title for Elective (2)")).toHaveValue("Seminar");
+  await expect(field("Title for Elective (3)")).toHaveValue("Workshop");
+  await field("Credits for Elective (2)").fill("3");
+  await expect(field("Credits for Elective")).toHaveValue("4");
+  await expect(field("Credits for Elective (2)")).toHaveValue("3");
+  await expect(field("Credits for Elective (3)")).toHaveValue("4");
 });
 
 test("variable-credit rows keep a chosen value in light and dark", async ({ page }, testInfo) => {
