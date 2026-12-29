@@ -36,6 +36,26 @@ const strings = (value: unknown) => Array.isArray(value) && value.every(string);
 const optionalString = (value: unknown) => value == null || string(value);
 const optionalNumber = (value: unknown) => value == null || Number.isFinite(value);
 
+function optionalRequisite(root: unknown): boolean {
+  if (root == null) return true;
+  // IndexedDB can also store cycles and shared nodes. Only accept JSON trees
+  // shallow enough for indexing and rendering to traverse recursively.
+  const seen = new Set<object>();
+  function valid(node: unknown, depth: number): boolean {
+    if (depth > 64 || !node || typeof node !== "object" || Array.isArray(node) || seen.has(node)) return false;
+    seen.add(node);
+    const course = "s" in node || "n" in node;
+    if ([course, "test" in node, "and" in node, "or" in node].filter(Boolean).length !== 1) return false;
+    if (course) return "s" in node && string(node.s) && "n" in node && string(node.n);
+    if ("test" in node) return string(node.test) && (!("score" in node) || optionalNumber(node.score));
+    const children = "and" in node ? node.and : "or" in node ? node.or : null;
+    if (!Array.isArray(children)) return false;
+    for (const child of children) if (!valid(child, depth + 1)) return false;
+    return true;
+  }
+  return valid(root, 0);
+}
+
 function validMeeting(meeting: Meeting): boolean {
   return string(meeting?.kind) && Number.isInteger(meeting.days) && meeting.days >= 0 && meeting.days <= 127 &&
     optionalNumber(meeting.start) && optionalNumber(meeting.end) &&
@@ -50,6 +70,7 @@ function validSection(section: CourseSection): boolean {
     [section.seatCapacity, section.seatsRemaining, section.enrollment,
       section.waitlistCapacity, section.waitlistCount, section.waitlistRemaining].every(Number.isInteger) &&
     optionalString(section.instructionMethod) && optionalString(section.description) &&
+    optionalRequisite(section.prereqs) && optionalRequisite(section.coreqs) &&
     [section.creditLow, section.creditHigh, section.creditHours].every(optionalNumber) &&
     strings(section.attributes) && strings(section.crossListCRNs) &&
     Array.isArray(section.meetings) && section.meetings.every(validMeeting) &&
@@ -70,6 +91,7 @@ function checkedCatalog(term: string, catalog: TermCatalog): TermCatalog | null 
         string(course?.subject) && string(course.number) && string(course.title) &&
         string(course.description) && strings(course.attributes) &&
         optionalString(course.college) && optionalString(course.department) &&
+        optionalRequisite(course.prereqs) && optionalRequisite(course.coreqs) &&
         Number.isFinite(course.minCredits) && Number.isFinite(course.maxCredits) && optionalNumber(course.defaultCredits) &&
         typeof course.specialTopics === "boolean" && typeof course.detailsLoaded === "boolean" &&
         Array.isArray(course.postreqs) && course.postreqs.every((key) => string(key?.subject) && string(key.number))) ||

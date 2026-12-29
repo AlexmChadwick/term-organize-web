@@ -129,6 +129,31 @@ describe("IndexedDB catalog cache", () => {
     expect(termName((await idbGetCatalog("202730"))!.term)).toBe("Spring 2027");
   });
 
+  it.each([
+    { prereqs: { test: {} } }, { coreqs: { test: "Exam", score: Infinity } },
+    { prereqs: { s: 1, n: "1000" } }, { coreqs: { s: "TEST" } },
+    { prereqs: { and: [{ or: [{ s: "TEST", n: {} }] }] } },
+    { coreqs: { or: [null] } }, { prereqs: { and: "invalid" } }, { coreqs: [] },
+    { coreqs: { and: [], test: {} } }, { prereqs: { or: Array(1) } },
+  ])("rejects malformed requisites on read and write (%#)", async (patch) => {
+    const good = dirtyCatalog();
+    good.courses.push({
+      subject: "TEST", number: "1000", title: "Example", description: "", minCredits: 4, maxCredits: 4,
+      attributes: [], postreqs: [], specialTopics: false, detailsLoaded: true,
+      prereqs: { and: [{ or: [{ s: "TEST", n: "0999" }, { test: "Exam", score: 1 }] }] },
+      coreqs: { test: "Placement", score: null },
+    });
+    for (const field of ["courses", "sections"] as const) {
+      const bad = structuredClone(good);
+      Object.assign(bad[field][0]!, patch);
+      installStub(new Map([["202730", bad]]));
+      expect(await idbGetCatalog("202730")).toBeNull();
+      await idbSetCatalog("202730", good);
+      await idbSetCatalog("202730", bad);
+      expect((await idbGetCatalog("202730"))?.courses).toEqual(good.courses);
+    }
+  });
+
   it.each(["college", "department"])("rejects malformed course %s on read and write", async (field) => {
     const remote = dirtyCatalog();
     remote.courses.push({
