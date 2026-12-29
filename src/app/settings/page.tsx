@@ -89,7 +89,7 @@ export default function SettingsPage() {
           <label className="btn ghost cursor-pointer">
             Import JSON
             <input
-              className="hidden"
+              className="sr-only"
               type="file"
               disabled={!ready}
               accept="application/json,.json"

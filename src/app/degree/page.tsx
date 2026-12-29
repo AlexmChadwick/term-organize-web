@@ -166,7 +166,7 @@ export default function DegreePage() {
           <label className="btn ghost cursor-pointer">
             Import PDF or text
             <input
-              className="hidden"
+              className="sr-only"
               type="file"
               disabled={!ready}
               accept="application/pdf,text/plain,.pdf,.txt"

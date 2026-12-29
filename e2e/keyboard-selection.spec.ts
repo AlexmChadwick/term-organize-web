@@ -102,3 +102,25 @@ test("arrow keys move search results and sections only while that list is focuse
   await expect(body.nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: "Refresh seats" })).toBeFocused();
 });
+
+test("import file controls take keyboard focus and outline their labels", async ({ page }) => {
+  await page.goto("/degree");
+  const newPlan = page.getByRole("button", { name: "New plan" });
+  await expect(newPlan).toBeEnabled();
+  await newPlan.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator('input[type="file"]')).toBeFocused();
+  const degreeLabel = page.locator("label", { hasText: "Import PDF or text" });
+  await expect(degreeLabel).toHaveCSS("outline-style", "solid");
+  await expect(degreeLabel).toHaveCSS("outline-width", "2px");
+
+  await page.goto("/settings");
+  const exportJson = page.getByRole("button", { name: "Export JSON" });
+  await expect(exportJson).toBeEnabled();
+  await exportJson.focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator('input[type="file"]')).toBeFocused();
+  const settingsLabel = page.locator("label", { hasText: "Import JSON" });
+  await expect(settingsLabel).toHaveCSS("outline-style", "solid");
+  await expect(settingsLabel).toHaveCSS("outline-width", "2px");
+});
