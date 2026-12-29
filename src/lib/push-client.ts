@@ -2,9 +2,9 @@
 
 import type { WatchItem } from "@/lib/user";
 
-export async function pushConfigured(): Promise<boolean> {
-  const res = await fetch("/api/push/vapid");
-  if (!res.ok) return false;
+export async function pushConfigured(signal?: AbortSignal): Promise<boolean> {
+  const res = await fetch("/api/push/vapid", { signal });
+  if (!res.ok) throw new Error("Push settings unavailable");
   const body = (await res.json()) as { configured?: boolean };
   return body.configured === true;
 }
@@ -46,7 +46,8 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
 export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
   const subscription = await currentSubscription().catch(() => null);
   if (!subscription) return;
-  await syncSubscription(subscription, watchlist, intervalMinutes);
+  const error = await syncSubscription(subscription, watchlist, intervalMinutes);
+  if (error) throw new Error(error);
 }
 
 export async function disableClosedAlerts(): Promise<void> {

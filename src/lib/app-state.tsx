@@ -53,7 +53,8 @@ interface AppContextValue extends Omit<ReturnType<typeof useCatalog>, "setIndex"
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
-  refreshWatchlist: () => Promise<string | null>;
+  refreshWatchlist: () => Promise<void>;
+  watchCheck: { state: "loading" | "error" | "done"; message: string } | null;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -269,6 +270,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const [watchCheck, setWatchCheck] = useState<AppContextValue["watchCheck"]>(null);
+  const checkRequest = useRef<AbortController | null>(null);
   const refreshWatchlist = useCallback(async () => {
     const groups = new Map<string, { subject: string; number: string }[]>();
     for (const item of user.watchlist) {
@@ -278,37 +281,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       groups.set(item.termCode, list);
     }
-    if (!groups.size) return null;
+    if (!groups.size) return;
+    checkRequest.current?.abort();
+    const controller = new AbortController();
+    checkRequest.current = controller;
+    const { signal } = controller;
+    setWatchCheck({ state: "loading", message: "Checking watched seats with Banner..." });
     const live: Record<string, Record<string, CourseSection[]>> = {};
     try {
       for (const [term, courses] of groups) {
         const res = await fetch("/api/banner/watch", {
+          signal,
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ term, courses }),
         });
         const body = (await res.json()) as { sections?: CourseSection[]; error?: string };
-        if (!res.ok) throw new Error(body.error || "Seat check failed.");
+        if (!res.ok || !Array.isArray(body.sections)) throw new Error("Seat check failed.");
         const byCourse: Record<string, CourseSection[]> = {};
-        for (const section of body.sections ?? []) {
+        for (const section of body.sections) {
           const id = keyId(courseKeyOf(section));
           byCourse[id] = [...(byCourse[id] ?? []), section];
         }
         live[term] = byCourse;
       }
-    } catch (error) {
-      return error instanceof Error ? error.message : "Seat check failed.";
+    } catch {
+      if (!signal.aborted) setWatchCheck({ state: "error", message: "Banner couldn't check seats. Showing the last known counts." });
+      return;
     }
-    const outcome = compareWatchlist(user.watchlist, live);
+    if (signal.aborted) return;
+    const outcome = compareWatchlist(userRef.current.watchlist, live);
     setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const registration = await navigator.serviceWorker?.ready.catch(() => null);
-      for (const alert of outcome.alerts) {
-        if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
-        else new Notification(alert.title, { body: alert.body });
+    const count = outcome.alerts.length;
+    setWatchCheck(outcome.missingIDs.length
+      ? { state: "error", message: "Banner didn't return all watched sections. Missing sections still show their last known counts." }
+      : { state: "done", message: count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "Checked. No new openings." });
+    if (count && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+      try {
+        const registration = await navigator.serviceWorker?.getRegistration();
+        for (const alert of outcome.alerts) {
+          if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
+          else new Notification(alert.title, { body: alert.body });
+        }
+      } catch {
+        if (!signal.aborted) setWatchCheck({ state: "error", message: "Seat counts updated, but the browser couldn't show a notification." });
       }
     }
-    return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
   }, [user.watchlist, user.preferences.notificationsEnabled]);
 
   useEffect(() => {
@@ -322,7 +340,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
+    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes).catch(() => {
+      setWatchCheck({ state: "error", message: "Could not update closed-browser alerts. Check seats again to retry." });
+    });
   }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
 
   const value: AppContextValue = {
@@ -348,6 +368,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     isWatched,
     applyLive,
     refreshWatchlist,
+    watchCheck,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

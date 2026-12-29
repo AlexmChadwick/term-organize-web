@@ -1,6 +1,7 @@
 "use client";
 
 import { courseHref, sectionHref, SeatText } from "@/components/bits";
+import { RequestNotice } from "@/components/request-notice";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
@@ -9,12 +10,20 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 export default function WatchlistPage() {
-  const { user, updateUser, unwatch, refreshWatchlist, termCode } = useApp();
+  const { user, updateUser, unwatch, refreshWatchlist, watchCheck, termCode } = useApp();
   const [status, setStatus] = useState<string | null>(null);
-  const [pushReady, setPushReady] = useState(false);
+  const [pushReady, setPushReady] = useState<boolean | "loading" | "error">("loading");
+  const [attempt, setAttempt] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
   useEffect(() => {
-    void pushConfigured().then(setPushReady);
+    const controller = new AbortController();
+    setPushReady("loading");
+    void pushConfigured(controller.signal).then(setPushReady).catch(() => {
+      if (!controller.signal.aborted) setPushReady("error");
+    });
+    return () => controller.abort();
+  }, [attempt]);
+  useEffect(() => {
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
     void navigator.serviceWorker.ready
       .then((registration) => registration.pushManager.getSubscription())
@@ -33,17 +42,16 @@ export default function WatchlistPage() {
             While this tab is open, watched sections refresh on a timer. With Web Push configured, the same alert can arrive after you close the browser.
           </p>
         </div>
-        <Button
-          type="button"
-          onClick={() => {
-            setStatus("Checking Banner…");
-            void refreshWatchlist().then((message) => setStatus(message ?? "Checked. No new openings."));
-          }}
-        >
+        <Button type="button" onClick={refreshWatchlist} disabled={!user.watchlist.length || watchCheck?.state === "loading"}>
           Check now
         </Button>
       </header>
-      {status ? <p className="text-sm text-muted">{status}</p> : null}
+      {watchCheck && user.watchlist.length > 0 && (watchCheck.state === "done" ? (
+        <p role="status" className="text-sm text-muted">{watchCheck.message}</p>
+      ) : (
+        <RequestNotice message={watchCheck.message} pending={watchCheck.state === "loading"} retry={refreshWatchlist} label="Retry seat check" />
+      ))}
+      {status ? <p role="status" className="text-sm text-muted">{status}</p> : null}
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"
@@ -65,7 +73,7 @@ export default function WatchlistPage() {
         <input
           type="checkbox"
           checked={subscribed}
-          disabled={!pushReady}
+          disabled={pushReady !== true}
           onChange={(event) => {
             const enabled = event.target.checked;
             if (!enabled) {
@@ -84,12 +92,20 @@ export default function WatchlistPage() {
               setSubscribed(true);
               updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
               setStatus("This browser will get a seat alert even when it is closed.");
-            });
+            }).catch(() => setStatus("Could not enable closed-browser alerts. Check your connection and select the checkbox to retry."));
           }}
         />
         Also alert when this browser is closed
       </label>
-      {!pushReady ? (
+      {typeof pushReady === "string" ? (
+        <RequestNotice
+          pending={pushReady === "loading"}
+          background
+          message={pushReady === "loading" ? "Checking closed-browser alert settings..." : "Could not load closed-browser alert settings."}
+          label="Retry alert settings"
+          retry={() => setAttempt((value) => value + 1)}
+        />
+      ) : !pushReady ? (
         <p className="text-sm text-muted">
           Closed-browser alerts need VAPID keys on the server. Generate a pair with <code>npx web-push generate-vapid-keys</code> and set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT. See the README.
         </p>
