@@ -56,7 +56,7 @@ function AgendaRow({ item, term, now, next, showDay }: {
   const status = past ? "Ended" : current ? "In class" : next ? "Up next" : null;
   return (
     <li>
-      <Link href={sectionHref(term, meeting.crn)} className="block rounded-lg py-1 pl-3 hover:bg-surface-2"
+      <Link href={sectionHref(term, meeting.crn)} title={meeting.title} className="block rounded-lg py-1 pl-3 hover:bg-surface-2"
         style={{ borderLeft: `4px solid ${courseColorAt(meeting.colorIndex).stroke}` }}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
           <span className={past ? "font-semibold text-muted" : "font-semibold"}>{meeting.courseCode}</span>
@@ -92,7 +92,7 @@ export function ClassAgenda() {
       document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("pageshow", refresh);
     };
-  }, [refreshAt]);
+  }, [now, refreshAt]);
 
   const next = agenda?.upcoming[0];
   const term = data?.termName || (plan && offeringTermLabel(plan.termCode));
@@ -114,12 +114,14 @@ export function ClassAgenda() {
               </div>
               <p role="status" className="mt-3 text-sm font-medium">
                 {!upNext && `${agendaDayLabel(next.start, now)} · `}Eastern time
-                <span className="sr-only">. {next.start <= now ? "In class" : "Up next"} · {next.meeting.courseCode} · {next.meeting.location}</span>
+                <span className="sr-only">
+                  . {next.meeting.courseCode} · {next.start <= now ? `In class until ${timeLabel(next.meeting.end)}` : `Up next at ${timeLabel(next.meeting.start)}`} · {next.meeting.location}
+                </span>
               </p>
               <ul className="mt-2 grid gap-3">
                 {(upNext ? agenda.upcoming : agenda.items).map((item) => (
                   <AgendaRow key={`${item.meeting.id}-${item.start.getTime()}`} item={item} term={plan.termCode}
-                    now={now} next={item.meeting === next.meeting && item.start.getTime() === next.start.getTime()} showDay={upNext} />
+                    now={now} next={item.meeting.id === next.meeting.id && item.start.getTime() === next.start.getTime()} showDay={upNext} />
                 ))}
               </ul>
             </>

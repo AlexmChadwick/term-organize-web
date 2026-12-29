@@ -39,6 +39,17 @@ describe("ActiveSchedule", () => {
 });
 
 describe("ScheduleWidgetBuilder", () => {
+  it("bounds undated meetings by the term and ignores invalid times and dates", () => {
+    const lecture = section("10001", "CS", "3000", [1], 10, 11);
+    const weekly = { ...lecture.meetings[0]!, startDate: null, endDate: null };
+    lecture.meetings = [weekly, { ...weekly, startDate: "2026-02-30" }, { ...weekly, end: 500 }];
+    const data = buildWidgetSchedule(plan(), { term, courses: [], sections: [lecture] }, now)!;
+    expect(data.meetings).toHaveLength(1);
+    expect(widgetClassesOn(data, now)).toHaveLength(1);
+    expect(widgetClassesOn(data, new Date("2026-08-31T14:00:00Z"))).toHaveLength(0);
+    expect(widgetClassesOn(data, new Date("2026-12-28T15:00:00Z"))).toHaveLength(0);
+  });
+
   it("deduplicates weekly rows but keeps distinct date windows and end times", () => {
     const lecture = section("10001", "CS", "3000", [1, 3], 10, 11, { endDate: "2026-10-27" });
     const first = lecture.meetings[0]!;

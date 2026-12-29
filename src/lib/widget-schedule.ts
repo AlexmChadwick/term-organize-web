@@ -48,7 +48,7 @@ export interface WidgetOccurrence {
 /** ActiveSchedule.swift: browsing a different term must not hide today's classes. */
 export function activePrimaryPlan(plans: readonly SchedulePlan[], now: number): SchedulePlan | null {
   const candidates = plans.flatMap((plan) => {
-    if (!plan.isPrimary || !plan.selectedCRNs.length) return [];
+    if (!plan?.isPrimary || !plan.selectedCRNs?.length) return [];
     const window = termApproximateWindow(plan.termCode);
     return window ? [{ plan, ...window }] : [];
   });
@@ -88,9 +88,11 @@ export function buildWidgetSchedule(
     const title = catalog.courses.find((course) => sameKey(course, section))?.title ?? section.title;
     for (const meeting of weeklyMeetings(section)) {
       const { start, end, startDate, endDate } = meeting;
-      if (start == null || end == null || start < 0 || end <= start || end > 1440) continue;
+      if (start == null || end == null || !Number.isInteger(start) || !Number.isInteger(end)
+        || start < 0 || end <= start || end > 1440) continue;
       const first = campusDate(startDate);
       const last = campusDate(endDate);
+      if ((startDate && !first) || (endDate && !last) || (first && last && last < first)) continue;
       if (first && (!classesStart || first < classesStart)) classesStart = first;
       if (last && (!classesEnd || last > classesEnd)) classesEnd = last;
       const location = meetingIsOnline(meeting) || sectionIsOnline(section) ? "Online" : meetingLocation(meeting);
@@ -104,12 +106,20 @@ export function buildWidgetSchedule(
         meetings.push({
           id: count === 1 ? base : `${base}-${count}`,
           crn: section.crn, courseCode: keyId(section), title, location, classType: section.classType,
-          colorIndex: row.colorIndex, weekday, start, end, startDate, endDate,
+          colorIndex: Number.isInteger(row.colorIndex) ? row.colorIndex : 0, weekday, start, end, startDate, endDate,
         });
       }
     }
   }
   meetings.sort((a, b) => a.weekday - b.weekday || a.start - b.start || a.id.localeCompare(b.id));
+  // Undated weekly records should not repeat through the break between terms.
+  if (meetings.length && (!classesStart || !classesEnd)) {
+    const window = termApproximateWindow(plan.termCode);
+    if (window) {
+      classesStart ??= new Date(window.start);
+      classesEnd ??= new Date(window.end);
+    }
+  }
   return {
     generatedAt: now, termCode: plan.termCode, termName: termName(catalog.term), planName: plan.name,
     classesStart, classesEnd, meetings,

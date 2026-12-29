@@ -57,4 +57,12 @@ describe("Class Agenda", () => {
     expect(nextAgendaRefresh([], now)).toBe(Date.parse(tomorrow));
     expect(agendaDayLabel(new Date(tomorrow), now)).toBe("Tomorrow");
   });
+
+  it("uses the new UTC offset even before sunrise on a clock change day", () => {
+    const schedule = { ...data, classesEnd: null, meetings: [{ ...meeting, weekday: 0, start: 300, end: 360 }] };
+    const fall = classAgenda(schedule, new Date("2026-11-01T04:00:00Z"));
+    const spring = classAgenda(schedule, new Date("2027-03-14T05:00:00Z"));
+    expect(fall.items[0]?.start).toEqual(new Date("2026-11-01T10:00:00Z"));
+    expect(spring.items[0]?.start).toEqual(new Date("2027-03-14T09:00:00Z"));
+  });
 });

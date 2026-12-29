@@ -1,16 +1,16 @@
 "use client";
 
 import { courseHref } from "@/components/bits";
-import { useApp } from "@/lib/app-state";
+import { ClassAgenda } from "@/components/class-agenda";
+import { termLabel, useApp } from "@/lib/app-state";
 import { UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { keyId } from "@/lib/models";
 import { popularSubjects } from "@/lib/catalog-index";
-import { ClassAgenda } from "@/components/class-agenda";
 import Link from "next/link";
 import { useRef, useState } from "react";
 
 export default function HomePage() {
-  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready } = useApp();
+  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, terms, termCode, ready } = useApp();
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const subjects = index ? popularSubjects(index, 8) : [];
@@ -58,10 +58,11 @@ export default function HomePage() {
       ) : null}
 
       {ready && (
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid items-start gap-4 md:grid-cols-3">
         <ClassAgenda />
-        <section className="card p-5">
+        <section className="card p-5 [overflow-wrap:anywhere]">
           <h2 className="font-semibold">Your schedule</h2>
+          <p className="mt-1 text-sm text-muted">{termLabel(terms, termCode)}</p>
           {plan && plan.courses.length ? (
             <div className="mt-2 text-sm">
               <p className="font-semibold">{plan.name}</p>
