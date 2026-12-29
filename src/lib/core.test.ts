@@ -46,7 +46,8 @@ import { emptyPreferences } from "./preferences";
 import { availabilityOf, momentFromCampusClock, statusAt } from "./rooms";
 import { expandAliases, normalizeSearch, searchCatalog } from "./search";
 import { courseInput, generateSchedules } from "./schedule";
-import { upcomingClasses } from "./upcoming";
+import { classAgenda } from "./upcoming";
+import { buildWidgetSchedule } from "./widget-schedule";
 import { compareWatchlist } from "./watchlist";
 import { emptyUserData, type WatchItem } from "./user";
 
@@ -447,11 +448,17 @@ describe("watchlist, rooms, equivalences, upcoming", () => {
         meetings: [{ days: dayMask([3]), start: 13 * 60, end: 14 * 60 + 5, kind: "Class", buildingCode: "RI", room: "300" }],
       }),
     ];
-    const during = upcomingClasses(sections, now, 3);
-    expect(during[0]?.code).toBe("CS 3000");
-    expect(during[0]?.happening).toBe(true);
-    const after = upcomingClasses(sections, new Date(now.getTime() + 30 * 60 * 1000), 1);
-    expect(after[0]?.code).toBe("MATH 2331");
+    const data = buildWidgetSchedule({
+      name: "Week", termCode: "202710", selectedCRNs: ["1", "2"],
+      courses: sections.map(({ subject, number }, colorIndex) => ({
+        key: { subject, number }, colorIndex, isRequired: true, excludedCRNs: [],
+      })),
+    }, catalog([], sections), now)!;
+    const during = classAgenda(data, now).upcoming;
+    expect(during[0]?.meeting.courseCode).toBe("CS 3000");
+    expect(during[0]!.start <= now && now < during[0]!.end).toBe(true);
+    const after = classAgenda(data, new Date(now.getTime() + 30 * 60 * 1000)).upcoming;
+    expect(after[0]?.meeting.courseCode).toBe("MATH 2331");
   });
 
   it("merges broken user data", () => {

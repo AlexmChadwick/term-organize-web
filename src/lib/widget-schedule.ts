@@ -69,7 +69,7 @@ function campusDate(iso?: string | null): Date | null {
 
 /** ScheduleWidgetBuilder.make, without building a second search index for a background term. */
 export function buildWidgetSchedule(
-  plan: SchedulePlan,
+  plan: Pick<SchedulePlan, "name" | "termCode" | "selectedCRNs" | "courses">,
   catalog: Pick<TermCatalog, "term" | "sections" | "courses">,
   now: Date,
 ): WidgetScheduleData | null {
@@ -116,83 +116,44 @@ export function buildWidgetSchedule(
   };
 }
 
-function nyParts(date: Date): { year: number; month: number; day: number; weekday: number } {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/New_York",
-      weekday: "short",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    })
-      .formatToParts(date)
-      .map((part) => [part.type, part.value]),
-  );
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(parts.weekday ?? "Sun");
-  return {
-    year: Number(parts.year),
-    month: Number(parts.month),
-    day: Number(parts.day),
-    weekday: weekday < 0 ? 0 : weekday,
-  };
-}
+const campusDay = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
+});
 
 export function widgetISODay(date: Date): string {
-  const { year, month, day } = nyParts(date);
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const parts = Object.fromEntries(campusDay.formatToParts(date).map((part) => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-function startOfCampusDay(date: Date): Date {
-  const { year, month, day } = nyParts(date);
-  return new Date(newYorkEpochMs(year, month, day));
+/** Shift calendar days, not 24-hour durations, across daylight saving changes. */
+export function campusMidnight(date: Date, offset = 0): Date {
+  const [year, month, day] = widgetISODay(date).split("-").map(Number);
+  return new Date(newYorkEpochMs(year, month, day + offset));
 }
 
-function addCampusDays(day: Date, offset: number): Date {
-  const { year, month, day: date } = nyParts(day);
-  return new Date(newYorkEpochMs(year, month, date + offset));
-}
-
-function meetingIsActive(meeting: WidgetMeeting, day: Date): boolean {
-  if (!meeting.startDate && !meeting.endDate) return true;
-  const iso = widgetISODay(day);
-  if (meeting.startDate && iso < meeting.startDate) return false;
-  if (meeting.endDate && iso > meeting.endDate) return false;
-  return true;
-}
-
-function occurrence(meeting: WidgetMeeting, day: Date): WidgetOccurrence {
-  return {
-    meeting,
-    start: new Date(day.getTime() + meeting.start * 60_000),
-    end: new Date(day.getTime() + meeting.end * 60_000),
-  };
-}
-
-/** Classes on the same campus day as `date`. */
+/** Classes on the same campus day as `date`, including ones that have finished. */
 export function widgetClassesOn(data: WidgetScheduleData, date: Date): WidgetOccurrence[] {
-  const day = startOfCampusDay(date);
-  if (data.classesStart && day < startOfCampusDay(data.classesStart)) return [];
-  if (data.classesEnd && day > startOfCampusDay(data.classesEnd)) return [];
-  const weekday = nyParts(day).weekday;
+  const iso = widgetISODay(date);
+  if (data.classesStart && iso < widgetISODay(data.classesStart)) return [];
+  if (data.classesEnd && iso > widgetISODay(data.classesEnd)) return [];
+  const [year, month, day] = iso.split("-").map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  const at = (minutes: number) => new Date(newYorkEpochMs(year, month, day, 0, minutes));
   return data.meetings
-    .filter((meeting) => meeting.weekday === weekday && meetingIsActive(meeting, day))
+    .filter((meeting) => meeting.weekday === weekday
+      && (!meeting.startDate || meeting.startDate <= iso)
+      && (!meeting.endDate || iso <= meeting.endDate))
     .sort((a, b) => a.start - b.start)
-    .map((meeting) => occurrence(meeting, day));
+    .map((meeting) => ({ meeting, start: at(meeting.start), end: at(meeting.end) }));
 }
 
 /** Upcoming or in-progress classes, in order. Looks ahead two weeks. */
 export function widgetOccurrences(data: WidgetScheduleData, date: Date, limit = 10): WidgetOccurrence[] {
-  if (!data.meetings.length) return [];
+  if (!data.meetings.length || limit <= 0) return [];
   const results: WidgetOccurrence[] = [];
-  const start = startOfCampusDay(date);
   for (let offset = 0; offset < 14; offset++) {
-    const day = addCampusDays(start, offset);
-    if (data.classesEnd && day > startOfCampusDay(data.classesEnd)) break;
-    if (data.classesStart && day < startOfCampusDay(data.classesStart)) continue;
-    const weekday = nyParts(day).weekday;
-    const meetings = data.meetings.filter((meeting) => meeting.weekday === weekday && meetingIsActive(meeting, day)).sort((a, b) => a.start - b.start);
-    for (const meeting of meetings) {
-      const item = occurrence(meeting, day);
+    const day = campusMidnight(date, offset);
+    for (const item of widgetClassesOn(data, day)) {
       if (item.end <= date) continue;
       results.push(item);
       if (results.length >= limit) return results;

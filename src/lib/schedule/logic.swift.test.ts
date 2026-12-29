@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Meeting } from "@/lib/models";
-import { activePrimaryPlan } from "@/lib/widget-schedule";
+import { activePrimaryPlan, buildWidgetSchedule, widgetClassesOn, widgetOccurrences } from "@/lib/widget-schedule";
 import { dateWindowsOverlap, dayMask, meetingOverlaps, termApproximateWindow, termCalendarYear, termSeason } from "@/lib/models";
-import { upcomingClasses } from "@/lib/upcoming";
 import { emptyPlanFilters, newId, type SchedulePlan } from "@/lib/user";
 import { emptyPreferences } from "@/lib/preferences";
 import { section } from "@/lib/schedule/swift-fixtures";
@@ -76,9 +75,16 @@ describe("ScheduleLogicTests", () => {
     early.meetings[0]!.end = 665;
     late.meetings[0]!.start = 600;
     late.meetings[0]!.end = 665;
-    const today = upcomingClasses([early, late], now).filter((item) => item.dayOffset === 0).map((item) => item.code);
-    expect(today).toEqual(["ARTF 1221"]);
-    expect(upcomingClasses([early, late], now, 1)[0]?.code).toBe("ARTF 1221");
+    const schedule = plan("Plan", "202710", ["1", "2"]);
+    const sections = [early, late];
+    schedule.courses = sections.map(({ subject, number }, colorIndex) => ({
+      key: { subject, number }, colorIndex, isRequired: true, excludedCRNs: [],
+    }));
+    const data = buildWidgetSchedule(schedule, {
+      term: { code: "202710", bannerDescription: "Fall 2026" }, sections, courses: [],
+    }, now)!;
+    expect(widgetClassesOn(data, now).map((item) => item.meeting.courseCode)).toEqual(["ARTF 1221"]);
+    expect(widgetOccurrences(data, now, 1)[0]?.meeting.courseCode).toBe("ARTF 1221");
   });
 
   it("termWindowsAreSensible", () => {
