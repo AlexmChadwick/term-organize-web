@@ -36,8 +36,10 @@ for (const worker of ["unregistered", "rejects display"]) {
       window.Notification = class {
         static permission = "granted";
         onclick?: () => void;
+        onshow?: () => void;
         constructor() {
           sessionStorage.setItem("display", "fallback");
+          queueMicrotask(() => this.onshow?.());
           window.addEventListener("notification-click", () => this.onclick?.());
         }
         close() {}
@@ -97,12 +99,17 @@ test("reopening the tab uses the background check before comparing availability"
   }, watch);
   let background = { ...watch, checkVersion: 2, lastCheckedAt: 2, lastNotifiedAt: 2, lastSeatsRemaining: 1 };
   await page.route("**/api/push/check", route => {
-    const { checks } = route.request().postDataJSON();
+    const { checks, receipts } = route.request().postDataJSON();
     if (checks) {
       expect(checks[0].checkVersion).toBe(background.checkVersion);
       background = { ...checks[0], checkVersion: background.checkVersion + 1 };
     }
-    return route.fulfill({ json: { revision: 1, watchlist: [background], accepted: checks ? ["202730|12345"] : [] } });
+    if (receipts) {
+      expect(receipts[0]).toMatchObject({ delivered: true, token: claimToken });
+      background = { ...background, checkVersion: background.checkVersion + 1, lastNotifiedAt: 4, pendingDelivery: undefined } as typeof background;
+    }
+    const tokens = checks?.[0].pendingDelivery ? { [claimId]: claimToken } : undefined;
+    return route.fulfill({ json: { revision: 1, watchlist: [background], accepted: checks || receipts ? [claimId] : [], tokens } });
   });
   let seatsRemaining = 1;
   await page.route("**/api/banner/watch", route => route.fulfill({ json: { sections: [{ ...section, seatsRemaining }] } }));
@@ -421,5 +428,112 @@ for (const failure of ["read", "commit"]) {
     await expect(status).toHaveText("Checked. No new openings.");
     await expect(page.getByText("1 of 20 open")).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem("displays"))).toBeNull();
+  });
+}
+
+const claimId = "202730|12345";
+const claimToken = "12345678-1234-4567-8901-123456789012";
+
+for (const visible of [false, true]) {
+  test(`a timer with a rejecting worker ${visible ? "confirms visible in-app delivery" : "releases the failed push away from the watchlist"}`, async ({ page }) => {
+    await page.clock.install();
+    await installPushBrowser(page, { timer: true, rejectDisplay: true });
+    // This is the pending state produced by a 503 in the route tests.
+    const pending = { ...watch, checkGeneration: 1, checkVersion: 2, lastSeatsRemaining: 1, pendingDelivery: "seats" };
+    const reserved = { ...pending, checkVersion: 3 };
+    const receipts: unknown[] = [];
+    await page.route("**/api/push/check", route => {
+      const body = route.request().postDataJSON();
+      if (body.receipts) {
+        receipts.push(...body.receipts);
+        const item = visible ? { ...reserved, checkVersion: 4, lastNotifiedAt: 4, pendingDelivery: undefined } : reserved;
+        return route.fulfill({ json: { revision: 1, watchlist: [item], accepted: [claimId] } });
+      }
+      if (body.checks) {
+        expect(body.checks[0].pendingDelivery).toBe("seats");
+        expect(body.checks[0].lastNotifiedAt).toBeUndefined();
+        return route.fulfill({ json: { revision: 1, watchlist: [reserved], accepted: [claimId], tokens: { [claimId]: claimToken } } });
+      }
+      return route.fulfill({ json: { revision: 1, watchlist: [pending], accepted: [] } });
+    });
+    await page.route("**/api/banner/watch", route => route.fulfill({ json: { sections: [section] } }));
+    await page.goto(visible ? "/watchlist" : "/settings");
+    if (visible) await expect(page.getByText("Full", { exact: true })).toBeVisible();
+    else await expect(page.getByRole("spinbutton", { name: "Minutes between seat checks" })).toHaveValue("1");
+    await page.clock.fastForward(60_000);
+    await expect.poll(() => receipts).toEqual([{ id: claimId, token: claimToken, delivered: visible }]);
+    expect(await page.evaluate(() => sessionStorage.getItem("displays"))).toBe("1");
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist[0]);
+    if (visible) {
+      await expect(page.getByRole("status")).toHaveText("1 seat alert.");
+      await expect.poll(stored).toMatchObject({ lastNotifiedAt: 4, checkVersion: 4 });
+    } else {
+      expect(await stored()).toMatchObject({ pendingDelivery: "seats", checkVersion: 3 });
+      expect((await stored()).lastNotifiedAt).toBeUndefined();
+    }
+  });
+}
+
+for (const remove of [false, true]) {
+  test(`the winning tab delivers ${remove ? "nothing after removal" : "once after the losing tab saves its response first"}`, async ({ page, context }) => {
+    const other = await context.newPage();
+    const initial = { ...watch, checkGeneration: 1, checkVersion: 1 };
+    const reserved = { ...initial, checkVersion: 2, lastSeatsRemaining: 1, pendingDelivery: "seats" };
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    let submissions = 0;
+    let removed = false;
+    const receipts: unknown[] = [];
+    await context.route("**/api/push/subscribe", route => {
+      removed = true;
+      return route.fulfill({ json: { ok: true, watchlist: [] } });
+    });
+    await context.route("**/api/push/check", async route => {
+      const body = route.request().postDataJSON();
+      const reply = (watchlist: unknown[], accepted: string[] = [], tokens?: Record<string, string>) =>
+        route.fulfill({ json: { revision: 1, watchlist, accepted, tokens } });
+      if (body.receipts) {
+        receipts.push(...body.receipts);
+        return reply([{ ...reserved, checkVersion: 3, lastNotifiedAt: 3, pendingDelivery: undefined }], [claimId]);
+      }
+      if (!body.checks) return reply(removed ? [] : [submissions ? reserved : initial]);
+      expect(body.checks[0].checkVersion).toBe(1);
+      if (++submissions === 1) {
+        await delay;
+        return reply([reserved], [claimId], { [claimId]: claimToken });
+      }
+      return reply([reserved]);
+    });
+    let unlockBanner!: () => void;
+    const bothChecking = new Promise<void>(resolve => { unlockBanner = resolve; });
+    await page.route("**/api/banner/watch", async route => {
+      await bothChecking;
+      return route.fulfill({ json: { sections: [section] } });
+    });
+    await other.route("**/api/banner/watch", async route => {
+      unlockBanner();
+      await expect.poll(() => submissions).toBe(1);
+      return route.fulfill({ json: { sections: [section] } });
+    });
+    for (const tab of [page, other]) {
+      await installPushBrowser(tab);
+      await tab.goto("/watchlist");
+      await expect(tab.getByRole("checkbox", { name: "Also alert when this browser is closed" })).toBeChecked();
+    }
+    for (const tab of [page, other]) await tab.getByRole("button", { name: "Check now" }).click();
+    await expect(other.getByText("1 of 20 open")).toBeVisible();
+    await expect(other.getByRole("status")).toHaveText("Checked. No new openings.");
+    if (remove) {
+      await other.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect.poll(() => removed).toBe(true);
+    }
+    release();
+    await expect(page.getByRole("button", { name: "Check now" })).toBeEnabled();
+    const displays = await Promise.all([page, other].map(tab => tab.evaluate(() => Number(sessionStorage.getItem("displays")))));
+    expect(displays).toEqual([remove ? 0 : 1, 0]);
+    expect(receipts).toEqual(remove ? [] : [{ id: claimId, token: claimToken, delivered: true }]);
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist);
+    if (remove) expect(saved).toEqual([]);
+    else expect(saved).toMatchObject([{ checkVersion: 3, lastNotifiedAt: 3 }]);
   });
 }

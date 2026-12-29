@@ -22,6 +22,20 @@ export interface PushSubscriptionRecord {
   lastRunAt: number;
   /** Absent only on records written before browser updates were ordered. */
   revision?: number;
+  /** Only the winning tab receives its token. Other readers see the opening as pending. */
+  foregroundClaims?: Record<string, { token: string; expiresAt: number }>;
+}
+
+export interface DeliveryReceipt {
+  id: string;
+  token: string;
+  delivered: boolean;
+}
+
+export function isReceipt(value: unknown): value is DeliveryReceipt {
+  const receipt = value as Partial<DeliveryReceipt> | null;
+  return typeof receipt?.id === "string" && /^\d{6}\|\d{5}$/.test(receipt.id) &&
+    typeof receipt.token === "string" && receipt.token.length === 36 && typeof receipt.delivered === "boolean";
 }
 
 export function isPushRevision(value: unknown): value is number {

@@ -67,7 +67,7 @@ export function compareCurrentWatches(
 ) {
   const requested = new Map(start.map(item => [watchId(item), item]));
   const unchanged = current.filter(item => live[item.termCode] && sameWatchBaseline(requested.get(watchId(item)), item));
-  const outcome = compareWatchlist(reconcileWatchChecks(unchanged, saved), live);
+  const outcome = compareWatchlist(reconcileWatchChecks(unchanged, saved), live, Date.now(), "pending");
   const changes = new Map(unchanged.map((item, i) => [watchId(item), outcome.items[i]!]));
   return { ...outcome, changes, items: current.map(item => changes.get(watchId(item)) ?? item) };
 }

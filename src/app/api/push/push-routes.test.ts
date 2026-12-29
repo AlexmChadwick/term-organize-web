@@ -8,6 +8,8 @@ import { refreshWatched } from "@/lib/banner-server";
 import { sendDuePushes } from "@/lib/push-sender";
 import { loadPushSubscriptions } from "@/lib/push-store";
 import { compareCurrentWatches } from "@/lib/watch-refresh";
+import { deliverOpenings } from "@/lib/watch-foreground";
+import { STORAGE_KEY } from "@/lib/user";
 import { newWatchItem } from "@/lib/watchlist";
 import { POST as check } from "./check/route";
 import { POST as subscribe } from "./subscribe/route";
@@ -47,6 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -153,10 +156,75 @@ it("allows a foreground alert after a failed push, without a later background du
   const pending = await failedDelivery();
   const foreground = compareCurrentWatches([watch], [watch], { [term]: { "CS 3000": [open] } }, pending);
   expect(foreground.alerts).toMatchObject([{ kind: "seats" }]);
-  const saved = await check(request({ subscription, checks: foreground.items }));
-  expect(await saved.json()).toMatchObject({ accepted: [term + "|12345"] });
+  const id = term + "|12345";
+  const saved = await (await check(request({ subscription, checks: foreground.items }))).json();
+  expect(saved).toMatchObject({ accepted: [id], watchlist: [{ pendingDelivery: "seats" }] });
+  expect(saved.watchlist[0]).not.toHaveProperty("lastNotifiedAt");
+  expect(saved.tokens[id]).toBeTruthy();
+  const competing = await (await check(request({ subscription, checks: saved.watchlist }))).json();
+  expect(competing.accepted).toEqual([]);
+  expect(competing).not.toHaveProperty("tokens");
+  const receipts = [{ id, token: saved.tokens[id], delivered: true }];
+  const ack = await (await check(request({ subscription, receipts }))).json();
+  expect(ack.accepted).toEqual([id]);
+  expect(ack.watchlist[0]).not.toHaveProperty("pendingDelivery");
+  expect(ack.watchlist[0].lastNotifiedAt).toBeGreaterThan(0);
+  expect((await (await check(request({ subscription, receipts }))).json()).accepted).toEqual([]);
   vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
   expect(await sendDuePushes(2_000_000)).toBe(0);
+});
+
+it.each(["released", "expired"])("retries a failed push after a foreground claim is %s", async outcome => {
+  const pending = await failedDelivery();
+  const id = term + "|12345";
+  const foreground = compareCurrentWatches([watch], [watch], { [term]: { "CS 3000": [open] } }, pending);
+  const saved = await (await check(request({ subscription, checks: foreground.items }))).json();
+  const receipt = { id, token: saved.tokens[id], delivered: false };
+  expect((await check(request({ subscription, receipts: [{ ...receipt, delivered: "yes" }] }))).status).toBe(400);
+  const wrong = await check(request({ subscription, receipts: [{ ...receipt, token: "0".repeat(36), delivered: true }] }));
+  expect((await wrong.json()).accepted).toEqual([]);
+  vi.mocked(refreshWatched).mockResolvedValueOnce([open]).mockResolvedValueOnce([open]);
+  expect(await sendDuePushes(2_000_000)).toBe(0);
+  if (outcome === "released") {
+    const release = await check(request({ subscription, receipts: [receipt] }));
+    expect((await release.json()).accepted).toEqual([id]);
+  } else {
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 31_000);
+  }
+  const item = (await loadPushSubscriptions())[0]!.watchlist[0]!;
+  expect(item.pendingDelivery).toBe("seats");
+  expect(item.lastNotifiedAt).toBeUndefined();
+  expect(await sendDuePushes(3_000_000)).toBe(1);
+  expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
+  const late = await check(request({ subscription, receipts: [{ ...receipt, delivered: true }] }));
+  expect((await late.json()).accepted).toEqual([]);
+});
+
+it("preserves a provider 503 through worker rejection off the watchlist and the next provider send", async () => {
+  const pending = await failedDelivery();
+  const foreground = compareCurrentWatches([watch], [watch], { [term]: { "CS 3000": [open] } }, pending);
+  const saved = await (await check(request({ subscription, checks: foreground.items }))).json();
+  const showNotification = vi.fn().mockRejectedValue(new Error("Display failed"));
+  const registration = { active: {}, showNotification, pushManager: {
+    getSubscription: async () => ({ toJSON: () => subscription }),
+  } };
+  vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => registration } });
+  vi.stubGlobal("window", { PushManager: {} });
+  vi.stubGlobal("Notification", { permission: "granted" });
+  vi.stubGlobal("localStorage", { getItem: (key: string) => key === STORAGE_KEY
+    ? JSON.stringify({ preferences: { notificationsEnabled: true }, watchlist: saved.watchlist }) : null });
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => check(new Request("http://localhost/api/push/check", init)));
+  const apply = await deliverOpenings([{
+    alert: foreground.alerts[0], check: saved.watchlist[0], token: saved.tokens[term + "|12345"],
+  }], () => false);
+  expect(showNotification).toHaveBeenCalledOnce();
+  expect(apply(saved.watchlist)).toEqual(saved.watchlist);
+  const [record] = await loadPushSubscriptions();
+  expect(record.watchlist[0].pendingDelivery).toBe("seats");
+  expect(record.watchlist[0].lastNotifiedAt).toBeUndefined();
+  vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
+  expect(await sendDuePushes(2_000_000)).toBe(1);
+  expect(webpush.sendNotification).toHaveBeenCalledTimes(2);
 });
 
 it("keeps pending delivery across a failed read, cancels on closure and alerts on reopening", async () => {

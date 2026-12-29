@@ -84,7 +84,7 @@ export default function WatchlistPage() {
           {checkingWatches ? "Checking Banner…" : "Check now"}
         </Button>
       </header>
-      <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{watchCheckStatus}</p>
+      <p data-watch-status role="status" aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{watchCheckStatus}</p>
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"

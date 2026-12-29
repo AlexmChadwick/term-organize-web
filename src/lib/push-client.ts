@@ -2,16 +2,18 @@
 
 import { loadUserData, saveUserData, watchId, type WatchItem } from "@/lib/user";
 import { reconcileWatchChecks, type WatchAlert } from "@/lib/watchlist";
-import { isPushRevision, pushPayload } from "./push-logic";
+import { isPushRevision, isReceipt, pushPayload, type DeliveryReceipt } from "./push-logic";
+import { sameWatchBaseline } from "./watch-refresh";
 import { isWatchItem } from "./watch-validation";
 
-export async function displayWatchAlert(alert: WatchAlert): Promise<void> {
+export async function displayWatchAlert(alert: WatchAlert, check: WatchItem): Promise<boolean> {
   const { title, body, url } = pushPayload(alert);
   // ready may never resolve if registration failed. Only use an active worker.
   const registration = await activeRegistration();
+  const current = loadUserData().watchlist.find(item => watchId(item) === watchId(alert));
+  if (!sameWatchBaseline(current, check)) return false;
   if (registration) {
-    await registration.showNotification(title, { body, data: { url } });
-    return;
+    return await bounded(registration.showNotification(title, { body, data: { url } }).then(() => true)) === true;
   }
   const notification = new Notification(title, { body });
   notification.onclick = () => {
@@ -19,6 +21,10 @@ export async function displayWatchAlert(alert: WatchAlert): Promise<void> {
     window.focus();
     window.location.assign(url);
   };
+  return await bounded(new Promise<boolean>(resolve => {
+    notification.onshow = () => resolve(true);
+    notification.onerror = () => resolve(false);
+  })) === true;
 }
 
 export async function pushConfigured(): Promise<boolean> {
@@ -124,21 +130,24 @@ interface PushChecks {
   revision: number;
   watchlist: WatchItem[];
   accepted: string[];
+  tokens?: Record<string, string>;
 }
 
-async function requestChecks(subscription: PushSubscription, checks?: WatchItem[]): Promise<PushChecks | null> {
+async function requestChecks(subscription: PushSubscription, checks?: WatchItem[], receipts?: DeliveryReceipt[]): Promise<PushChecks | null> {
   const res = await fetch("/api/push/check", {
     method: "POST",
     signal: AbortSignal.timeout(syncTimeout),
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), checks }),
+    body: JSON.stringify({ subscription: subscription.toJSON(), checks, receipts }),
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error("Could not check the push subscription.");
   const body = await res.json();
   if ((body?.revision !== 0 && !isPushRevision(body?.revision)) ||
       !Array.isArray(body.watchlist) || !body.watchlist.every((item: unknown) => isWatchItem(item) && item.checkVersion !== undefined) ||
-      !Array.isArray(body.accepted) || !body.accepted.every((id: unknown) => typeof id === "string")) {
+      !Array.isArray(body.accepted) || !body.accepted.every((id: unknown) => typeof id === "string") ||
+      (body.tokens !== undefined && (!body.tokens || typeof body.tokens !== "object" || Array.isArray(body.tokens) ||
+        !Object.entries(body.tokens).every(([id, token]) => isReceipt({ id, token, delivered: false }))))) {
     throw new Error("Invalid seat check response.");
   }
   return body;
@@ -149,12 +158,12 @@ type PushState =
   | { status: "shared"; snapshot: PushChecks };
 
 /** A browser subscription alone cannot confirm enrollment on this server. */
-export async function readPushState(checks?: WatchItem[]): Promise<PushState> {
+export async function readPushState(checks?: WatchItem[], receipts?: DeliveryReceipt[]): Promise<PushState> {
   const result = await bounded(queueUpdate(async (): Promise<PushState> => {
     if (pendingRemoval()) return { status: "unavailable" };
     const subscription = await currentSubscription();
     if (!subscription) return { status: "local" };
-    const snapshot = await requestChecks(subscription, checks);
+    const snapshot = await requestChecks(subscription, checks, receipts);
     return snapshot ? { status: "shared", snapshot } : { status: "missing" };
   })).catch(() => null);
   return result ?? { status: "unavailable" };

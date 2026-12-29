@@ -87,11 +87,19 @@ export function reconcileWatchChecks(items: WatchItem[], saved: WatchItem[]): Wa
   });
 }
 
+/** An opening stays eligible while delivery is pending and the space is still available. */
+export function watchOpening(item: WatchItem, seats: number, waitlist: number): WatchItem["pendingDelivery"] {
+  if (seats > 0) return item.lastSeatsRemaining <= 0 || item.pendingDelivery === "seats" ? "seats" : undefined;
+  if (item.notifyOnWaitlist && waitlist > 0 && (item.lastWaitlistRemaining <= 0 || item.pendingDelivery === "waitlist")) {
+    return "waitlist";
+  }
+}
+
 export function compareWatchlist(
   items: WatchItem[],
   live: Record<string, Record<string, CourseSection[]>>,
   now = Date.now(),
-  delivery: "foreground" | "push" = "foreground",
+  delivery: "immediate" | "pending" = "immediate",
 ): WatchOutcome {
   const updated = items.map((item) => ({ ...item }));
   const alerts: WatchAlert[] = [];
@@ -107,13 +115,7 @@ export function compareWatchlist(
     }
     // Freed seats go to the waitlist first, so a waitlisted section has no open seats.
     const seats = openSeats(section);
-    const seatsOpened = (item.lastSeatsRemaining <= 0 || item.pendingDelivery === "seats") && seats > 0;
-    const waitlistOpened =
-      item.notifyOnWaitlist &&
-      !seatsOpened &&
-      seats <= 0 &&
-      (item.lastWaitlistRemaining <= 0 || item.pendingDelivery === "waitlist") &&
-      section.waitlistRemaining > 0;
+    const kind = watchOpening(item, seats, section.waitlistRemaining);
     const next: WatchItem = {
       ...item,
       missing: false,
@@ -123,9 +125,8 @@ export function compareWatchlist(
       seatCapacity: section.seatCapacity,
       lastCheckedAt: now,
     };
-    if (seatsOpened || waitlistOpened) {
-      const kind = seatsOpened ? "seats" : "waitlist";
-      if (delivery === "push") next.pendingDelivery = kind;
+    if (kind) {
+      if (delivery === "pending") next.pendingDelivery = kind;
       else next.lastNotifiedAt = now;
       const code = keyId(item.courseKey);
       const name = sectionName(section);

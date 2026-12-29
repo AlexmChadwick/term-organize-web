@@ -24,9 +24,11 @@ import {
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
-import { displayWatchAlert, nextRevision, readPushState, retryUntilConfirmed, syncClosedAlerts } from "@/lib/push-client";
+import { nextRevision, readPushState, retryUntilConfirmed, syncClosedAlerts } from "@/lib/push-client";
 import { compareCurrentWatches, fetchWatchlist, sameWatchBaseline } from "@/lib/watch-refresh";
 import { newWatchItem, withWatchCheck } from "@/lib/watchlist";
+import { deliverOpenings, type ForegroundAlert } from "./watch-foreground";
+import { flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
@@ -458,38 +460,59 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const commit = submitted.length ? await readPushState(submitted) : null;
       if (commit && commit.status !== "shared") return defer();
       const saved = commit?.status === "shared" ? commit.snapshot : null;
-      // A competing check may have won while Banner or the server was busy.
-      // Use its baseline and only announce openings this check actually claimed.
-      const rejected = new Set(saved ? submitted.map(watchId).filter(id => !saved.accepted.includes(id)) : []);
-      const applied = new Set<string>();
+      const shared = new Set(submitted.map(watchId));
+      const initial = new Map(start.map(item => [watchId(item), item]));
+      const confirmed = new Map(saved?.watchlist.map(item => [watchId(item), item]));
+      const local = new Set<string>();
       if (outcome.changes.size) {
-        const initial = new Map(start.map(item => [watchId(item), item]));
-        const confirmed = new Map(saved?.watchlist.map(item => [watchId(item), item]));
         setUser(prev => {
           const items = prev.watchlist.map(item => {
             const id = watchId(item);
             const change = outcome.changes.get(id);
             if (!change || !sameWatchBaseline(initial.get(id), item)) return item;
-            const server = confirmed.get(id);
-            if (!rejected.has(id)) applied.add(id);
-            if (server?.addedAt === item.addedAt) return withWatchCheck(item, server);
-            return rejected.has(id) ? item : change;
+            if (shared.has(id)) {
+              const server = confirmed.get(id);
+              return server?.addedAt === item.addedAt ? withWatchCheck(item, server) : item;
+            }
+            local.add(id);
+            return change;
           });
           return { ...prev, watchlist: items };
         }, "check");
       }
-      const alerts = outcome.alerts.filter(alert => applied.has(watchId(alert)));
-      const count = alerts.length;
-      if (count && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-        // Delivery is independent of the check, including its partial failure summary.
-        for (const alert of alerts) {
-          void displayWatchAlert(alert).catch(() => undefined);
-        }
+
+      // Another tab can save our accepted snapshot before our response arrives.
+      // Ownership follows the token and confirmed creation, independently of who wrote storage.
+      const current = new Map(loadUserData().watchlist.map(item => [watchId(item), item]));
+      const openings: ForegroundAlert[] = [];
+      for (const alert of outcome.alerts) {
+        const id = watchId(alert);
+        const token = saved?.tokens?.[id];
+        const check = local.has(id) ? outcome.changes.get(id) : confirmed.get(id);
+        if (!check || check.pendingDelivery !== alert.kind || !sameWatchBaseline(current.get(id), check)) continue;
+        if (!local.has(id) && !(token && saved?.accepted.includes(id))) continue;
+        openings.push({ alert, check, token });
       }
-      const messages = [];
-      if (count) messages.push(`${count} seat alert${count === 1 ? "" : "s"}.`);
-      if (failedTerms.length) messages.push(`Could not check ${failedTerms.join(", ")}. Try again later.`);
-      setWatchCheckStatus(messages.join(" ") || "Checked. No new openings.");
+      const announce = (count: number) => {
+        const messages = [];
+        if (count) messages.push(`${count} seat alert${count === 1 ? "" : "s"}.`);
+        if (failedTerms.length) messages.push(`Could not check ${failedTerms.join(", ")}. Try again later.`);
+        const message = messages.join(" ") || "Checked. No new openings.";
+        if (!count || document.hidden || !document.querySelector("[data-watch-status]")) {
+          setWatchCheckStatus(message);
+          return false;
+        }
+        flushSync(() => setWatchCheckStatus(message));
+        const status = document.querySelector("[data-watch-status]");
+        const rect = status?.getBoundingClientRect();
+        return status?.textContent === message && !!rect && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
+      };
+      if (openings.length) {
+        const applyDelivery = await deliverOpenings(openings, announce);
+        setUser(prev => ({ ...prev, watchlist: applyDelivery(prev.watchlist) }), "check");
+      } else {
+        announce(0);
+      }
       setRetryCheck(false);
       return true;
     };

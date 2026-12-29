@@ -9,9 +9,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { watchId, type WatchItem } from "./user";
-import { withWatchCheck } from "./watchlist";
+import { watchOpening, withWatchCheck } from "./watchlist";
 import path from "node:path";
-import { isPushRevision, normalizeSubscription, type PushSubscriptionRecord } from "./push-logic";
+import { isPushRevision, isReceipt, normalizeSubscription, type DeliveryReceipt, type PushSubscriptionRecord } from "./push-logic";
 
 interface PushStore {
   subscriptions: PushSubscriptionRecord[];
@@ -30,6 +30,10 @@ function storePath() {
 function isStoredRecord(record: PushSubscriptionRecord): boolean {
   return !!record && Number.isFinite(record.lastRunAt)
     && (record.revision === undefined || isPushRevision(record.revision))
+    && (record.foregroundClaims === undefined || (!!record.foregroundClaims &&
+      typeof record.foregroundClaims === "object" && !Array.isArray(record.foregroundClaims) &&
+      Object.entries(record.foregroundClaims).every(([id, claim]) =>
+        Number.isFinite(claim?.expiresAt) && isReceipt({ id, token: claim.token, delivered: false }))))
     && record.intervalMinutes >= 1 && record.intervalMinutes <= 120
     && normalizeSubscription(record, record.watchlist, record.intervalMinutes) !== null;
 }
@@ -117,37 +121,72 @@ export function upsertPushSubscription(record: PushSubscriptionRecord, baseRevis
     delete removed[id];
     const saved = new Map(previous?.watchlist.map(item => [watchId(item), item]));
     const sameKeys = isDeepStrictEqual(previous?.keys, record.keys);
+    const next = { ...record, lastRunAt: previous?.lastRunAt ?? 0 };
     const watchlist = record.watchlist.map(item => {
-      const check = saved.get(watchId(item));
-      return sameKeys && check?.addedAt === item.addedAt
-        ? withWatchCheck(item, check)
-        : { ...item, checkGeneration: record.revision, checkVersion: 1 };
+      const id = watchId(item);
+      const check = saved.get(id);
+      if (!sameKeys || check?.addedAt !== item.addedAt) return { ...item, checkGeneration: record.revision, checkVersion: 1 };
+      const claim = previous.foregroundClaims?.[id];
+      if (claim) (next.foregroundClaims ??= {})[id] = claim;
+      return withWatchCheck(item, check);
     });
-    all[previous ? index : all.length] = { ...record, watchlist, lastRunAt: previous?.lastRunAt ?? 0 };
+    all[previous ? index : all.length] = { ...next, watchlist };
     return watchlist;
   });
 }
 
-/** A check can update existing watches only, and only from the version observed before fetching. */
-export async function reconcilePushChecks(subscription: PushSubscriptionRecord, checks?: WatchItem[]) {
+// A crashed tab or a lost response must not reserve an opening indefinitely.
+function claimed(record: PushSubscriptionRecord, id: string) {
+  const claim = record.foregroundClaims?.[id];
+  if (!claim) return false;
+  if (claim.expiresAt > Date.now()) return true;
+  delete record.foregroundClaims![id];
+  return false;
+}
+
+/** Checks reserve delivery. Only the winning tab can confirm display or release its reservation. */
+export async function reconcilePushChecks(subscription: PushSubscriptionRecord, checks?: WatchItem[], receipts?: DeliveryReceipt[]) {
   const snapshot = ({ subscriptions }: PushStore) => {
     const record = subscriptions.find(item => item.endpoint === subscription.endpoint);
     if (!record || !isDeepStrictEqual(record.keys, subscription.keys)) return false;
     const accepted: string[] = [];
+    const tokens: Record<string, string> = {};
+    for (const { id, token, delivered } of receipts ?? []) {
+      if (record.foregroundClaims?.[id]?.token !== token) continue;
+      delete record.foregroundClaims[id];
+      const item = record.watchlist.find(item => watchId(item) === id);
+      if (!item?.pendingDelivery) continue;
+      accepted.push(id);
+      if (delivered) {
+        delete item.pendingDelivery;
+        item.lastNotifiedAt = Date.now();
+        item.checkVersion = item.checkVersion! + 1;
+      }
+    }
     if (checks) {
       const changes = new Map(checks.map(item => [watchId(item), item]));
       record.watchlist = record.watchlist.map(item => {
-        const check = changes.get(watchId(item));
+        const id = watchId(item);
+        const check = changes.get(id);
         if (!check || check.addedAt !== item.addedAt || check.checkGeneration !== item.checkGeneration ||
             check.checkVersion !== item.checkVersion) return item;
-        if (item.pendingDelivery && claims.has(record.endpoint)) return item;
-        accepted.push(watchId(item));
-        return { ...withWatchCheck(item, check), checkVersion: item.checkVersion! + 1 };
+        if (claimed(record, id) || (item.pendingDelivery && claims.has(record.endpoint))) return item;
+        accepted.push(id);
+        const pendingDelivery = check.missing ? item.pendingDelivery :
+          watchOpening(item, check.lastSeatsRemaining, check.lastWaitlistRemaining);
+        if (pendingDelivery && !check.missing) {
+          const token = randomUUID();
+          tokens[id] = token;
+          (record.foregroundClaims ??= {})[id] = { token, expiresAt: Date.now() + 30_000 };
+        }
+        return { ...withWatchCheck(item, check), pendingDelivery, lastNotifiedAt: item.lastNotifiedAt,
+          checkVersion: item.checkVersion! + 1 };
       });
     }
-    return { revision: record.revision ?? 0, watchlist: record.watchlist, accepted };
+    return { revision: record.revision ?? 0, watchlist: record.watchlist, accepted,
+      ...(Object.keys(tokens).length ? { tokens } : {}) };
   };
-  return checks ? updateSubscriptions(snapshot) : snapshot(await readStore());
+  return checks || receipts ? updateSubscriptions(snapshot) : snapshot(await readStore());
 }
 
 /** Discard a pending check if the subscription changed or was removed during the fetch. */
@@ -155,9 +194,10 @@ export function savePushCheck(start: PushSubscriptionRecord, watchlist: WatchIte
   return updateSubscriptions(({ subscriptions: all }) => {
     const current = all.find(item => item.endpoint === start.endpoint);
     if (!current || !isDeepStrictEqual(current, start)) return false;
-    current.watchlist = watchlist.map(item => checkedTerms.includes(item.termCode)
-      ? { ...item, checkVersion: item.checkVersion! + 1 }
-      : item);
+    current.watchlist = watchlist.map((item, index) => {
+      if (!checkedTerms.includes(item.termCode) || claimed(current, watchId(item))) return current.watchlist[index];
+      return { ...item, checkVersion: item.checkVersion! + 1 };
+    });
     current.lastRunAt = now;
     return true;
   });
