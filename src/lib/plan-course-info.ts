@@ -18,6 +18,7 @@ import {
   DISMISSED_EQUIVALENCE_KEY,
   dismissPair,
   planCourseKeys,
+  TITLE_COMPARISON_LIMIT,
   uniquePlanKeys,
   type DegreeEquivalencePrompts,
   type EquivalenceSuggestion,
@@ -105,9 +106,8 @@ export function factsSignature(request: CourseFactsRequest): string {
     const countsAs = catalogKey(pair.countsAs);
     return course && countsAs ? [{ course, countsAs }] : [];
   });
-  const comparing = request.suggest
-    ? [...(plan ? planCourseKeys(plan) : []), ...(request.alsoComparing ?? [])]
-    : [];
+  const comparisons = (keys: readonly CourseKey[]) =>
+    uniquePlanKeys(keys.map(catalogKey)).slice(0, TITLE_COMPARISON_LIMIT);
   const titles = Object.entries(request.catalogTitles ?? {}).filter(
     ([id, title]) => /^[a-z]{2,5} \d{3,4}[a-z]?$/i.test(id) && !privateText(title),
   );
@@ -117,7 +117,8 @@ export function factsSignature(request: CourseFactsRequest): string {
     suggest: request.suggest,
     courseEquivalences: pairs,
     catalogTitles: request.suggest ? Object.fromEntries(titles) : {},
-    alsoComparing: uniquePlanKeys(comparing.map(catalogKey)),
+    planKeys: request.suggest && plan ? comparisons(planCourseKeys(plan)) : [],
+    alsoComparing: request.suggest ? comparisons(request.alsoComparing ?? []) : [],
   });
 }
 

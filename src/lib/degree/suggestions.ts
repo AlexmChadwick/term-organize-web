@@ -404,6 +404,9 @@ export function buildDegreeEquivalencePrompts(options: {
   };
 }
 
+/** Plan and program codes each get this many title comparisons per lookup. */
+export const TITLE_COMPARISON_LIMIT = 200;
+
 export function uniquePlanKeys(keys: readonly (CourseKey | null | undefined)[]): CourseKey[] {
   const seen = new Set<string>();
   const result: CourseKey[] = [];

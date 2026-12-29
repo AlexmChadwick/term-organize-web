@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
-import { parseCourseKey, type CourseKey } from "@/lib/models";
+import { TITLE_COMPARISON_LIMIT, uniquePlanKeys } from "@/lib/degree/suggestions";
+import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
 import { catalogKey } from "@/lib/privacy";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +11,17 @@ const KEY_LIMIT = 80;
 
 function courseKey(value: unknown): CourseKey | null {
   return catalogKey(typeof value === "string" ? parseCourseKey(value) : value);
+}
+
+function courseKeys(value: unknown, limit: number): CourseKey[] {
+  if (!Array.isArray(value)) return [];
+  const keys = new Map<string, CourseKey>();
+  for (const item of value) {
+    const key = courseKey(item);
+    if (key) keys.set(keyId(key), key);
+    if (keys.size >= limit) break;
+  }
+  return [...keys.values()];
 }
 
 function equivalencePairs(value: unknown) {
@@ -29,6 +41,7 @@ export async function POST(request: Request) {
     suggest?: unknown;
     courseEquivalences?: unknown;
     catalogTitles?: unknown;
+    planKeys?: unknown;
     alsoComparing?: unknown;
   };
   try {
@@ -36,18 +49,7 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Expected a list of courses." }, { status: 400 });
   }
-  const keys: CourseKey[] = [];
-  const seen = new Set<string>();
-  const rawKeys = Array.isArray(body.keys) ? body.keys : [];
-  for (const item of rawKeys) {
-    const key = courseKey(item);
-    if (!key) continue;
-    const id = `${key.subject} ${key.number}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    keys.push(key);
-    if (keys.length >= KEY_LIMIT) break;
-  }
+  const keys = courseKeys(body.keys, KEY_LIMIT);
   if (!keys.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
 
   const catalogTitles: Record<string, string> = {};
@@ -56,14 +58,10 @@ export async function POST(request: Request) {
       if (typeof title === "string" && title.trim()) catalogTitles[id] = title;
     }
   }
-  const alsoComparing: CourseKey[] = [];
-  if (Array.isArray(body.alsoComparing)) {
-    for (const item of body.alsoComparing) {
-      const key = courseKey(item);
-      if (key) alsoComparing.push(key);
-      if (alsoComparing.length >= 200) break;
-    }
-  }
+  const alsoComparing = uniquePlanKeys([
+    ...courseKeys(body.planKeys, TITLE_COMPARISON_LIMIT),
+    ...courseKeys(body.alsoComparing, TITLE_COMPARISON_LIMIT),
+  ]);
 
   try {
     const result = await lookupCourseCatalog({

@@ -45,7 +45,7 @@ describe("degree plan privacy", () => {
     expect(url).toBe("/api/banner/course-info");
     expect(JSON.parse(String(init.body))).toEqual({
       keys: [course], attributes: true, suggest: true,
-      courseEquivalences: [{ course, countsAs }], catalogTitles: {}, alsoComparing: [course, countsAs],
+      courseEquivalences: [{ course, countsAs }], catalogTitles: {}, planKeys: [course, countsAs], alsoComparing: [],
     });
   });
 
