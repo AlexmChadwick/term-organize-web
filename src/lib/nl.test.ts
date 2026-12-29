@@ -6,6 +6,15 @@ import { filterReasonBit, preferenceRejectionBits } from "./schedule/preference-
 import { course, generate, section } from "./schedule/swift-fixtures";
 
 describe("natural language time bounds", () => {
+  it.each(["I can't do", "I cannot take", "I can not have", "I can't"])("keeps the direction of %s without a class noun", (cue) => {
+    expect(interpretPreferences(cue + " after 5pm").preferences).toEqual({
+      ...emptyPreferences(), latestEnd: { minutes: 1020, strength: "required" },
+    });
+    expect(interpretPreferences(cue + " before 9am").preferences).toEqual({
+      ...emptyPreferences(), earliestStart: { minutes: 540, strength: "required" },
+    });
+  });
+
   it.each([
     "no classes before", "nothing before", "not before", "start after", "starting at",
     "no earlier than", "after", "I can’t do classes before", "I cannot do classes before",
@@ -117,12 +126,28 @@ describe("natural language time bounds", () => {
   });
 
   it.each([
+    "Ideally after 10am, no classes on Fridays",
+    "No classes on Fridays, ideally after 10am",
+    "Ideally after 10am and nothing on Fridays",
+    "Ideally after 10a.m. No classes on Fridays",
+  ])("keeps the start flexible and Friday required in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.earliestStart).toEqual({ minutes: 600, strength: "preferred" });
+    expect(preferences.daysOff).toBe(Day.friday);
+    expect(preferences.daysOffStrength).toBe("required");
+    expect(preferenceRejectionBits(section("1", "CS", "3000", [1], 8, 9), preferences)).toBe(0);
+    expect(preferenceRejectionBits(section("2", "CS", "3000", [5], 8, 9), preferences)).toBe(filterReasonBit("prefDayOff"));
+  });
+
+  it.each([
     ["Ideally nothing before 10", "preferred"],
     ["I’d like to start after 10", "preferred"],
     ["If it's possible, after 10", "required"],
     ["I need to start after 10 if possible", "required"],
     ["prefer after 10 and ideally done by 5", "preferred"],
     ["prefer after 10 but nothing after 5", "required"],
+    ["Ideally after 10, done by 25:00", "preferred"],
+    ["Ideally after 10, after 9", "preferred"],
     ["after 10\nI'd like Fridays off", "required"],
   ] as const)("grounds strength clause by clause for %s", (description, strength) => {
     const { preferences } = interpretPreferences(description);
@@ -132,6 +157,21 @@ describe("natural language time bounds", () => {
 });
 
 describe("days off", () => {
+  it.each([
+    ["I need weekends off", "required"],
+    ["No classes on weekends", "required"],
+    ["I need the weekend free", "required"],
+    ["weekends off", "preferred"],
+  ] as const)("applies the requested strength to both weekend days in %s", (text, strength) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.daysOff).toBe(Day.sunday | Day.saturday);
+    expect(preferences.daysOffStrength).toBe(strength);
+    for (const day of [0, 6]) {
+      const reason = preferenceRejectionBits(section("1", "CS", "3000", [day], 10, 11), preferences);
+      expect(reason).toBe(strength === "required" ? filterReasonBit("prefDayOff") : 0);
+    }
+  });
+
   it("uses an explicit weekday range once without changing saved days or bands", () => {
     const base = interpretPreferences("Mondays off, prefer afternoons").preferences;
     const { preferences, draft, summary } = interpretPreferences("No classes on Fridays from 3pm to 5pm", base);
@@ -271,6 +311,7 @@ describe("class format", () => {
   });
 
   it.each(["No online or hybrid classes", "avoid virtual and hybrid", "neither remote nor hybrid",
+    "No online courses, or hybrid courses", "No online course or hybrid course",
     "No online classes, or hybrid classes", "No online sections, or hybrid sections", "I can't take online or hybrid classes",
     "without online, hybrid, or in-person classes", "I don't want online classes or hybrid sections",
     "no online classes", "avoid hybrid", "I don't want in person", "virtualization",
@@ -441,6 +482,8 @@ describe("independent wishes", () => {
   it.each([
     "No morning classes, or afternoons",
     "No morning sections, or afternoons",
+    "No morning courses, or afternoons",
+    "No morning course or afternoons",
     "I can't do mornings or afternoons",
     "I cannot do mornings or afternoons",
   ])("carries avoidance through the list in %s", (text) => {

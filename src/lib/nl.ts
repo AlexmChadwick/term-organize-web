@@ -55,7 +55,7 @@ function* cueContexts(text: string, cues: RegExp) {
   let prefix = "";
   for (const match of text.matchAll(cues)) {
     const gap = text.slice(end, match.index);
-    const connector = gap.trim().replace(/^(?:class(?:es)?|sections?)\b */, "");
+    const connector = gap.trim().replace(/^(?:class(?:es)?|sections?|courses?)\b */, "");
     if (!end || !/^(?:,|,? *(?:and|or|nor|&|\/))$/.test(connector)) {
       prefix = gap.split(/[,;.\n]|\b(?:and|or|but)\b/).at(-1)!;
     }
@@ -86,7 +86,7 @@ function readBands(text: string, draft: PreferenceDraft) {
 const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{1,2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
 const QUALIFIER = /(?:in the morning|in the afternoon|in the evening|at night)\b/;
 const BOUND_CLOCK = "(" + CLOCK.source + ")(?: (" + QUALIFIER.source + "))?";
-const NEGATED = "(?:no class(?:es)?|nothing|not|no|" + INABILITY.source + " (?:do |take |have )?class(?:es)?)";
+const NEGATED = "(?:no class(?:es)?|nothing|not|no|" + INABILITY.source + "(?: (?:do|take|have))?(?: class(?:es)?)?)";
 const START_CUE = NEGATED + " before|start(?:ing)? (?:after|at)|no earlier than|after";
 const END_CUE = NEGATED + " after|(?:done|out|home|finished|finish|end) by|no later than|before";
 
@@ -112,7 +112,9 @@ function rangeStart(first: string, last: string): string | undefined {
   return scheduleClock(first);
 }
 
-function extractBounds(text: string, draft: PreferenceDraft): string {
+type ClockLimits = Pick<PreferenceDraft, "earliestStart" | "latestEnd">;
+
+function extractBounds(text: string, draft: ClockLimits): string {
   // Consume the whole cue once so "nothing after" cannot also match "after".
   const bounds = new RegExp("\\b(?:(" + START_CUE + ")|" + END_CUE + ")\\s+" + BOUND_CLOCK, "g");
   return text.replace(bounds, (_, start: string | undefined, raw: string, qualifier?: string) => {
@@ -581,9 +583,6 @@ const GROUND_CUES = {
   breaks: ["back to back", "back-to-back", "walk", "between class", "between building", "break between", "gap", "rush", "far apart", "time to get", "travel"],
   lunch: ["lunch", "meal", " eat "],
   layout: ["few days", "fewer days", "fewest days", "spread", "evenly", "compact", "long weekend", "bunch", "pack ", "cram", "consolidat", "every day", "each day", "all week", "days a week", "days per week", "days on campus"],
-  timeLimit: ["before", "after", "earlier than", "later than", "start", "finish", "end by", "done by", "out by", "no classes", "nothing"],
-  weekday: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-  off: [" off", "free", "no class", "without class", "skip", "nothing on"],
   noClassesOn: ["no class on", "no classes on", "nothing on"],
   firm: ["must", "have to", "has to", "need to", "i need", "can't", "can’t", "cannot", "can not", "no way", "never", "always", "required", "i work", "my job", "my shift", "shifts", "only available"],
   soft: ["ideally", "prefer", "if possible", "if i can", "if it's possible", "would like", "i'd like", "i’d like", "id like", "rather", "hopefully", "try to", "nice if", "would be nice", "wish"],
@@ -596,7 +595,7 @@ function mentionsCue(text: string, cues: readonly string[]): boolean {
 function draftClauses(text: string): string[] {
   // Keep "I need" and "off" together through a coordinated list of days.
   const joinedDays = text.replace(new RegExp(DAY_LIST, "g"), (list) => list.replace(/,| and /g, " "));
-  let parts = [joinedDays];
+  let parts = [joinedDays.replace(/([ap])\.m\b/g, "$1m")];
   for (const separator of [",", ";", ".", "\n", " and ", " but "]) {
     parts = parts.flatMap((part) => part.split(separator));
   }
@@ -643,9 +642,17 @@ export function groundDraft(draft: SchedulePreferencesDraft, description: string
   if (copy.maxClassesPerDay !== limits.maxClassesPerDay) copy.maxClassesPerDay = undefined;
   if (copy.maxHoursPerDay !== limits.maxHoursPerDay) copy.maxHoursPerDay = undefined;
   const clauses = draftClauses(text);
-  const limitClauses = clauses.filter((clause) => mentionsCue(clause, GROUND_CUES.timeLimit));
+  // Follow the same first valid start and end as the reader. A day off or
+  // an ignored clock in another clause cannot make a soft limit required.
+  const clocks: ClockLimits = {};
+  const limitClauses = [];
+  for (const clause of clauses) {
+    const { earliestStart, latestEnd } = clocks;
+    extractBounds(clause, clocks);
+    if (clocks.earliestStart !== earliestStart || clocks.latestEnd !== latestEnd) limitClauses.push(clause);
+  }
   copy.timeLimitsAreFlexible = limitClauses.length > 0 && limitClauses.every((clause) => mentionsCue(clause, GROUND_CUES.soft) && !mentionsCue(clause, GROUND_CUES.firm));
-  const offClauses = clauses.filter((clause) => mentionsCue(clause, GROUND_CUES.weekday) && mentionsCue(clause, GROUND_CUES.off));
+  const offClauses = clauses.filter((clause) => requestedDaysOff(clause).length > 0);
   copy.daysOffAreRequired = offClauses.some((clause) => mentionsCue(clause, GROUND_CUES.firm) || mentionsCue(clause, GROUND_CUES.noClassesOn));
   return copy;
 }
