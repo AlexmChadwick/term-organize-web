@@ -84,6 +84,8 @@ function readBands(text: string, draft: PreferenceDraft) {
 }
 
 const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{1,2})?(?:\s*[ap]\.?m\.?)?)(?![\w:])/;
+// Take the entire candidate, even "11:345", so we can explain a rejected time.
+const CLOCK_CANDIDATE = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?\w*)(?![\w:])/;
 const QUALIFIER = /(?:in the morning|in the afternoon|in the evening|at night)\b/;
 const BOUND_CLOCK = "(" + CLOCK.source + ")(?: (" + QUALIFIER.source + "))?";
 const NEGATED = "(?:no class(?:es)?|nothing|not|no|" + INABILITY.source + "(?: (?:do|take|have))?(?: class(?:es)?)?)";
@@ -180,39 +182,54 @@ function dayNumbers(list: string): number[] {
   return [...days].sort();
 }
 
-function extractRanges(text: string, draft: PreferenceDraft): string {
-  // Capture the whole candidate, even "11:345", so validation can explain
-  // the rejected commitment. No part of a range should become another wish.
-  const candidate = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?)(?![\w:])/;
-  const range = "(" + candidate.source + ") *(?:to|-|\\u2013|until) *(" + candidate.source + ")(?: (" + QUALIFIER.source + "))?";
+interface BlockMatch {
+  offset: number;
+  block: PreferenceDraft["blockedTimes"][number];
+}
+
+function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): string {
+  const range = "(" + CLOCK_CANDIDATE.source + ") *(?:to|-|\\u2013|until) *(" + CLOCK_CANDIDATE.source + ")(?: (" + QUALIFIER.source + "))?";
   // Stop the name at a connector so "and Choir Tue 6-8pm" leaves prior wishes intact.
-  const label = /(?:my |the )?((?=[a-z])(?:(?!\b(?:and|or|nor|but)\b)[a-z0-9 ]){2,33}?) (?:is |meets |happens |on |from )?/;
-  const event = new RegExp("\\b(?:" + NEGATED + " (?:on )?|" + label.source + ")?(" + DAY_LIST + ") (?:class(?:es)? )?(?:from )?" + range, "gi");
-  return text.replace(event, (_, name, list, first, last, period) => {
+  const label = /(?:my |the )?((?=[a-z])(?:(?!\b(?:and|or|nor|but)\b)[a-z0-9' ]){2,33}?) (?:is |meets |happens |on |from )?/;
+  const unavailable = "(?:i'm |i am |i )?(?:" + NEGATED + "|unavailable|not (?:available|free))";
+  const available = /\b(?:available|free|can (?:only )?(?:take|attend|do|have))\b/i;
+  const event = new RegExp("\\b(?:(" + unavailable + ") (?:on )?|" + label.source + ")?(" + DAY_LIST + ") (?:class(?:es)? )?(?:from )?" + range, "gi");
+  return text.replace(event, (match, negative, name, list, first, last, period, offset) => {
+    // Preserve positions for the second pass over weekday exclusions.
+    const consumed = ",".padEnd(match.length);
+    if (!negative && (!name || available.test(name))) {
+      notes.push(name
+        ? "Cannot set availability for part of a day. No block was added for this request."
+        : "Skipped an unlabeled range. Name a commitment or say 'no classes' to block it.");
+      return consumed;
+    }
     const qualifier = period?.toLowerCase();
     const start = qualifier ? scheduleClock(first, qualifier) : rangeStart(first, last);
     const end = scheduleClock(last, qualifier);
-    draft.blockedTimes.push({
+    const block = {
       label: name?.trim().replace(/^(?:i have|i've got)\s+/i, "") || "No classes",
       days: dayNumbers(list),
       start: start ?? first,
       end: end ?? last,
-    });
-    return ",";
+    };
+    blocks.push({ offset, block });
+    return consumed;
   });
 }
 
-function extractExclusions(text: string, draft: PreferenceDraft): string {
+function extractExclusions(text: string, blocks: BlockMatch[], notes: string[]): string {
   // Even a missing or malformed clock belongs to the partial day. Leaving the
   // prefix in the text would turn "no classes on Friday after" into a day off.
-  const candidate = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?\w*)(?![\w:])/;
   const leading = "(?:(?:on )?" + DAY_LIST + " (?:class(?:es)? )?)?";
-  const clock = "(?: (" + candidate.source + ")(?: (" + QUALIFIER.source + "))?)?";
-  const bound = leading + "(before|after)\\b" + clock + "(?: on " + TRAILING_DAYS + ")?";
-  const pair = new RegExp("\\b(" + NEGATED + ") (" + bound + "(?:,? (?:and|or|nor) " + bound + ")?)", "g");
-  return text.replace(pair, (match, cue, limits: string) => {
-    const parts = Array.from(limits.matchAll(new RegExp(bound, "g")), ([words, side, time, period]) =>
-      ({ words, side, time, period, days: dayNumbers(words) }));
+  const clock = "(?: " + CLOCK_CANDIDATE.source + "(?: " + QUALIFIER.source + ")?)?";
+  const bound = leading + "(?:before|after)\\b" + clock + "(?: on " + TRAILING_DAYS + ")?";
+  const pair = new RegExp("\\b(" + NEGATED + ") (" + bound + ")(?:,? (?:and|or|nor) (" + bound + "))?", "g");
+  const value = new RegExp("\\b(before|after)\\b(?: (" + CLOCK_CANDIDATE.source + ")(?: (" + QUALIFIER.source + "))?)?");
+  return text.replace(pair, (match, cue, first, second, offset) => {
+    const parts = [first, second].filter(Boolean).map((words: string) => {
+      const [, side, time, period] = words.match(value)!;
+      return { words, side, time, period, days: dayNumbers(words) };
+    });
     const shared = parts.find((part) => part.days.length)?.days;
     if (!shared) {
       // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
@@ -225,15 +242,16 @@ function extractExclusions(text: string, draft: PreferenceDraft): string {
       if (!clock) {
         const names = scope.map((day) => DAY_SHORT[day]).join(", ");
         const reason = time ? "invalid time " + time : "missing time after '" + side + "'";
-        draft.notes.push(`Skipped ${names} restriction (${reason}).`);
+        notes.push(`Skipped ${names} restriction (${reason}).`);
         continue;
       }
-      draft.blockedTimes.push({
+      const block = {
         label: "No classes",
         days: scope,
         start: side === "before" ? "00:00" : clock,
         end: side === "before" ? clock : "midnight",
-      });
+      };
+      blocks.push({ offset, block });
     }
     return ",";
   });
@@ -277,8 +295,10 @@ export interface PreferenceRead {
 export function interpretPreferences(description: string, base: SchedulePreferences = emptyPreferences()): PreferenceRead & { draft: PreferenceDraft } {
   const draft = emptyDraft();
   const descriptionText = description.replace(/’/g, "'").replace(/[^\S\n]+/g, " ");
-  const remaining = extractRanges(descriptionText, draft);
-  const globalText = extractExclusions(remaining.toLowerCase(), draft);
+  const blocks: BlockMatch[] = [];
+  const remaining = extractRanges(descriptionText, blocks, draft.notes);
+  const globalText = extractExclusions(remaining.toLowerCase(), blocks, draft.notes);
+  draft.blockedTimes = blocks.sort((a, b) => a.offset - b.offset).map(({ block }) => block);
   const text = extractBounds(" " + globalText + " ", draft);
   readBands(text, draft);
   draft.daysOff = requestedDaysOff(text);

@@ -418,6 +418,36 @@ describe("blocked time feedback", () => {
   const restriction = "No classes on Fridays after 3pm";
   const fridayLecture = section("1", "CS", "3000", [5], 16, 17);
 
+  it.each([
+    "I'm available Tuesdays from 6pm to 8pm",
+    "I can take classes Tuesdays from 6pm to 8pm",
+    "I am only available on Tuesdays and Thursdays 6-8pm",
+    "I can only attend classes on Tuesdays 6-8pm",
+    "I'm free Tuesdays from 6 to 8 in the evening",
+  ])("leaves positive availability unblocked in %s", (text) => {
+    const base = interpretPreferences("Mondays off, prefer mornings, " + restriction).preferences;
+    const { preferences, draft, offers, summary } = interpretPreferences(text, base);
+    expect(preferences).toEqual(base);
+    expect(draft.blockedTimes).toEqual([]);
+    expect(offers).toEqual([]);
+    expect(summary.join(" ")).toMatch(/cannot.*availability/i);
+    expect(preferenceRejectionBits(section("1", "CS", "3000", [2], 18, 20), preferences)).toBe(0);
+  });
+
+  it("asks for clarification on an unlabeled range and still reads another wish", () => {
+    const { preferences, summary } = interpretPreferences("Tuesdays from 6pm to 8pm, Fridays off");
+    expect(preferences.blockedTimes).toEqual([]);
+    expect(preferences.daysOff).toBe(Day.friday);
+    expect(summary.join(" ")).toMatch(/commitment/);
+  });
+
+  it.each(["I can't take classes", "I'm not available", "I'm unavailable", "No classes"])(
+    "still enforces explicit unavailability with %s", (prefix) => {
+      const { preferences } = interpretPreferences(prefix + " on Tuesdays from 6pm to 8pm");
+      expect(preferences.blockedTimes).toMatchObject([{ days: Day.tuesday, start: 1080, end: 1200, strength: "required" }]);
+    },
+  );
+
   it("enforces an active Friday block through midnight and skips an equivalent duplicate", () => {
     const base = interpretPreferences(restriction).preferences;
     const { preferences, offers, summary } = interpretPreferences(restriction, base);
@@ -506,6 +536,28 @@ describe("blocked time feedback", () => {
       "Skipped invalid time range for Practice (8pm to 6pm).",
     ]);
     expect(interpretPreferences("Choir Tue 6-8pm", base).summary).toEqual(["Skipped duplicate time for Choir."]);
+  });
+
+  it("applies the eight-range cap in input order across both kinds of restriction", () => {
+    const clubs = Array.from({ length: 8 }, (_, i) => "Club" + i + " Mon 9-10am");
+    const { preferences, summary } = interpretPreferences([restriction, ...clubs].join(", "));
+    expect(preferences.blockedTimes.map((block) => block.label)).toEqual([
+      "No classes", "Club0", "Club1", "Club2", "Club3", "Club4", "Club5", "Club6",
+    ]);
+    expect(preferenceRejectionBits(fridayLecture, preferences)).toBe(filterReasonBit("blockedTime"));
+    expect(summary).toEqual(["8 blocked times", "Only the first 8 ranges were read."]);
+  });
+
+  it("preserves positions of interleaved exclusions, commitments and skipped availability", () => {
+    const text = "Choir Tuesdays 6-8pm, I'm available Wednesdays 9-10am, Work Thu 2-4pm, " +
+      restriction + ", Club Sun 9-10am, No classes on Mondays before 9am";
+    const { preferences, summary } = interpretPreferences(text);
+    expect(preferences.blockedTimes.map(({ label, days }) => [label, days])).toEqual([
+      ["Choir", Day.tuesday], ["Work", Day.thursday], ["No classes", Day.friday],
+      ["Club", Day.sunday], ["No classes", Day.monday],
+    ]);
+    expect(summary).toContain("5 blocked times");
+    expect(summary.join(" ")).toMatch(/availability/);
   });
 
   it("summarizes only the times that fit both the description and schedule caps", () => {
