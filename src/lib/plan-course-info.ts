@@ -113,7 +113,7 @@ export function factsSignature(request: CourseFactsRequest): string {
   });
 }
 
-const inflight = new Map<string, Promise<CourseFactsSnapshot>>();
+const inflight = new Map<string, { controller: AbortController; job: Promise<CourseFactsSnapshot> }>();
 const loadingIds = new Set<string>();
 
 export interface CourseFactsSnapshot {
@@ -189,8 +189,12 @@ const emptyPending = new Set<string>();
 
 /** Drops a failed answer so the next load asks Banner again. */
 export function retryCourseFacts(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
+  const signature = factsSignature(request);
+  inflight.get(signature)?.controller.abort();
+  inflight.delete(signature);
   for (const key of request.keys) {
     const id = keyId(key);
+    if (memory.attributes.get(id)?.type === "failed") memory.attributes.delete(id);
     if (memory.courses.get(id)?.kind === "failed") {
       memory.courses.delete(id);
       memory.at.delete(id);
@@ -202,15 +206,29 @@ export function retryCourseFacts(request: CourseFactsRequest): Promise<CourseFac
 export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
   const signature = factsSignature(request);
   const running = inflight.get(signature);
-  if (running) return running;
-  const job = loadCourseFactsOnce(request, signature).finally(() => {
-    inflight.delete(signature);
+  if (running) return running.job;
+  const controller = new AbortController();
+  const job = loadCourseFactsOnce(request, signature, controller.signal).finally(() => {
+    if (!controller.signal.aborted) inflight.delete(signature);
   });
-  inflight.set(signature, job);
+  inflight.set(signature, { controller, job });
   return job;
 }
 
-async function loadCourseFactsOnce(request: CourseFactsRequest, signature: string): Promise<CourseFactsSnapshot> {
+// The lookup only compares course keys, titles and equivalences. Keep imported
+// identifiers, plan names, notes and file metadata in the browser on every try.
+function lookupPlan(plan: DegreePlan | null | undefined) {
+  if (!plan) return null;
+  const courses = (rows: DegreePlan["completed"]) => rows.flatMap(({ key, title }) =>
+    key ? [{ key: { subject: key.subject, number: key.number }, title }] : []);
+  return {
+    completed: courses(plan.completed),
+    terms: plan.terms.map((term) => ({ courses: courses(term.courses) })),
+    courseEquivalences: plan.courseEquivalences.map(({ course, countsAs }) => ({ course, countsAs })),
+  };
+}
+
+async function loadCourseFactsOnce(request: CourseFactsRequest, signature: string, signal: AbortSignal): Promise<CourseFactsSnapshot> {
   const now = Date.now();
   const missing = request.keys.filter((key) => needsCourse(keyId(key), now));
   const suggestionsFresh = !request.suggest || request.keys.every((key) => memory.suggestionSignature.get(keyId(key)) === signature);
@@ -221,13 +239,14 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
   notify();
   try {
     const res = await fetch("/api/banner/course-info", {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         keys: request.keys.map((key) => ({ subject: key.subject, number: key.number })),
         attributes: request.attributes,
         suggest: request.suggest,
-        plan: request.plan ?? null,
+        plan: lookupPlan(request.plan),
         catalogTitles: request.catalogTitles ?? {},
         alsoComparing: (request.alsoComparing ?? []).map((key) => ({ subject: key.subject, number: key.number })),
       }),
@@ -239,10 +258,20 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
       equivalences?: CourseKey[][];
       suggestions?: { id: string; suggestions: EquivalenceSuggestion[] }[];
     };
+    if (signal.aborted) return snapshotCourseFacts();
     const stamp = Date.now();
+    const answered = new Set<string>();
     for (const course of body.courses ?? []) {
+      if (!["found", "notFound", "failed"].includes(course.kind) || (course.kind === "found" && !course.info)) continue;
+      answered.add(course.id);
       memory.courses.set(course.id, { kind: course.kind, info: course.info });
       memory.at.set(course.id, stamp);
+    }
+    for (const key of missing) {
+      const id = keyId(key);
+      if (answered.has(id)) continue;
+      memory.courses.set(id, { kind: "failed" });
+      memory.at.set(id, stamp);
     }
     if (request.attributes) {
       for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
@@ -257,6 +286,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
       }
     }
   } catch {
+    if (signal.aborted) return snapshotCourseFacts();
     const stamp = Date.now();
     for (const key of missing) {
       const id = keyId(key);
@@ -264,7 +294,9 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
       memory.at.set(id, stamp);
     }
   } finally {
-    for (const key of request.keys) loadingIds.delete(keyId(key));
+    if (!signal.aborted) {
+      for (const key of request.keys) loadingIds.delete(keyId(key));
+    }
   }
   notify();
   return snapshotCourseFacts();
