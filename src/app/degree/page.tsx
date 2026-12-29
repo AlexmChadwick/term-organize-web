@@ -6,6 +6,7 @@ import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
+import { RequestNotice } from "@/components/request-notice";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -18,14 +19,16 @@ import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, du
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
-import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
+import { promptsForPlan, retryCourseFacts, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
+
+type CatalogAction = "years" | "programs" | CatalogProgram;
 
 export default function DegreePage() {
   const { user, updateUser, index, termCode } = useApp();
@@ -35,7 +38,81 @@ export default function DegreePage() {
   const [programs, setPrograms] = useState<CatalogProgram[]>([]);
   const [editions, setEditions] = useState(estimatedEditions());
   const [programQuery, setProgramQuery] = useState("");
-  const [loading, setLoading] = useState<string | null>(null);
+  const [request, setRequest] = useState<{ action: CatalogAction; message: string; pending: boolean } | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setRequest(null);
+    return () => activeRequest.current?.abort();
+  }, [plan?.id, plan?.catalogYear]);
+
+  async function loadRequirements(action: CatalogAction, retry = false) {
+    if (typeof action === "object" && !plan) {
+      setNotice("Start a degree plan before choosing a program.");
+      return;
+    }
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const { signal } = controller;
+    const name = action === "years" ? "catalog years" : action === "programs" ? "programs" : action.title;
+    const message = typeof action === "object" ? `Reading ${name}…` : `Loading ${name}…`;
+    setRequest({ action, message, pending: true });
+
+    async function readPage(url: string) {
+      const params = new URLSearchParams({ url });
+      if (retry) params.set("retry", "1");
+      const res = await fetch(`/api/catalog-site?${params}`, { signal });
+      if (!res.ok) throw new Error("Catalog site unavailable");
+      const html = await res.text();
+      signal.throwIfAborted();
+      return html;
+    }
+
+    let failure = `The academic catalog couldn't load ${name}. Check your connection and retry.`;
+    try {
+      const year: CatalogYear = { startYear: plan?.catalogYear ?? editions.current.startYear };
+      const base = year.startYear === editions.current.startYear ? "https://catalog.northeastern.edu/" : `https://catalog.northeastern.edu/archive/${year.startYear}-${year.startYear + 1}/`;
+      if (action === "years") {
+        const html = await readPage("https://catalog.northeastern.edu/");
+        const current = currentEdition(html);
+        const archived = archivedEditions(html);
+        if (!current && !archived.length) {
+          failure = "The academic catalog returned no years. You can keep using the estimated years.";
+          throw new Error(failure);
+        }
+        setEditions({ current: current ?? estimatedEditions().current, archived, fetchedAt: Date.now(), isEstimated: !current || !archived.length });
+      } else if (action === "programs") {
+        const items = programsFromIndex(await readPage(new URL("azindex/", base).toString()));
+        if (!items.length) {
+          failure = "The academic catalog returned no programs. Retry or choose another catalog year.";
+          throw new Error(failure);
+        }
+        setPrograms(items);
+      } else if (plan) {
+        const html = await readPage(programURL(base, action.path));
+        const parsed = parseProgramPage(html, year, action);
+        if (!parsed) {
+          failure = "This program page has no course requirements. Retry or choose another program.";
+          throw new Error(failure);
+        }
+        const link = universitywideLink(html);
+        if (link) parsed.universitywide = parseUniversitywide(await readPage(programURL(base, link)));
+        setRequirements(parsed);
+        // Preserve edits made while a slow program page was loading.
+        updateUser((prev) => ({
+          ...prev,
+          degreePlans: prev.degreePlans.map((item) => item.id === plan.id ? {
+            ...item, catalogYear: year.startYear, catalogProgramPath: action.path,
+            catalogProgramTitle: action.title, program: item.program || action.title, updatedAt: Date.now(),
+          } : item),
+        }));
+      }
+      setRequest(null);
+    } catch {
+      if (!signal.aborted) setRequest({ action, message: failure, pending: false });
+    }
+  }
 
   function save(next: DegreePlan) {
     updateUser((prev) => ({
@@ -112,6 +189,11 @@ export default function DegreePage() {
     return { keys: listed, attributes: false, suggest: true, plan, catalogTitles: requirements?.courseTitles ?? {}, alsoComparing };
   }, [plan, listed, requirements, alsoComparing]);
   const extra = useCourseFacts(listedRequest);
+  const lookups = [coreRequest, listedRequest].filter((item) => item !== null);
+  const factsFailed = lookups.some((item) => item.keys.some((key) =>
+    core.state(key) === "failed" || (item.attributes && core.attribute(key)?.type === "failed")));
+  const factsLoading = lookups.some((item) => item.keys.some((key) =>
+    core.state(key) === "unknown" || core.state(key) === "loading"));
   const prompts = useMemo(() => {
     if (!plan) return null;
     return promptsForPlan({
@@ -174,7 +256,16 @@ export default function DegreePage() {
           </label>
         </div>
       </header>
-      {notice ? <p className="text-sm text-muted">{notice}</p> : null}
+      {notice ? <p role="status" className="text-sm text-muted">{notice}</p> : null}
+      {factsFailed || factsLoading ? (
+        <RequestNotice
+          pending={!factsFailed}
+          background
+          message={factsFailed ? "Banner couldn't check all courses. Prerequisites and degree requirements may be incomplete." : "Checking plan courses with Banner..."}
+          label="Retry plan courses"
+          retry={() => lookups.forEach((item) => void retryCourseFacts(item))}
+        />
+      ) : null}
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (
@@ -242,46 +333,17 @@ export default function DegreePage() {
       <section className="card grid gap-3 p-5">
         <h2 className="text-xl font-semibold">Requirements</h2>
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="ghost"
-            type="button"
-            onClick={() => {
-              setLoading("Loading catalog years…");
-              void fetch("/api/catalog-site?url=" + encodeURIComponent("https://catalog.northeastern.edu/"))
-                .then(async (res) => {
-                  const html = await res.text();
-                  if (!res.ok) throw new Error("The catalog site did not respond.");
-                  const current = currentEdition(html) ?? estimatedEditions().current;
-                  const archived = archivedEditions(html);
-                  setEditions({ current, archived, fetchedAt: Date.now(), isEstimated: archived.length === 0 });
-                  setLoading(null);
-                })
-                .catch((error: Error) => setLoading(error.message));
-            }}
-          >
-            Load catalog years
-          </Button>
-          <Button
-            variant="ghost"
-            type="button"
-            onClick={() => {
-              const year = plan?.catalogYear ? { startYear: plan.catalogYear } : editions.current;
-              const base = year.startYear === editions.current.startYear ? "https://catalog.northeastern.edu/" : `https://catalog.northeastern.edu/archive/${year.startYear}-${year.startYear + 1}/`;
-              setLoading("Loading programs…");
-              void fetch("/api/catalog-site?url=" + encodeURIComponent(new URL("azindex/", base).toString()))
-                .then(async (res) => {
-                  const html = await res.text();
-                  if (!res.ok) throw new Error("Could not read the program index.");
-                  setPrograms(programsFromIndex(html));
-                  setLoading(null);
-                })
-                .catch((error: Error) => setLoading(error.message));
-            }}
-          >
-            Load programs
-          </Button>
+          <Button variant="ghost" type="button" onClick={() => void loadRequirements("years")}>Load catalog years</Button>
+          <Button variant="ghost" type="button" onClick={() => void loadRequirements("programs")}>Load programs</Button>
         </div>
-        {loading ? <p className="text-sm text-muted">{loading}</p> : null}
+        {request ? (
+          <RequestNotice
+            pending={request.pending}
+            message={request.message}
+            label="Retry academic catalog"
+            retry={() => void loadRequirements(request.action, true)}
+          />
+        ) : null}
         <label className="label">
           Catalog year
           <Select
@@ -306,33 +368,7 @@ export default function DegreePage() {
                 <button
                   className="w-full rounded-lg px-2 py-1 text-left hover:bg-surface-2"
                   type="button"
-                  onClick={() => {
-                    if (!plan) {
-                      setNotice("Start a degree plan before choosing a program.");
-                      return;
-                    }
-                    const year: CatalogYear = { startYear: plan.catalogYear ?? editions.current.startYear };
-                    const base = year.startYear === editions.current.startYear ? "https://catalog.northeastern.edu/" : `https://catalog.northeastern.edu/archive/${year.startYear}-${year.startYear + 1}/`;
-                    const url = programURL(base, program.path);
-                    setLoading(`Reading ${program.title}…`);
-                    void fetch("/api/catalog-site?url=" + encodeURIComponent(url))
-                      .then(async (res) => {
-                        const html = await res.text();
-                        if (!res.ok) throw new Error("Could not read that program page.");
-                        const parsed = parseProgramPage(html, year, program);
-                        if (!parsed) throw new Error("That page has no course-list tables.");
-                        const link = universitywideLink(html);
-                        if (link) {
-                          const wide = programURL(base, link);
-                          const wideRes = await fetch("/api/catalog-site?url=" + encodeURIComponent(wide));
-                          if (wideRes.ok) parsed.universitywide = parseUniversitywide(await wideRes.text());
-                        }
-                        setRequirements(parsed);
-                        save({ ...plan, catalogYear: year.startYear, catalogProgramPath: program.path, catalogProgramTitle: program.title, program: plan.program || program.title });
-                        setLoading(null);
-                      })
-                      .catch((error: Error) => setLoading(error.message));
-                  }}
+                  onClick={() => void loadRequirements(program)}
                 >
                   {program.title}
                 </button>

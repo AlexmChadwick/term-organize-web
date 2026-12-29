@@ -36,7 +36,7 @@ export interface MoveOption {
 
 const historyCache = new Map<string, { at: number; history: OfferingHistory }>();
 
-export async function fetchOfferingHistory(keys: readonly CourseKey[]): Promise<OfferingHistory> {
+export async function fetchOfferingHistory(keys: readonly CourseKey[], signal?: AbortSignal): Promise<OfferingHistory> {
   const ids = [...new Set(keys.map((key) => keyId(key)))].sort();
   if (!ids.length) return OfferingHistory.empty();
   const cacheKey = ids.join("|");
@@ -44,13 +44,14 @@ export async function fetchOfferingHistory(keys: readonly CourseKey[]): Promise<
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.history;
   try {
     const res = await fetch("/api/banner/offerings", {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ keys: ids }),
     });
     if (!res.ok) return OfferingHistory.empty();
     const history = OfferingHistory.fromJSON(await res.json());
-    historyCache.set(cacheKey, { at: Date.now(), history });
+    if (history.checkedTerms.length) historyCache.set(cacheKey, { at: Date.now(), history });
     return history;
   } catch {
     return OfferingHistory.empty();
@@ -91,6 +92,7 @@ export async function loadSemesterMoves(options: {
   plan: DegreePlan;
   termID: string;
   blocking: readonly CourseKey[];
+  signal?: AbortSignal;
   prerequisites: PrerequisiteLookup | Promise<PrerequisiteLookup>;
   equivalences?: CourseEquivalences | Promise<CourseEquivalences>;
 }): Promise<{ options: MoveOption[]; historyKnown: boolean }> {
@@ -103,7 +105,7 @@ export async function loadSemesterMoves(options: {
   const candidates = options.blocking.filter((key) => inSemester.has(keyId(key)));
   if (!candidates.length) return { options: [], historyKnown: true };
 
-  const historyPromise = fetchOfferingHistory(candidates);
+  const historyPromise = fetchOfferingHistory(candidates, options.signal);
   const [prerequisites, equivalences, historyStart] = await Promise.all([
     Promise.resolve(options.prerequisites),
     Promise.resolve(options.equivalences ?? CourseEquivalences.none()),
@@ -123,7 +125,7 @@ export async function loadSemesterMoves(options: {
   let found = ask(history);
   if (found.some((suggestion) => suggestion.moves.length === 1)) found = found.filter((suggestion) => suggestion.moves.length === 1);
   else if (later.length) {
-    history = history.merging(await fetchOfferingHistory(later));
+    history = history.merging(await fetchOfferingHistory(later, options.signal));
     found = ask(history);
   }
   return { options: found.map((suggestion) => optionFrom(suggestion, origin.id)), historyKnown: history.checkedTerms.length > 0 };
