@@ -23,6 +23,8 @@ describe("Unicode degree PDF", () => {
       "CS 9010 (4 Hours) مُدَرِّس",
       "CS 9020 (4 Hours) Plan العربية",
       "CS 9030 (4 Hours) Test 👩🏻‍💻 🇨🇦",
+      "CS 9040 (4 Hours) العربية Plan",
+      "CS 9050 (4 Hours) Test שלום Inter",
     ].join("\n")).plan;
     const pdf = await renderDegreePlanPDF(plan, new Date(), true);
     const text = await textFromPDF(pdf);

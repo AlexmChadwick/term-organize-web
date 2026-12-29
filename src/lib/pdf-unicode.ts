@@ -102,9 +102,11 @@ export async function drawUnicodeField(page: PDFPage, text: string, x: number, y
     const i = boundary.index + boundary[0].length;
     if (i < text.length && levels[i]! % 2 === levels[start]! % 2) continue;
     const run = text.slice(start, i);
-    const width = ctx.measureText(run).width * scale;
-    if (run.trim()) selectableText(page, run.trim(), x, y, Math.max(1, width));
-    x += width;
+    // Leave a physical gap for the space between runs. External extractors
+    // otherwise join the surrounding words when the writing direction changes.
+    const word = run.trimEnd();
+    if (word) selectableText(page, word, x, y, Math.max(1, ctx.measureText(word).width * scale));
+    x += ctx.measureText(run).width * scale;
     start = i;
   }
 }
