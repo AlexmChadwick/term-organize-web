@@ -88,7 +88,8 @@ const CLOCK = /(?:noon|midnight|\d{1,4}(?::\d{1,2})?(?:\s*[ap]\.?m\.?)?)(?![\w:]
 const CLOCK_CANDIDATE = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?\w*)(?![\w:])/;
 const QUALIFIER = /(?:in the morning|in the afternoon|in the evening|at night)\b/;
 const BOUND_CLOCK = "(" + CLOCK.source + ")(?: (" + QUALIFIER.source + "))?";
-const NEGATED = "(?:no class(?:es)?|nothing|not|no|" + INABILITY.source + "(?: (?:do|take|have))?(?: class(?:es)?)?)";
+const CLASS_NOUN = "(?:class(?:es)?|sections?|courses?)";
+const NEGATED = "(?:no (?:any |a )?" + CLASS_NOUN + "|nothing|not|no|" + INABILITY.source + "(?: (?:do|take|have|attend))?(?: (?:any |a )?" + CLASS_NOUN + ")?)";
 const START_CUE = NEGATED + " before|start(?:ing)? (?:after|at)|no earlier than|after";
 const END_CUE = NEGATED + " after|(?:done|out|home|finished|finish|end) by|no later than|before";
 

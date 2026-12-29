@@ -19,6 +19,8 @@ describe("natural language time bounds", () => {
     "no classes before", "nothing before", "not before", "start after", "starting at",
     "no earlier than", "after", "I can’t do classes before", "I cannot do classes before",
     "I can't take classes before", "I can't have classes before",
+    "I can't attend before", "I can't do courses before", "I can't take any classes before",
+    "I can't take a class before", "no courses before", "no sections before",
   ])("reads %s as only a start", (cue) => {
     const { preferences, draft, summary } = interpretPreferences(cue + " 10 AM");
     expect(preferences.earliestStart).toEqual({ minutes: 600, strength: "required" });
@@ -32,6 +34,8 @@ describe("natural language time bounds", () => {
     "nothing after", "no classes after", "not after", "no later than", "before",
     "I can't do classes after", "I can’t do classes after", "I cannot do classes after",
     "I can't take classes after", "I can't have classes after",
+    "I can't attend after", "I can't do courses after", "I can't take any classes after",
+    "no courses after", "no sections after",
     "done by", "out by", "home by", "finish by", "finished by", "end by",
   ])("reads %s as only an end", (cue) => {
     const { preferences, draft, summary } = interpretPreferences(cue + " 5pm");
@@ -60,6 +64,20 @@ describe("natural language time bounds", () => {
     expect(preferences.earliestStart?.minutes).toBe(start);
     expect(preferences.latestEnd?.minutes).toBe(end);
     expect(preferences.timeOfDay).toEqual({});
+  });
+
+  it.each([
+    ["I can't attend after 5pm", "latestEnd", 1020],
+    ["I can't do courses after 5pm", "latestEnd", 1020],
+    ["I can't take any classes after 5pm", "latestEnd", 1020],
+    ["No courses before 9am", "earliestStart", 540],
+    ["No sections before 9am", "earliestStart", 540],
+  ] as const)("keeps only the intended bound in %s", (text, field, minutes) => {
+    const { preferences, draft } = interpretPreferences(text);
+    expect(preferences[field]?.minutes).toBe(minutes);
+    const other = field === "earliestStart" ? "latestEnd" : "earliestStart";
+    expect(preferences[other]).toBeFalsy();
+    expect(draft[other]).toBeUndefined();
   });
 
   it.each(["25", "13pm", "0am", "24:01", "9:60", "9:345", "1260", "12345", "10abc", "soon"])(
