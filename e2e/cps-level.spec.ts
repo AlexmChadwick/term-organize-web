@@ -198,3 +198,89 @@ test("switching terms on a section follows the course and never reuses its CRN",
   await expect(page.getByRole("link", { name: "34087", exact: true })).toBeVisible();
   await expect(picker).toHaveValue("202710");
 });
+
+for (const first of ["empty refresh", "IndexedDB"]) {
+  test(`a direct course URL keeps cached sections when ${first} arrives first`, async ({ page }) => {
+    await page.route("**/seed", (route) => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+    await page.goto("/seed");
+    await page.evaluate((catalog) => new Promise<void>((resolve, reject) => {
+      const open = indexedDB.open("term-organize", 1);
+      open.onupgradeneeded = () => open.result.createObjectStore("catalogs");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const tx = open.result.transaction("catalogs", "readwrite");
+        tx.objectStore("catalogs").put(catalog, catalog.term.code);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      };
+    }), cpsCatalog());
+    await mockTermSwitch(page, cpsCatalog());
+    await page.route("**/api/catalog/202710", (route) => route.fulfill({ status: 404, json: {} }));
+
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    if (first === "empty refresh") {
+      // Delay the real database connection until the empty response renders.
+      await page.exposeFunction("waitForCatalog", () => gate);
+      await page.addInitScript(() => {
+        const open = indexedDB.open.bind(indexedDB);
+        indexedDB.open = (name, version) => {
+          const request = open(name, version);
+          if (name === "term-organize") request.addEventListener("success", async (event) => {
+            event.stopImmediatePropagation();
+            await (window as Window & typeof globalThis & { waitForCatalog(): Promise<void> }).waitForCatalog();
+            request.onsuccess?.call(request, event);
+          });
+          return request;
+        };
+      });
+    }
+    await page.route("**/api/banner/course?*", async (route) => {
+      if (first === "IndexedDB") await gate;
+      await route.fulfill({ json: { sections: [], coursePatch: {} } });
+    });
+    const response = page.waitForResponse("**/api/banner/course?*");
+    await page.goto("/course/202710/ITC/1000");
+    const grid = page.getByRole("grid", { name: "Sections" });
+    if (first === "IndexedDB") {
+      await expect(grid).toContainText("34087");
+    } else {
+      await response;
+      await expect(page.getByText("Looking up ITC 1000…")).toBeVisible();
+    }
+    release();
+    await response;
+    await expect(page.getByText("Banner returned no sections. Showing the last known sections.")).toBeVisible();
+    await expect(grid).toContainText("34087");
+    await expect(grid).toContainText("5 of 20 open");
+    await expect(grid).toContainText(CPS_NOTE);
+    await expect(page.getByText("Seats refreshed from Banner.")).toHaveCount(0);
+  });
+}
+
+test("a delayed detail pass keeps live seats in the shared index", async ({ page }) => {
+  const catalog = cpsCatalog();
+  const section = catalog.sections[0]!;
+  section.seatsRemaining = 0;
+  catalog.courses[0]!.detailsLoaded = false;
+  await mockTermSwitch(page, catalog);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/catalog/202710/details", async (route) => {
+    await gate;
+    const updated = structuredClone(catalog);
+    Object.assign(updated.courses[0]!, { description: "Description from the detail pass", detailsLoaded: true });
+    await route.fulfill({ json: { catalog: updated, remaining: 0, filled: 1 } });
+  });
+  await page.route("**/api/banner/course?*", async (route) => {
+    await page.getByRole("grid", { name: "Sections" }).getByText("Full").waitFor();
+    await route.fulfill({ json: { sections: [{ ...section, seatsRemaining: 3 }], coursePatch: {} } });
+  });
+  await page.goto("/course/202710/ITC/1000");
+  await expect(page.getByText("3 of 20 open")).toBeVisible();
+  release();
+  await expect(page.getByText("Description from the detail pass")).toBeVisible();
+  await page.getByRole("link", { name: "34087" }).press("Enter");
+  await expect(page).toHaveURL(/\/section\/202710\/34087$/);
+  await expect(page.getByText("3 of 20 open")).toBeVisible();
+});

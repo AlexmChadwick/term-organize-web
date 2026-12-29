@@ -5,6 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 import { missingDetails } from "./app-state";
+import { CatalogIndex } from "./catalog-index";
 import type { Course, CourseSection, TermCatalog } from "./models";
 
 function course(detailsLoaded: boolean): Course {
@@ -75,5 +76,32 @@ describe("missingDetails", () => {
 
   it("is true for bundled catalogs whose sections still have unknown restrictions", () => {
     expect(missingDetails(catalog([course(true)], [section(null)]))).toBe(true);
+  });
+});
+
+describe("detail snapshots after a live refresh", () => {
+  it("keeps refreshed rows, stats and credits across stalled passes and updates to another course", () => {
+    const other = { ...course(false), number: "2000" };
+    const first = { ...section(null), seatsRemaining: 0 };
+    const second = { ...section([]), number: "2000", crn: "90002" };
+    const snapshot = catalog([course(true), other], [first, second]);
+    const live = CatalogIndex.build(snapshot).withLiveCourse(first, { minCredits: 2 }, [
+      { ...first, seatsRemaining: 3 }, { ...first, crn: "90003", seatsRemaining: 5 },
+    ]);
+    const completed = structuredClone(snapshot);
+    Object.assign(completed.courses[1]!, { description: "Fresh", detailsLoaded: true });
+    completed.sections[0]!.restrictions = [];
+    const stalled = live.withSnapshot(snapshot);
+    const next = stalled.withSnapshot(completed);
+    for (const index of [stalled, next]) {
+      expect(index.sectionByCRN(first.crn)?.seatsRemaining).toBe(3);
+      expect(index.stats(first)).toMatchObject({ seatsRemaining: 8, openSectionCount: 2 });
+      expect(index.course(first)?.minCredits).toBe(2);
+    }
+    expect(next.sectionByCRN(first.crn)?.restrictions).toEqual([]);
+    expect(next.course(other)?.description).toBe("Fresh");
+    expect(snapshot.sections[0]?.seatsRemaining).toBe(0);
+    expect(next.withSnapshot({ ...snapshot, sectionsUpdatedAt: 1 }).stats(first).seatsRemaining).toBe(0);
+    expect(next.withSnapshot({ ...snapshot, term: { code: "202735", bannerDescription: "Spring" } }).stats(first).seatsRemaining).toBe(0);
   });
 });

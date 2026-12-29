@@ -195,6 +195,7 @@ function normalizedCourse(course: Course, lookup: ReturnType<typeof subjectLooku
 
 export class CatalogIndex {
   readonly catalog: TermCatalog;
+  private livePatches = new Map<string, Partial<Course>>();
   readonly coursesByKey = new Map<string, Course>();
   readonly sectionsByCourse = new Map<string, CourseSection[]>();
   readonly sectionsByCRN = new Map<string, CourseSection>();
@@ -348,19 +349,43 @@ export class CatalogIndex {
     return Object.assign(index, { campusNames, classTypes, activeSubjects: active, instructors, buildings, documents });
   }
 
-  replaceCourse(key: CourseKey, course: Course | null, sections: CourseSection[]): CatalogIndex {
-    const catalog: TermCatalog = structuredClone(this.catalog);
-    catalog.sections = catalog.sections.filter((s) => !sameKey(sectionKey(s), key));
-    catalog.sections.push(...sections);
-    if (course) {
-      const i = catalog.courses.findIndex((c) => sameKey(courseKeyOf(c), key));
-      if (i >= 0) catalog.courses[i] = course;
-      else {
-        catalog.courses.push(course);
-        catalog.courses.sort((a, b) => compareCourseKeys(courseKeyOf(a), courseKeyOf(b)));
+  withLiveCourse(key: CourseKey, patch: Partial<Course>, sections: CourseSection[]): CatalogIndex {
+    const id = keyId(key);
+    const next = CatalogIndex.build({
+      ...this.catalog,
+      courses: this.courses.map((course) => sameKey(course, key) ? { ...course, ...patch } : course),
+      sections: [...this.catalog.sections.filter((s) => !sameKey(s, key)), ...sections],
+    });
+    next.livePatches = new Map(this.livePatches).set(id, { ...this.livePatches.get(id), ...patch });
+    return next;
+  }
+
+  /** Detail passes carry the seats from the original scrape. Keep live rows,
+   * including additions and pinned sections, until a new section scrape. */
+  withSnapshot(snapshot: TermCatalog): CatalogIndex {
+    if (!this.livePatches.size || snapshot.term.code !== this.catalog.term.code ||
+        snapshot.sectionsUpdatedAt !== this.catalog.sectionsUpdatedAt) return CatalogIndex.build(snapshot);
+    const details = new Map(snapshot.sections.map((section) => [section.crn, section]));
+    const sections = snapshot.sections.filter((s) => !this.livePatches.has(keyId(s)));
+    for (const id of this.livePatches.keys()) {
+      for (const live of this.sectionsByCourse.get(id) ?? []) {
+        const row = details.get(live.crn);
+        if (row && !sameKey(row, live)) continue;
+        sections.push(row ? {
+          ...live,
+          description: row.description ?? live.description,
+          prereqs: row.prereqs,
+          coreqs: row.coreqs,
+          restrictions: row.restrictions ?? live.restrictions,
+          restrictionsPending: row.restrictionsPending,
+          pendingDetails: row.pendingDetails,
+        } : live);
       }
     }
-    return CatalogIndex.build(catalog);
+    const courses = snapshot.courses.map((course) => ({ ...course, ...this.livePatches.get(keyId(course)) }));
+    const next = CatalogIndex.build({ ...snapshot, courses, sections });
+    next.livePatches = this.livePatches;
+    return next;
   }
 }
 
