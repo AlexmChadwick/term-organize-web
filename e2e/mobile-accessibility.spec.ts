@@ -56,6 +56,9 @@ test("soft and ghost buttons with aria-disabled match native disabled buttons", 
 test("skip navigation and reach seat alerts from the keyboard", async ({ page, isMobile }) => {
   await page.goto("/settings");
   await expectLayoutFits(page);
+  const home = page.getByRole("link", { name: "Term Organize home", exact: true });
+  if (!isMobile) await expect(home).toHaveText("Term Organize", { useInnerText: true });
+  await expect(page.getByRole("contentinfo")).toContainText("Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to content" })).toBeFocused();
   await page.keyboard.press("Enter");

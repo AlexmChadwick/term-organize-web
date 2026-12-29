@@ -125,6 +125,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 13px;
   font-weight: 750;
 }
+.mark::before { content: "T"; }
 
 .main {
   width: min(1120px, calc(100% - 32px));

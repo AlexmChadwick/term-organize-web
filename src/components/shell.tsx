@@ -31,7 +31,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="topbar">
         <Link href="/" className="wordmark" aria-label="Term Organize home">
-          <span className="mark" aria-hidden="true">T</span>
+          <span className="mark" aria-hidden="true" />
           <span>Term Organize</span>
         </Link>
         <nav className="nav-links" aria-label="Primary">
@@ -75,7 +75,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </Link>
       </nav>
       <main id="main" tabIndex={-1} className="main">{children}</main>
-      <p className="footer-note">
+      <footer className="footer-note">
         {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
         {index ? ` · ${index.courses.length.toLocaleString()} courses in this snapshot` : ""}.{" "}
         <Link href="/legal" className="underline">
@@ -85,7 +85,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <a className="underline" href={SOURCE_URL}>
           Source code
         </a>
-      </p>
+      </footer>
     </div>
   );
 }
