@@ -531,7 +531,7 @@ export default function SchedulePage() {
             </div>
             <ScheduleSurveyExtras
               prefs={prefs}
-              credits={schedulePreferencesContext(active ?? { courses: [] }, index)}
+              credits={schedulePreferencesContext(active ?? { courses: [], selectedCRNs: [] }, index)}
               onChange={(preferences) => updatePlan(current().id, (item) => ({ ...item, preferences }))}
             />
             <label className="label flex-row items-center gap-2">

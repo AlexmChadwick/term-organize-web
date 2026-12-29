@@ -36,10 +36,10 @@ import {
   type ScheduleRelaxation,
 } from "@/lib/schedule/generator";
 import { sectionIsFull } from "@/lib/schedule/preference-rules";
-import { canPlacePlanCourse, removePlanEntry, sectionComponent } from "@/lib/schedule/pins";
+import { canPlacePlanCourse, removePlanEntry, resolvePlanSections } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
-import { scheduleCreditChoice } from "@/lib/variable-credits";
+import type { scheduleCreditChoice } from "@/lib/variable-credits";
 
 const APOSTROPHE = "\u2019";
 const DOT = "\u00b7";
@@ -148,53 +148,18 @@ export class ResolvedPlan {
   constructor(plan: SchedulePlan, index: CatalogIndex | null) {
     this.plan = plan;
     this.hasCatalog = index != null;
-    const bySection = new Map<string, CourseSection>();
-    if (index) {
-      for (const crn of plan.selectedCRNs) {
-        const section = index.sectionByCRN(crn);
-        if (section) bySection.set(crn, section);
-      }
-    }
-    // Only an explicit, matching pin can claim a reserved CRN, even if its
-    // new course appears before the row that originally pinned it.
-    const reserved = new Set<string>();
-    this.reassignedPins = [];
-    for (const { key, pinnedCRN } of plan.courses) {
-      if (!pinnedCRN) continue;
-      reserved.add(pinnedCRN);
-      const section = index?.sectionByCRN(pinnedCRN);
-      if (section && !sameKey(section, key)) this.reassignedPins.push({ key, section });
-    }
-    const claimed = new Set<string>();
+    const selections = resolvePlanSections(plan, index);
+    this.reassignedPins = selections.reassignedPins;
+    this.unlistedCRNs = selections.unlistedCRNs;
+    this.orphanedCRNs = selections.orphanedCRNs;
     const entries: ResolvedEntry[] = [];
-    for (const planCourse of plan.courses) {
+    for (const row of selections.rows) {
+      const { planCourse, course, selected } = row;
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const hasSibling = plan.courses.some((course) => course !== planCourse && sameKey(course.key, planCourse.key));
-      const pin = planCourse.pinnedCRN ? bySection.get(planCourse.pinnedCRN) : undefined;
-      const selected: CourseSection[] = [];
-      if (pin && sameKey(pin, planCourse.key) && !claimed.has(pin.crn)) {
-        selected.push(pin);
-        claimed.add(pin.crn);
-      }
-      // A saved lab can accompany a lecture. Another lecture needs its own row.
-      if (!hasSibling || !selected.length) {
-        for (const section of bySection.values()) {
-          if (reserved.has(section.crn) || claimed.has(section.crn) || !sameKey(section, planCourse.key)) continue;
-          if (selected.some((other) => sectionComponent(other) === sectionComponent(section))) continue;
-          selected.push(section);
-          claimed.add(section.crn);
-        }
-      }
-      const course = index?.course(planCourse.key) ?? null;
-      const pinnedSection = all.find((section) => section.crn === planCourse.pinnedCRN);
       const catalogAvailable = index != null;
       entries.push({
-        planCourse,
-        course,
-        pinnedSection,
-        creditChoice: course ? scheduleCreditChoice(planCourse.credits, course, pinnedSection) : null,
+        ...row,
         allSections: all,
-        selected,
         catalogAvailable,
         key: planCourse.key,
         isMissing: catalogAvailable && course == null && all.length === 0,
@@ -204,9 +169,6 @@ export class ResolvedPlan {
       });
     }
     this.entries = entries;
-    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn));
-    this.unlistedCRNs = unclaimed.filter((crn) => !bySection.has(crn));
-    this.orphanedCRNs = unclaimed.filter((crn) => bySection.has(crn));
     const sections = entries.flatMap((entry) => entry.selected);
     this.selectedSections = sections;
     this.conflicts = conflictsAmong(sections);

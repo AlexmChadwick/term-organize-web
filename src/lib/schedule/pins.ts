@@ -6,10 +6,12 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import type { CatalogIndex } from "@/lib/catalog-index";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { keyId, sameKey } from "@/lib/models";
 import type { PlanCourse, SchedulePlan } from "@/lib/user";
 import { nextColorIndex } from "@/lib/user";
+import { scheduleCreditChoice } from "@/lib/variable-credits";
 
 export function sectionIdentity(termCode: string, crn: string): string {
   return `${termCode}:${crn}`;
@@ -55,6 +57,61 @@ export function sectionComponent(section: Pick<CourseSection, "classType">) {
     default:
       return "primary";
   }
+}
+
+/** Use the same active section for the editor, exports and preference survey.
+ * A generated selection affects this week without pinning the next search. */
+export function resolvePlanSections(
+  plan: Pick<SchedulePlan, "courses" | "selectedCRNs">,
+  index: Pick<CatalogIndex, "sectionByCRN" | "course"> | null,
+) {
+  const bySection = new Map<string, CourseSection>();
+  if (index) {
+    for (const crn of plan.selectedCRNs) {
+      const section = index.sectionByCRN(crn);
+      if (section) bySection.set(crn, section);
+    }
+  }
+  // Only an explicit, matching pin can claim a reserved CRN, even if its
+  // new course appears before the row that originally pinned it.
+  const reserved = new Set<string>();
+  const reassignedPins: { key: CourseKey; section: CourseSection }[] = [];
+  for (const { key, pinnedCRN } of plan.courses) {
+    if (!pinnedCRN) continue;
+    reserved.add(pinnedCRN);
+    const section = index?.sectionByCRN(pinnedCRN);
+    if (section && !sameKey(section, key)) reassignedPins.push({ key, section });
+  }
+  const claimed = new Set<string>();
+  const rows = plan.courses.map((planCourse) => {
+    const hasSibling = plan.courses.some((course) => course !== planCourse && sameKey(course.key, planCourse.key));
+    const pin = planCourse.pinnedCRN ? index?.sectionByCRN(planCourse.pinnedCRN) : undefined;
+    const pinnedSection = pin && sameKey(pin, planCourse.key) ? pin : undefined;
+    const selected: CourseSection[] = [];
+    if (pinnedSection && bySection.has(pinnedSection.crn) && !claimed.has(pinnedSection.crn)) {
+      selected.push(pinnedSection);
+      claimed.add(pinnedSection.crn);
+    }
+    // A saved lab can accompany a lecture. Another lecture needs its own row.
+    if (!hasSibling || !selected.length) {
+      for (const section of bySection.values()) {
+        if (reserved.has(section.crn) || claimed.has(section.crn) || !sameKey(section, planCourse.key)) continue;
+        if (selected.some((other) => sectionComponent(other) === sectionComponent(section))) continue;
+        selected.push(section);
+        claimed.add(section.crn);
+      }
+    }
+    const course = index?.course(planCourse.key) ?? null;
+    const creditChoice = course ? scheduleCreditChoice(planCourse.credits, course, pinnedSection ?? selected[0]) : null;
+    return { planCourse, course, selected, pinnedSection, creditChoice };
+  });
+  const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn));
+  return {
+    rows,
+    reassignedPins,
+    unlistedCRNs: unclaimed.filter((crn) => !bySection.has(crn)),
+    orphanedCRNs: unclaimed.filter((crn) => bySection.has(crn)),
+  };
 }
 
 /** An imported stale pin can have the same CRN as another course's valid pin. */
@@ -197,7 +254,7 @@ export function applyGeneratedCRNs(
     selected.push(crn);
     taken.set(id, used + 1);
   }
-  return { ...plan, selectedCRNs: selected };
+  return { ...plan, selectedCRNs: selected, manualPinsMigrated: true };
 }
 
 /**

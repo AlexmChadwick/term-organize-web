@@ -217,6 +217,8 @@ export interface ScheduleCourseInput {
   /** Whole credits. Omitted means 0, matching the Swift defaults. */
   minCredits?: number;
   maxCredits?: number;
+  /** A saved choice clamped separately for each candidate, keyed by CRN across sorting and filtering. */
+  creditsByCRN?: ReadonlyMap<string, number>;
   /** When set, this entry is that section. Other sections of the course number are not candidates. */
   pinnedCRN?: string | null;
 }
@@ -272,14 +274,22 @@ export function courseInputsFor(
       ? (all.find((section) => section.crn === pin) ??
         (lookedUp && sameKey({ subject: lookedUp.subject, number: lookedUp.number }, planCourse.key) ? lookedUp : null))
       : null;
-    const chosen = course ? scheduleCreditChoice(planCourse.credits, course, pinned).credits : planCourse.credits;
-    const credits = roundCreditsUp(chosen);
-    const input = courseInput(planCourse.key, pin ? (pinned ? [pinned] : []) : all, {
+    const sections = pin ? (pinned ? [pinned] : []) : all;
+    const fallback = roundCreditsUp(planCourse.credits);
+    const bounds = course ?? { minCredits: fallback, maxCredits: fallback };
+    const creditsByCRN = new Map(sections.map((section) => [
+      section.crn, roundCreditsUp(scheduleCreditChoice(planCourse.credits, bounds, section).credits),
+    ]));
+    const credits = sections.length
+      ? [...creditsByCRN.values()]
+      : [roundCreditsUp(scheduleCreditChoice(planCourse.credits, bounds).credits)];
+    const input = courseInput(planCourse.key, sections, {
       isRequired: planCourse.isRequired,
       excludedCRNs: planCourse.excludedCRNs,
-      minCredits: credits,
-      maxCredits: credits,
+      minCredits: Math.min(...credits),
+      maxCredits: Math.max(...credits),
     });
+    input.creditsByCRN = creditsByCRN;
     input.pinnedCRN = pin;
     return input;
   });
@@ -920,16 +930,27 @@ function run(
       return result;
     }
   }
+  // Only eligible sections can contribute to the bounds for unfilled slots.
+  // Once a section is chosen the search must use its own credits.
+  const ranges = courses.map((course, i) => {
+    const choices = course.creditsByCRN;
+    if (choices && kept[i]!.length) {
+      const credits = kept[i]!.map((section) => choices.get(section.crn)!);
+      return { min: Math.min(...credits), max: Math.max(...credits) };
+    }
+    const min = course.minCredits ?? 0;
+    return { min, max: Math.max(min, course.maxCredits ?? 0) };
+  });
   if (creditWindow) {
     let required = 0;
-    for (const index of requiredIndexes) required += courses[index]!.minCredits ?? 0;
+    for (const index of requiredIndexes) required += ranges[index]!.min;
     if (required > creditWindow.upper) {
       result.diagnostics.countProblem = { kind: "creditsOverTarget", required, limit: creditWindow.upper };
       return result;
     }
     let available = 0;
-    for (const index of requiredIndexes) available += courses[index]!.maxCredits ?? 0;
-    for (const index of optionalIndexes) available += courses[index]!.maxCredits ?? 0;
+    for (const index of requiredIndexes) available += ranges[index]!.max;
+    for (const index of optionalIndexes) available += ranges[index]!.max;
     if (available < creditWindow.lower) {
       result.diagnostics.countProblem = { kind: "creditsUnderTarget", available, wanted: creditWindow.lower };
       return result;
@@ -954,8 +975,8 @@ function run(
   const dayMinutes: number[][] = [];
   const buildings = new ScheduleBuildingTable();
   const slots: SearchSlot[] = [];
-  const slotMinCredits: number[] = [];
-  const slotMaxCredits: number[] = [];
+  const slotCredits = searchOrder.map((index) => ranges[index]!);
+  const candidateCredits: (number | undefined)[] = [];
 
   for (const courseIndex of searchOrder) {
     const first = sections.length;
@@ -970,6 +991,7 @@ function run(
     }
     for (const candidate of candidates) {
       sections.push(candidate.section);
+      candidateCredits.push(courses[courseIndex]!.creditsByCRN?.get(candidate.section.crn));
       const meetings = weeklyMeetings(candidate.section);
       weekly.push(meetings);
       masks.push(new ScheduleSlotMask(meetings));
@@ -986,10 +1008,6 @@ function run(
       start: first,
       size: sections.length - first,
     });
-    const minCredits = courses[courseIndex]!.minCredits ?? 0;
-    const maxCredits = courses[courseIndex]!.maxCredits ?? 0;
-    slotMinCredits.push(minCredits);
-    slotMaxCredits.push(Math.max(minCredits, maxCredits));
   }
   intervalStart.push(intervals.length);
 
@@ -1003,8 +1021,8 @@ function run(
         ? preferences.minimumBreakMinutes
         : 0,
     creditWindow,
-    slotMinCredits,
-    slotMaxCredits,
+    slotCredits,
+    candidateCredits,
   };
 
   const collector = new ScheduleCollector(
@@ -1648,8 +1666,8 @@ interface SearchRules {
   dayMinutes: number[][];
   travelMinutes: number;
   creditWindow: CreditWindow | null;
-  slotMinCredits: number[];
-  slotMaxCredits: number[];
+  slotCredits: { min: number; max: number }[];
+  candidateCredits: (number | undefined)[];
 }
 
 function wordsFor(size: number): number {
@@ -1863,7 +1881,8 @@ class ScheduleSearch {
         if (this.loadMinutes[d]! + minutes[d]! > this.rules.maxMinutesPerDay) return false;
       }
     }
-    if (this.rules.creditWindow && this.creditsMin + this.rules.slotMinCredits[s]! > this.rules.creditWindow.upper) {
+    const credits = this.rules.candidateCredits[g] ?? this.rules.slotCredits[s]!.min;
+    if (this.rules.creditWindow && this.creditsMin + credits > this.rules.creditWindow.upper) {
       return false;
     }
     return true;
@@ -1878,8 +1897,9 @@ class ScheduleSearch {
         this.loadMinutes[d] = this.loadMinutes[d]! + minutes[d]!;
       }
     }
-    this.creditsMin += this.rules.slotMinCredits[s]!;
-    this.creditsMax += this.rules.slotMaxCredits[s]!;
+    const credits = this.rules.candidateCredits[g];
+    this.creditsMin += credits ?? this.rules.slotCredits[s]!.min;
+    this.creditsMax += credits ?? this.rules.slotCredits[s]!.max;
   }
 
   private release(g: number, s: number): void {
@@ -1891,8 +1911,9 @@ class ScheduleSearch {
         this.loadMinutes[d] = this.loadMinutes[d]! - minutes[d]!;
       }
     }
-    this.creditsMin -= this.rules.slotMinCredits[s]!;
-    this.creditsMax -= this.rules.slotMaxCredits[s]!;
+    const credits = this.rules.candidateCredits[g];
+    this.creditsMin -= credits ?? this.rules.slotCredits[s]!.min;
+    this.creditsMax -= credits ?? this.rules.slotCredits[s]!.max;
   }
 
   private canStillAdd(depth: number, s: number): boolean {
@@ -1923,9 +1944,9 @@ class ScheduleSearch {
       const required = this.slots[s]!.isRequired;
       if (required || this.canStillAdd(depth, s)) {
         reachable += 1;
-        most += this.rules.slotMaxCredits[s]!;
+        most += this.rules.slotCredits[s]!.max;
       }
-      if (required) least += this.rules.slotMinCredits[s]!;
+      if (required) least += this.rules.slotCredits[s]!.min;
     }
     if (this.target != null && reachable < this.target) return false;
     const window = this.rules.creditWindow;

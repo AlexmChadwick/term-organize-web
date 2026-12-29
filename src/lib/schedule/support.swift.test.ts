@@ -10,7 +10,7 @@ import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/require
 import { registrationText, scheduleImage, shareImage } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
 import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
-import { applyCourseMoves, pinSectionOnPlan, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
+import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, pinSectionOnPlan, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import {
   PlanDataStore,
   ResolvedPlan,
@@ -822,6 +822,44 @@ describe("schedule picture", () => {
     expect(resolved.credits).toEqual({ min: expected, max: expected });
     expect(scheduleImage(resolved, term).subtitle).toBe(`Fall 2026 · ${expected} credits`);
     expect(item.courses[0].credits).toBe(credits);
+  });
+
+  it("checks unpinned candidates against their own bounds before and after applying a week", async () => {
+    const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8 };
+    const wide = { ...section("A1", "CS", "3000", [1], 10, 11), creditLow: 1, creditHigh: 8 };
+    const narrow = { ...wide, crn: "A2", creditLow: 2, creditHigh: 4 };
+    const index = indexOf([course], [wide, narrow]);
+    const item = plan(["CS 3000"]);
+    item.courses[0].credits = 8;
+    item.courses[0].excludedCRNs = ["A1"];
+    const search = (week: SchedulePlan, target: number) => generateSchedules(
+      courseInputsFor(week.courses, lookup(index)), week.filters,
+      { ...emptyPreferences(), creditTarget: { lower: target, upper: target } },
+    );
+    const checkNarrow = (week: SchedulePlan) => {
+      const tooHigh = search(week, 8);
+      expect(tooHigh.schedules).toEqual([]);
+      expect(tooHigh.diagnostics.countProblem).toEqual({ kind: "creditsUnderTarget", available: 4, wanted: 8 });
+      const fits = search(week, 4);
+      expect(fits.schedules.map(({ crns }) => crns)).toEqual([["A2"]]);
+      return fits.schedules[0].crns;
+    };
+    const applied = applyGeneratedCRNs(item, checkNarrow(item), (crn) => index.sectionByCRN(crn));
+    checkNarrow(applied);
+    expect(ensureManualPins(applied, (crn) => index.sectionByCRN(crn))).toBe(applied);
+    expect(applied.courses[0].pinnedCRN).toBeUndefined();
+    expect(applied.courses[0].credits).toBe(8);
+    const resolved = new ResolvedPlan(applied, index);
+    expect(resolved.entries[0].creditChoice).toEqual({ low: 2, high: 4, credits: 4 });
+    expect(schedulePreferencesContext(applied, index)).toMatchObject({ requiredCredits: 4, totalCredits: 4 });
+    expect((await draw(resolved)).labels[1].text).toBe("Fall 2026 · 4 credits");
+
+    const both = { ...applied, courses: [{ ...applied.courses[0], excludedCRNs: [] }] };
+    expect(search(both, 4).schedules.map(({ crns }) => crns)).toEqual([["A2"]]);
+    expect(search(both, 6).schedules).toEqual([]);
+    expect(search(both, 8).schedules.map(({ crns }) => crns)).toEqual([["A1"]]);
+    const widened = applyGeneratedCRNs(both, ["A1"], (crn) => index.sectionByCRN(crn));
+    expect(new ResolvedPlan(widened, index).entries[0].creditChoice).toEqual({ low: 1, high: 8, credits: 8 });
   });
 
   it("uses the same credit choice after each pin change for targets and the drawn subtitle", async () => {

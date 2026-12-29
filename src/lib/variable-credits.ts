@@ -56,10 +56,10 @@ export function clampChosenCredits(value: number, low: number, high: number): nu
 export function scheduleCreditChoice(
   stored: number | null | undefined,
   course: Pick<Course, "minCredits" | "maxCredits" | "defaultCredits">,
-  pin?: Pick<CourseSection, "creditLow" | "creditHigh" | "creditHours"> | null,
+  section?: Pick<CourseSection, "creditLow" | "creditHigh" | "creditHours"> | null,
 ) {
-  const bounds = pin && (pin.creditLow != null || pin.creditHigh != null || pin.creditHours != null)
-    ? bannerCreditBounds({ creditHourLow: pin.creditLow, creditHourHigh: pin.creditHigh, creditHours: pin.creditHours })
+  const bounds = section && (section.creditLow != null || section.creditHigh != null || section.creditHours != null)
+    ? bannerCreditBounds({ creditHourLow: section.creditLow, creditHourHigh: section.creditHigh, creditHours: section.creditHours })
     : { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits };
   const low = Math.min(bounds.low, bounds.high);
   const high = Math.max(bounds.low, bounds.high);
