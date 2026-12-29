@@ -16,7 +16,8 @@ import {
   type SearchFilters,
   type TermCatalog,
 } from "./models";
-import { searchCatalog } from "./search";
+import { editDistance, normalizeSearch, searchCatalog } from "./search";
+import { availabilityOf, filterBuildings, roomMoment } from "./rooms";
 
 let index: CatalogIndex;
 
@@ -199,3 +200,40 @@ function tinyCatalog(courses: Course[]): TermCatalog {
     campuses: [],
   };
 }
+
+describe("Unicode course and room search", () => {
+  it("counts one edit per user-visible character and respects canonical equivalence", () => {
+    expect(editDistance("e\u0301", "é", 0)).toBe(0);
+    for (const unit of ["👩🏾‍💻", "🇨🇦", "किं", "𐐷"]) {
+      expect(editDistance(unit, "", 1)).toBe(1);
+      expect(editDistance("ab" + unit + "cd", "abxcd", 1)).toBe(1);
+    }
+    expect(normalizeSearch("SÃO & Cafe\u0301")).toBe("sao and cafe");
+    expect(normalizeSearch("が")).not.toBe(normalizeSearch("か"));
+    expect(normalizeSearch("हिंदी")).toBe("हिंदी");
+  });
+
+  it("uses grapheme lengths for typo thresholds and prefix edits", () => {
+    const tiny = CatalogIndex.build(tinyCatalog([
+      listed({ subject: "CS", number: "1000", title: "𐐷abcde" }),
+      listed({ subject: "CS", number: "2000", title: "𐐷𐐷z" }),
+    ]));
+    const ids = (q: string) => searchCatalog(tiny, q, emptySearchFilters(), "relevance").results.map((r) => r.id);
+    expect(ids("xabc")).toEqual(["CS 1000"]);
+    expect(ids("𐐷𐐷x")).toEqual([]);
+    expect(ids("ＣＳ１０００")).toEqual(["CS 1000"]);
+    expect(searchCatalog(tiny, "１００００", emptySearchFilters(), "relevance").crnMatch?.crn).toBe("10000");
+  });
+
+  it("finds a one-character surname and searches both sides of a room query consistently", () => {
+    const catalog = tinyCatalog([listed({ subject: "CS", number: "1000", title: "Café" })]);
+    catalog.sections[0]!.instructors = [{ name: "林, 明", primary: true }];
+    const tiny = CatalogIndex.build(catalog);
+    const result = searchCatalog(tiny, "林", emptySearchFilters(), "relevance");
+    expect(result.instructors.map((i) => i.displayName)).toEqual(["明 林"]);
+    expect(result.results[0]?.matchNote).toBe("Taught by 明 林");
+    const building = availabilityOf({ code: "AB", name: "École 南館", rooms: [] }, roomMoment(1, 500));
+    expect(filterBuildings([building], "eco 南")).toEqual([building]);
+    expect(filterBuildings([building], "école")).toEqual([building]);
+  });
+});

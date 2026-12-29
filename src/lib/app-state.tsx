@@ -1,5 +1,6 @@
 "use client";
 
+import { caseKey, isSearchPrefix } from "@/lib/unicode";
 import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
@@ -368,8 +369,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const rememberSearch = useCallback((query: string) => {
     const text = query.trim();
-    if (text.length < 2) return;
-    setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
+    if (!isSearchPrefix(text)) return;
+    const key = caseKey(text);
+    setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => caseKey(item) !== key)].slice(0, 12) }));
   }, []);
 
   const watchSection = useCallback((section: CourseSection) => {

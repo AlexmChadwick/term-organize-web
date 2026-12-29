@@ -44,7 +44,7 @@ function SearchScreen() {
   }, [text, params, router]);
 
   useEffect(() => {
-    if (initial.trim().length >= 2) rememberSearch(initial.trim());
+    rememberSearch(initial);
   }, [initial, rememberSearch]);
 
   const response = useMemo(() => {

@@ -1,5 +1,6 @@
 "use client";
 
+import { foldSearch } from "@/lib/unicode";
 import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
@@ -148,7 +149,8 @@ export default function DegreePage() {
     setNotice(change.message);
   }
 
-  const visiblePrograms = programs.filter((program) => program.title.toLowerCase().includes(programQuery.toLowerCase()));
+  const programFilter = foldSearch(programQuery.trim());
+  const visiblePrograms = programs.filter((program) => foldSearch(program.title).includes(programFilter));
 
   return (
     <div className="grid gap-5">

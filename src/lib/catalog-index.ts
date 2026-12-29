@@ -7,6 +7,7 @@
  * Web port of Services/CatalogIndex.swift.
  */
 
+import { graphemes } from "./unicode";
 import { subjectLookup } from "./banner";
 import type { Course, CourseKey, CourseSection, DaySet, Subject, TermCatalog } from "./models";
 import {
@@ -158,7 +159,7 @@ function makeDocument(course: Course, subjectName: string, stats: CourseStats | 
     subjectWords: searchWords(subjectName),
     instructorNames: names,
     instructorWords: names.flatMap(searchWords),
-    descriptionWords: new Set(searchWords(course.description).filter((w) => w.length >= 3)),
+    descriptionWords: new Set(searchWords(course.description).filter((w) => graphemes(w).length >= 3)),
     topicWords: titles.flatMap(searchWords),
     nupathShorts: new Set(nupathsFromAttributes(course.attributes).map((p) => p.short.toLowerCase())),
     level: course.number[0] && course.number[0] >= "0" && course.number[0] <= "9" ? Number(course.number[0]) : null,
