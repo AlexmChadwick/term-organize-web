@@ -592,7 +592,7 @@ function clonePlan(plan: DegreePlan): DegreePlan {
     substitutions: plan.substitutions.map((substitution) =>
       substitution.change.type === "replace"
         ? { ...substitution, change: { type: "replace", replacement: { ...substitution.change.replacement, courses: [...substitution.change.replacement.courses] } } }
-        : { ...substitution, change: substitution.change.type === "countCourse" ? { type: "countCourse", course: substitution.change.course } : { type: "waive" } },
+        : { ...substitution, change: { ...substitution.change } },
     ),
     courseEquivalences: plan.courseEquivalences.map((item) => ({ ...item })),
   };
