@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkClosedAlerts, disableClosedAlerts, enableClosedAlerts, nextRevision, pendingRemoval, syncClosedAlerts } from "./push-client";
+import { checkClosedAlerts, disableClosedAlerts, enableClosedAlerts, nextRevision, pendingRemoval, retryUntilConfirmed, syncClosedAlerts } from "./push-client";
 import { loadUserData, STORAGE_KEY } from "./user";
 
 const watch = {
@@ -104,9 +104,8 @@ it("discards a queued membership edit superseded in another tab", async () => {
   const fetch = vi.fn(async () => Response.json({ revision: 1, watchlist: [], accepted: [] }));
   vi.stubGlobal("fetch", fetch);
   storage.set("term-organize.user.v1", JSON.stringify({ watchRevision: 3, watchlist: [] }));
-  expect(await syncClosedAlerts(2)).toBeNull();
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch).toHaveBeenCalledWith("/api/push/check", expect.anything());
+  expect(await syncClosedAlerts(2)).toBe("inactive");
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -152,4 +151,36 @@ it("never enrolls a browser while explicit removal is pending", async () => {
   expect(await enableClosedAlerts()).toContain("Finish removing");
   expect(fetch).toHaveBeenCalledOnce();
   expect(pendingRemoval()).toBe(endpoint);
+});
+
+it("caps membership retry delays and stops after confirmation", async () => {
+  vi.useFakeTimers();
+  try {
+    const events = new EventTarget();
+    vi.stubGlobal("window", Object.assign(events, { setTimeout, clearTimeout }));
+    const times: number[] = [];
+    const start = Date.now();
+    retryUntilConfirmed(async () => {
+      times.push(Date.now() - start);
+      return times.length === 8;
+    });
+    await vi.advanceTimersByTimeAsync(300_000);
+    events.dispatchEvent(new Event("online"));
+    expect(times).toEqual([0, 2_000, 6_000, 14_000, 30_000, 62_000, 122_000, 182_000]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("rereads the latest edit after lookup and recognizes an acknowledged removal after a lost response", async () => {
+  storage.set(STORAGE_KEY, JSON.stringify({ watchRevision: 2, watchlist: [watch] }));
+  const fetch = vi.fn(async () => {
+    storage.set(STORAGE_KEY, JSON.stringify({ watchRevision: 3, watchlist: [], watchSyncPending: true }));
+    return Response.json({ revision: 3, watchlist: [], accepted: [] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  expect(await syncClosedAlerts(2)).toBe("inactive");
+  expect(await syncClosedAlerts(3)).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenCalledWith("/api/push/check", expect.anything());
 });

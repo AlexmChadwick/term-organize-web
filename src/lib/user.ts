@@ -116,6 +116,8 @@ export interface UserData {
   watchlist: WatchItem[];
   /** Last local membership or interval edit. Checking seats never changes this revision. */
   watchRevision?: number;
+  /** The latest membership edit still needs confirmation from the push server. */
+  watchSyncPending?: boolean;
   searchHistory: string[];
   degreePlans: DegreePlan[];
 }
@@ -228,6 +230,7 @@ export function mergeUserData(raw: unknown): UserData {
     plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
   );
   if (Number.isSafeInteger(o.watchRevision) && o.watchRevision! > 0) base.watchRevision = o.watchRevision;
+  if (base.watchRevision && o.watchSyncPending === true) base.watchSyncPending = true;
   base.watchlist = arrayOf<unknown>(o.watchlist).filter(isWatchItem);
   base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
   base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {

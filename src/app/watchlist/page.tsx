@@ -45,7 +45,7 @@ export default function WatchlistPage() {
         }
         setRetryRemoval(false);
         setSubscribed(false);
-        updateUser(prev => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+        updateUser(prev => ({ ...prev, watchSyncPending: undefined, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
         setStatus("Closed-browser alerts are off.");
         return;
       }
@@ -112,6 +112,9 @@ export default function WatchlistPage() {
         Also alert when this browser is closed
       </label>
       <p aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{status}</p>
+      {user.watchSyncPending && user.preferences.backgroundRefreshEnabled && !retryRemoval ? (
+        <p role="alert" className="text-sm">Watchlist changes are pending. Removed sections may still send alerts until the server confirms the update. This tab will retry automatically.</p>
+      ) : null}
       {retryEnrollment ? (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm">Could not confirm closed-browser alerts with the server.</p>

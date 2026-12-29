@@ -320,3 +320,68 @@ test("a failed first enrollment stays unchecked across reload and can be retried
   expect(enrollment).toBe(0);
   expect(saves).toBe(2);
 });
+
+async function installPushBrowser(page: import("@playwright/test").Page, options = { timer: false, rejectDisplay: false }) {
+  await page.addInitScript(({ watch, options }) => {
+    if (!localStorage.getItem("term-organize.user.v1")) {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({
+        preferences: {
+          selectedTermCode: watch.termCode, autoRefreshSeats: options.timer, watchlistIntervalMinutes: 1,
+          notificationsEnabled: true, backgroundRefreshEnabled: true,
+        },
+        watchlist: [watch],
+      }));
+    }
+    const endpoint = "https://push.example/test";
+    const subscription = { endpoint, toJSON: () => ({ endpoint, keys: { auth: "a", p256dh: "p" } }) };
+    const registration = {
+      active: {}, pushManager: { getSubscription: async () => subscription },
+      showNotification: async () => {
+        sessionStorage.setItem("displays", String(Number(sessionStorage.getItem("displays")) + 1));
+        if (options.rejectDisplay) throw new Error("Display failed");
+      },
+    };
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => registration, getRegistration: async () => registration,
+    } });
+    Object.defineProperty(window, "PushManager", { value: {} });
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+  }, { watch, options });
+}
+
+for (const retry of ["online", "timer", "reload"]) {
+  test(`last watch removal survives a failed sync and recovers on ${retry}`, async ({ page }) => {
+    await page.clock.install();
+    await installPushBrowser(page);
+    let revision = 1;
+    const attempts: number[] = [];
+    const original = [{ ...watch, checkGeneration: 1, checkVersion: 1 }];
+    await page.route("**/api/push/check", route =>
+      route.fulfill({ json: { revision, watchlist: revision === 1 ? original : [], accepted: [] } }));
+    await page.route("**/api/push/subscribe", route => {
+      const edit = route.request().postDataJSON();
+      expect(edit.watchlist).toEqual([]);
+      attempts.push(edit.revision);
+      if (attempts.length === 1) return route.fulfill({ status: 503 });
+      revision = edit.revision;
+      return route.fulfill({ json: { ok: true, watchlist: [] } });
+    });
+    await page.goto("/watchlist");
+    await expect(page.getByRole("checkbox", { name: "Also alert when this browser is closed" })).toBeChecked();
+    await page.getByRole("button", { name: "Remove", exact: true }).click();
+    const pending = page.getByText(/Removed sections may still send alerts/);
+    await expect.poll(() => attempts.length).toBe(1);
+    await expect(pending).toBeVisible();
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+    expect(await stored()).toMatchObject({ watchlist: [], watchRevision: attempts[0], watchSyncPending: true });
+    if (retry === "timer") await page.clock.fastForward(3_000);
+    if (retry === "online") await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    if (retry === "reload") await page.reload();
+    await expect.poll(() => attempts.length).toBe(2);
+    await expect(pending).toHaveCount(0);
+    expect(attempts).toEqual([revision, revision]);
+    expect((await stored()).watchSyncPending).toBeFalsy();
+    await page.clock.fastForward(120_000);
+    expect(attempts).toHaveLength(2);
+  });
+}

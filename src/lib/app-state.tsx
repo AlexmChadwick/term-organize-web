@@ -24,7 +24,7 @@ import {
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
-import { checkClosedAlerts, displayWatchAlert, nextRevision, syncClosedAlerts } from "@/lib/push-client";
+import { checkClosedAlerts, displayWatchAlert, nextRevision, retryUntilConfirmed, syncClosedAlerts } from "@/lib/push-client";
 import { compareCurrentWatches, fetchWatchlist, sameWatchBaseline } from "@/lib/watch-refresh";
 import { newWatchItem, withWatchCheck } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -111,6 +111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (source === "edit" && (prev.watchlist !== next.watchlist ||
         prev.preferences.watchlistIntervalMinutes !== next.preferences.watchlistIntervalMinutes)) {
       next.watchRevision = nextRevision();
+      next.watchSyncPending = next.preferences.backgroundRefreshEnabled || undefined;
     }
     saveUserData(next);
     setUserState(next);
@@ -498,8 +499,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
-    if (!ready || !user.preferences.backgroundRefreshEnabled || !user.watchRevision) return;
-    void syncClosedAlerts(user.watchRevision);
+    const revision = user.watchRevision;
+    if (!ready || !user.preferences.backgroundRefreshEnabled || !revision) return;
+    return retryUntilConfirmed(async () => {
+      const current = loadUserData();
+      if (current.watchRevision !== revision || !current.preferences.backgroundRefreshEnabled) return true;
+      const saved = await syncClosedAlerts(revision);
+      if (saved === null) return false;
+      const before = new Map(current.watchlist.map(item => [watchId(item), item]));
+      const baseline = new Map((saved === "inactive" ? [] : saved).map(item => [watchId(item), item]));
+      setUser(prev => {
+        if (prev.watchRevision !== revision || !prev.preferences.backgroundRefreshEnabled) return prev;
+        const watchlist = prev.watchlist.map(item => {
+          const id = watchId(item);
+          const check = baseline.get(id);
+          return check?.addedAt === item.addedAt && sameWatchBaseline(before.get(id), item)
+            ? withWatchCheck(item, check) : item;
+        });
+        return { ...prev, watchSyncPending: undefined, watchlist };
+      }, "check");
+      return true;
+    });
   }, [ready, user.preferences.backgroundRefreshEnabled, user.watchRevision]);
 
   const value: AppContextValue = {

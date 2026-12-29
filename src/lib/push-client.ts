@@ -1,6 +1,6 @@
 "use client";
 
-import { loadUserData, saveUserData, type WatchItem } from "@/lib/user";
+import { loadUserData, saveUserData, watchId, type WatchItem } from "@/lib/user";
 import { reconcileWatchChecks, type WatchAlert } from "@/lib/watchlist";
 import { isPushRevision, pushPayload } from "./push-logic";
 import { isWatchItem } from "./watch-validation";
@@ -114,7 +114,7 @@ export async function enableClosedAlerts(): Promise<string | null> {
     if (!saved || pendingRemoval() || Number(localStorage.getItem(disabledKey)) > revision) return failed;
     const latest = loadUserData();
     if (latest.watchRevision === watchRevision) {
-      saveUserData({ ...latest, watchlist: reconcileWatchChecks(latest.watchlist, saved) });
+      saveUserData({ ...latest, watchSyncPending: undefined, watchlist: reconcileWatchChecks(latest.watchlist, saved) });
     }
     return null;
   }).catch(() => failed);
@@ -165,18 +165,54 @@ export async function checkClosedAlerts(checks?: WatchItem[]): Promise<PushCheck
   return result.status === "shared" ? result.snapshot : null;
 }
 
-/** Only the latest shared edit may publish membership, including after a reload. */
-export async function syncClosedAlerts(revision: number) {
-  if (!navigator.serviceWorker || !("PushManager" in window)) return null;
+function sameMembership(local: WatchItem[], saved: WatchItem[]) {
+  return Math.min(local.length, 40) === saved.length && saved.every((item, i) =>
+    watchId(local[i]) === watchId(item) && local[i].addedAt === item.addedAt);
+}
+
+/** A missing subscription requires explicit enrollment. Never create one during an edit. */
+export async function syncClosedAlerts(revision: number): Promise<WatchItem[] | "inactive" | null> {
   return queueUpdate(async () => {
+    if (pendingRemoval() || loadUserData().watchRevision !== revision) return "inactive" as const;
     const subscription = await currentSubscription();
-    if (!subscription) return null;
+    if (!subscription) return "inactive" as const;
     const current = await requestChecks(subscription);
-    if (!current || current.revision >= revision) return null;
     const { watchRevision, watchlist, preferences } = loadUserData();
-    if (revision !== watchRevision || !preferences.backgroundRefreshEnabled || pendingRemoval()) return null;
+    if (!current || revision !== watchRevision || !preferences.backgroundRefreshEnabled || pendingRemoval()) return "inactive" as const;
+    // A previous POST may have succeeded even when the response was lost.
+    if (current.revision >= revision) return sameMembership(watchlist, current.watchlist) ? current.watchlist : null;
     return syncSubscription(subscription, watchlist, preferences.watchlistIntervalMinutes, revision, current.revision);
   }).catch(() => null);
+}
+
+/** Retry while a tab is open, independently of the seat timer or the number of watches. */
+export function retryUntilConfirmed(attempt: () => Promise<boolean>, immediate = true) {
+  let delay = 2_000;
+  let timer: number | undefined;
+  let done = false;
+  let busy = false;
+  function stop() {
+    done = true;
+    window.clearTimeout(timer);
+    window.removeEventListener("online", run);
+  }
+  function schedule() {
+    timer = window.setTimeout(run, delay);
+    delay = Math.min(delay * 2, 60_000);
+  }
+  async function run() {
+    if (busy || done) return;
+    window.clearTimeout(timer);
+    busy = true;
+    const confirmed = await attempt().catch(() => false);
+    busy = false;
+    if (confirmed) stop();
+    else if (!done) schedule();
+  }
+  window.addEventListener("online", run);
+  if (immediate) void run();
+  else schedule();
+  return stop;
 }
 
 const removalKey = "term-organize.pending-unsubscribe";
@@ -239,5 +275,6 @@ async function syncSubscription(subscription: PushSubscription, watchlist: Watch
   });
   if (!res.ok) return null;
   const body = await res.json();
-  return body?.ok === true && Array.isArray(body.watchlist) && body.watchlist.every(isWatchItem) ? body.watchlist as WatchItem[] : null;
+  return body?.ok === true && Array.isArray(body.watchlist) && body.watchlist.every(isWatchItem) &&
+    sameMembership(watchlist, body.watchlist) ? body.watchlist as WatchItem[] : null;
 }
