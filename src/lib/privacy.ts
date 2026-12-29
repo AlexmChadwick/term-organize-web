@@ -6,13 +6,27 @@ function normalized(text: string): string {
   return text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+function hasEmail(value: string): boolean {
+  const address = value
+    .replace(/%(?:25)*40|\[\s*at\s*\]|\(\s*at\s*\)/g, "@")
+    .replace(/\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\))\s*| dot /g, ".");
+  return /(?:^|[^\p{L}\p{N}._%+-])[\p{L}\p{N}_%+-][\p{L}\p{N}._%+-]*\s*@\s*(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?![\p{L}\p{N}_-])/u.test(address);
+}
+
+function hasIdentifier(value: string): boolean {
+  // Room and course lists also use spaces. Only accept those groups after an ID label.
+  return /(?<!\p{Nd})\p{Nd}{9}(?!\p{Nd})/u.test(value)
+    || /(?<!\p{Nd})\p{Nd}{3}([._\p{Pd}])(?:\p{Nd}{3}\1\p{Nd}{3}|\p{Nd}{2}\1\p{Nd}{4})(?!\p{Nd})/u.test(value)
+    || /\bid\s*[:#-]?\s*\p{Nd}{3} (?:\p{Nd}{3} \p{Nd}{3}|\p{Nd}{2} \p{Nd}{4})(?!\p{Nd})/u.test(value);
+}
+
 /** Drop the entire field before truncation or filename conversion can hide a match. */
 export function privateText(text: string, identities: readonly string[] = []): boolean {
   const value = normalized(text);
-  const address = value.replace(/[[(]\s*(at|dot)\s*[\])]/g, " $1 ");
-  return /@|%(?:25)*40|\b(?:student[ _-]*(?:name|id|number|email)\b|nu[ _-]*id\b|student\s*:|email\s*:)/.test(value)
-    || /\bat\s+[\w-]+(?:\.|\s+dot\s+)\w+/.test(address)
-    || /(?:\p{Nd}[ ._()\p{Pd}]*){8}\p{Nd}/u.test(value)
+  return /\b(?:student[ _-]*(?:name|id|number|email)\b|nu[ _-]*id\b|student\s*:|email\s*:)/.test(value)
+    || hasEmail(value)
+    || hasIdentifier(value)
+    || /\(\p{Nd}{3}\)\s*\p{Nd}{3}-\p{Nd}{4}/u.test(value)
     || identities.some((identity) => identity.length >= 2 && value.includes(normalized(identity)));
 }
 

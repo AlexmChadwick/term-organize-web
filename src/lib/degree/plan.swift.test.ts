@@ -206,6 +206,19 @@ describe("DegreePlanTests", () => {
     );
   });
 
+  it("keeps ordinary plan names and titles in text and PDF exports", { timeout: 20_000 }, async () => {
+    const plan = parseDegreePlanText([
+      "Plan Name: Fall @ Oakland", "Completed Courses:",
+      "CS 3000 (4.0 Hours) Approved at 4.0 credits",
+      "CS 4000 (4.0 Hours) Rooms 101 102 103",
+    ].join("\n")).plan;
+    for (const text of [degreePlanText(plan), await textFromPDF(await renderDegreePlanPDF(plan))]) {
+      expect(text).toContain("Fall @ Oakland");
+      expect(text).toContain("Approved at 4.0 credits");
+      expect(text).toContain("Rooms 101 102 103");
+    }
+  });
+
   it("omits legacy identifiers from text, PDF metadata and extracted PDF pages", { timeout: 20_000 }, async () => {
     const plan = {
       ...parseDegreePlanText(sampleExport).plan,

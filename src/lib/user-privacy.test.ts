@@ -90,6 +90,33 @@ describe("user storage and backups", () => {
     expect(mergeUserData({ plans: [plan] }).plans).toEqual([plan]);
   });
 
+  it("keeps planner text through legacy loading, edits, reload and backup import", () => {
+    const original = legacy();
+    const schedule = original.plans[0]!;
+    schedule.name = "Fall @ Oakland";
+    schedule.preferences.blockedTimes[0]!.label = "Work @ library";
+    const degree = original.degreePlans[0]!;
+    degree.name = "Rooms 101 102 103";
+    degree.completed[0]!.title = "Credit capped at 4.0 hours";
+    degree.substitutions[0]!.note = "Approved at 3.5 GPA";
+    degree.courseEquivalences[0]!.note = "Take 2500 2510 3000";
+    const store = new Map([["term-organize.user.v1", JSON.stringify(original)]]);
+    vi.stubGlobal("localStorage", { getItem: store.get.bind(store), setItem: store.set.bind(store) });
+    const loaded = loadUserData();
+    expect(loaded.degreePlans[0]?.substitutions[0]?.note).toBe("Approved at 3.5 GPA");
+    loaded.degreePlans[0]!.substitutions[0]!.note = "Keep GPA at 3.5";
+    saveUserData(loaded);
+    const reloaded = loadUserData();
+    const restored = mergeUserData(JSON.parse(serializeUserData(reloaded, 2)));
+    expect(restored.plans[0]).toMatchObject({
+      name: "Fall @ Oakland", preferences: { blockedTimes: [{ label: "Work @ library" }] },
+    });
+    expect(restored.degreePlans[0]).toMatchObject({
+      name: "Rooms 101 102 103", completed: [{ title: "Credit capped at 4.0 hours" }],
+      substitutions: [{ note: "Keep GPA at 3.5" }], courseEquivalences: [{ note: "Take 2500 2510 3000" }],
+    });
+  });
+
   it("selects public watch fields before retaining a closed-browser subscription", () => {
     const subscription = { endpoint: "https://push.example.invalid/1", keys: { p256dh: "p", auth: "a" } };
     const record = normalizeSubscription(subscription, legacy().watchlist, 15);
@@ -101,16 +128,22 @@ describe("user storage and backups", () => {
 describe("text and search privacy", () => {
   it.each([address, "sample @ example.invalid", "Sample [at] example [dot] invalid", "sample%40example.invalid",
     "sample (at) example.invalid", "sample%2540example.invalid", "000_000_000",
-    "Student Name: Sample Person", "Student ID: 1234", "NUID 1234", "000 000 000", "000-00-0000",
+    "sample+alias@sub.example.invalid", "Sample [at] example.invalid", "sample@example dot invalid",
+    "Student Name: Sample Person", "Student ID: 1234", "NUID 1234", "ID 000 000 000", "ID: 000 00 0000",
+    "000.000.000", "000-000-000", "000-00-0000", "000000000",
     "０００００００００", "000\u200b000000", "(000) 000-0000"])("drops identifying text %s", (value) => {
     expect(privateText(value)).toBe(true);
     expect(catalogQuery(value)).toBe("");
   });
 
-  it("preserves ordinary notes and course titles", () => {
-    for (const value of ["Meet at noon. Bring notes.", "Student Affairs", "CS 3000 (4.0 Hours)"]) {
-      expect(privateText(value)).toBe(false);
-    }
+  it.each([
+    "Meet at noon. Bring notes.", "Student Affairs", "CS 3000 (4.0 Hours)",
+    "Work @ library", "Fall @ Oakland", "Keep GPA at 3.5", "Approved at 4.0 credits",
+    "Approved at 3.5 GPA", "Credit capped at 4.0 hours", "Rooms 101 102 103", "Take 2500 2510 3000",
+    "000 000 000", "Rooms 101 12 1234", "101-102.103", "101-102-1030", "2500-2510-3000",
+    "@example.invalid", "Review at example.invalid", "GPA @ 3.50", "Lab @ hall.a",
+  ])("preserves ordinary planner text %s", (value) => {
+    expect(privateText(value)).toBe(false);
   });
 
   it("keeps arbitrary searches local while retaining recognized catalog queries", () => {
