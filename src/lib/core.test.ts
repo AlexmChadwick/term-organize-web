@@ -353,7 +353,7 @@ Fall 2027 (0.0 Hours)
 
 describe("degree plans", () => {
   it("parses a view-plan export", () => {
-    const result = parseDegreePlanText(sampleExport, "view-plan.pdf");
+    const result = parseDegreePlanText(sampleExport, "view-plan.pdf", true);
     const plan = result.plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
