@@ -420,6 +420,8 @@ export interface CourseReport {
   isBlocked: boolean;
   /** Set when the CRN is unavailable for this course in this term. */
   unavailableCRN?: string;
+  /** Set only when other rows' pins reserve every offered section. */
+  reservedCRNs?: string[];
 }
 
 export type ConflictReason = "overlap" | "travelTime";
@@ -904,6 +906,8 @@ function run(
       isRequired: course.isRequired,
       totalSections: candidates.length,
       ...(pin && !candidates.length ? { unavailableCRN: pin } : {}),
+      ...(!pin && !candidates.length && course.sections.length
+        ? { reservedCRNs: course.sections.map((section) => section.crn) } : {}),
       remainingSections: remaining.length,
       rejections,
       isBlocked: remaining.length === 0,
@@ -1245,16 +1249,17 @@ export interface ScheduleBlockerOption {
 
 export class ScheduleBlockerAnalysis {
   requiredCount = 0;
-  notOffered: CourseKey[] = [];
-  filteredOut: CourseKey[] = [];
+  notOffered: ScheduleRowKey[] = [];
+  filteredOut: ScheduleRowKey[] = [];
+  reserved: (ScheduleRowKey & { reservedCRNs: string[] })[] = [];
   /** Pinned CRNs unavailable for their course. The row stays locked. */
-  unavailable: { key: CourseKey; crn: string }[] = [];
+  unavailable: ScheduleRowKey[] = [];
   options: ScheduleBlockerOption[] = [];
   conflictingPairs: ConflictPair[] = [];
   isIncomplete = false;
 
-  get unschedulable(): CourseKey[] {
-    return [...this.notOffered, ...this.unavailable.map(({ key }) => key), ...this.filteredOut];
+  get unschedulable(): ScheduleRowKey[] {
+    return [...this.notOffered, ...this.unavailable, ...this.reserved, ...this.filteredOut];
   }
 
   get blockingCourses(): CourseKey[] {
@@ -1297,6 +1302,7 @@ export function reviveBlockerAnalysis(raw: ScheduleBlockerAnalysis): ScheduleBlo
   analysis.requiredCount = raw.requiredCount ?? 0;
   analysis.notOffered = raw.notOffered ?? [];
   analysis.filteredOut = raw.filteredOut ?? [];
+  analysis.reserved = raw.reserved ?? [];
   analysis.unavailable = raw.unavailable ?? [];
   analysis.options = raw.options ?? [];
   analysis.conflictingPairs = raw.conflictingPairs ?? [];
@@ -1333,9 +1339,11 @@ export function analyzeBlockers(
     const report = base.courses[index]!;
     if (!report.isBlocked) continue;
     dead.push(index);
-    if (report.unavailableCRN) analysis.unavailable.push({ key: courses[index]!.key, crn: report.unavailableCRN });
-    else if (report.totalSections === 0) analysis.notOffered.push(courses[index]!.key);
-    else analysis.filteredOut.push(courses[index]!.key);
+    const key = rowKey(courses[index]!, index);
+    if (report.unavailableCRN) analysis.unavailable.push(key);
+    else if (report.reservedCRNs) analysis.reserved.push({ ...key, reservedCRNs: report.reservedCRNs });
+    else if (report.totalSections === 0) analysis.notOffered.push(key);
+    else analysis.filteredOut.push(key);
   }
   const deadSet = new Set(dead);
   const others = required.filter((index) => !deadSet.has(index));

@@ -16,7 +16,7 @@ import { Day, keyId, parseCourseKey } from "@/lib/models";
 import type { ProgramRequirements } from "@/lib/requirements";
 import { analyzeBlockers, applyRelaxation, courseInputsFor, generateSchedules, makeCoursesOptional, reviveBlockerAnalysis, suggestRelaxations } from "@/lib/schedule/generator";
 import { emptyPreferences } from "@/lib/preferences";
-import { ScheduleNoResultsText } from "@/lib/schedule/no-results";
+import { explainGeneration, ScheduleNoResultsText } from "@/lib/schedule/no-results";
 import {
   applyCourseMoves,
   applyGeneratedCRNs,
@@ -176,7 +176,7 @@ describe("CRN pins", () => {
 
     const other = course("B", "2", [section("555", "B", "2", [2], 9, 10)]);
     const blockers = analyzeBlockers([...inputs, other], filters);
-    expect(blockers.unschedulable).toEqual([inputs[0]!.key]);
+    expect(blockers.unschedulable).toEqual([{ ...inputs[0]!.key, rowIndex: 0, pinnedCRN: "999" }]);
     expect(blockers.notOffered).toEqual([]);
     expect(ScheduleNoResultsText.detail(blockers.options[0]!, blockers, "Fall 2026"))
       .toBe("1 schedule · CS 5976's chosen section is unavailable");
@@ -236,6 +236,42 @@ describe("CRN pins", () => {
     ]);
     expect(result.diagnostics.courses[1]).toMatchObject({ totalSections: 2, remainingSections: 2 });
     expect(result.schedules.map((item) => item.crns)).toEqual([["111", "222"], ["111", "333"]]);
+  });
+
+  it.each([0, 1])("explains the only section reserved by the sibling of open row %i", (open) => {
+    const rows = [0, 1].map((i) => entry("CS", "5976", i === open ? undefined : "111"));
+    const inputs = courseInputsFor(rows, { course: () => null, sectionsFor: () => [topics[0]!] });
+    const result = generate(inputs);
+    const title = "The only CS 5976 section (CRN 111) is pinned to another row";
+    expect(explainGeneration(result, "Fall")).toBe(title + ". Make the open row optional or remove it.");
+    const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(inputs, emptyPlanFilters())));
+    expect(blockers.notOffered).toEqual([]);
+    expect(blockers.reserved.map((key) => key.rowIndex)).toEqual([open]);
+    expect(blockers.options).toHaveLength(1);
+    expect(blockers.options[0]!.courses.map((key) => key.rowIndex)).toEqual([open]);
+    expect(ScheduleNoResultsText.detail(blockers.options[0]!, blockers, "Fall")).toBe("1 schedule · " + title);
+  });
+
+  it("keeps reservations and filtered pins separate in a combined suggestion", () => {
+    const rows = [entry("CS", "5976", "111"), entry("CS", "5976"), entry("CS", "5976", "222")];
+    const inputs = courseInputsFor(rows, { course: () => null, sectionsFor: () => topics.slice(0, 2) });
+    const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(inputs, { ...emptyPlanFilters(), minSeats: 2 })));
+    expect(blockers.filteredOut.map((key) => key.rowIndex)).toEqual([0]);
+    expect(blockers.reserved.map((key) => key.rowIndex)).toEqual([1]);
+    expect(ScheduleNoResultsText.detail(blockers.options[0]!, blockers, "Fall"))
+      .toBe("1 schedule · your rules exclude CRN 111 · All 2 CS 5976 sections are pinned to other rows");
+  });
+
+  it("does not copy a filtered open row's reason onto a second open row", () => {
+    const inputs = [
+      course("CS", "5976", [topics[0]!], { excludedCRNs: ["111"] }),
+      course("CS", "5976", [topics[0]!]),
+      course("B", "2", [section("333", "B", "2", [1], 10, 11)]),
+    ];
+    const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(inputs, emptyPlanFilters())));
+    const both = blockers.options.find((option) => option.courses.every((key) => key.subject === "CS"))!;
+    expect(both.courses.map((key) => key.rowIndex)).toEqual([0, 1]);
+    expect(ScheduleNoResultsText.detail(both, blockers, "Fall")).toBe("1 schedule · your rules rule out every CS 5976 section");
   });
 
   it("makes only the probed topic optional after a worker round trip", () => {

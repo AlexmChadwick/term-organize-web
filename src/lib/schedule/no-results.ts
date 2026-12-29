@@ -20,6 +20,7 @@ import {
   type ScheduleCourseInput,
   type ScheduleDiagnostics,
   type ScheduleGenerationResult,
+  type ScheduleRowKey,
   type ScheduleSuggestion,
 } from "@/lib/schedule/generator";
 import { formatTitle, type ScheduleFilterReason } from "@/lib/schedule/preference-rules";
@@ -70,6 +71,12 @@ function containsFold(text: string, needle: string): boolean {
   return text.toLocaleLowerCase().includes(needle.toLocaleLowerCase());
 }
 
+function reservationText(key: CourseKey, crns: readonly string[]): string {
+  return crns.length === 1
+    ? `The only ${keyId(key)} section (CRN ${crns[0]}) is pinned to another row`
+    : `All ${crns.length} ${keyId(key)} sections are pinned to other rows`;
+}
+
 /** The words of the "no schedules fit" help, shared by every screen that shows it. */
 export const ScheduleNoResultsText = {
   requiredCount(diagnostics: ScheduleDiagnostics): number {
@@ -112,12 +119,15 @@ export const ScheduleNoResultsText = {
     const noun = option.scheduleCount === 1 && !option.isLowerBound ? "schedule" : "schedules";
     parts.push(option.isLowerBound ? `${count}+ ${noun}` : `${count} ${noun}`);
     for (const key of option.courses) {
-      const missing = blockers.unavailable.find((item) => sameKey(item.key, key) && item.crn === key.pinnedCRN);
-      if (missing) {
+      const matches = (row: ScheduleRowKey) => row.rowIndex === key.rowIndex && sameKey(row, key);
+      const reserved = blockers.reserved.find(matches);
+      if (blockers.unavailable.some(matches)) {
         parts.push(`${keyId(key)}'s chosen section is unavailable`);
-      } else if (blockers.notOffered.some((offered) => sameKey(offered, key))) {
+      } else if (reserved) {
+        parts.push(reservationText(key, reserved.reservedCRNs));
+      } else if (blockers.notOffered.some(matches)) {
         parts.push(`${keyId(key)} isn${APOSTROPHE}t offered in ${termName}`);
-      } else if (blockers.filteredOut.some((filtered) => sameKey(filtered, key))) {
+      } else if (blockers.filteredOut.some(matches)) {
         parts.push(key.pinnedCRN ? `your rules exclude CRN ${key.pinnedCRN}` : `your rules rule out every ${keyId(key)} section`);
       }
       const name = ScheduleNoResultsText.list([key]);
@@ -152,6 +162,12 @@ export const ScheduleNoResultsText = {
           symbol: "lock",
           title: `${keyId(report.key)} is unavailable`,
           detail: `CRN ${report.unavailableCRN} is unavailable for ${keyId(report.key)} in ${termName}. Another section was not substituted.`,
+        });
+      } else if (report.reservedCRNs) {
+        result.push({
+          symbol: "lock",
+          title: reservationText(report.key, report.reservedCRNs),
+          detail: "Make the open row optional or remove it.",
         });
       } else if (report.totalSections === 0) {
         result.push({
