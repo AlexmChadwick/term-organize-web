@@ -7,6 +7,7 @@ async function openReadings(page: Page, pinned: boolean) {
   const key = { subject: "CS", number: "8982" };
   const wide = { ...section("10001", "CS", "8982", [1], 9, 10), creditLow: 1, creditHigh: 8 };
   const narrow = { ...wide, crn: "10002", creditLow: 2, creditHigh: 4, creditHours: 3 };
+  const fractional = { ...wide, crn: "10003", creditLow: 1.25, creditHigh: 1.75 };
   await page.route("**/api/catalog/202710", (route) => route.fulfill({ json: {
     version: 1, term: { code: "202710", bannerDescription: "Fall 2026 Semester" },
     generatedAt: 1, sectionsUpdatedAt: 1, subjects: [], attributes: [], campuses: [],
@@ -14,7 +15,7 @@ async function openReadings(page: Page, pinned: boolean) {
       ...key, title: "Readings", description: "", minCredits: 1, maxCredits: 8, detailsLoaded: true,
       attributes: [], prereqs: null, coreqs: null, postreqs: [], specialTopics: false,
     }],
-    sections: [wide, narrow],
+    sections: [wide, narrow, fractional],
   } }));
   await page.addInitScript((plan) => {
     if (localStorage.getItem("term-organize.user.v1")) return;
@@ -29,8 +30,27 @@ async function openReadings(page: Page, pinned: boolean) {
   });
   await page.goto("/schedule");
   const picker = page.getByRole("combobox", { name: "Section", exact: true });
-  return { wide, narrow, picker };
+  return { wide, narrow, fractional, picker };
 }
+
+test("a fractional-only section offers both labeled credit choices by keyboard", async ({ page }) => {
+  const { picker, fractional } = await openReadings(page, true);
+  await picker.selectOption(fractional.crn);
+  const credits = page.getByRole("combobox", { name: /^Credits: .* \(1\.25 to 1\.75\)$/ });
+  await expect(page.getByRole("spinbutton", { name: /^Credits:/ })).toHaveCount(0);
+  await expect(credits.getByRole("option")).toHaveText(["1.25", "1.75"]);
+  await expect(credits).toHaveValue("1.75");
+  await credits.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(credits).toHaveValue("1.25");
+  await expect(credits).toHaveAccessibleName("Credits: 1.25 (1.25 to 1.75)");
+  await page.reload();
+  await expect(credits).toHaveValue("1.25");
+  await credits.press("ArrowDown");
+  await expect(credits).toHaveValue("1.75");
+  await expect(credits).toHaveAccessibleName("Credits: 1.75 (1.25 to 1.75)");
+  expect(await credits.evaluate((field: HTMLSelectElement) => field.checkValidity())).toBe(true);
+});
 
 test("applying a generated section uses its credit limits without locking future weeks", async ({ page }) => {
   const { wide, narrow, picker } = await openReadings(page, false);

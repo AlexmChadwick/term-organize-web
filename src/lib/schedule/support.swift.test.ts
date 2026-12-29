@@ -824,6 +824,15 @@ describe("schedule picture", () => {
     expect(item.courses[0].credits).toBe(credits);
   });
 
+  it.each([1.25, 1.75])("prints the selected fractional endpoint %s without rounding the image total", (credits) => {
+    const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8 };
+    const fractional = { ...section("A1", "CS", "3000", [1], 10, 11), creditLow: 1.25, creditHigh: 1.75 };
+    const item = plan(["CS 3000"], ["A1"]);
+    item.courses[0].credits = credits;
+    const resolved = new ResolvedPlan(item, indexOf([course], [fractional]));
+    expect(scheduleImage(resolved, term).subtitle).toBe(`Fall 2026 · ${credits} credits`);
+  });
+
   it("checks unpinned candidates against their own bounds before and after applying a week", async () => {
     const course = { ...catalogCourse("CS", "3000", 1), maxCredits: 8 };
     const wide = { ...section("A1", "CS", "3000", [1], 10, 11), creditLow: 1, creditHigh: 8 };

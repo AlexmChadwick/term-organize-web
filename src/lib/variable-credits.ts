@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  *
  * Banner reports a range (`creditHourLow`/`creditHourHigh`) and a `creditHours`
- * default. The student picks a whole number in that range on each row.
+ * default. Use whole numbers where possible, otherwise offer the endpoints.
  */
 
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
@@ -35,7 +35,7 @@ export function bannerCreditBounds(section: {
   return { low, high, creditHours: section.creditHours ?? null };
 }
 
-/** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
+/** Start from `creditHours` when it sits in the range, otherwise the low end. */
 export function defaultChosenCredits(bounds: CreditBounds): number {
   const hours = bounds.creditHours;
   if (hours != null && hours >= bounds.low && hours <= bounds.high) return clampChosenCredits(hours, bounds.low, bounds.high);
@@ -46,8 +46,8 @@ export function defaultChosenCredits(bounds: CreditBounds): number {
 export function clampChosenCredits(value: number, low: number, high: number): number {
   const least = Math.ceil(low);
   const most = Math.floor(high);
-  const fallback = Number.isFinite(least) ? least : 0;
-  if (!Number.isFinite(value)) return fallback;
+  const fallback = most < least ? low : least;
+  if (!Number.isFinite(value)) return Number.isFinite(fallback) ? fallback : 0;
   if (most < least) return Math.abs(value - low) <= Math.abs(high - value) ? low : high;
   return Math.min(most, Math.max(least, Math.round(value)));
 }

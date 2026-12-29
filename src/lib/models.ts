@@ -228,7 +228,7 @@ export function hourAxisLabel(hour: number): string {
 }
 
 export function creditNumber(value: number): string {
-  return value % 1 === 0 ? String(Math.trunc(value)) : value.toFixed(1);
+  return String(Number(value.toFixed(6)));
 }
 
 /** Use ASCII hyphens in shared images while keeping the app's display typography. */
