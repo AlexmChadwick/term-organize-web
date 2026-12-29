@@ -22,6 +22,7 @@ This site ports the user-facing behavior of Term Organize that a browser can do.
 | Degree-plan PDF export (A4, Helvetica 12 pt, dash bullets) | `src/lib/degree-pdf.ts` | Ported |
 | Plan editing, credits, duplicate and prerequisite checks, autofill | `/degree` | Ported. Prerequisites the open term does not list come from Banner’s course catalog (`CourseInfoStore.requisiteLookup`). |
 | Semester-move suggestions (`DegreePlanReordering`, offering history) | `src/lib/degree/reordering.ts`, `src/lib/offering-history.ts`, `/api/banner/offerings` | Ported. The degree plan lists a move when a course is missing a prerequisite or has no section in the open term. An empty schedule lists the same moves for the blocking courses when a degree-plan semester matches the term. History covers about two years of Northeastern terms, summers included, and is cached. |
+| Whole-plan checks and reorganization (`DegreePlanFeasibility`, `DegreePlanReorganization`, `DegreePlanReorganizeSheet`) | `/degree`, `src/lib/degree/feasibility.ts`, `src/lib/degree/reorganization.ts`, `src/components/plan-review.tsx` | Ported. Upcoming semesters show offering, meeting and co-op warnings. Reorganize plan previews coordinated changes, explains the finish estimate and lets you accept individual changes. See [Degree plan checks](#degree-plan-checks). |
 | Degree audit, optimal matching, substitutions, petitions, waivers | `src/lib/degree/audit.ts` | Ported. A petition is a replacement on a requirement; a waiver removes it; “count a course” forces a placement. |
 | NUpath and university-wide minimums | `src/lib/degree/nupath.ts`, catalog university-wide page, `CourseAttributeRepository` | Ported. Attributes for a course the open term has no sections of are looked up from recent terms. GPA and residency stay unchecked because a plan has no grades, matching the app. |
 | Equivalences and renumbered courses | `src/lib/equivalences.ts`, `src/lib/degree/suggestions.ts`, degree plan editor | Ported. Declare “CS 2500 counts as CS 2510” on the plan. A course the newest catalog no longer lists can prompt “Does CS 2510 count as CS 2100?” (Confirm or Dismiss). A substitution that is likely a renumbering can become “Same course, new number.” |
@@ -43,11 +44,22 @@ This site ports the user-facing behavior of Term Organize that a browser can do.
 | Mac-only windows, menus, and multi-window course UI | Responsive pages | Omitted. The same tasks are pages. |
 | Catalog snapshot tool (`Tools/CatalogSnapshot`) | `data/term-202710.json.gz`, `data/term-202730.json.gz`, `POST /api/catalog/[term]`, `POST /api/catalog/[term]/details` | Fall 2026 and Spring 2027 ship with descriptions. Another term’s sections are downloaded on demand, then each course’s description, requisites, and catalog title are read from that term’s Banner pages (a batch at a time) and stored. Catalog archives are JSON, not LZFSE. |
 
+## Degree plan checks
+
+- The editor checks each nonempty semester that has not ended in campus time. A stored catalog for the exact Banner term takes precedence over seasonal history. Summer A, Summer B and full summer have separate catalogs. Without the exact snapshot, a warning based on history is a prediction. Unchecked seasons stay unknown.
+- The planner looks for one distinct section per course row with no overlapping weekly meetings. It ignores seats, pins and schedule preferences. Untimed sections do not clash. A check that reaches 100,000 section trials is inconclusive. A co-op allows four credits of other classes.
+- With a program loaded, the header uses the first semester that satisfies the audit. A problem after that point leaves the estimate alone. Without a complete audit, the proposal compares the last planned semesters. These estimates are unofficial.
+- Reorganize plan tries the current semesters, then summer sessions, then one replacement for a requirement before adding later semesters. It checks known prerequisites, corequisites, offerings, section times and credit limits. The search keeps completed rows, past terms and co-ops fixed. Placements allow up to 20 credits in ordinary semesters. With an audit loaded, the full proposal must keep each satisfied rule and counted check. A plan that meets the total credit minimum must still meet it after the changes.
+- The Web Worker tries up to six replacements per affected row and up to eight later semesters. The search stops at 60,000 nodes across all attempts or 15 seconds of worker time. It can miss an arrangement. Review unknown offerings and requisites before accepting.
+- The preview shows only changed semesters. Accepting a subset may leave conflicts. A move keeps the row and chosen credits and clears its old term's CRN. A replacement gets a new row ID. The action only edits the degree plan. Saved schedules stay unchanged.
+
 ## Tests
 
 The full Vitest suite covers core models, Banner parsers, search, catalog and shell support, schedule generation, preferences, degree plans and PDF round-trip, the audit, NUpath, substitutions, prerequisite and course-info lookup, offering history, calendar ICS export, and cloud-sync merge rules. Cloud sync itself is not in the product UI.
 
 Playwright (`e2e/main.spec.ts`) covers home, search, a course, a section, a schedule, rooms, settings, legal text, professors, the watchlist, and a degree-plan PDF import/export plus an audit.
+
+`feasibility.swift.test.ts` and `reorganization.swift.test.ts` cover the Swift semester checks and proposals, including prerequisite cascades, co-ops, elective alternatives, delays and selective acceptance. `e2e/reorganization.spec.ts` checks the review dialog, saved changes, catalog precedence, the audit finish estimate and missing history on desktop and mobile Chromium.
 
 ## Still not the iOS app
 
