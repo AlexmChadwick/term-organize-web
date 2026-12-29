@@ -159,7 +159,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--accent-ink);
 }
 
-.btn[aria-disabled="true"], .btn:disabled, .btn.ghost:disabled, .btn.soft:disabled {
+.btn:disabled, .btn[aria-disabled="true"],
+.btn.ghost:disabled, .btn.ghost[aria-disabled="true"],
+.btn.soft:disabled, .btn.soft[aria-disabled="true"] {
   color: var(--muted);
   background: var(--surface-2);
   border: 1px dashed var(--muted);

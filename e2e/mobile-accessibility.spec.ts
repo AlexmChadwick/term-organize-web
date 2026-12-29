@@ -15,6 +15,44 @@ async function expectLayoutFits(page: Page) {
   expect(home!.x + home!.width).toBeLessThanOrEqual(term!.x);
 }
 
+test("soft and ghost buttons with aria-disabled match native disabled buttons", async ({ page }) => {
+  const refresh = Promise.withResolvers<void>();
+  await page.route("**/api/banner/course?**", async (route) => {
+    await refresh.promise;
+    await route.fulfill({ json: { sections: [] } });
+  });
+  await page.goto("/course/202730/CS/3000");
+  const refreshing = page.getByRole("button", { name: "Refreshing…" });
+  await expect(refreshing).toHaveAttribute("aria-disabled", "true");
+  for (const theme of ["light", "dark"]) {
+    if (theme === "dark") await page.getByRole("button", { name: "Switch to dark mode" }).click();
+    await expect(page.locator("html")).toHaveClass(theme === "dark" ? /dark/ : "");
+    const styles = await refreshing.evaluate((button) => {
+      function appearance(element: Element) {
+        const { color, backgroundColor, border, cursor } = getComputedStyle(element);
+        return { color, backgroundColor, border, cursor };
+      }
+      const probe = document.createElement("button");
+      button.after(probe);
+      probe.className = "btn";
+      probe.disabled = true;
+      const native = appearance(probe);
+      probe.disabled = false;
+      probe.className = "btn ghost";
+      probe.setAttribute("aria-disabled", "true");
+      const ghost = appearance(probe);
+      probe.remove();
+      return { native, ghost, soft: appearance(button) };
+    });
+    expect(styles.native.border).toContain("dashed");
+    expect(styles.native.cursor).toBe("not-allowed");
+    expect(styles.soft).toEqual(styles.native);
+    expect(styles.ghost).toEqual(styles.native);
+  }
+  refresh.resolve();
+  await expect(page.getByRole("button", { name: "Refresh seats" })).toBeEnabled();
+});
+
 test("skip navigation and reach seat alerts from the keyboard", async ({ page, isMobile }) => {
   await page.goto("/settings");
   await expectLayoutFits(page);
