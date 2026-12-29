@@ -112,3 +112,131 @@ test("an offline document navigation has a standalone retry at the original URL"
   await expect(page).toHaveURL(/\/search\?q=CS$/);
   await expect(page.getByRole("grid", { name: "Search results" })).toBeVisible();
 });
+
+test.describe("individual requests", () => {
+  test.use({ serviceWorkers: "block" });
+  test.beforeEach(async ({ page }) => mockServices(page));
+
+  test("cached search stays usable when a refresh fails or returns an empty catalog", async ({ page }) => {
+    const row = page.getByRole("row", { name: /CS 1000/ });
+    await page.goto("/search?q=CS");
+    await expect(row).toBeVisible();
+    let response = "abort";
+    await page.route("**/api/catalog/202730", (route) => {
+      if (response === "abort") return route.abort("internetdisconnected");
+      if (response === "empty") return route.fulfill({ json: empty });
+      return route.fallback();
+    });
+    await page.reload();
+    const warning = page.getByRole("alert").filter({ hasText: /last available snapshot/ });
+    await expect(warning).toContainText("Could not load");
+    await expect(row).toBeVisible();
+    response = "empty";
+    await page.getByRole("button", { name: "Retry catalog" }).click();
+    await expect(warning).toContainText("empty");
+    await expect(row).toBeVisible();
+    response = "ok";
+    await page.getByRole("button", { name: "Retry catalog" }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(row).toBeVisible();
+    await expect(page).toHaveURL(/q=CS$/);
+  });
+
+  test("an HTTP 200 term-list outage and failed details can be retried independently", async ({ page }) => {
+    let failing = true;
+    await page.route("**/api/banner/terms", (route) => failing
+      ? route.fulfill({ json: { terms: [], error: "down" } })
+      : route.fulfill({ json: { terms: [...terms, { code: "202810", name: "Fall 2027" }] } }));
+    await page.route("**/api/catalog/202730/details", (route) => failing ? route.abort() : route.fallback());
+    await page.goto("/search?q=CS");
+    await expect(page.getByRole("alert").filter({ hasText: "term list" })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "descriptions" })).toBeVisible();
+    await expect(page.getByRole("row", { name: /CS 1000/ })).toBeVisible();
+    failing = false;
+    await page.getByRole("button", { name: "Retry term list" }).click();
+    await expect(page.getByRole("combobox", { name: "Term" })).toContainText("Fall 2027");
+    await page.getByRole("button", { name: "Retry catalog" }).click();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  });
+
+  test("settings retries an explicit rebuild and keeps data export accessible", async ({ page }) => {
+    const bodies: unknown[] = [];
+    await page.route("**/api/catalog/202730", (route) => {
+      if (route.request().method() === "GET") return route.fallback();
+      bodies.push(route.request().postDataJSON());
+      return bodies.length === 1 ? route.fulfill({ status: 502 }) : route.fulfill({ json: catalog });
+    });
+    await page.goto("/settings");
+    await expect(page.getByText(/courses in this snapshot/)).toBeVisible();
+    await page.getByRole("button", { name: /Rebuild this term/ }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Banner" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
+    await page.getByRole("button", { name: "Retry catalog" }).click();
+    await expect.poll(() => bodies).toEqual([{ refreshDetails: true }, { refreshDetails: true }]);
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  });
+
+  test("live course failures preserve sections and a seat refresh recovers", async ({ page }) => {
+    let state = "failed";
+    await page.route("**/api/banner/course?*", (route) => {
+      if (state === "failed") return route.fulfill({ status: 503 });
+      if (state === "empty") return route.fulfill({ json: { sections: [] } });
+      return route.fallback();
+    });
+    await page.goto("/course/202730/CS/1000");
+    const alert = page.getByRole("main").getByRole("alert");
+    const refresh = page.getByRole("button", { name: "Refresh seats" });
+    await expect(alert).toContainText("Showing the snapshot");
+    state = "empty";
+    await refresh.click();
+    await expect(alert).toContainText("no live sections");
+    await expect(page.getByRole("link", { name: "12345" })).toBeVisible();
+    state = "ok";
+    await refresh.click();
+    await expect(page.getByRole("status").filter({ hasText: "Seats refreshed" })).toBeVisible();
+  });
+
+  test("seat checks recover from Banner errors without losing watches", async ({ page }) => {
+    let failing = true;
+    await page.route("**/api/banner/watch", (route) => failing
+      ? route.fulfill({ status: 503 })
+      : route.fulfill({ json: { sections: catalog.sections } }));
+    await page.goto("/section/202730/12345");
+    await page.getByRole("button", { name: "Watch seats" }).click();
+    await page.goto("/watchlist");
+    await page.getByRole("button", { name: "Check now" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "last known counts" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /CRN 12345/ })).toBeVisible();
+    failing = false;
+    await page.getByRole("button", { name: "Retry seat check" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Checked." })).toBeVisible();
+  });
+
+  test("empty programs, a slow reply and a failed retry leave the draft editable", async ({ page }) => {
+    let state = "empty";
+    await page.clock.install();
+    await page.route("**/api/catalog-site?*", (route) => {
+      if (state === "slow") return;
+      if (state === "failed") return route.fulfill({ status: 503 });
+      return route.fulfill({ contentType: "text/html", body: state === "empty" ? "" :
+        '<a href="/undergraduate/example/">Example, BS</a>' });
+    });
+    await page.goto("/degree");
+    await page.getByRole("button", { name: "New plan" }).click();
+    await page.getByRole("button", { name: "Load programs" }).click();
+    const retry = page.getByRole("button", { name: "Retry academic catalog" });
+    await expect(page.getByRole("alert").filter({ hasText: "no programs" })).toBeVisible();
+    state = "slow";
+    await retry.click();
+    await expect(page.getByRole("status").filter({ hasText: "Loading programs" })).toBeVisible();
+    await page.getByLabel("Plan name").fill("Local draft");
+    await page.clock.fastForward(4500);
+    state = "failed";
+    await retry.click();
+    await expect(page.getByRole("alert").filter({ hasText: "couldn't load programs" })).toBeVisible();
+    state = "ok";
+    await retry.click();
+    await expect(page.getByRole("button", { name: "Example, BS" })).toBeVisible();
+    await expect(page.getByLabel("Plan name")).toHaveValue("Local draft");
+  });
+});
