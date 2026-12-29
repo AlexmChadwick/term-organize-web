@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { fetchCatalog, useApp } from "../app-state";
 import { idbGetCatalog } from "../idb";
 import { keyId, parseCourseKey, termApproximateWindow, weeklyMeetings, type Course, type CourseKey, type TermCatalog } from "../models";
@@ -106,7 +106,9 @@ export function usePlanReview(
   const signature = [...new Set(planned)].sort().join("|");
   const history = useHistory(signature);
   const catalogs = useMemo(() => compactCatalogs(snapshots, new Set(signature.split("|"))), [snapshots, signature]);
-  const reports = useMemo(() => assessPlan(plan, catalogs, history ?? OfferingHistory.empty(), now), [plan, catalogs, history, now]);
+  // Give a term's own snapshot a chance to load before displaying a prediction.
+  const reports = useMemo(() => assessPlan(plan, catalogs, !waiting && history ? history : OfferingHistory.empty(), now),
+    [plan, catalogs, history, waiting, now]);
   const milestone = useMemo(() => requirements && findMilestone(
     { ...plan, terms: [...plan.terms].sort((a, b) => termSortKey(a) - termSortKey(b)) },
     requirements, facts.equivalences, attributes,
@@ -115,7 +117,7 @@ export function usePlanReview(
   const warning = finishWarning(reports, plan, milestone);
 
   // Only build the larger set of possible replacements on request.
-  const search = useMemo(() => async (): Promise<ReorganizationInput> => {
+  const search = useCallback(async (): Promise<ReorganizationInput> => {
     const courses = new Map<string, Course>();
     for (const snapshot of snapshots) {
       for (const course of snapshot.courses) {
@@ -145,5 +147,5 @@ export function usePlanReview(
     };
   }, [plan, now, snapshots, requirements, attributes, signature, facts, history, catalogs]);
 
-  return { reports, pending, warning, milestone, search };
+  return { reports, pending, warning, milestone, search, hasRequirements: !!requirements };
 }

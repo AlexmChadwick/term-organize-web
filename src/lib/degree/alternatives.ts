@@ -19,11 +19,12 @@ export interface Candidate {
   key: CourseKey;
   title: string;
   credits: number;
+  creditLow?: number;
+  creditHigh?: number;
   attributes: string[];
 }
 
-function sharedPath(a: Iterable<string>, b: Iterable<string>): boolean {
-  const wanted = nuPathSet(a);
+function sharedPath(wanted: ReturnType<typeof nuPathSet>, b: Iterable<string>): boolean {
   return [...nuPathSet(b)].some((path) => wanted.has(path));
 }
 
@@ -33,16 +34,18 @@ export function gatherCandidates(
 ): Map<string, Candidate> {
   const result = new Map<string, Candidate>();
   if (!requirements) return result;
+  const titles = requirements.courseTitles;
   const planned = new Set(planCourseRows(plan).flatMap((row) => row.key ? [keyId(row.key)] : []));
-  const wanted = new Set(plan.terms.flatMap((term) => term.courses.flatMap((row) =>
+  const wanted = nuPathSet(plan.terms.flatMap((term) => term.courses.flatMap((row) =>
     row.key ? [...(attributes.nupaths.get(keyId(row.key)) ?? [])] : [])));
   function add(key: CourseKey) {
     const id = keyId(key);
     if (planned.has(id) || result.has(id)) return false;
     const course = courses.get(id);
     result.set(id, {
-      key, title: course?.title || requirements!.courseTitles[id] || id,
+      key, title: course?.title || titles[id] || id,
       credits: course?.maxCredits ?? 4,
+      ...(course && course.minCredits < course.maxCredits ? { creditLow: course.minCredits, creditHigh: course.maxCredits } : {}),
       attributes: course?.attributes ?? [...(attributes.nupaths.get(id) ?? [])],
     });
     return true;
@@ -86,18 +89,19 @@ export function alternatives(row: DegreePlanCourse, audit: DegreeAudit, candidat
   for (const option of options) {
     for (const choice of option.alternatives) if (choice.length === 1) single.add(keyId(choice[0]!));
   }
-  const paths = audit.attributes.nupaths.get(id) ?? [];
+  const paths = nuPathSet(audit.attributes.nupaths.get(id) ?? []);
   const found: Replacement[] = [];
   for (const [label, candidate] of candidates) {
     const matches = single.has(label)
       || (kind.type === "choose" && kind.ranges.some((range) => rangeContains(range, candidate.key)))
-      || (kind.type === "generalElectives" && (!nuPathSet(paths).size || sharedPath(paths, candidate.attributes)));
+      || (kind.type === "generalElectives" && (!paths.size || sharedPath(paths, candidate.attributes)));
     if (!matches) continue;
     found.push({
       requirement,
       row: {
         id: stableTermID(`replace-${row.id}-${label}`), key: candidate.key, label,
         title: candidate.title, credits: candidate.credits,
+        creditLow: candidate.creditLow, creditHigh: candidate.creditHigh,
       },
     });
     if (found.length === 6) break;

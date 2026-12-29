@@ -5,7 +5,7 @@ import { Button, Modal } from "./ui";
 import { semesterName, type SemesterReport } from "@/lib/degree/feasibility";
 import type { usePlanReview } from "@/lib/degree/plan-review";
 import { applyChanges, type Change, type SearchResult } from "@/lib/degree/reorganization";
-import { keyId } from "@/lib/models";
+import { courseCopyLabel } from "@/lib/degree-logic";
 import { termCredits, type DegreePlan, type DegreePlanTerm } from "@/lib/requirements";
 
 type Review = ReturnType<typeof usePlanReview>;
@@ -59,6 +59,7 @@ export function PlanReview({ plan, review, onChange }: {
           Stored catalogs are checked for a conflict-free combination of sections, regardless of pins or seats.
           {reports.some((r) => r.source !== "catalog") ? " Other semesters use recent offerings to predict availability." : ""}
           {pending && warning ? " Checks are still running." : ""}
+          {!review.hasRequirements ? " Load a program below to check requirements and consider replacements." : ""}
         </p>
       ) : null}
     </section>
@@ -111,19 +112,19 @@ function ProposalLoader({ plan, search, onApply }: {
   return <ProposalReview plan={plan} proposal={result} onApply={onApply} />;
 }
 
-function headline({ row, from, to, replacement }: Change) {
-  const name = row.key ? keyId(row.key) : row.label;
+function headline(plan: DegreePlan, { row, from, to, replacement }: Change) {
+  const name = courseCopyLabel(plan, row);
   const code = row.crn ? `${name} (CRN ${row.crn})` : name;
   return replacement ? `Replace ${code} with ${replacement.row.label} in ${semesterName(to)}`
     : `Move ${code} from ${semesterName(from)} to ${semesterName(to)}`;
 }
 
-function TermList({ term, title }: { term?: DegreePlanTerm; title: string }) {
+function TermList({ plan, term, title }: { plan: DegreePlan; term?: DegreePlanTerm; title: string }) {
   return (
     <div className="min-w-0 break-words">
       <p className="text-muted">{title} · {term ? termCredits(term) : 0} credits</p>
       {term?.courses.length ? term.courses.map((row) => (
-        <p key={row.id}>{row.key ? keyId(row.key) : row.label}{row.crn ? ` (${row.crn})` : ""}</p>
+        <p key={row.id}>{courseCopyLabel(plan, row)}{row.crn ? ` (${row.crn})` : ""}</p>
       )) : <p>No courses</p>}
     </div>
   );
@@ -163,7 +164,7 @@ function ProposalReview({ proposal, plan, onApply }: {
                 setSelected(next);
               }} />
             <span>
-              <strong>{headline(change)}</strong>
+              <strong>{headline(plan, change)}</strong>
               <span className="block text-muted">{change.reason}</span>
               {change.row.crn ? <span className="block text-warn">Clears the original section pin.</span> : null}
             </span>
@@ -174,8 +175,8 @@ function ProposalReview({ proposal, plan, onApply }: {
         <section key={term.id} aria-label={semesterName(term)} className="rounded-xl border border-line p-3">
           <h3 className="mb-1 font-semibold">{semesterName(term)}</h3>
           <div className="grid grid-cols-2 gap-3">
-            <TermList title="Now" term={plan.terms.find((old) => old.id === term.id)} />
-            <TermList title="After" term={term} />
+            <TermList plan={plan} title="Now" term={plan.terms.find((old) => old.id === term.id)} />
+            <TermList plan={plan} title="After" term={term} />
           </div>
         </section>
       ))}

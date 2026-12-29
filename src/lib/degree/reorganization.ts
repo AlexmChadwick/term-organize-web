@@ -103,6 +103,9 @@ function preservesAudit(base: DegreeAudit, next: DegreeAudit) {
   function satisfied(audit: DegreeAudit) {
     return [...ruleResults(audit), ...countedChecks(audit)].filter((r) => statusIsSatisfied(r.status)).map((r) => r.id);
   }
+  const minimum = base.requiredHours;
+  if (minimum != null && base.completedHours + base.plannedHours >= minimum
+    && next.completedHours + next.plannedHours < minimum) return false;
   const kept = new Set(satisfied(next));
   return satisfied(base).every((id) => kept.has(id));
 }
@@ -192,9 +195,11 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   const items: Item[] = eligible.filter(({ row }) => moving.has(row.id));
   const fixed = existing.map((t) => ({ ...t, courses: t.courses.filter((r) => !moving.has(r.id)) }));
   const attributes = { ...input.attributes, nupaths: new Map(input.attributes.nupaths) };
-  for (const [code, candidate] of candidates) attributes.nupaths.set(code, new Set(candidate.attributes));
-  const audit = requirements && runDegreeAudit(plan, requirements, equivalences, attributes);
-  const milestone = requirements && findMilestone(plan, requirements, equivalences, attributes);
+  for (const [code, candidate] of candidates) {
+    if (!attributes.nupaths.has(code)) attributes.nupaths.set(code, new Set(candidate.attributes));
+  }
+  const audit = requirements && runDegreeAudit(plan, requirements, equivalences, input.attributes);
+  const milestone = requirements && findMilestone(plan, requirements, equivalences, input.attributes);
   const originalFinish = finishTerm(plan, milestone);
   const choices = audit ? items.map((item) => alternatives(item.row, audit, candidates)) : [];
   const first = existing[0]!;
@@ -233,9 +238,13 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     for (const change of changes) change.reason = description(change, reports, history, input, changes);
     const delayed = finish && originalFinish && chronological(finish, originalFinish) > 0;
     const late = changes.find((c) => originalFinish && chronological(c.to, originalFinish) > 0);
-    const outcome = !finish || !originalFinish ? "Keeps the same finish."
-      : `${after ? "Finishes after" : "Last planned semester is"} ${semesterName(finish)}${delayed
-        ? ` instead of ${semesterName(originalFinish)}` : chronological(finish, originalFinish) === 0 ? ", the same as now" : ""}.`;
+    let outcome = "Keeps the same finish.";
+    if (finish && originalFinish) {
+      const subject = after ? "Finishes after" : "Last planned semester is";
+      const comparison = delayed ? ` instead of ${semesterName(originalFinish)}`
+        : chronological(finish, originalFinish) === 0 ? ", the same as now" : "";
+      outcome = `${subject} ${semesterName(finish)}${comparison}.`;
+    }
     const prereq = late && requisites.get(label(late.replacement?.row ?? late.row))?.prereqs;
     const needed = prereq && referencedCourses(prereq).find((key) => planned.some(({ row }) => label(row) === keyId(key)));
     const constraint = needed && late ? `${label(late.replacement?.row ?? late.row)} needs ${keyId(needed)} in an earlier semester.` : late?.reason;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dayMask, reqCourse } from "../models";
 import type { DegreePlanTerm, PlanSeason, ProgramRequirements, RequirementRule } from "../requirements";
 import { gatherCandidates } from "./alternatives";
-import { EMPTY_ATTRIBUTES } from "./nupath";
+import { courseAttributes, EMPTY_ATTRIBUTES } from "./nupath";
 import { applyChanges, reorganize, type ReorganizationInput } from "./reorganization";
 import { course, emptyPlan, key, program, term, year } from "./swift-fixtures";
 
@@ -109,6 +109,50 @@ describe("DegreePlanReorganization", () => {
     req.totalHours = 4;
     ctx.candidates.get("CY 3740")!.credits = 2;
     expect(propose(ctx).codes).toEqual([[], ["CY 2550"]]);
+  });
+
+  it("keeps a satisfied hour minimum even when another requirement is still missing", () => {
+    const req = required("CS 1000", "CS 2000");
+    const option = req.sections[0].groups[0].rules[0].kind;
+    if (option.type !== "required") throw new Error("Expected a required course");
+    option.option.alternatives.push([key("CS 1001")]);
+    req.totalHours = 4;
+    const ctx = input([semester("spring", ["CS 1000"])], { "CS 1000": fall, "CS 1001": spring }, req);
+    ctx.candidates.get("CS 1001")!.credits = 2;
+    expect(propose(ctx).codes).toEqual([[], ["CS 1000"]]);
+  });
+
+  it("selects in-range courses and general electives with a matching NUpath", () => {
+    const range = { subject: "CS", lowest: 3000, highest: 4500, except: [key("CS 3500")], label: "CS electives" };
+    const courses = new Map(["CS 3500", "CS 4100", "CS 4501"].map((id) => [id, {
+      ...key(id), title: id, description: "", minCredits: 2, maxCredits: 4,
+      attributes: id === "CS 4100" ? ["NCND"] : ["NCIC"], postreqs: [], specialTopics: false, detailsLoaded: true,
+    }]));
+    for (const kind of [
+      { type: "choose" as const, count: 1, options: [], ranges: [range] },
+      { type: "generalElectives" as const, hours: 4 },
+    ]) {
+      const req = programWith([{ id: "elective", label: "Electives", notes: [], kind }]);
+      const ctx = input([semester("spring", ["CS 3000"])], { "CS 3000": fall, "CS 4100": spring }, req);
+      ctx.attributes = courseAttributes({ "CS 3000": ["ND"] });
+      ctx.candidates = gatherCandidates(ctx.plan, req, ctx.attributes, courses);
+      expect([...ctx.candidates.keys()]).toEqual(["CS 4100"]);
+      const found = propose(ctx);
+      expect(found.proposed.terms[0].courses[0]).toMatchObject({ label: "CS 4100", credits: 4, creditLow: 2, creditHigh: 4 });
+    }
+  });
+
+  it("moves only the excess copy and leaves earlier semesters and sibling pins intact", () => {
+    const old = semester("fall", ["CS 1000"], 2020);
+    const coop = semester("spring", ["COOP 3946", "CS 3000", "CS 3000"]);
+    coop.courses[0].credits = 0;
+    coop.courses[1].crn = "11111";
+    coop.courses[2].crn = "22222";
+    const result = propose(input([old, coop, semester("fall", ["CS 4100"])],
+      { "CS 1000": [], "CS 3000": both, "CS 4100": fall }));
+    expect(result.proposed.terms[0]).toEqual(old);
+    expect(result.proposed.terms[1].courses[1]).toEqual(coop.courses[1]);
+    expect(result.proposed.terms[2].courses[1]).toEqual({ ...coop.courses[2], crn: null });
   });
 
   it("adds only the needed summer session before proposing a delay", () => {

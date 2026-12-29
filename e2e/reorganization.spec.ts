@@ -142,3 +142,34 @@ test("missing history stays unknown and never asserts a conflict", async ({ page
   await page.getByRole("button", { name: "Reorganize plan" }).click();
   await expect(page.getByText("No changes suggested by the available data.")).toBeVisible();
 });
+
+test("a late program response keeps the accepted move and its sibling row", async ({ page }) => {
+  await setup(page, [semester("spring", 2031, ["CS 3000", "CS 3000"]), semester("fall", 2031, ["CS 4100"])],
+    { "CS 3000": fall, "CS 4100": fall });
+  let finishProgram!: () => void;
+  const pending = new Promise<void>((resolve) => { finishProgram = resolve; });
+  await page.route("**/api/catalog-site**", async (route) => {
+    if (route.request().url().includes("azindex")) {
+      await route.fulfill({ contentType: "text/html", body: '<a href="/undergraduate/computer-information-science/computer-science/bscs/">Computer Science, BSCS</a>' });
+      return;
+    }
+    await pending;
+    await route.fulfill({ contentType: "text/html", body: `<div id="programrequirementstextcontainer" class="tab_content">
+      <h2>Major Requirements</h2><table class="sc_courselist"><tbody>
+      <tr><td class="codecol"><a class="bubblelink code">CS&#160;4100</a></td><td>Course</td><td class="hourscol">4</td></tr>
+      </tbody></table></div>` });
+  });
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await expect(page.getByText(/Reading Computer Science/)).toBeVisible();
+  await page.getByRole("button", { name: "Reorganize plan" }).click();
+  await page.getByRole("checkbox", { name: /Move CS 3000 \(2\)/ }).uncheck();
+  await page.getByRole("button", { name: "Accept 1" }).click();
+  await expect(page.getByText(/Updated your degree plan/)).toBeVisible();
+  finishProgram();
+  await expect(page.getByText("planned", { exact: true })).toBeVisible();
+  const terms = await savedTerms(page);
+  expect(terms[0].courses.map((row) => row.id)).toEqual(["spring-2031-1"]);
+  expect(terms[1].courses.map((row) => row.id)).toEqual(["fall-2031-0", "spring-2031-0"]);
+});

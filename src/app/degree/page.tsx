@@ -335,7 +335,15 @@ export default function DegreePage() {
                           if (wideRes.ok) parsed.universitywide = parseUniversitywide(await wideRes.text());
                         }
                         setRequirements(parsed);
-                        save({ ...plan, catalogYear: year.startYear, catalogProgramPath: program.path, catalogProgramTitle: program.title, program: plan.program || program.title });
+                        // The user can accept a proposal while the catalog request is pending.
+                        // Attach the program to the latest rows without restoring the old plan.
+                        updateUser((prev) => ({
+                          ...prev,
+                          degreePlans: prev.degreePlans.map((item) => item.id === plan.id && item.catalogYear === plan.catalogYear
+                            ? { ...item, catalogYear: year.startYear, catalogProgramPath: program.path, catalogProgramTitle: program.title,
+                              program: item.program || program.title, updatedAt: Date.now() }
+                            : item),
+                        }));
                         setLoading(null);
                       })
                       .catch((error: Error) => setLoading(error.message));
