@@ -7,14 +7,17 @@
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
-import { emptyUserData, mergeUserData } from "@/lib/user";
+import { emptyUserData, mergeUserData, type UserData } from "@/lib/user";
 import Link from "next/link";
 import { useState } from "react";
+
+const MAX_BACKUP_MIB = 16;
 
 export default function SettingsPage() {
   const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
+  const [backup, setBackup] = useState<UserData | null>(null);
   const prefs = user.preferences;
 
   function download() {
@@ -25,6 +28,23 @@ export default function SettingsPage() {
     link.download = "term-organize-data.json";
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function importData(data: UserData, useBackupWatches: boolean) {
+    // Alert permissions, polling and push enrollment belong to this browser.
+    replaceUser({
+      ...data,
+      watchlist: useBackupWatches ? data.watchlist : user.watchlist,
+      preferences: {
+        ...data.preferences,
+        autoRefreshSeats: prefs.autoRefreshSeats,
+        watchlistIntervalMinutes: prefs.watchlistIntervalMinutes,
+        notificationsEnabled: prefs.notificationsEnabled,
+        backgroundRefreshEnabled: prefs.backgroundRefreshEnabled,
+      },
+    });
+    setBackup(null);
+    setNotice("Imported your data.");
   }
 
   return (
@@ -92,16 +112,38 @@ export default function SettingsPage() {
                 const file = event.target.files?.[0];
                 event.target.value = "";
                 if (!file) return;
+                setNotice(null);
+                if (file.size > MAX_BACKUP_MIB * 1024 * 1024) {
+                  setNotice(`Choose a JSON backup of ${MAX_BACKUP_MIB} MiB or less. Your data is unchanged.`);
+                  return;
+                }
                 try {
                   const parsed = mergeUserData(JSON.parse(await file.text()));
-                  replaceUser(parsed);
-                  setNotice("Imported your data.");
+                  if (parsed.watchlist.length || user.watchlist.length) setBackup(parsed);
+                  else importData(parsed, false);
                 } catch {
                   setNotice("That file is not a Term Organize export.");
                 }
               }}
             />
           </label>
+          {backup ? (
+            <Modal open onOpenChange={(open) => { if (!open) setBackup(null); }} title="Which watchlist should you keep?">
+              <p className="text-sm text-muted">
+                Watched sections in this browser ({user.watchlist.length}) and the backup ({backup.watchlist.length}) may differ.
+                Both choices replace the other data and keep this browser’s alert settings.
+              </p>
+              <p className="mt-2 text-sm text-muted">
+                Automatic seat checks send course codes to this server. If closed-browser alerts are on,
+                this server also receives your chosen watchlist.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button type="button" onClick={() => importData(backup, false)}>Keep current watchlist</Button>
+                <Button type="button" variant="ghost" onClick={() => importData(backup, true)}>Use backup watchlist</Button>
+                <Button type="button" variant="ghost" onClick={() => setBackup(null)}>Cancel import</Button>
+              </div>
+            </Modal>
+          ) : null}
           <Button variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
             Erase local data
           </Button>
