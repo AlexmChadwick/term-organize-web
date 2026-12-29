@@ -205,15 +205,18 @@ export function ruleTitle(req: ProgramRequirements, id: string): string | null {
   for (const section of req.sections) {
     for (const group of section.groups) {
       const rule = group.rules.find((r) => r.id === id);
-      if (!rule) continue;
-      if (group.rules.length === 1) {
-        const title = group.title ?? (section.isConcentration ? section.title : null);
-        if (title) return title;
-      }
-      return ruleDisplayLabel(rule);
+      if (rule) return ruleTitleAt(section, group, rule);
     }
   }
   return null;
+}
+
+export function ruleTitleAt(section: RequirementSection, group: RequirementGroup, rule: RequirementRule): string {
+  if (group.rules.length === 1) {
+    const title = group.title ?? (section.isConcentration ? section.title : null);
+    if (title) return title;
+  }
+  return ruleDisplayLabel(rule);
 }
 
 export type CourseNumberLimit =

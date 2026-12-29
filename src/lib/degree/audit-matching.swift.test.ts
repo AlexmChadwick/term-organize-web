@@ -332,3 +332,24 @@ describe("DegreeAuditMatchingTests", () => {
     expect(totalCount(audit)).toBe(rules.length);
   });
 });
+
+it("indexes rule names once when placing a substitution from an older edition", () => {
+  const plan = emptyPlan();
+  plan.substitutions.push({
+    id: "waiver", ruleID: "old", ruleTitle: "CS 1159", change: { type: "waive" }, note: "", createdAt: 0,
+  });
+  let reads = 0;
+  const rules = Array.from({ length: 160 }, (_, i): RequirementRule => {
+    const label = `CS ${1000 + i}`;
+    return {
+      get id() { reads++; return String(i); },
+      label, notes: [], kind: { type: "required", option: { alternatives: [[key(label)]] } },
+    };
+  });
+  const audit = runDegreeAudit(plan, {
+    year: { startYear: 2026 }, program: { title: "Program", path: "" }, fetchedAt: 0, courseTitles: {},
+    sections: [{ id: "section", title: "Core", notes: [], isConcentration: false, groups: [{ id: "group", notes: [], rules }] }],
+  });
+  expect(audit.placements.waiver).toBe("159");
+  expect(reads).toBeLessThan(32 * rules.length);
+});
