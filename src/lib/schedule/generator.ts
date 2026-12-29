@@ -609,10 +609,25 @@ export function applyPreferenceRelaxation(p: SchedulePreferences, r: PreferenceR
 export interface ScheduleRowKey extends CourseKey {
   rowIndex: number;
   pinnedCRN: string | null;
+  repeatedOpen?: boolean;
 }
 
-function rowKey(course: ScheduleCourseInput, rowIndex: number): ScheduleRowKey {
-  return { ...course.key, rowIndex, pinnedCRN: course.pinnedCRN?.trim() || null };
+export function isRepeatedOpenRow(
+  rows: readonly { key: CourseKey; pinnedCRN?: string | null }[],
+  rowIndex: number,
+): boolean {
+  const row = rows[rowIndex]!;
+  return !row.pinnedCRN?.trim() && rows.some((other, index) =>
+    index !== rowIndex && !other.pinnedCRN?.trim() && sameKey(row.key, other.key),
+  );
+}
+
+function rowKey(courses: readonly ScheduleCourseInput[], rowIndex: number): ScheduleRowKey {
+  const course = courses[rowIndex]!;
+  return {
+    ...course.key, rowIndex, pinnedCRN: course.pinnedCRN?.trim() || null,
+    ...(isRepeatedOpenRow(courses, rowIndex) ? { repeatedOpen: true } : {}),
+  };
 }
 
 function rowId(key: CourseKey | ScheduleRowKey): string {
@@ -1161,8 +1176,8 @@ function conflictingPairs(
       const first = slots[a]!.courseIndex;
       const second = slots[b]!.courseIndex;
       pairs.push({
-        first: rowKey(courses[first]!, first),
-        second: rowKey(courses[second]!, second),
+        first: rowKey(courses, first),
+        second: rowKey(courses, second),
         reason,
       });
     }
@@ -1208,7 +1223,7 @@ export function suggestRelaxations(
       if (!course.isRequired || courses.length <= 1) return;
       const relaxedCourses = courses.map((entry, i) => (i === index ? { ...entry, isRequired: false } : entry));
       candidates.push({
-        relaxation: { kind: "makeOptional", key: rowKey(course, index) },
+        relaxation: { kind: "makeOptional", key: rowKey(courses, index) },
         filters,
         preferences,
         courses: relaxedCourses,
@@ -1340,7 +1355,7 @@ export function analyzeBlockers(
     const report = base.courses[index]!;
     if (!report.isBlocked) continue;
     dead.push(index);
-    const key = rowKey(courses[index]!, index);
+    const key = rowKey(courses, index);
     if (report.unavailableCRN) analysis.unavailable.push(key);
     else if (report.reservedCRNs) analysis.reserved.push({ ...key, reservedCRNs: report.reservedCRNs });
     else if (report.totalSections === 0) analysis.notOffered.push(key);
@@ -1359,7 +1374,7 @@ export function analyzeBlockers(
     const relaxed = courses.map((course, index) => (dropSet.has(index) ? { ...course, isRequired: false } : course));
     const found = generateSchedules(relaxed, filters, preferences, "best", BLOCKER_PROBE_LIMITS, isCancelled);
     if (found.totalFound <= 0) return null;
-    const keys = [...drop].sort((a, b) => a - b).map((index) => rowKey(courses[index]!, index));
+    const keys = [...drop].sort((a, b) => a - b).map((index) => rowKey(courses, index));
     return {
       courses: keys,
       scheduleCount: found.totalFound,

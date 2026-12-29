@@ -117,6 +117,9 @@ describe("Conflict explanations", () => {
       detail: "Both rows can only use the same CRN. Make one optional or allow another section.",
     }]);
     const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(courses, result.diagnostics.filters, p, result.diagnostics)));
+    expect(blockers.options.map((option) => ScheduleNoResultsText.list(option.courses))).toEqual([
+      "CS 5976 (row 1)", "CS 5976 (row 2)",
+    ]);
     expect(blockers.options.map((option) => ScheduleNoResultsText.detail(option, blockers, "Fall"))).toEqual([
       "1 schedule · these CS 5976 rows need different sections",
       "1 schedule · these CS 5976 rows need different sections",

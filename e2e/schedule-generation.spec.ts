@@ -6,6 +6,8 @@ test.beforeEach(async ({ page }) => {
     if (localStorage.getItem(storage)) return;
     const algorithms = { key: { subject: "CS", number: "3000" }, colorIndex: 0, isRequired: true, excludedCRNs: [] };
     const databases = { ...algorithms, key: { subject: "CS", number: "3200" }, colorIndex: 1, pinnedCRN: "37966" };
+    // Spring 2027 has a single section of CS 6966, worth 2 to 4 credits.
+    const practicum = { ...algorithms, key: { subject: "CS", number: "6966" }, creditLow: 2, creditHigh: 4 };
     const filters = { freeDays: 0, includeHonors: true, includeOnline: true, hideFullSections: false, minSeats: 0 };
     const base = {
       termCode: "202730", isPrimary: false, manualPinsMigrated: true, filters,
@@ -25,6 +27,14 @@ test.beforeEach(async ({ page }) => {
         {
           ...base, id: "topics", name: "Repeated", filters: { ...filters, courseCount: 1 }, selectedCRNs: [],
           courses: [{ ...algorithms, isRequired: false }, { ...algorithms, colorIndex: 1 }],
+        },
+        {
+          ...base, id: "credits", name: "Practicums", selectedCRNs: ["31308"],
+          courses: [
+            { ...algorithms, pinnedCRN: "31308" },
+            { ...practicum, colorIndex: 1, credits: 2 },
+            { ...practicum, colorIndex: 2, credits: 4 },
+          ],
         },
       ],
     }));
@@ -138,3 +148,28 @@ test("a repeated course keeps its section on the required row through the worker
   await expect(sections.nth(0)).toHaveValue("");
   await expect(sections.nth(1)).toHaveValue(crn);
 });
+
+for (const chosen of [2, 3]) {
+  test(`make only practicum row ${chosen} optional by its accessible name`, async ({ page }) => {
+    await page.goto("/schedule");
+    await page.getByRole("button", { name: "Practicums", exact: true }).click();
+    await page.getByRole("button", { name: "Generate schedules" }).click();
+    const label = (row: number) => `CS 6966 (row ${row})`;
+    const action = (row: number) => page.getByRole("button", { name: `Make optional, ${label(row)}`, exact: true });
+    for (const row of [2, 3]) {
+      await expect(page.getByText(`Works without ${label(row)}`, { exact: true })).toBeVisible();
+      await expect(action(row)).toHaveAccessibleDescription("1 schedule · these CS 6966 rows need different sections");
+    }
+    await action(chosen).click();
+    const checkRows = async () => {
+      for (const row of [2, 3]) {
+        const entry = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: label(row), exact: true }) });
+        await expect(entry.getByRole("spinbutton")).toHaveValue(row === 2 ? "2" : "4");
+        await expect(entry.getByRole("checkbox", { name: "Required" })).toBeChecked({ checked: row !== chosen });
+      }
+    };
+    await checkRows();
+    await page.reload();
+    await checkRows();
+  });
+}

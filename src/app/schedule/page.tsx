@@ -19,7 +19,7 @@ import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
 import { generateOffThread, type GenerateOutcome } from "@/lib/schedule/generate-client";
-import { courseInputsFor, makeCoursesOptional, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleRowKey, type ScheduleSortOption } from "@/lib/schedule";
+import { courseInputsFor, isRepeatedOpenRow, makeCoursesOptional, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleRowKey, type ScheduleSortOption } from "@/lib/schedule";
 import { applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -315,7 +315,7 @@ export default function SchedulePage() {
             <h2 className="font-semibold">Courses</h2>
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
-              {(active?.courses ?? []).map((course, courseIndex) => {
+              {(active?.courses ?? []).map((course, courseIndex, rows) => {
                 const listed = index.course(course.key);
                 const sections = index.sectionsOf(course.key);
                 const chosen = resolved?.entries[courseIndex]?.selected[0];
@@ -326,6 +326,7 @@ export default function SchedulePage() {
                       <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
                         {keyId(course.key)}
                         {course.pinnedCRN ? <span className="text-muted"> · CRN {course.pinnedCRN}</span> : null}
+                        {isRepeatedOpenRow(rows, courseIndex) ? <span className="text-muted"> (row {courseIndex + 1})</span> : null}
                       </Link>
                       <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, index))}>
                         Remove

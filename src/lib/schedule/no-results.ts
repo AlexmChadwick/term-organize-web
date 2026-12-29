@@ -105,8 +105,12 @@ export const ScheduleNoResultsText = {
   },
 
   /** `CS 3386`, `CS 3386 and MATH 2331`, `CS 3386, MATH 2331 and PHYS 1151`. */
-  list(keys: readonly (CourseKey & { pinnedCRN?: string | null })[]): string {
-    const names = keys.map((key) => key.pinnedCRN ? `${keyId(key)} (CRN ${key.pinnedCRN})` : keyId(key));
+  list(keys: readonly (CourseKey & Partial<ScheduleRowKey>)[]): string {
+    const names = keys.map((key) => {
+      if (key.pinnedCRN) return `${keyId(key)} (CRN ${key.pinnedCRN})`;
+      if (key.repeatedOpen && key.rowIndex != null) return `${keyId(key)} (row ${key.rowIndex + 1})`;
+      return keyId(key);
+    });
     if (names.length === 0) return "";
     if (names.length === 1) return names[0]!;
     return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
