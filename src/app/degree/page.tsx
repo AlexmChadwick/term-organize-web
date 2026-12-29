@@ -23,7 +23,7 @@ import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/l
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
-import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, PLAN_SEASON_SHORT } from "@/lib/requirements";
+import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -862,6 +862,8 @@ function SubstitutionForm({
   const [ruleID, setRuleID] = useState(rules[0]?.id ?? "");
   const [kind, setKind] = useState<"waive" | "countCourse" | "replace">("waive");
   const [courseText, setCourseText] = useState("");
+  const [courseError, setCourseError] = useState(false);
+  const courseInput = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState("");
   const [equivFrom, setEquivFrom] = useState("");
   const [equivTo, setEquivTo] = useState("");
@@ -894,7 +896,10 @@ function SubstitutionForm({
         </label>
         <label className="label">
           Change
-          <Select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
+          <Select value={kind} onChange={(event) => {
+            setKind(event.target.value as typeof kind);
+            setCourseError(false);
+          }}>
             <option value="waive">Waiver</option>
             <option value="countCourse">Count a course</option>
             <option value="replace">Petition (replace the rule)</option>
@@ -911,10 +916,33 @@ function SubstitutionForm({
               ))}
             </Select>
           </label>
-        ) : kind !== "waive" ? (
+        ) : kind === "countCourse" ? (
+          <div className="grid gap-1 md:col-span-2">
+            <label className="label">
+              Course code (course-wide)
+              <input
+                className="field"
+                ref={courseInput}
+                value={courseText}
+                placeholder="CS 4973"
+                aria-invalid={courseError || undefined}
+                aria-describedby={courseError ? "substitution-course-error" : undefined}
+                onChange={(event) => {
+                  setCourseText(event.target.value);
+                  if (parseCourseKey(event.target.value.trim())) setCourseError(false);
+                }}
+              />
+            </label>
+            {courseError && (
+              <p id="substitution-course-error" role="alert" className="text-sm text-bad">
+                Enter one course code with a subject and number, for example CS 4973.
+              </p>
+            )}
+          </div>
+        ) : kind === "replace" ? (
           <label className="label md:col-span-2">
-            {kind === "countCourse" ? "Course code (course-wide)" : "Courses"}
-            <TextInput value={courseText} onChange={(event) => setCourseText(event.target.value)} placeholder={kind === "countCourse" ? "CS 4973" : "CS 2500, CS 2510"} />
+            Courses
+            <TextInput value={courseText} onChange={(event) => setCourseText(event.target.value)} placeholder="CS 2500, CS 2510" />
           </label>
         ) : null}
         <label className="label md:col-span-2">
@@ -928,20 +956,25 @@ function SubstitutionForm({
         onClick={() => {
           const rule = rules.find((item) => item.id === ruleID);
           if (!rule) return;
-          const keys = courseText.split(/[,;\n]/).flatMap((part) => {
-            const key = parseCourseKey(part.trim());
-            return key ? [key] : [];
-          });
-          if (kind === "countCourse" && !rows.length && !keys.length) return;
-          const selected = rows.find((row) => row.id === rowID) ?? rows[0];
-          const change =
-            kind === "waive"
-              ? { type: "waive" as const }
-              : kind === "countCourse" && selected
-                ? { type: "countCourse" as const, course: selected.key, rowID: selected.id }
-                : kind === "countCourse"
-                  ? { type: "countCourse" as const, course: keys[0]! }
-                  : { type: "replace" as const, replacement: { courses: keys, count: keys.length || 1, hours: null } };
+          let change: SubstitutionChange;
+          if (kind === "countCourse") {
+            const selected = rows.find((row) => row.id === rowID) ?? rows[0];
+            const course = selected?.key ?? parseCourseKey(courseText.trim());
+            if (!course) {
+              setCourseError(true);
+              courseInput.current?.focus();
+              return;
+            }
+            change = { type: kind, course, rowID: selected?.id };
+          } else if (kind === "replace") {
+            const keys = courseText.split(/[,;\n]/).flatMap((part) => {
+              const key = parseCourseKey(part.trim());
+              return key ? [key] : [];
+            });
+            change = { type: kind, replacement: { courses: keys, count: keys.length || 1, hours: null } };
+          } else {
+            change = { type: kind };
+          }
           onChange({
             ...plan,
             substitutions: [
@@ -951,6 +984,7 @@ function SubstitutionForm({
           });
           setNote("");
           setCourseText("");
+          setCourseError(false);
         }}
       >
         Add to the plan

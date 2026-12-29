@@ -423,6 +423,41 @@ test("the audit is scoped to the saved plan and catalog year", async ({ page }) 
   await expect(page.getByRole("button", { name: "Computer Science, BSCS" })).toHaveCount(0);
 });
 
+test("an invalid course-wide code focuses the field and explains how to correct it", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const change = page.getByRole("combobox", { name: "Change" });
+  await change.selectOption({ label: "Count a course" });
+  const code = page.getByRole("textbox", { name: "Course code (course-wide)", exact: true });
+  const add = page.getByRole("button", { name: "Add to the plan" });
+  const error = page.getByRole("alert").filter({ hasText: "CS 4973" });
+  for (const invalid of ["4973", "", "CS 4973, CS 3000"]) {
+    await code.fill(invalid);
+    await add.click();
+    await expect(code).toBeFocused();
+    await expect(code).toHaveAttribute("aria-invalid", "true");
+    await expect(code).toHaveAccessibleDescription(/subject and number.*CS 4973/);
+    await expect(error).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Saved requirement changes" })).toHaveCount(0);
+  }
+  await change.selectOption({ label: "Petition (replace the rule)" });
+  await expect(error).toHaveCount(0);
+  await expect(page.getByLabel("Courses", { exact: true })).toHaveAccessibleDescription("");
+  await change.selectOption({ label: "Count a course" });
+  await code.fill("4973");
+  await add.click();
+  await expect(error).toBeVisible();
+  await code.fill("CS 4973");
+  await expect(error).toHaveCount(0);
+  await expect(code).not.toHaveAttribute("aria-invalid", "true");
+  await expect(code).toHaveAccessibleDescription("");
+  await add.click();
+  await expect(page.getByText(/CS 4973 \(course-wide, not in plan\)/)).toBeVisible();
+});
+
 test("a typed course-wide substitution can be bound to an imported copy", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
