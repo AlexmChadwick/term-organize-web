@@ -1,0 +1,144 @@
+import { expect, test, type Page } from "@playwright/test";
+import type { DegreePlanTerm } from "../src/lib/requirements";
+
+const storage = "term-organize.user.v1";
+const fall = ["202710", "202610"];
+const spring = ["202730", "202630"];
+const both = [...spring, ...fall];
+
+function semester(season: "spring" | "fall", year: number, codes: string[]): DegreePlanTerm {
+  const id = `${season}-${year}`;
+  return {
+    id, season, year,
+    courses: codes.map((label, index) => {
+      const [subject, number] = label.split(" ");
+      return { id: `${id}-${index}`, label, title: label, key: { subject, number }, credits: 4 };
+    }),
+  };
+}
+
+function catalog(code: string, codes: string[]) {
+  const courses = codes.map((title) => {
+    const [subject, number] = title.split(" ");
+    return { subject, number, title, description: "", attributes: [], postreqs: [], minCredits: 4, maxCredits: 4, detailsLoaded: true };
+  });
+  const sections = courses.map((course, i) => ({
+    ...course, crn: String(10000 + i), sectionNumber: "01", classType: "Lecture", campus: "Boston", instructors: [],
+    meetings: [{ kind: "Class", days: 2, start: 600, end: 660 }], crossListCRNs: [], restrictions: [],
+    seatCapacity: 10, seatsRemaining: 5, enrollment: 5,
+  }));
+  return { version: 1, term: { code, bannerDescription: code }, courses, sections, subjects: [], attributes: [], campuses: [] };
+}
+
+async function setup(page: Page, terms: DegreePlanTerm[], offered: Record<string, string[]>) {
+  await page.clock.setFixedTime(new Date("2026-12-29T15:00:00Z"));
+  await page.addInitScript(({ storage, terms }) => {
+    if (!localStorage.getItem(storage)) localStorage.setItem(storage, JSON.stringify({
+      version: 1, preferences: { selectedTermCode: "202730" },
+      degreePlans: [{ id: "plan", name: "Plan", isPrimary: true, terms, completed: [], substitutions: [], courseEquivalences: [] }],
+    }));
+  }, { storage, terms });
+  await page.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [] } }));
+  await page.route("**/api/catalog/*", (route) => {
+    const code = route.request().url().split("/").pop()!;
+    return code === "202730" ? route.fulfill({ json: catalog(code, ["CS 1000"]) }) : route.fulfill({ status: 404 });
+  });
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: {
+    courses: Object.keys(offered).map((id) => ({
+      id, kind: "found", info: { prerequisites: id === "CS 4500" ? { s: "CS", n: "3500" } : null, corequisites: null },
+    })),
+  } }));
+  await page.route("**/api/banner/offerings", (route) => {
+    const body = route.request().postDataJSON();
+    expect(Object.keys(body)).toEqual(["keys"]);
+    expect(body.keys.every((id: string) => /^[A-Z]+ \d{4}$/.test(id))).toBe(true);
+    return route.fulfill({ json: { checkedTerms: [...both, "202650"].sort().reverse(), checkedKeys: body.keys, offered } });
+  });
+}
+
+async function savedTerms(page: Page): Promise<DegreePlanTerm[]> {
+  return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).degreePlans[0].terms, storage);
+}
+
+test("review a prerequisite cascade, cancel, then accept one move and reload", async ({ page }) => {
+  const terms = [semester("fall", 2030, ["CS 3500"]), semester("spring", 2031, ["CS 4500"]), semester("fall", 2031, ["CS 4100"])];
+  terms[0].courses[0].crn = "12345";
+  await setup(page, terms, { "CS 3500": spring, "CS 4500": both, "CS 4100": fall });
+  await page.goto("/degree");
+  await expect(page.getByText(/Offering prediction.*CS 3500/)).toBeVisible();
+  const open = page.getByRole("button", { name: "Reorganize plan" });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Reorganize plan" });
+  const dependent = dialog.getByRole("checkbox", { name: /Move CS 4500/ });
+  await expect(dependent).toBeChecked();
+  await expect(dialog.getByText("Clears the original section pin.")).toBeVisible();
+  expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(open).toBeFocused();
+  expect((await savedTerms(page))[0].courses[0].crn).toBe("12345");
+  await open.click();
+  await dependent.uncheck();
+  await expect(dialog.getByText(/Partial changes/)).toBeVisible();
+  await expect(dialog.getByRole("region", { name: "Fall 2031" })).toHaveCount(0);
+  await expect(dialog.getByRole("region", { name: "Spring 2031" }).getByText("After · 8 credits")).toBeVisible();
+  const first = dialog.getByRole("checkbox", { name: /Move CS 3500/ });
+  await first.uncheck();
+  await expect(dialog.getByRole("button", { name: "Accept 0" })).toBeDisabled();
+  await first.check();
+  await dialog.getByRole("button", { name: "Accept 1" }).click();
+  await expect(page.getByText(/Updated your degree plan/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(/CS 4500 is missing CS 3500/)).toBeVisible();
+  const saved = await savedTerms(page);
+  expect(saved.map((term) => term.courses.map((row) => row.label))).toEqual([[], ["CS 4500", "CS 3500"], ["CS 4100"]]);
+  expect(saved[1].courses[1].crn).toBeFalsy();
+});
+
+test("a stored semester overrides predictions without switching the term picker", async ({ page }) => {
+  await setup(page, [semester("spring", 2031, ["CS 3000", "MATH 2331"]), semester("fall", 2031, ["CS 4100"])],
+    { "CS 3000": fall, "MATH 2331": both, "CS 4100": fall });
+  await page.route("**/api/catalog/203130", (route) => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: catalog("203130", ["CS 3000", "MATH 2331"]) });
+  });
+  await page.goto("/degree");
+  await expect(page.getByText(/CS 3000 overlaps MATH 2331/)).toBeVisible();
+  await expect(page.getByText(/Offering prediction.*CS 3000/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Reorganize plan" }).click();
+  await page.getByRole("button", { name: "Accept all" }).click();
+  await expect(page.getByText(/CS 3000 overlaps MATH 2331/)).toHaveCount(0);
+  expect((await savedTerms(page))[1].courses.map((row) => row.label)).toEqual(["CS 4100", "CS 3000"]);
+  expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).preferences.selectedTermCode, storage)).toBe("202730");
+});
+
+test("loading an audit allows a replacement and restores the finish estimate", async ({ page }) => {
+  await setup(page, [semester("spring", 2031, ["CY 2550"])], { "CY 2550": fall, "CY 3740": spring });
+  await page.route("**/api/catalog-site**", (route) => route.fulfill({ contentType: "text/html",
+    body: route.request().url().includes("azindex")
+      ? '<a href="/undergraduate/computer-information-science/computer-science/bscs/">Computer Science, BSCS</a>'
+      : `<div id="programrequirementstextcontainer" class="tab_content">
+          <h2>Major Requirements</h2><table class="sc_courselist"><tbody>
+          <tr><td class="codecol"><a class="bubblelink code">CY&#160;2550</a></td><td>Security</td><td class="hourscol">4</td></tr>
+          <tr class="orclass"><td class="codecol orclass">or <a class="bubblelink code">CY&#160;3740</a></td><td colspan="2">Systems</td></tr>
+          </tbody></table></div>`,
+  }));
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await expect(page.getByText("planned", { exact: true })).toBeVisible();
+  await expect(page.getByText("Spring 2031 may need changes.")).toBeVisible();
+  await page.getByRole("button", { name: "Reorganize plan" }).click();
+  await expect(page.getByRole("checkbox", { name: /Replace CY 2550 with CY 3740/ })).toBeChecked();
+  await page.getByRole("button", { name: "Accept all" }).click();
+  await expect(page.getByText("On track to finish after Spring 2031")).toBeVisible();
+  expect((await savedTerms(page))[0].courses[0].label).toBe("CY 3740");
+});
+
+test("missing history stays unknown and never asserts a conflict", async ({ page }) => {
+  await setup(page, [semester("spring", 2031, ["CS 3386"])], {});
+  await page.route("**/api/banner/offerings", (route) => route.fulfill({ status: 503 }));
+  await page.goto("/degree");
+  await expect(page.getByText(/Some offerings are unknown/)).toBeVisible();
+  await page.getByRole("button", { name: "Reorganize plan" }).click();
+  await expect(page.getByText("No changes suggested by the available data.")).toBeVisible();
+});

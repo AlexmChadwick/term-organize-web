@@ -6,12 +6,14 @@ import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
+import { PlanReview, SemesterFeedback } from "@/components/plan-review";
+import { usePlanReview } from "@/lib/degree/plan-review";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
-import { courseAttributes } from "@/lib/degree/nupath";
+import { courseAttributes, EMPTY_ATTRIBUTES, type DegreeCourseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
@@ -31,7 +33,8 @@ export default function DegreePage() {
   const { user, updateUser, index, termCode } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
   const [notice, setNotice] = useState<string | null>(null);
-  const [requirements, setRequirements] = useState<ProgramRequirements | null>(null);
+  const [loaded, setRequirements] = useState<ProgramRequirements | null>(null);
+  const requirements = loaded && loaded.program.path === plan?.catalogProgramPath && loaded.year.startYear === plan.catalogYear ? loaded : null;
   const [programs, setPrograms] = useState<CatalogProgram[]>([]);
   const [editions, setEditions] = useState(estimatedEditions());
   const [programQuery, setProgramQuery] = useState("");
@@ -190,6 +193,10 @@ export default function DegreePage() {
       {plan ? (
         <PlanEditor
           plan={plan}
+          key={plan.id}
+          facts={core}
+          attributes={audit?.attributes ?? EMPTY_ATTRIBUTES}
+          requirements={requirements}
           duplicates={duplicates}
           termCode={termCode}
           onChange={save}
@@ -424,6 +431,9 @@ export default function DegreePage() {
 
 function PlanEditor({
   plan,
+  facts,
+  attributes,
+  requirements,
   duplicates,
   termCode,
   onChange,
@@ -442,6 +452,9 @@ function PlanEditor({
   onDismissEquivalence,
 }: {
   plan: DegreePlan;
+  facts: CourseFactsSnapshot;
+  attributes: DegreeCourseAttributes;
+  requirements: ProgramRequirements | null;
   duplicates: Set<string>;
   termCode: string;
   onChange: (plan: DegreePlan) => void;
@@ -459,6 +472,7 @@ function PlanEditor({
   onConfirmEquivalence: (prompt: DegreeEquivalencePrompt) => void;
   onDismissEquivalence: (prompt: DegreeEquivalencePrompt) => void;
 }) {
+  const review = usePlanReview(plan, facts, requirements, attributes);
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
@@ -496,6 +510,7 @@ function PlanEditor({
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
       </p>
+      <PlanReview plan={plan} review={review} onChange={onChange} />
       {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
       <div className="flex flex-wrap gap-2">
         <Button variant="ghost" type="button" onClick={onExportPDF}>Export PDF</Button>
@@ -564,6 +579,7 @@ function PlanEditor({
               );
             })}
           </ul>
+          <SemesterFeedback report={review.reports.find((report) => report.termID === term.id)} pending={review.pending} />
           <SemesterMoves plan={plan} termID={term.id} blocking={blockingCourses(term, termIndex, lookupPrereq, index)} index={index} onApply={onMove} />
         </div>
       ))}
