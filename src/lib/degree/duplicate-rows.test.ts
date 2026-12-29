@@ -27,6 +27,19 @@ function copyNames(audit: DegreeAudit, code: string): string[] {
 }
 
 describe("degree plan duplicate rows", () => {
+  it("numbers unkeyed rows by label from completed courses through each term", () => {
+    const plan = emptyPlan();
+    const first = course("Elective", 4, "Studio");
+    const second = course("Elective", 4, "Seminar");
+    const other = course("Transfer", 4, "Studio");
+    plan.completed = [first, other];
+    plan.terms = [term("fall", "fall", 2026, [second])];
+    expect(courseCopyLabel(plan, first)).toBe("Elective");
+    expect(courseCopyLabel(plan, other)).toBe("Transfer");
+    expect(courseCopyLabel(plan, second)).toBe("Elective (2)");
+    expect(duplicateKeys(plan)).toEqual(new Set());
+  });
+
   it("adds two CS 4973 rows with no CRN, warns, and counts both", () => {
     const req = requirements();
     const electives = allRules(req).find((rule) => rule.label.startsWith("Complete 8 semester hours of CS"));
