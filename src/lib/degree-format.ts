@@ -50,13 +50,15 @@ export function parseDegreePlanText(text: string, fileName?: string, includeStud
   for (const rawLine of text.split(/[\r\n\v\f\u0085\u2028\u2029]+/u)) {
     const line = normalizePlanLine(rawLine);
     if (!line || line === "-" || line === "•") continue;
-    // A flattened PDF column must never become part of a name, program or course.
-    const student = /student\s*(id)?\s*:/i.exec(line);
+    // Only accept a complete leading label. If spacing still hides a label
+    // in another field, reject the import before any of its values are saved.
+    const student = /^student\s*(id)?\s*:/i.exec(line);
+    const value = student ? line.slice(student[0].length).trim() : line;
+    const compact = value.replaceAll(" ", "");
+    if (/student(?:id)?:/i.test(compact) || (student && /(?:printed|planname|program):/i.test(compact))) {
+      throw new DegreeImportError("unreadable", "Could not separate student details. Import text with each header on its own line.");
+    }
     if (student) {
-      const value = line.slice(student.index + student[0].length).trim();
-      if (student.index !== 0 || /(?:student\s*(?:id)?|printed|plan name|program)\s*:/i.test(value)) {
-        throw new DegreeImportError("unreadable", "Could not separate student details. Import text with each header on its own line.");
-      }
       if (includeStudent) {
         if (student[1]) plan.studentID = value || null;
         else plan.studentName = value || null;

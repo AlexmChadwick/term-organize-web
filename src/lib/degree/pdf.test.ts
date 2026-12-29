@@ -3,7 +3,7 @@ import { course, emptyPlan, requirements, substitution, term } from "@/lib/degre
 import { resultFor, runDegreeAudit } from "@/lib/degree/audit";
 import { allRules, plannedCredits } from "@/lib/requirements";
 import { describe, expect, it } from "vitest";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { degreePlanText, parseDegreePlanText } from "@/lib/degree-format";
 import { renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { textFromPDF } from "@/lib/pdf-text";
@@ -51,8 +51,36 @@ describe("View Plan privacy", () => {
     });
   });
 
+  it("joins touching font runs before separating headers and keeps padded course rows together", async () => {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage();
+    const font = await doc.embedFont(StandardFonts.HelveticaBold);
+    const split = (prefix: string, rest: string, y: number) => {
+      page.drawText(prefix, { x: 300, y, size: 12, font });
+      page.drawText(rest, { x: 300 + font.widthOfTextAtSize(prefix, 12), y, size: 12 });
+    };
+    page.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
+    split("Student I", "D: ID-FIXTURE", 650);
+    page.drawText("Program: CS", { x: 30, y: 620, size: 12 });
+    split("Stu", "dent: TEST ONLY", 620);
+    page.drawText("CS 4973 (4 Hours)", { x: 30, y: 590, size: 12 });
+    split("Sem", "inar", 590);
+    const text = await textFromPDF(await doc.save());
+    const result = parseDegreePlanText(text);
+    expect(result.skippedLines).toEqual([]);
+    expect(result.plan).toMatchObject({ name: "Sample", program: "CS", completed: [{ title: "Seminar" }] });
+    expect(JSON.stringify(result)).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+    expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({
+      studentName: "TEST ONLY", studentID: "ID-FIXTURE",
+    });
+  });
+
   it.each([
     "Plan Name: SampleStudentID: ID-FIXTURE",
+    "Plan Name: Sample Stu dentID: ID-FIXTURE",
+    "Program: CS S t u d e n t: TEST ONLY",
+    "Stu dent I D: ID-FIXTURE",
+    "Student: TEST ONLY Stu dent I D: ID-FIXTURE",
     "Program: CS Student ID: ID-FIXTURE",
     "CS 4973 (4 Hours) Seminar Student: TEST ONLY",
     "Student: TEST ONLY StudentID: ID-FIXTURE",

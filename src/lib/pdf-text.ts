@@ -70,30 +70,38 @@ function pageText(items: unknown[]): string {
     return a.x - b.x;
   });
   const lines: string[] = [];
-  let line = "";
+  const columns: string[] = [];
   let lastY: number | null = null;
   let right = 0;
-  for (const glyph of glyphs) {
-    // PDF.js may insert a space spanning the entire gap between columns.
-    // Measure from visible text and keep padded course rows on one line.
-    const nextField = glyph.x - right >= 12
-      && /^\s*(?:student\s*(?:id)?|printed|(?:degree audit )?plan name|program)\s*(?::|$)/i.test(glyph.str);
-    if (lastY != null && (Math.abs(glyph.y - lastY) > 2 || nextField)) {
-      lines.push(line);
-      line = "";
+  function finishLine() {
+    // Classify whole columns after joining font runs. Wide gaps also occur
+    // inside padded course rows, which must stay on a single line.
+    let line = "";
+    for (const column of columns) {
+      if (line && /^\s*(?:student\s*(?:id)?|printed|(?:degree audit )?plan name|program)\s*(?::|$)/i.test(column)) {
+        lines.push(line);
+        line = "";
+      }
+      line += (line ? " " : "") + column;
     }
-    if (line && glyph.str && !line.endsWith(" ") && !glyph.str.startsWith(" ")) line += " ";
-    line += glyph.str;
-    if (glyph.str.trim()) right = glyph.x + glyph.width;
-    if (glyph.hasEOL) {
-      lines.push(line);
-      line = "";
-      lastY = null;
-      continue;
-    }
-    lastY = glyph.y;
+    if (line) lines.push(line);
+    columns.length = 0;
+    lastY = null;
   }
-  if (line) lines.push(line);
+  for (const glyph of glyphs) {
+    if (lastY != null && Math.abs(glyph.y - lastY) > 2) finishLine();
+    // PDF.js can insert a space spanning the entire gap. Measure only
+    // visible runs and allow a point of rounding error for touching text.
+    if (glyph.str.trim()) {
+      const gap = glyph.x - right;
+      if (!columns.length || gap >= 12) columns.push(glyph.str);
+      else columns[columns.length - 1] += (gap > 1 ? " " : "") + glyph.str;
+      right = glyph.x + glyph.width;
+      lastY = glyph.y;
+    }
+    if (glyph.hasEOL) finishLine();
+  }
+  finishLine();
   return lines.join("\n");
 }
 

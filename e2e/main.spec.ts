@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, StandardFonts } from "pdf-lib";
 import { textFromPDF } from "../src/lib/pdf-text";
 
 const NOTICE = "Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
@@ -235,17 +235,38 @@ test("private headers after a carriage return stay out of saved plans and downlo
   await checkPlanDownload(page, "text", "Sample", false);
 });
 
-for (const label of ["StudentID", "Student ID"]) {
-  test(`side-by-side PDF fields keep ${label} out of storage, notices and both downloads`, async ({ page }) => {
-    const doc = await PDFDocument.create();
-    const sheet = doc.addPage();
-    sheet.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
-    sheet.drawText(label + ": ID-FIXTURE", { x: 300, y: 650, size: 12 });
-    sheet.drawText("Program: CS", { x: 30, y: 620, size: 12 });
-    sheet.drawText("Student: TEST ONLY", { x: 300, y: 620, size: 12 });
+async function columnPDF(label: string, fragmentGap?: number) {
+  const doc = await PDFDocument.create();
+  const sheet = doc.addPage();
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const column = (text: string, y: number) => {
+    const x = 300;
+    const size = 12;
+    if (fragmentGap === undefined) {
+      sheet.drawText(text, { x, y, size });
+      return;
+    }
+    const prefix = text.slice(0, 3);
+    sheet.drawText(prefix, { x, y, size, font: bold });
+    sheet.drawText(text.slice(3), { x: x + bold.widthOfTextAtSize(prefix, size) + fragmentGap, y, size });
+  };
+  sheet.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
+  column(label + ": ID-FIXTURE", 650);
+  sheet.drawText("Program: CS", { x: 30, y: 620, size: 12 });
+  column("Student: TEST ONLY", 620);
+  return { name: "ID-FIXTURE.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) };
+}
+
+for (const { label, gap } of [
+  { label: "StudentID", gap: undefined },
+  { label: "Student ID", gap: undefined },
+  { label: "StudentID", gap: 0 },
+]) {
+  test(`side-by-side PDF fields keep ${gap === 0 ? "mixed-font " : ""}${label} out of storage, notices and both downloads`, async ({ page }) => {
     await page.goto("/degree");
     const file = page.getByLabel("Import PDF or text");
-    await file.setInputFiles({ name: "ID-FIXTURE.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) });
+    await expect(page.getByLabel("Save student name and ID")).not.toBeChecked();
+    await file.setInputFiles(await columnPDF(label, gap));
     await expect(page.getByRole("status")).toHaveText("Imported Sample.");
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
     const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
@@ -254,7 +275,7 @@ for (const label of ["StudentID", "Student ID"]) {
     await checkPlanDownload(page, "PDF", "Sample", false);
     await checkPlanDownload(page, "text", "Sample", false);
 
-    await file.setInputFiles({
+    await file.setInputFiles(gap === 0 ? await columnPDF(label, 4) : {
       name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(`Plan Name: Other ${label}: ID-FIXTURE`),
     });
     await expect(page.getByRole("status")).toHaveText(/each header on its own line/);
