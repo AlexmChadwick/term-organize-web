@@ -28,7 +28,15 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
   if (!rebuild) {
     shown = await idbGetCatalog(term);
     if (signal.aborted) return;
-    if (shown) onCatalog(shown);
+    if (shown) {
+      try {
+        onCatalog(shown);
+      } catch {
+        // A malformed nested record can still fail index construction. Let
+        // the GET replace the bad cache entry regardless of its timestamp.
+        shown = null;
+      }
+    }
     // A cached GET can predate detail passes already saved in IndexedDB.
     // Resume from the best available snapshot even if the GET fails.
     let remote: TermCatalog | null = null;

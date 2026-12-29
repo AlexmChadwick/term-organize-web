@@ -42,6 +42,9 @@ export function normalizeBundledCatalog(catalog: TermCatalog, expectedTerm?: str
   if (expectedTerm != null && catalog?.term?.code !== expectedTerm) {
     throw new Error("The catalog does not match the requested term.");
   }
+  if (![catalog.courses, catalog.sections, catalog.subjects, catalog.attributes, catalog.campuses].every(Array.isArray)) {
+    throw new Error("The catalog is missing a required collection.");
+  }
   return normalizeWaitlist({
     ...catalog,
     sections: catalog.sections.map((section) => ({
