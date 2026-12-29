@@ -25,10 +25,10 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
                 year: 2026,
                 courses: [
                   {
-                    id: "row-cs-4973",
-                    key: { subject: "CS", number: "4973" },
-                    label: "CS 4973",
-                    title: "CS 4973",
+                    id: "row-cs-3000",
+                    key: { subject: "CS", number: "3000" },
+                    label: "CS 3000",
+                    title: "Algorithms and Data",
                     credits: 4,
                   },
                 ],
@@ -46,13 +46,15 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
 
   await page.goto("/degree");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
-  await page.getByPlaceholder("CS 2500").fill("CS 4973");
+  // Wait for the catalog so both copies have the same non-topic title.
+  await expect(page.locator(".footer-note")).toContainText("courses in this snapshot");
+  await page.getByPlaceholder("CS 2500").fill("CS 3000");
   await page.getByRole("button", { name: "Add course" }).click();
   await expect(page.getByText(header)).toBeVisible();
   await expect(page.getByText(added)).toBeVisible();
   await expect(page.getByText("8 credits")).toBeVisible();
-  await expect(page.getByRole("link", { name: "CS 4973", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "CS 4973 (2)", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "CS 3000", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "CS 3000 (2)", exact: true })).toBeVisible();
   const editor = page.locator("section.card").first();
 
   const light = testInfo.outputPath("degree-duplicates-light.png");
@@ -66,8 +68,8 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
   await editor.screenshot({ path: dark });
 
   await page.getByRole("button", { name: "Remove", exact: true }).first().click();
-  await expect(page.getByRole("link", { name: "CS 4973", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "CS 4973 (2)", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "CS 3000", exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "CS 3000 (2)", exact: true })).toHaveCount(0);
   await expect(page.getByText(header)).toHaveCount(0);
   await expect(page.getByText(added)).toHaveCount(0);
 });

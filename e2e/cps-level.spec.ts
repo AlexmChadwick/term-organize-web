@@ -280,7 +280,10 @@ test("a delayed detail pass keeps live seats in the shared index", async ({ page
   await expect(page.getByText("3 of 20 open")).toBeVisible();
   release();
   await expect(page.getByText("Description from the detail pass")).toBeVisible();
-  await page.getByRole("link", { name: "34087" }).press("Enter");
+  // The wide section table scrolls within its wrapper, including the
+  // visually hidden watch header. It must not widen the mobile viewport.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.getByRole("link", { name: "34087" }).click();
   await expect(page).toHaveURL(/\/section\/202710\/34087$/);
   await expect(page.getByText("3 of 20 open")).toBeVisible();
 });
