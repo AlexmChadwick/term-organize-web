@@ -4,7 +4,7 @@ A browser version of [Term Organize](https://github.com/AlexmChadwick/Northeaste
 
 **Term Organize is unofficial. It is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.**
 
-This repository does not include a hosted site. Run it locally.
+Run the web planner locally or host the standalone Node.js server. This repository does not include a hosted site. See the [changelog](CHANGELOG.md), [1.1.0 release notes draft](docs/RELEASE_NOTES_1.1.0.md) and [release checklist](docs/RELEASE_CHECKLIST.md).
 
 Course titles, descriptions, seats, and instructor names come from Northeastern’s public class search at <https://nubanner.neu.edu/StudentRegistrationSsb>. Program text comes from the public academic catalog at <https://catalog.northeastern.edu>. That material is © Northeastern University and is not covered by this project’s license. Fall 2026 and Spring 2027 ship in this repo as `data/term-202710.json.gz` and `data/term-202730.json.gz`.
 
@@ -18,39 +18,59 @@ Course titles, descriptions, seats, and instructor names come from Northeastern�
 
 ## Run locally
 
-Node.js 22.13 or newer (see `engines` in `package.json`) and npm.
+Use Node.js 22.13 or newer and npm. The repository pins the Node 22 series in `.nvmrc`. From the repository root, run
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Open <http://127.0.0.1:43123>.
+Open <http://127.0.0.1:43123>. Start with Spring 2027, search for `CS 3000`, open a section and choose **Add course**. Open **Schedule** to review the week. Use **Settings** to export a JSON backup. This planner cannot register you.
+
+### Production server
+
+Stop the development server first. The build downloads fonts and assembles `.next/standalone` with browser assets, both bundled catalogs, LICENSE and NOTICE.md.
+
+```bash
+npm run build
+npm start
+```
+
+`npm start` uses the same local URL. Override `HOST` and `PORT` to change the bind address and port. [Procfile](Procfile) configures the web process for a Node host that supplies `PORT`. Use one persistent process, serve from the site root over HTTPS and allow outbound HTTPS to `nubanner.neu.edu` and `catalog.northeastern.edu`. The app needs server routes and disk access.
+
+The server writes downloaded catalogs and optional push subscriptions under `data/built/` relative to its runtime directory. For `npm start` this is `.next/standalone/data/built/`. Mount private persistent storage there at runtime if hosting. The next build replaces the standalone directory. Supply any optional push configuration through the runtime environment.
+
+### Checks and local packaging
 
 ```bash
 npm run typecheck
 npm run lint
 npm test
 npm run build
-npm start
+npm run package:release
+npm run smoke:release
 ```
 
-`npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
+CI runs these checks after `npm ci`. Packaging requires `tar`. The smoke test extracts the archive in a temporary directory, starts it on loopback port 43129 (override with `SMOKE_PORT`) and checks pages, assets, license files and both term APIs. Nothing is uploaded.
 
-`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
+For browser checks, install Chromium once and run Playwright from another terminal with the server running.
 
 ```bash
 npx playwright install chromium
-npm run e2e
+npm run e2e -- --workers=1
 ```
+
+Playwright uses desktop and phone-sized Chromium. It starts a development server if nothing is listening on port 43123. To test a particular production build, set `PLAYWRIGHT_BASE_URL` to its full local URL. This skips server startup. The suite includes axe and keyboard checks and runs separately from CI.
 
 ## What it does
 
-Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. Any other term Banner lists is downloaded the first time you open it, with that term’s course descriptions, then cached in this browser (IndexedDB).
+Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. For other terms, the server downloads sections from Banner on demand and stores them on disk. Course details load in batches when you open a planner page. The browser caches the catalog in IndexedDB.
 
 ### Seats and waitlists
 
-The seat line reads **Full** or **N of M open**. A section with people waiting is treated as having no seats a student can take, so it reads Full, or `0 of M open` when Banner still reports leftover seats. The waitlist size is added only when the section has a waitlist: `Waitlist 7/10` when a capacity is reported, or `Waitlist 7` when people are waiting and no capacity was reported. Sections with no waitlist do not show one.
+The section seat line shows **N of M open**. When no seats remain, it reads **Full** for a positive seat capacity and `0 of 0 open` for zero capacity. If Banner reports seats left but people are waiting, those seats go to the queue first and the line reads `0 of M open`.
+
+The waitlist label shows the count and capacity, such as `Waitlist 7/10`, even when the count is zero. If there is no positive waitlist capacity, only a positive count gets a label, such as `Waitlist 7`.
 
 Search totals, the open-seats filter, and “Hide full sections” use that same rule. On a schedule you can ask for any section, “Waitlist is fine”, or “Open seats only”.
 
@@ -58,19 +78,23 @@ Search totals, the open-seats filter, and “Hide full sections” use that same
 
 Search by course code, title, instructor, or CRN. Shorthand such as `fundies`, `linalg`, and `orgo` is expanded, and a small typo still matches a longer title word. Filters: All, Undergrad, or Grad (undergrad is a course number below 5000, grad is 5000 and up), plus subject, campus, level, in person or online, open seats, honors, no prerequisites, no corequisites, NUpath, meeting days, start and end times, and a credit range. Sort by relevance, course number, title, or open seats.
 
-When restriction lists have been loaded, a CPS-only section is labeled “Restricted to CPS (College of Professional Studies) students”. A course whose loaded sections are mixed is labeled “Some sections are CPS only”.
+The app checks Banner restrictions in batches, including for the bundled terms. A section marked “Restricted to CPS (College of Professional Studies) students” has a known CPS-only restriction. A course gets that label only when every section is known to be CPS only. If at least one is CPS only and the rest include other or unknown restrictions, the course says “Some sections are CPS only”. Missing labels do not guarantee eligibility.
 
-Course pages show the description, prerequisite and corequisite trees, and “prerequisite for”, and can refresh that course’s sections from Banner.
+Course pages show descriptions, prerequisites, corequisites, and courses that require this one. They try to refresh seats from Banner on opening and show the snapshot if the refresh fails.
+
+With focus on a search result or section row, use Up and Down to move between rows and update the details panel. Arrow keys in the search field, filters, links, and buttons leave the row selection alone.
 
 ### Schedules
 
-A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs produces a comma-separated list of five-digit registration numbers. Calendar export writes an `.ics` file for America/New_York, including finals. Share image uses the term for the title and shows private time blocks as "Blocked".
+The weekly calendar shows timed meetings. Chosen sections without weekly times appear under **Online / TBA**. Schedule notices flag conflicts and full sections. When a notice offers removal, the button names the affected CRNs for screen readers.
+
+The generator ranks schedules using your preferences. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. The page explains the rankings or why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
 
 A variable-credit course, where Banner’s low and high differ, gets a whole-number stepper on that row. The default is Banner’s `creditHours` when it falls inside the range, otherwise the low end.
 
 ### Degree plan
 
-Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export the same A4 Helvetica layout as a PDF or as text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
+Import a degree-audit View Plan PDF or a text file, or start a blank plan. The editor flags missing prerequisites and marks duplicate rows individually. Removing one copy leaves the others in place. Export the plan as an A4 PDF in Helvetica or as plain text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
 
@@ -80,9 +104,9 @@ Free rooms are the classrooms with no meeting in the current snapshot at the tim
 
 Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
-Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
+Settings lets you change appearance and export or import schedules, plans, and saved courses as JSON. The browser saves these settings and records in `localStorage` and caches the catalog snapshot in IndexedDB.
 
-Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
+Deep links include `/search?q=CS%203000`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/privacy`, `/legal` and `/license`.
 
 Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute. Catalog HTML is cached for a week.
 
@@ -96,6 +120,8 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 ## Student privacy
 
+Read **Privacy** in the footer or open [the local privacy page](http://127.0.0.1:43123/privacy). No student personal data leaves the browser. Your audit files, schedules and degree plans stay on this device.
+
 Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
 
 Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
@@ -104,23 +130,15 @@ When the filter changes planner text in a saved session or JSON backup, the app 
 
 Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
 
-Course lookups send course codes, equivalence pairs and public catalog information to this app's server. They omit plan names, editable titles, grades, notes and semester assignments. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+Opening a plan can trigger lookups. The server receives public course codes, including completed and planned codes, declared equivalence pairs and catalog titles for course comparisons. Offering history and seat checks also use course codes. These requests omit plan names, editable titles, grades, notes and semester assignments. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 
 ## Web Push seat alerts
 
-Closed-browser alerts stay off until the server has a VAPID key pair. Generate one and put it in `.env.local` (that file is not committed):
-
-```bash
-npx web-push generate-vapid-keys
-```
-
-```
-VAPID_PUBLIC_KEY=...
-VAPID_PRIVATE_KEY=...
-VAPID_SUBJECT=mailto:you@example.com
-```
+Leave the VAPID variables unset for the default configuration. To enable this optional feature, generate a VAPID key pair privately and supply `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and a contact URI in `VAPID_SUBJECT` via the server environment. Keep the private key out of builds, logs and source control. The host must also allow outbound connections to the browser push service.
 
 Restart the server, reopen the site, open Seat alerts, and turn on “Also alert when this browser is closed.” After each server restart, reopen the site so the sender starts, and leave the server running. With VAPID configured, the sender starts on a request to `/api/banner/terms`, `/api/push/subscribe`, or `/api/push/vapid`. It wakes about once a minute and checks Banner for subscriptions whose interval has elapsed (the watchlist setting, from 1 to 120 minutes). Subscriptions are stored in `data/built/push-subscriptions.json`. There is no account.
+
+To remove an active subscription, turn off **Also alert when this browser is closed** while online before clearing browser storage. Deleting local plans leaves existing downloads in place.
 
 ## License
 
