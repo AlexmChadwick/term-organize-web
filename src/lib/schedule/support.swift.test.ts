@@ -9,7 +9,7 @@ import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/require
 import { registrationText, scheduleImage, shareImage } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
 import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
-import { selectSectionOnPlan } from "@/lib/schedule/pins";
+import { pinSectionOnPlan, selectSectionOnPlan } from "@/lib/schedule/pins";
 import {
   PlanDataStore,
   ResolvedPlan,
@@ -459,6 +459,22 @@ describe("ScheduleSupportTests", () => {
 });
 
 describe("registration export", () => {
+  it("keeps a selected lab when replacing a lecture and ignores stale lecture alternatives", () => {
+    const lecture = section("A1", "CS", "3000", [1], 10, 11);
+    const alternative = { ...lecture, crn: "A2" };
+    const lab = section("L1", "CS", "3000", [3], 14, 16, { classType: "Lab" });
+    const index = indexOf([], [lecture, alternative, lab]);
+    const item = plan(["CS 3000"], ["A1", "L1"]);
+    const replaced = pinSectionOnPlan(item, lecture, "A2", index.catalog.sections);
+    expect(replaced.selectedCRNs).toEqual(["L1", "A2"]);
+    expect(registrationText(new ResolvedPlan(replaced, index).selectedSections)).toBe("A2\nL1");
+    const imported = new ResolvedPlan({ ...replaced, selectedCRNs: ["A1", "L1", "A2"] }, index);
+    expect(registrationText(imported.selectedSections)).toBe("A2\nL1");
+    expect(imported.orphanedCRNs).toEqual(["A1"]);
+    const changed = selectSectionOnPlan(replaced, 0, "A1", index.catalog.sections);
+    expect(registrationText(new ResolvedPlan(changed, index).selectedSections)).toBe("A1\nL1");
+  });
+
   it("exports the pinned lecture before its linked lab even when the lab was selected first", () => {
     const lecture = section("12345", "CS", "3000", [1], 10, 11);
     const lab = section("23456", "CS", "3000", [3], 14, 16, { classType: "Lab" });
@@ -533,7 +549,8 @@ describe("registration export", () => {
     item.courses[1].pinnedCRN = "A2";
     const index = indexOf([], sections);
     const resolved = new ResolvedPlan(item, index);
-    expect(resolved.entries.map((entry) => entry.selected.map((s) => s.crn))).toEqual([["A1", "A3"], ["A2"]]);
+    expect(resolved.entries.map((entry) => entry.selected.map((s) => s.crn))).toEqual([["A1"], ["A2"]]);
+    expect(resolved.orphanedCRNs).toEqual(["A3"]);
     item.courses[0].pinnedCRN = "A1";
     const pinned = new ResolvedPlan(item, index);
     expect(registrationText(pinned.selectedSections)).toBe("A1\nA2");

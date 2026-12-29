@@ -19,6 +19,48 @@ async function addCourse(page: Page, code: string) {
   return row.getByRole("combobox", { name: "Section" });
 }
 
+test("Use this section replaces a generated lecture in the week and every export", async ({ page, context }) => {
+  const picker = await addCourse(page, "CS 3000");
+  await page.getByRole("button", { name: "Generate schedules" }).click();
+  const preview = page.getByText(/^CS 3000 \d{5}$/);
+  await expect(preview).toBeVisible();
+  const next = page.getByRole("button", { name: "Next", exact: true });
+  while ((await preview.innerText()) !== "CS 3000 31308" && await next.isEnabled()) await next.click();
+  await expect(preview).toHaveText("CS 3000 31308");
+  await page.getByRole("button", { name: "Use this week" }).click();
+  await expect(picker).toHaveValue("31308");
+  await page.goto("/section/202730/33214");
+  await page.getByRole("button", { name: "Use this section" }).click();
+  await expect(page.getByText("On your week", { exact: true })).toBeVisible();
+  await page.goto("/schedule");
+  await expect(picker).toHaveValue("33214");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans[0].selectedCRNs))
+    .toEqual(["33214"]);
+  await expect(page.locator('.week a[href="/section/202730/31308"]')).toHaveCount(0);
+  await expect(page.locator('.week a[href="/section/202730/33214"]')).toHaveCount(2);
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy CRNs" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("33214");
+  const calendar = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export .ics" }).click();
+  const contents = await readFile(await (await calendar).path(), "utf8");
+  expect(contents.match(/^UID:.*$/gm)).toEqual([expect.stringContaining("-33214-0@neuclasssearch")]);
+
+  const labels = await page.evaluateHandle(() => {
+    const crns: string[] = [];
+    const draw = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      if (text.includes("CRN ")) crns.push(text);
+      draw.call(this, text, ...args);
+    };
+    return crns;
+  });
+  const image = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Share image" }).click();
+  await image;
+  expect(await labels.jsonValue()).toEqual(["Lecture 04 · CRN 33214"]);
+});
+
 test("the grid, clipboard and downloads agree after a saved pin changes course", async ({ page, context }, testInfo) => {
   await addCourse(page, "CS 3000");
   const databases = await addCourse(page, "CS 3200");
@@ -41,7 +83,8 @@ test("the grid, clipboard and downloads agree after a saved pin changes course",
   await expect(page.getByText(/CRN 30257 was pinned to CS 3200 and now belongs to MATH 2331/)).toBeVisible();
   await expect(databases).toHaveValue("37966");
   await expect(math).toHaveValue("");
-  const crns = ["33214", "31308", "37966"];
+  const crns = ["33214", "37966"];
+  await expect(page.locator('.week a[href="/section/202730/31308"]')).toHaveCount(0);
   for (const crn of crns) {
     await expect(page.locator(`.week a[href="/section/202730/${crn}"]`)).toHaveCount(2);
   }

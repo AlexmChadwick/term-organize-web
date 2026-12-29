@@ -35,7 +35,7 @@ import {
   type ScheduleRelaxation,
 } from "@/lib/schedule/generator";
 import { sectionIsFull } from "@/lib/schedule/preference-rules";
-import { canPlacePlanCourse } from "@/lib/schedule/pins";
+import { canPlacePlanCourse, sectionComponent } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
 import { scheduleCreditChoice } from "@/lib/variable-credits";
@@ -175,11 +175,11 @@ export class ResolvedPlan {
         selected.push(pin);
         claimed.add(pin.crn);
       }
-      // A lone row owns linked components too. A missing or reassigned pin
-      // can fall back to matching selections, leaving sibling pins alone.
+      // A saved lab can accompany a lecture. Another lecture needs its own row.
       if (!hasSibling || !selected.length) {
         for (const section of bySection.values()) {
           if (reserved.has(section.crn) || claimed.has(section.crn) || !sameKey(section, planCourse.key)) continue;
+          if (selected.some((other) => sectionComponent(other) === sectionComponent(section))) continue;
           selected.push(section);
           claimed.add(section.crn);
         }
@@ -380,11 +380,8 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
     items.push({
       id: "orphaned",
       severity: "info",
-      title:
-        orphaned.length === 1
-          ? "A section from a removed course is still selected"
-          : `${orphaned.length} sections from removed courses are still selected`,
-      lines: [`CRN ${orphaned.join(", ")} doesn${APOSTROPHE}t belong to any course in this schedule.`],
+      title: orphaned.length === 1 ? "A saved section is unused" : `${orphaned.length} saved sections are unused`,
+      lines: [`This schedule and its exports exclude CRN ${orphaned.join(", ")}.`],
       fix: labeled.fix,
       fixTitle: labeled.fixTitle,
     });

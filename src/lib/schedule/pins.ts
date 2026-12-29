@@ -42,6 +42,21 @@ export function placePlanCourse(
   return { ...plan, courses: [...plan.courses, course], selectedCRNs };
 }
 
+/** Each row has one primary section and can also have a selected lab or recitation. */
+export function sectionComponent(section: Pick<CourseSection, "classType">) {
+  switch (section.classType.trim().toLowerCase()) {
+    case "lab":
+    case "laboratory":
+      return "lab";
+    case "recitation":
+    case "discussion":
+    case "recitation/discussion":
+      return "recitation";
+    default:
+      return "primary";
+  }
+}
+
 /**
  * Points one plan entry at a CRN. Clearing the only entry unlocks it. A second
  * entry of the same number cannot be unlocked, and a CRN already used by
@@ -51,7 +66,7 @@ export function selectSectionOnPlan(
   plan: SchedulePlan,
   courseIndex: number,
   crn: string,
-  sectionsOfCourse: readonly Pick<CourseSection, "crn">[] = [],
+  sectionsOfCourse: readonly Pick<CourseSection, "crn" | "classType">[],
 ): SchedulePlan {
   const current = plan.courses[courseIndex];
   if (!current) return plan;
@@ -66,14 +81,17 @@ export function selectSectionOnPlan(
     return { ...plan, courses, selectedCRNs: plan.selectedCRNs.filter((id) => !drop.has(id)) };
   }
   if (siblingPins.has(crn)) return plan;
-  const owned = new Set<string>(sectionsOfCourse.map((section) => section.crn));
-  if (current.pinnedCRN) owned.add(current.pinnedCRN);
+  const choice = sectionsOfCourse.find((section) => section.crn === crn);
+  if (!choice) return plan;
+  const component = sectionComponent(choice);
+  const owned = new Set(sectionsOfCourse.filter((section) => sectionComponent(section) === component).map((section) => section.crn));
+  if (current.pinnedCRN && !sectionsOfCourse.some((section) => section.crn === current.pinnedCRN)) owned.add(current.pinnedCRN);
   const selectedCRNs = plan.selectedCRNs.filter((id) => siblingPins.has(id) || !owned.has(id));
   if (!selectedCRNs.includes(crn)) selectedCRNs.push(crn);
   const courses = plan.courses.map((course, index) => {
     if (index === courseIndex) return { ...course, pinnedCRN: crn };
     // The picker for the new course explicitly confirms a reassigned CRN.
-    if (course.pinnedCRN === crn && sectionsOfCourse.some((section) => section.crn === crn)) {
+    if (course.pinnedCRN === crn) {
       return { ...course, pinnedCRN: undefined };
     }
     return course;
@@ -82,12 +100,12 @@ export function selectSectionOnPlan(
 }
 
 /** "Use this section": pin the open entry, or add another entry when the CRN is new. */
-export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string): SchedulePlan {
+export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string, sectionsOfCourse: readonly CourseSection[]): SchedulePlan {
   if (plan.courses.some((course) => course.pinnedCRN === crn)) return plan;
   const same = plan.courses.filter((course) => sameKey(course.key, key));
   if (same.length === 1 && !same[0]!.pinnedCRN) {
     const index = plan.courses.indexOf(same[0]!);
-    return selectSectionOnPlan(plan, index, crn);
+    return selectSectionOnPlan(plan, index, crn, sectionsOfCourse);
   }
   return placePlanCourse(plan, key, crn);
 }
