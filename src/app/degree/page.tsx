@@ -14,7 +14,7 @@ import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide
 import { courseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
-import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
+import { duplicateAddNote, duplicateAddPlace, duplicatePlanNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, planPrerequisites, planRowIndex, type PrerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
@@ -23,7 +23,7 @@ import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
 
@@ -34,7 +34,6 @@ export default function DegreePage() {
   const [requirements, setRequirements] = useState<ProgramRequirements | null>(null);
   const [programs, setPrograms] = useState<CatalogProgram[]>([]);
   const [editions, setEditions] = useState(estimatedEditions());
-  const [programQuery, setProgramQuery] = useState("");
   const [loading, setLoading] = useState<string | null>(null);
 
   function save(next: DegreePlan) {
@@ -71,7 +70,6 @@ export default function DegreePage() {
     }
   }
 
-  const duplicates = plan ? duplicateKeys(plan) : new Set<string>();
   const alsoComparing = useMemo(() => {
     const titles = requirements?.courseTitles ?? {};
     return Object.keys(titles).flatMap((code) => {
@@ -148,7 +146,42 @@ export default function DegreePage() {
     setNotice(change.message);
   }
 
-  const visiblePrograms = programs.filter((program) => program.title.toLowerCase().includes(programQuery.toLowerCase()));
+  function chooseProgram(program: CatalogProgram) {
+    if (!plan) {
+      setNotice("Start a degree plan before choosing a program.");
+      return;
+    }
+    const year: CatalogYear = { startYear: plan.catalogYear ?? editions.current.startYear };
+    const base = year.startYear === editions.current.startYear ? "https://catalog.northeastern.edu/" : `https://catalog.northeastern.edu/archive/${year.startYear}-${year.startYear + 1}/`;
+    const url = programURL(base, program.path);
+    setLoading(`Reading ${program.title}…`);
+    void fetch("/api/catalog-site?url=" + encodeURIComponent(url))
+      .then(async (res) => {
+        const html = await res.text();
+        if (!res.ok) throw new Error("Could not read that program page.");
+        const parsed = parseProgramPage(html, year, program);
+        if (!parsed) throw new Error("That page has no course-list tables.");
+        const link = universitywideLink(html);
+        if (link) {
+          const wide = programURL(base, link);
+          const wideRes = await fetch("/api/catalog-site?url=" + encodeURIComponent(wide));
+          if (wideRes.ok) parsed.universitywide = parseUniversitywide(await wideRes.text());
+        }
+        setRequirements(parsed);
+        save({ ...plan, catalogYear: year.startYear, catalogProgramPath: program.path, catalogProgramTitle: program.title, program: plan.program || program.title });
+        setLoading(null);
+      })
+      .catch((error: Error) => setLoading(error.message));
+  }
+
+  const listedPrompts = useMemo(() => {
+    const unique = new Map<string, DegreeEquivalencePrompt>();
+    for (const key of listed) {
+      const prompt = prompts?.forListed(key);
+      if (prompt && !unique.has(prompt.id)) unique.set(prompt.id, prompt);
+    }
+    return [...unique.values()];
+  }, [listed, prompts]);
 
   return (
     <div className="grid gap-5">
@@ -190,7 +223,6 @@ export default function DegreePage() {
       {plan ? (
         <PlanEditor
           plan={plan}
-          duplicates={duplicates}
           termCode={termCode}
           onChange={save}
           onDelete={() => updateUser((prev) => ({ ...prev, degreePlans: prev.degreePlans.filter((item) => item.id !== plan.id) }))}
@@ -216,7 +248,7 @@ export default function DegreePage() {
             save({ ...plan, terms: draft.terms, updatedAt: Date.now() });
             setNotice("Added courses from your primary schedules into matching semesters.");
           }}
-          lookupPrereq={(key, termIndex, crn) => prerequisiteStatus(key, termIndex, plan, index, core.requisite, core.equivalences, crn)}
+          core={core}
           index={index}
           prompts={prompts?.forPlanCourses ?? []}
           retiredNote={(key) => core.retiredNote(key) ?? extra.retiredNote(key)}
@@ -295,59 +327,7 @@ export default function DegreePage() {
             ))}
           </Select>
         </label>
-        <label className="label">
-          Find a program
-          <TextInput value={programQuery} onChange={(event) => setProgramQuery(event.target.value)} placeholder="Computer Science, BS" />
-        </label>
-        {visiblePrograms.length ? (
-          <ul className="max-h-48 overflow-auto rounded-xl border border-line text-sm">
-            {visiblePrograms.map((program) => (
-              <li key={program.path}>
-                <button
-                  className="w-full rounded-lg px-2 py-1 text-left hover:bg-surface-2"
-                  type="button"
-                  onClick={() => {
-                    if (!plan) {
-                      setNotice("Start a degree plan before choosing a program.");
-                      return;
-                    }
-                    const year: CatalogYear = { startYear: plan.catalogYear ?? editions.current.startYear };
-                    const base = year.startYear === editions.current.startYear ? "https://catalog.northeastern.edu/" : `https://catalog.northeastern.edu/archive/${year.startYear}-${year.startYear + 1}/`;
-                    const url = programURL(base, program.path);
-                    setLoading(`Reading ${program.title}…`);
-                    void fetch("/api/catalog-site?url=" + encodeURIComponent(url))
-                      .then(async (res) => {
-                        const html = await res.text();
-                        if (!res.ok) throw new Error("Could not read that program page.");
-                        const parsed = parseProgramPage(html, year, program);
-                        if (!parsed) throw new Error("That page has no course-list tables.");
-                        const link = universitywideLink(html);
-                        if (link) {
-                          const wide = programURL(base, link);
-                          const wideRes = await fetch("/api/catalog-site?url=" + encodeURIComponent(wide));
-                          if (wideRes.ok) parsed.universitywide = parseUniversitywide(await wideRes.text());
-                        }
-                        setRequirements(parsed);
-                        save({ ...plan, catalogYear: year.startYear, catalogProgramPath: program.path, catalogProgramTitle: program.title, program: plan.program || program.title });
-                        setLoading(null);
-                      })
-                      .catch((error: Error) => setLoading(error.message));
-                  }}
-                >
-                  {program.title}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        {programs.length ? (
-          <p className="text-sm text-muted">
-            {visiblePrograms.length === programs.length
-              ? `${programs.length.toLocaleString()} programs`
-              : `${visiblePrograms.length.toLocaleString()} of ${programs.length.toLocaleString()} programs`}
-          </p>
-        ) : null}
-        {programQuery.trim() && programs.length > 0 && !visiblePrograms.length ? <p className="text-sm text-muted">No program title matches that.</p> : null}
+        <ProgramPicker programs={programs} onSelect={chooseProgram} />
         {requirements ? (
           <div className="grid gap-3">
             <p className="text-sm text-muted">
@@ -394,14 +374,9 @@ export default function DegreePage() {
             ) : (
               <p className="text-sm text-muted">Open or import a plan to run the audit.</p>
             )}
-            {prompts
-              ? listed.flatMap((key) => {
-                  const prompt = prompts.forListed(key);
-                  return prompt ? [prompt] : [];
-                }).filter((prompt, position, all) => all.findIndex((item) => item.id === prompt.id) === position).map((prompt) => (
-                  <EquivalencePrompt key={prompt.id} prompt={prompt} onConfirm={confirmEquivalence} onDismiss={(item) => { core.dismiss(item.course, item.countsAs); extra.dismiss(item.course, item.countsAs); }} />
-                ))
-              : null}
+            {listedPrompts.map((prompt) => (
+              <EquivalencePrompt key={prompt.id} prompt={prompt} onConfirm={confirmEquivalence} onDismiss={(item) => { core.dismiss(item.course, item.countsAs); extra.dismiss(item.course, item.countsAs); }} />
+            ))}
             {plan && requirements ? (
               <SubstitutionForm
                 plan={plan}
@@ -422,16 +397,55 @@ export default function DegreePage() {
   );
 }
 
+function ProgramPicker({ programs, onSelect }: {
+  programs: CatalogProgram[];
+  onSelect: (program: CatalogProgram) => void;
+}) {
+  const [programQuery, setProgramQuery] = useState("");
+  const query = programQuery.toLowerCase();
+  const visiblePrograms = programs.filter((program) => program.title.toLowerCase().includes(query));
+  return (
+    <>
+      <label className="label">
+        Find a program
+        <TextInput value={programQuery} onChange={(event) => setProgramQuery(event.target.value)} placeholder="Computer Science, BS" />
+      </label>
+      {visiblePrograms.length ? (
+        <ul className="max-h-48 overflow-auto rounded-xl border border-line text-sm">
+          {visiblePrograms.map((program) => (
+            <li key={program.path}>
+              <button
+                className="w-full rounded-lg px-2 py-1 text-left hover:bg-surface-2"
+                type="button"
+                onClick={() => onSelect(program)}
+              >
+                {program.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {programs.length ? (
+        <p className="text-sm text-muted">
+          {visiblePrograms.length === programs.length
+            ? `${programs.length.toLocaleString()} programs`
+            : `${visiblePrograms.length.toLocaleString()} of ${programs.length.toLocaleString()} programs`}
+        </p>
+      ) : null}
+      {programQuery.trim() && programs.length > 0 && !visiblePrograms.length ? <p className="text-sm text-muted">No program title matches that.</p> : null}
+    </>
+  );
+}
+
 function PlanEditor({
   plan,
-  duplicates,
   termCode,
   onChange,
   onDelete,
   onExportText,
   onExportPDF,
   onAutofill,
-  lookupPrereq,
+  core,
   index,
   onMove,
   prompts,
@@ -442,14 +456,13 @@ function PlanEditor({
   onDismissEquivalence,
 }: {
   plan: DegreePlan;
-  duplicates: Set<string>;
   termCode: string;
   onChange: (plan: DegreePlan) => void;
   onDelete: () => void;
   onExportText: () => void;
   onExportPDF: () => void;
   onAutofill: () => void;
-  lookupPrereq: (key: ReturnType<typeof parseCourseKey> & object, termIndex: number, crn?: string | null) => { kind: string; text?: string };
+  core: CourseFactsSnapshot;
   index: CatalogIndex | null;
   onMove: (option: MoveOption) => void;
   prompts: DegreeEquivalencePrompt[];
@@ -459,16 +472,19 @@ function PlanEditor({
   onConfirmEquivalence: (prompt: DegreeEquivalencePrompt) => void;
   onDismissEquivalence: (prompt: DegreeEquivalencePrompt) => void;
 }) {
-  const [draft, setDraft] = useState("CS 3000");
+  const rowIndex = useMemo(() => planRowIndex(plan), [plan]);
+  const { duplicates } = rowIndex;
+  const statuses = useMemo(() => planPrerequisites(plan, index, core.requisite, core.equivalences), [plan, index, core]);
+  const draft = useRef("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
   function addCourse(where: "completed" | number) {
-    const key = parseCourseKey(draft);
+    const key = parseCourseKey(draft.current);
     const place = key ? duplicateAddPlace(plan, key, where) : null;
     setAddNote(key && place ? { id: keyId(key), text: duplicateAddNote(place) } : null);
-    const course = planCourseFromDraft(draft, (lookupKey) => {
+    const course = planCourseFromDraft(draft.current, (lookupKey) => {
       if (!index) return null;
       const listed = index.course(lookupKey);
       return listed ? catalogChoice(listed) : null;
@@ -504,7 +520,7 @@ function PlanEditor({
         <Button variant="ghost" type="button" onClick={onDelete}>Delete plan</Button>
       </div>
       <div className="flex flex-wrap gap-2">
-        <TextInput className="max-w-xs" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="CS 2500" />
+        <TextInput className="max-w-xs" defaultValue="CS 3000" onChange={(event) => { draft.current = event.target.value; }} placeholder="CS 2500" />
         <Button variant="soft" type="button" onClick={() => addCourse("completed")}>Add completed</Button>
         <Button
           variant="ghost"
@@ -530,7 +546,7 @@ function PlanEditor({
       ) : null}
       <div>
         <h3 className="font-semibold">Completed</h3>
-        <CourseList plan={plan} courses={plan.completed} duplicates={duplicates} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, completed: courses })} />
+        <CourseList rowIndex={rowIndex} courses={plan.completed} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, completed: courses })} />
       </div>
       {plan.terms.map((term, termIndex) => (
         <div key={term.id} className="rounded-2xl border border-line p-3">
@@ -551,12 +567,12 @@ function PlanEditor({
               Remove semester
             </Button>
           </div>
-          <CourseList plan={plan} courses={term.courses} duplicates={duplicates} termName={`${PLAN_SEASON_SHORT[term.season]} ${term.year}`} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, courses } : item)) })} />
+          <CourseList rowIndex={rowIndex} courses={term.courses} termName={`${PLAN_SEASON_SHORT[term.season]} ${term.year}`} termCode={termCode} retiredNote={retiredNote} cpsNote={cpsNote} onCredits={onCredits} onRemoveRow={removeRow} onChange={(courses) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, courses } : item)) })} />
           <ul className="mt-2 text-sm">
             {term.courses.map((course) => {
               if (!course.key) return null;
-              const status = lookupPrereq(course.key, termIndex, course.crn);
-              if (status.kind !== "missing") return null;
+              const status = statuses.get(course.id);
+              if (status?.kind !== "missing") return null;
               return (
                 <li key={course.id} className="text-warn">
                   {keyId(course.key)} is missing {status.text}
@@ -564,7 +580,7 @@ function PlanEditor({
               );
             })}
           </ul>
-          <SemesterMoves plan={plan} termID={term.id} blocking={blockingCourses(term, termIndex, lookupPrereq, index)} index={index} onApply={onMove} />
+          <SemesterMoves plan={plan} termID={term.id} blocking={blockingCourses(term, statuses, index)} index={index} onApply={onMove} />
         </div>
       ))}
     </section>
@@ -573,15 +589,14 @@ function PlanEditor({
 
 function blockingCourses(
   term: DegreePlanTerm,
-  termIndex: number,
-  lookupPrereq: (key: CourseKey, termIndex: number, crn?: string | null) => { kind: string },
+  statuses: ReadonlyMap<string, PrerequisiteStatus>,
   index: CatalogIndex | null,
 ): CourseKey[] {
   const seen = new Set<string>();
   const keys: CourseKey[] = [];
   for (const course of term.courses) {
     if (!course.key) continue;
-    const missing = lookupPrereq(course.key, termIndex, course.crn).kind === "missing";
+    const missing = statuses.get(course.id)?.kind === "missing";
     const unoffered = index != null && planTermMatches(term, index.catalog.term) && index.sectionsOf(course.key).length === 0;
     if (!missing && !unoffered) continue;
     const id = keyId(course.key);
@@ -621,9 +636,8 @@ function catalogChoice(course: { title: string; minCredits: number; maxCredits: 
 }
 
 function CourseList({
-  plan,
+  rowIndex,
   courses,
-  duplicates,
   termName,
   onChange,
   onRemoveRow,
@@ -632,9 +646,8 @@ function CourseList({
   retiredNote,
   cpsNote,
 }: {
-  plan: DegreePlan;
+  rowIndex: ReturnType<typeof planRowIndex>;
   courses: DegreePlanCourse[];
-  duplicates: Set<string>;
   termName?: string;
   onChange: (courses: DegreePlanCourse[]) => void;
   onRemoveRow: (courseId: string) => void;
@@ -647,24 +660,26 @@ function CourseList({
   return (
     <ul className="mt-2 grid gap-2">
       {courses.map((course) => {
-        const note = course.key && duplicates.has(keyId(course.key)) ? duplicateRowNote(plan, course, termName) : null;
+        const note = rowIndex.note(course, termName);
+        const retired = course.key && retiredNote(course.key);
+        const cps = course.key && cpsNote(course.key);
         return (
           <li key={course.id} className="flex flex-wrap items-center gap-2 text-sm">
             {course.key ? (
               <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
-                {courseCopyLabel(plan, course)}
+                {rowIndex.labels.get(course.id)}
               </Link>
             ) : (
               <span className="font-semibold">{course.label}</span>
             )}
-            {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
+            {retired ? <span className="text-muted">{retired}</span> : null}
             <TextInput className="max-w-[220px] py-1" value={course.title} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))} />
             {rowIsVariable(course) ? (
               <CreditStepper credits={course.credits} low={course.creditLow!} high={course.creditHigh!} onChange={(value) => onCredits(course.id, value)} />
             ) : (
               <TextInput className="w-20 py-1" value={String(course.credits)} onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, credits: Number(event.target.value) || 0 } : item)))} />
             )}
-            {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
+            {cps ? <p className="basis-full text-xs text-muted">{cps}</p> : null}
             {note ? <p className="basis-full text-xs text-warn">{note}</p> : null}
             <button type="button" className="text-muted" onClick={() => onRemoveRow(course.id)}>
               Remove

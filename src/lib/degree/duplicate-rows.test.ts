@@ -8,8 +8,8 @@ import { courseUseName, resultFor, ruleResults, runDegreeAudit, type DegreeAudit
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { applyReorderSuggestion } from "@/lib/degree/reordering";
 import { course, emptyPlan, requirements, substitution, term } from "@/lib/degree/swift-fixtures";
-import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, removePlanCourseRow } from "@/lib/degree-logic";
-import { keyId, type CourseKey } from "@/lib/models";
+import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, entriesCountSeparately, newDegreePlanDraft, planPrerequisites, planRowIndex, planCourseFromDraft, removePlanCourseRow } from "@/lib/degree-logic";
+import { keyId, reqCourse, type CourseKey } from "@/lib/models";
 import { allRules } from "@/lib/requirements";
 import type { SchedulePlan } from "@/lib/user";
 
@@ -254,5 +254,42 @@ describe("degree plan duplicate rows", () => {
     );
     expect(plan.terms[0]!.courses.map((course) => course.id)).toEqual([second.id]);
     expect(plan.terms[1]!.courses.map((course) => course.id)).toEqual([first.id]);
+  });
+});
+
+describe("degree editor indexes", () => {
+  it("matches the pairwise duplicate rule for pinned, blank, topic and zero-credit rows", () => {
+    const variants = ["", "Topics", "Seminar", "Other"].flatMap((title) =>
+      [undefined, "10101", "10102"].flatMap((crn) =>
+        [0, 4].map((credits) => ({ ...course("CS 4973", credits, title), crn })),
+      ),
+    );
+    const plan = emptyPlan();
+    for (const first of variants) {
+      for (const second of variants) {
+        plan.completed = [first, { ...second, id: "copy" }];
+        const rows = planRowIndex(plan);
+        expect(rows.duplicates.has("CS 4973")).toBe(!entriesCountSeparately(first, second));
+        expect(rows.labels.get("copy")).toBe("CS 4973 (2)");
+      }
+    }
+  });
+
+  it("resolves each row once and only carries equivalences into later terms", () => {
+    const plan = emptyPlan();
+    const prerequisite = course("CS 1800");
+    const peer = course("CS 3000");
+    const later = course("CS 3000");
+    const equivalent = { subject: "MATH", number: "1800" };
+    plan.terms = [term("fall", "fall", 2026, [prerequisite, peer]), term("spring", "spring", 2027, [later])];
+    plan.courseEquivalences = [{ id: "pair", course: prerequisite.key!, countsAs: equivalent, note: "" }];
+    let calls = 0;
+    const statuses = planPrerequisites(plan, null, (key) => {
+      calls++;
+      return key.number === "1800" ? null : reqCourse(equivalent);
+    });
+    expect(calls).toBe(3);
+    expect(statuses.get(peer.id)).toEqual({ kind: "missing", text: "MATH 1800" });
+    expect(statuses.get(later.id)).toEqual({ kind: "met" });
   });
 });
