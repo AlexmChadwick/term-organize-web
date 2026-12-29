@@ -38,7 +38,7 @@ npm start
 
 `npm start` uses the same local URL. Override `HOST` and `PORT` to change the bind address and port. [Procfile](Procfile) configures the web process for a Node host that supplies `PORT`. Use one persistent process, serve from the site root over HTTPS and allow outbound HTTPS to `nubanner.neu.edu` and `catalog.northeastern.edu`. The app needs server routes and disk access.
 
-The server writes downloaded catalogs and optional push subscriptions under `data/built/` relative to its runtime directory. For `npm start` this is `.next/standalone/data/built/`. Mount private persistent storage there at runtime if hosting. The next build replaces the standalone directory. Supply any optional push configuration through the runtime environment.
+The server writes downloaded catalogs, cached course details, course attributes and offering history, and optional push subscriptions under `data/built/` relative to its runtime directory. For `npm start` this is `.next/standalone/data/built/`. Mount private persistent storage there at runtime if hosting. The next build replaces the standalone directory. Supply any optional push configuration through the runtime environment.
 
 ### Checks and local packaging
 
@@ -120,7 +120,7 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 ## Student privacy
 
-Read **Privacy** in the footer or open [the local privacy page](http://127.0.0.1:43123/privacy). No student personal data leaves the browser. Your audit files, schedules and degree plans stay on this device.
+Read **Privacy** in the footer or open [the local privacy page](http://127.0.0.1:43123/privacy). Your audit files, schedules and degree plans stay on this device. Course codes from your plans are sent to this server for public catalog lookups.
 
 Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
 

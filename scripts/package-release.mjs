@@ -78,7 +78,7 @@ HOSTNAME=127.0.0.1 PORT=3000 node server.js
 
 Open http://127.0.0.1:3000. Set HOSTNAME and PORT for your host. Use HTTPS for remote browsers.
 
-The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. Allow one long-running process to write to a private, persistent \`data/built/\` directory for catalogs and optional subscriptions. Keep that directory out of the web root.
+The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. Allow one long-running process to write to a private, persistent \`data/built/\` directory for catalogs, cached course lookup results and optional subscriptions. Keep that directory out of the web root.
 
 Closed-browser seat alerts stay off until \`VAPID_PUBLIC_KEY\`, \`VAPID_PRIVATE_KEY\`, and \`VAPID_SUBJECT\` are set.
 `;

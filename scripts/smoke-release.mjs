@@ -50,7 +50,9 @@ try {
   const privacy = await get("/privacy");
   assert.equal(privacy.headers.get("referrer-policy"), "no-referrer");
   const html = await privacy.text();
-  assert.match(html, /No student personal data leaves the browser/);
+  assert.match(html, /Course codes from your plans are sent to this server for public catalog lookups/);
+  assert.match(html, /by course code, with no user identifier/);
+  assert.doesNotMatch(html, /No student (personal )?data leaves the browser/);
   assert.match(html, /Term Organize is unofficial.+Northeastern University or Sandbox/);
   const stylesheet = html.match(/href="(\/_next\/static\/css\/[^"]+\.css)"/)?.[1];
   assert.ok(stylesheet, "Missing stylesheet");
