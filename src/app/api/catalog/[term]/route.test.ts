@@ -54,6 +54,20 @@ afterEach(() => {
 });
 
 describe("POST /api/catalog/[term]", () => {
+  it("reports an empty term without persisting it over a usable snapshot", async () => {
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      if (String(input).includes("term/search")) return json({}, { "Set-Cookie": "JSESSIONID=abc; Path=/" });
+      if (String(input).includes("searchResults/searchResults")) return json({ totalCount: 0, data: [] });
+      return json([]);
+    });
+    const { POST } = await import("./route");
+    const response = await POST(new Request("http://localhost/api/catalog/209910", { method: "POST" }), {
+      params: Promise.resolve({ term: "209910" }),
+    });
+    expect(await response.json()).toMatchObject({ courses: [], sections: [] });
+    expect(saved).toHaveLength(0);
+  });
+
   it("returns and saves only exact institutional instructor emails", async () => {
     mockBanner();
     const { POST } = await import("./route");

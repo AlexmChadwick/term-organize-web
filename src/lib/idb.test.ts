@@ -103,6 +103,11 @@ afterEach(() => {
 });
 
 describe("IndexedDB catalog cache", () => {
+  it("ignores an unreadable record so the network load can proceed", async () => {
+    installStub(new Map([["202730", { sections: null }]]));
+    expect(await idbGetCatalog("202730")).toBeNull();
+  });
+
   it("returns only allowed instructor addresses from a dirty cached catalog", async () => {
     const dirty = dirtyCatalog();
     installStub(new Map([["202730", dirty]]));

@@ -18,6 +18,7 @@ function openDb(): Promise<IDBDatabase> {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE);
     };
+    request.onblocked = () => reject(new Error("Catalog cache is busy."));
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
@@ -27,13 +28,14 @@ export async function idbGetCatalog(term: string): Promise<TermCatalog | null> {
   if (typeof indexedDB === "undefined") return null;
   try {
     const db = await openDb();
-    return await new Promise((resolve, reject) => {
+    const cached = await new Promise<TermCatalog | null>((resolve, reject) => {
       const tx = db.transaction(STORE, "readonly");
       const req = tx.objectStore(STORE).get(term);
       // A catalog saved before email filtering can still sit in this cache.
-      req.onsuccess = () => resolve(req.result ? normalizeBundledCatalog(req.result as TermCatalog) : null);
+      req.onsuccess = () => resolve(req.result ?? null);
       req.onerror = () => reject(req.error);
     });
+    return cached ? normalizeBundledCatalog(cached) : null;
   } catch {
     return null;
   }
