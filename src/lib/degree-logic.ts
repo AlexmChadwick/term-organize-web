@@ -13,6 +13,7 @@ import type { CourseKey, Requisite, Term } from "./models";
 import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
+import { canPlacePlanCourse } from "./schedule/pins";
 import type { SchedulePlan } from "./user";
 import { newId } from "./user";
 
@@ -355,6 +356,7 @@ export interface AutofillSuggestion {
   /** Parallel to `courses` when a copied entry has a manual CRN. */
   crns?: (string | null)[];
   unavailable: CourseKey[];
+  unavailableSections: { key: CourseKey; crn: string }[];
   source: { type: "degree"; planId: string; termId: string } | { type: "schedule"; planId: string };
 }
 
@@ -371,23 +373,38 @@ export function scheduleSuggestions(options: {
   const target = monthIndexOfTerm(term);
   const exact: AutofillSuggestion[] = [];
   const closest: AutofillSuggestion[] = [];
-  const split = (entries: { key: CourseKey; crn: string | null }[]) => {
-    if (!index || index.catalog.term.code !== term.code) return { offered: entries, unavailable: [] as { key: CourseKey; crn: string | null }[] };
-    const offered: { key: CourseKey; crn: string | null }[] = [];
-    const unavailable: { key: CourseKey; crn: string | null }[] = [];
-    for (const entry of entries) {
-      if (index.sectionsOf(entry.key).length === 0) unavailable.push(entry);
-      else offered.push(entry);
+  const catalog = index?.catalog.term.code === term.code ? index : null;
+  const split = (entries: { key: CourseKey; crn?: string | null }[]) => {
+    const offered: { key: CourseKey; pinnedCRN?: string }[] = [];
+    const unavailable: CourseKey[] = [];
+    const unavailableSections: AutofillSuggestion["unavailableSections"] = [];
+    for (const { key, crn } of entries) {
+      const pin = crn?.trim() || undefined;
+      const sections = catalog?.sectionsOf(key);
+      if (sections?.length === 0) {
+        if (!unavailable.some((other) => sameKey(other, key))) unavailable.push(key);
+      } else if (pin && sections && !sections.some((section) => section.crn === pin)) {
+        unavailableSections.push({ key, crn: pin });
+      } else if (canPlacePlanCourse(offered, key, pin)) {
+        offered.push({ key, pinnedCRN: pin });
+      }
     }
-    return { offered, unavailable };
+    return {
+      courses: offered.map((entry) => entry.key),
+      crns: offered.map((entry) => entry.pinnedCRN ?? null),
+      unavailable,
+      unavailableSections,
+    };
   };
   const plans = [...options.degreePlans].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || b.updatedAt - a.updatedAt);
   for (const plan of plans) {
+    const done = coursesBefore(plan, 0);
     const candidates = plan.terms.flatMap((planTerm) => {
+      // CRNs identify sections only in their own term, even if a number is reused.
+      const sameTerm = planTerm.season === planSeasonFromTerm(term) && planTerm.year === termCalendarYear(term.code);
       const entries = planTerm.courses.flatMap((c) => {
-        if (!c.key) return [];
-        if (!c.crn && already.has(keyId(c.key))) return [];
-        return [{ key: c.key, crn: c.crn ?? null }];
+        if (!c.key || done.has(keyId(c.key)) || already.has(keyId(c.key))) return [];
+        return [{ key: c.key, crn: sameTerm ? c.crn : null }];
       });
       if (!entries.length) return [];
       const month = planTerm.year * 12 + seasonStartMonth(planTerm.season) - 1;
@@ -396,12 +413,8 @@ export function scheduleSuggestions(options: {
     if (!candidates.length) continue;
     candidates.sort((a, b) => a.distance - b.distance || termSortKey(b.planTerm) - termSortKey(a.planTerm));
     const best = candidates[0]!;
-    const parts = split(best.entries);
-    if (!parts.offered.length && !parts.unavailable.length) continue;
     const isExact = planTermMatches(best.planTerm, term);
-    const short = `${
-      { winter: "Winter", spring: "Spring", summerA: "Summer A", summerFull: "Summer", summerB: "Summer B", fall: "Fall" }[best.planTerm.season]
-    } ${best.planTerm.year}`;
+    const short = `${PLAN_SEASON_SHORT[best.planTerm.season]} ${best.planTerm.year}`;
     const suggestion: AutofillSuggestion = {
       id: `degree-${plan.id}-${best.planTerm.id}`,
       planName: plan.name,
@@ -409,9 +422,7 @@ export function scheduleSuggestions(options: {
       title: `From “${plan.name}” · ${short}`,
       detail: isExact ? "Your plan for this term" : best.distance === 0 ? "Planned for this time" : "Closest semester you planned",
       isExactTerm: isExact,
-      courses: parts.offered.map((entry) => entry.key),
-      crns: parts.offered.map((entry) => entry.crn),
-      unavailable: parts.unavailable.map((entry) => entry.key),
+      ...split(best.entries),
       source: { type: "degree", planId: plan.id, termId: best.planTerm.id },
     };
     if (isExact) exact.push(suggestion);
@@ -423,7 +434,7 @@ export function scheduleSuggestions(options: {
     .slice(0, 2)
     .flatMap((plan) => {
       const entries = plan.courses.flatMap((course) => {
-        if (!course.pinnedCRN && already.has(keyId(course.key))) return [];
+        if (already.has(keyId(course.key))) return [];
         return [{ key: course.key, crn: course.pinnedCRN ?? null }];
       });
       if (!entries.length) return [];
@@ -434,9 +445,7 @@ export function scheduleSuggestions(options: {
           title: `Copy “${plan.name}”`,
           detail: plan.isPrimary ? "Your schedule for this term" : "Another schedule for this term",
           isExactTerm: true,
-          courses: entries.map((entry) => entry.key),
-          crns: entries.map((entry) => entry.crn),
-          unavailable: [],
+          ...split(entries),
           source: { type: "schedule" as const, planId: plan.id },
         },
       ];

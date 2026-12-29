@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
+import { course, emptyPlan, term } from "@/lib/degree/swift-fixtures";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
 import { Day, keyId, parseCourseKey, scheduleSummary } from "@/lib/models";
 import { emptyPreferences, type SchedulePreferences } from "@/lib/preferences";
@@ -12,6 +13,8 @@ import {
   addAutofill,
   addDismissal,
   applyPlanEdit,
+  autofillNudge,
+  autofillPreview,
   autofillSourceName,
   autofillSuggestions,
   blockedTimeListDetail,
@@ -20,6 +23,7 @@ import {
   isAutofillDismissed,
   makePlanCoursesOptional,
   parseDroppedCourses,
+  prepareAutofill,
   removePlanCourse,
   removeStaleCRNs,
   reorderSemester,
@@ -358,6 +362,74 @@ describe("ScheduleSupportTests", () => {
     const stored = addDismissal(key, "");
     expect(isAutofillDismissed(key, stored)).toBe(true);
     expect(isAutofillDismissed("other", stored)).toBe(false);
+  });
+
+  it("previews the first usable source unless the user picks another one", () => {
+    const target = plan([]);
+    const copy = plan(["CS 3000"]);
+    const exact = emptyPlan("Current");
+    exact.terms = [term("now", "fall", 2026, [course("CS 9999")])];
+    const closest = emptyPlan("Later");
+    closest.terms = [term("later", "spring", 2027, [{ ...course("MATH 2331"), crn: "B1" }])];
+    const options = autofillSuggestions({
+      plan: target, terms: [], degreePlans: [closest, exact], schedulePlans: [target, copy], index: clashingIndex(),
+    });
+    expect(options.map((item) => item.planName)).toEqual(["Current", copy.name, "Later"]);
+    expect(autofillPreview(options)).toBe(options[1]);
+    expect(autofillPreview(options, "deleted")).toBe(options[1]);
+    expect(autofillPreview(options, options[0].id)?.unavailable.map(keyId)).toEqual(["CS 9999"]);
+    expect(autofillPreview([options[0]])).toBe(options[0]);
+    expect(autofillPreview([])).toBeUndefined();
+    expect(options[2].crns).toEqual([null]);
+    expect(autofillNudge(options, target.id, "")).toBeUndefined();
+  });
+
+  it("nudges only for missing exact-term courses and remembers each dismissal per schedule and semester", () => {
+    const target = plan(["ENGW 1111"]);
+    const primary = emptyPlan("Primary");
+    primary.isPrimary = true;
+    primary.completed = [course("CS 3000")];
+    primary.terms = [term("fall", "fall", 2026, [
+      course("CS 3000"), { ...course("ENGW 1111"), crn: "C1" }, course("MATH 2331"), course("MATH 2331"), course("CS 9999"),
+    ])];
+    const other = emptyPlan("Other");
+    other.terms = [term("fall", "fall", 2026, [course("CS 3000")])];
+    const options = autofillSuggestions({
+      plan: target, terms: [], degreePlans: [other, primary], schedulePlans: [target], index: clashingIndex(),
+    });
+    expect(autofillNudge(options, target.id, "")?.courses.map(keyId)).toEqual(["MATH 2331"]);
+    expect(options[0].unavailable.map(keyId)).toEqual(["CS 9999"]);
+    const key = dismissalKey(target.id, options[0]);
+    const dismissed = addDismissal(key, "");
+    expect(autofillNudge(options, target.id, dismissed)).toBe(options[1]);
+    expect(autofillNudge(options, "another", dismissed)).toBe(options[0]);
+    expect(autofillNudge(options, target.id, addDismissal(dismissalKey(target.id, options[1]), dismissed))).toBeUndefined();
+    expect(addDismissal(key, addDismissal("b", dismissed), 2)).toBe(`b\n${key}`);
+  });
+
+  it("prepares required rows once with the preview colors, variable credits and valid same-term pins", () => {
+    const index = indexOf(
+      [{ ...catalogCourse("CS", "3000", 1), maxCredits: 4, defaultCredits: 3 }, catalogCourse("MATH", "2331")],
+      [section("A1", "CS", "3000", [1], 8, 9), section("A2", "CS", "3000", [2], 8, 9), section("B1", "MATH", "2331", [3], 8, 9)],
+    );
+    const target = plan(["ENGW 1111"], ["C1"]);
+    target.courses[0].colorIndex = 1;
+    const copy = plan(["CS 3000", "CS 3000", "CS 3000", "MATH 2331", "MATH 2331", "CS 9999"]);
+    const pins = [" A1 ", "A1", "A2", "A2", "  "];
+    copy.courses.forEach((row, i) => { row.pinnedCRN = pins[i]; });
+    const [suggestion] = autofillSuggestions({ plan: target, terms: [], degreePlans: [], schedulePlans: [copy], index });
+    expect(suggestion.unavailable.map(keyId)).toEqual(["CS 9999"]);
+    expect(suggestion.unavailableSections).toEqual([{ key: parseCourseKey("MATH 2331"), crn: "A2" }]);
+    const { added, next, credits } = prepareAutofill(target, suggestion, index);
+    expect(credits).toBe("10 credits");
+    expect(added.map((row) => row.colorIndex)).toEqual([0, 2, 3]);
+    expect(added.every((row) => row.isRequired)).toBe(true);
+    expect(added[0]).toMatchObject({ credits: 3, creditLow: 1, creditHigh: 4, pinnedCRN: "A1" });
+    expect(next.selectedCRNs).toEqual(["C1", "A1", "A2"]);
+    expect(next.courses.slice(1)).toEqual(added);
+    expect(prepareAutofill(next, suggestion, index).added).toEqual([]);
+    expect(target.courses).toHaveLength(1);
+    expect(target.selectedCRNs).toEqual(["C1"]);
   });
 
   it("draggedTextNamesCoursesAndSections", () => {

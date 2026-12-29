@@ -35,9 +35,10 @@ import {
   type ScheduleRelaxation,
 } from "@/lib/schedule/generator";
 import { sectionIsFull } from "@/lib/schedule/preference-rules";
-import { canPlacePlanCourse } from "@/lib/schedule/pins";
+import { canPlacePlanCourse, placePlanCourse } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
+import { defaultChosenCredits, isVariableCredit } from "@/lib/variable-credits";
 
 const APOSTROPHE = "\u2019";
 const DOT = "\u00b7";
@@ -505,6 +506,41 @@ export function autofillSuggestions(options: {
     alreadyInPlan: new Set(plan.courses.map((course) => keyId(course.key))),
     index,
   });
+}
+
+/** An explicit choice can preview even a semester with nothing offered. */
+export function autofillPreview(suggestions: readonly AutofillSuggestion[], choice?: string) {
+  return suggestions.find((item) => item.id === choice) ?? suggestions.find((item) => item.courses.length) ?? suggestions[0];
+}
+
+/** Partly built schedules only offer missing courses from this exact semester. */
+export function autofillNudge(suggestions: readonly AutofillSuggestion[], planID: string, dismissed: string) {
+  return suggestions.find((item) =>
+    item.source.type === "degree" && item.isExactTerm && item.courses.length > 0 &&
+    !isAutofillDismissed(dismissalKey(planID, item), dismissed),
+  );
+}
+
+export function placeCatalogCourse(plan: SchedulePlan, key: CourseKey, index: CatalogIndex, crn?: string | null) {
+  const course = index.course(key);
+  if (!course || !isVariableCredit(course.minCredits, course.maxCredits)) return placePlanCourse(plan, key, crn);
+  return placePlanCourse(plan, key, crn, {
+    credits: defaultChosenCredits({ low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits }),
+    creditLow: course.minCredits,
+    creditHigh: course.maxCredits,
+  });
+}
+
+/** Preview the same rows, colors, pins and default credits that Add will commit. */
+export function prepareAutofill(plan: SchedulePlan, suggestion: AutofillSuggestion, index: CatalogIndex) {
+  const next = suggestion.courses.reduce(
+    (current, key, i) => placeCatalogCourse(current, key, index, suggestion.crns?.[i]),
+    plan,
+  );
+  const added = next.courses.slice(plan.courses.length);
+  const total = added.reduce((sum, row) => sum + (row.credits ?? index.course(row.key)?.minCredits ?? NaN), 0);
+  const credits = Number.isFinite(total) && total > 0 ? creditsLabel(total, total) : null;
+  return { next, added, credits };
 }
 
 /** `Copy “Name”`, or `“Name” · Spring 2027` for a degree-plan semester. */
