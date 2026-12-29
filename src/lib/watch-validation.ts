@@ -23,6 +23,7 @@ export function isWatchItem(value: unknown): value is WatchItem {
     && typeof item.courseTitle === "string" && typeof item.sectionLabel === "string"
     && typeof item.notifyOnWaitlist === "boolean"
     && (item.missing === undefined || typeof item.missing === "boolean")
+    && (item.checkGeneration === undefined || (Number.isSafeInteger(item.checkGeneration) && item.checkGeneration > 0))
     && (item.checkVersion === undefined || (Number.isSafeInteger(item.checkVersion) && item.checkVersion > 0))
     && (item.pendingDelivery === undefined || item.pendingDelivery === "seats" || item.pendingDelivery === "waitlist")
     && Number.isFinite(item.addedAt)

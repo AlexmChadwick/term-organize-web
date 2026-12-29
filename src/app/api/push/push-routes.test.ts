@@ -213,3 +213,28 @@ it.each(["removed", "replaced", "unsubscribed"])("skips a second opening %s whil
   expect(await sending).toBe(1);
   expect(webpush.sendNotification).toHaveBeenCalledExactlyOnceWith(subscription, expect.stringContaining("/section/202710/12345"), expect.any(Object));
 });
+
+it("rejects a previous enrollment's version 3 and reconciles equal counters after a successful push", async () => {
+  const enroll = (revision: number, watchlist: typeof watch[]) =>
+    subscribe(request({ subscription, baseRevision: 0, revision, watchlist })).then(res => res.json());
+  let old = await enroll(1, [watch]);
+  for (let i = 0; i < 2; i++) {
+    old = await (await check(request({ subscription, checks: old.watchlist }))).json();
+  }
+  expect(old.watchlist[0]).toMatchObject({ checkVersion: 3, lastSeatsRemaining: 0 });
+  await unsubscribe(request({ endpoint: subscription.endpoint, revision: 2 }));
+  const fresh = await enroll(3, old.watchlist);
+  expect(fresh.watchlist[0].checkVersion).toBe(1);
+  vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
+  expect(await sendDuePushes(1_000_000)).toBe(1);
+  const snapshot = await (await check(request({ subscription }))).json();
+  expect(snapshot.watchlist[0]).toMatchObject({ checkVersion: 3, lastSeatsRemaining: 1 });
+  const live = { [term]: { "CS 3000": [open] } };
+  expect(compareCurrentWatches(old.watchlist, old.watchlist, live, snapshot.watchlist).alerts).toEqual([]);
+  const stale = await (await check(request({ subscription, checks: old.watchlist }))).json();
+  expect(stale.accepted).toEqual([]);
+  expect(stale.watchlist).toEqual(snapshot.watchlist);
+  expect(fresh.watchlist[0].checkGeneration).not.toBe(old.watchlist[0].checkGeneration);
+  const inconsistent = [{ ...snapshot.watchlist[0], lastSeatsRemaining: 0 }];
+  expect(compareCurrentWatches(inconsistent, inconsistent, live, snapshot.watchlist).alerts).toEqual([]);
+});

@@ -80,7 +80,9 @@ export interface WatchItem {
   lastWaitlistRemaining: number;
   seatCapacity: number;
   missing?: boolean;
-  /** Version of the server check this browser observed for this watch creation. */
+  /** Subscription edit that enrolled this creation. Absent for legacy and local watches. */
+  checkGeneration?: number;
+  /** Server counter within that enrollment. */
   checkVersion?: number;
   /** An observed opening still awaiting push acceptance or a foreground alert. */
   pendingDelivery?: "seats" | "waitlist";

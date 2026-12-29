@@ -1,7 +1,7 @@
 "use client";
 
-import { loadUserData, type WatchItem } from "@/lib/user";
-import type { WatchAlert } from "@/lib/watchlist";
+import { loadUserData, saveUserData, type WatchItem } from "@/lib/user";
+import { reconcileWatchChecks, type WatchAlert } from "@/lib/watchlist";
 import { isPushRevision, pushPayload } from "./push-logic";
 import { isWatchItem } from "./watch-validation";
 
@@ -106,9 +106,14 @@ export async function enableClosedAlerts(): Promise<string | null> {
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     });
     const current = await requestChecks(subscription);
-    const { watchlist, preferences } = loadUserData();
+    const { watchlist, preferences, watchRevision } = loadUserData();
     const saved = await syncSubscription(subscription, watchlist, preferences.watchlistIntervalMinutes, revision, current?.revision ?? 0);
-    return saved ? null : failed;
+    if (!saved) return failed;
+    const latest = loadUserData();
+    if (latest.watchRevision === watchRevision) {
+      saveUserData({ ...latest, watchlist: reconcileWatchChecks(latest.watchlist, saved) });
+    }
+    return null;
   }).catch(() => failed);
 }
 

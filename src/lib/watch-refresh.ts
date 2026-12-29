@@ -51,7 +51,8 @@ export async function fetchWatchlist(
 
 /** Object identity changes when rereading shared storage. Match the creation and baseline instead. */
 export function sameWatchBaseline(before: WatchItem | undefined, item: WatchItem): boolean {
-  return before?.addedAt === item.addedAt && before.checkVersion === item.checkVersion
+  return before?.addedAt === item.addedAt && before.checkGeneration === item.checkGeneration
+    && before.checkVersion === item.checkVersion
     && before.lastSeatsRemaining === item.lastSeatsRemaining && before.lastWaitlistRemaining === item.lastWaitlistRemaining
     && before.missing === item.missing && before.notifyOnWaitlist === item.notifyOnWaitlist
     && before.pendingDelivery === item.pendingDelivery;

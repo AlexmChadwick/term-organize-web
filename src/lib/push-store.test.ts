@@ -14,7 +14,7 @@ const watch = {
   termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" },
   courseTitle: "Algorithms and Data", sectionLabel: "Lecture 01", addedAt: 1,
   lastSeatsRemaining: 0, lastWaitlistRemaining: 0, seatCapacity: 20, lastCheckedAt: 1,
-  notifyOnWaitlist: true, checkVersion: 1,
+  notifyOnWaitlist: true, checkGeneration: 1, checkVersion: 1,
 };
 const initial: PushSubscriptionRecord = {
   endpoint: "https://push.example/one", keys: { auth: "a", p256dh: "p" },
@@ -97,10 +97,10 @@ it("retains newer background counts only for the same term and watch", async () 
   await savePushCheck(initial, [opened], 2, [watch.termCode]);
   const other = { ...watch, termCode: "202730" };
   await upsertPushSubscription({ ...initial, revision: 2, watchlist: [other, { ...watch, notifyOnWaitlist: false }] }, 1);
-  expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([other, { ...opened, checkVersion: 2, notifyOnWaitlist: false }]);
+  expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([{ ...other, checkGeneration: 2 }, { ...opened, checkVersion: 2, notifyOnWaitlist: false }]);
   const replacement = { ...watch, addedAt: 3 };
   await upsertPushSubscription({ ...initial, revision: 3, watchlist: [replacement] }, 2);
-  expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([replacement]);
+  expect((await loadPushSubscriptions())[0]?.watchlist).toEqual([{ ...replacement, checkGeneration: 3 }]);
 });
 
 it("rejects a late populated list after removal, unsubscribe and resubscribe", async () => {
@@ -128,7 +128,8 @@ it("records an unsubscribe even when it arrives before the first sync", async ()
 });
 
 it("upgrades legacy records while retaining their newer seat check", async () => {
-  writeFileSync(file, JSON.stringify({ subscriptions: [{ ...initial, revision: undefined, watchlist: [{ ...opened, checkVersion: undefined }] }] }));
-  expect(await upsertPushSubscription(initial, 0)).toEqual([opened]);
-  expect(await loadPushSubscriptions()).toEqual([{ ...initial, watchlist: [opened] }]);
+  const legacy = { ...opened, checkGeneration: undefined };
+  writeFileSync(file, JSON.stringify({ subscriptions: [{ ...initial, revision: undefined, watchlist: [{ ...legacy, checkVersion: undefined }] }] }));
+  expect(await upsertPushSubscription(initial, 0)).toEqual([legacy]);
+  expect(await loadPushSubscriptions()).toEqual([{ ...initial, watchlist: [legacy] }]);
 });

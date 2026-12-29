@@ -65,6 +65,7 @@ export function sectionName(section: CourseSection): string {
 export function withWatchCheck(item: WatchItem, check: WatchItem): WatchItem {
   return {
     ...item,
+    checkGeneration: check.checkGeneration,
     checkVersion: check.checkVersion,
     pendingDelivery: check.pendingDelivery,
     lastCheckedAt: check.lastCheckedAt,
@@ -80,10 +81,8 @@ export function reconcileWatchChecks(items: WatchItem[], saved: WatchItem[]): Wa
   const latest = new Map(saved.map(item => [watchId(item), item]));
   return items.map(item => {
     const check = latest.get(watchId(item));
-    // A new subscription can restart the version counter for an existing local watch.
-    if (!check?.checkVersion || check.addedAt !== item.addedAt || check.checkVersion === item.checkVersion) {
-      return item;
-    }
+    // The snapshot owns the counts even when a restarted counter happens to match.
+    if (!check?.checkVersion || check.addedAt !== item.addedAt) return item;
     return withWatchCheck(item, check);
   });
 }

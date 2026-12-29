@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { checkClosedAlerts, disableClosedAlerts, nextRevision, pendingRemoval, syncClosedAlerts } from "./push-client";
+import { checkClosedAlerts, disableClosedAlerts, enableClosedAlerts, nextRevision, pendingRemoval, syncClosedAlerts } from "./push-client";
+import { loadUserData, STORAGE_KEY } from "./user";
 
 const watch = {
   termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" },
@@ -32,6 +33,18 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it("persists a new enrollment's baseline before the next check", async () => {
+  storage.set(STORAGE_KEY, JSON.stringify({ watchlist: [{ ...watch, checkGeneration: 2, checkVersion: 3 }] }));
+  vi.stubGlobal("Notification", { permission: "granted" });
+  const baseline = [{ ...watch, checkGeneration: 4, checkVersion: 1 }];
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ configured: true, publicKey: "test" }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ ok: true, watchlist: baseline })));
+  expect(await enableClosedAlerts()).toBeNull();
+  expect(loadUserData().watchlist).toEqual(baseline);
 });
 
 it("orders edits and unsubscribe before asynchronous lookup and delivery", async () => {

@@ -116,9 +116,12 @@ export function upsertPushSubscription(record: PushSubscriptionRecord, baseRevis
     }
     delete removed[id];
     const saved = new Map(previous?.watchlist.map(item => [watchId(item), item]));
+    const sameKeys = isDeepStrictEqual(previous?.keys, record.keys);
     const watchlist = record.watchlist.map(item => {
       const check = saved.get(watchId(item));
-      return check?.addedAt === item.addedAt ? withWatchCheck(item, check) : { ...item, checkVersion: 1 };
+      return sameKeys && check?.addedAt === item.addedAt
+        ? withWatchCheck(item, check)
+        : { ...item, checkGeneration: record.revision, checkVersion: 1 };
     });
     all[previous ? index : all.length] = { ...record, watchlist, lastRunAt: previous?.lastRunAt ?? 0 };
     return watchlist;
@@ -135,7 +138,8 @@ export async function reconcilePushChecks(subscription: PushSubscriptionRecord, 
       const changes = new Map(checks.map(item => [watchId(item), item]));
       record.watchlist = record.watchlist.map(item => {
         const check = changes.get(watchId(item));
-        if (!check || check.addedAt !== item.addedAt || check.checkVersion !== item.checkVersion) return item;
+        if (!check || check.addedAt !== item.addedAt || check.checkGeneration !== item.checkGeneration ||
+            check.checkVersion !== item.checkVersion) return item;
         if (item.pendingDelivery && claims.has(record.endpoint)) return item;
         accepted.push(watchId(item));
         return { ...withWatchCheck(item, check), checkVersion: item.checkVersion! + 1 };
@@ -163,7 +167,8 @@ function pendingOpening(subscriptions: PushSubscriptionRecord[], subscription: P
   const record = subscriptions.find(item => item.endpoint === subscription.endpoint);
   if (!record || !isDeepStrictEqual(record.keys, subscription.keys)) return;
   const item = record.watchlist.find(item => watchId(item) === watchId(start));
-  if (item?.pendingDelivery && item.addedAt === start.addedAt && item.checkVersion === start.checkVersion! + 1) {
+  if (item?.pendingDelivery && item.addedAt === start.addedAt && item.checkGeneration === start.checkGeneration &&
+      item.checkVersion === start.checkVersion! + 1) {
     return item;
   }
 }
