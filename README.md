@@ -32,10 +32,11 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm run check:bundles
 npm start
 ```
 
-`npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
+`npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, `build`, and `check:bundles` (see `.github/workflows/ci.yml`).
 
 `npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
 
@@ -43,6 +44,12 @@ npm start
 npx playwright install chromium
 npm run e2e
 ```
+
+### Performance checks
+
+Run `npm run bench` to measure the stored term with the most sections. The benchmark uses local catalogs only. It times index construction separately from warm course searches, an open-seat title sort, exhaustive ranking for three large courses, and a synthetic 48-row audit with 24 choice lists covering the catalog. The generator gets a longer deadline and sampling is off so each run ranks the same combinations.
+
+Compare medians on the same machine, Node version and catalog. Check the printed result counts first. Timings are informational because machine load varies. Unit tests bound repeated lookups and section comparisons. After a production build, `npm run check:bundles` counts the gzipped JavaScript files in each page and the shared layout once per route. CI checks these initial downloads separately from chunks fetched on demand.
 
 ## What it does
 

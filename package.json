@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
-    "bench": "vite-node --config vitest.config.ts scripts/catalog-perf.ts"
+    "bench": "vite-node --config vitest.config.ts scripts/catalog-perf.ts",
+    "check:bundles": "node scripts/check-client-size.mjs"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.4.1",
