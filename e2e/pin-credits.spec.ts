@@ -183,7 +183,7 @@ for (const first of ["catalog", "live course"]) {
   });
 }
 
-test("a late Summer A course response cannot change the full summer catalog or saved credits", async ({ page }) => {
+test("a late Summer A course response cannot change the full summer catalog or saved credits", async ({ page, isMobile }) => {
   const plan = emptyPlan("Summer");
   plan.terms = [
     term("a", "summerA", 2027, [course("CS 8982", 4)]),
@@ -205,7 +205,15 @@ test("a late Summer A course response cannot change the full summer catalog or s
   const request = page.waitForRequest(live);
   await page.getByRole("link", { name: "CS 8982" }).click();
   await request;
-  await page.getByRole("link", { name: "Schedule", exact: true }).press("Enter");
+  await expect(page.getByRole("grid", { name: "Sections" })).toBeVisible();
+  const scheduleLink = page.getByRole("link", { name: "Schedule", exact: true });
+  if (isMobile) {
+    // The offscreen Watch header must stay inside the scrollable sections table.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await scheduleLink.tap();
+  } else {
+    await scheduleLink.click();
+  }
   await expect(page.getByRole("heading", { name: "Schedule", exact: true })).toBeVisible();
   await page.locator("#term-select").selectOption("202750");
   const full = page.getByText("Full summer readings", { exact: true });

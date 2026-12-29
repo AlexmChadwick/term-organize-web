@@ -219,7 +219,7 @@ export function SectionsGrid({
   const selected = rows.selected != null ? sections[rows.selected] : null;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-      <div className="table-wrap">
+      <div className="table-wrap relative">
         <table role="grid" aria-label="Sections" className="table">
           <thead>
             <tr role="row">
