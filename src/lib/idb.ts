@@ -46,7 +46,7 @@ export async function idbSetCatalog(term: string, catalog: TermCatalog): Promise
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).put(normalizeBundledCatalog(catalog), term);
+      tx.objectStore(STORE).put(normalizeBundledCatalog(catalog, term), term);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
