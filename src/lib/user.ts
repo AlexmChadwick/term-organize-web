@@ -13,7 +13,7 @@ import { COURSE_PALETTE, keyId, sameKey } from "./models";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan } from "./requirements";
-import { studentIdentities } from "./privacy";
+import { studentIdentities, type PlannerPrivacy } from "./privacy";
 import { catalogQuery } from "./search";
 import { stored, storedFields } from "./user-fields";
 
@@ -164,33 +164,26 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
 
 const STORAGE_KEY = "term-organize.user.v1";
 
-export function loadUserData(): UserData {
+/** Reading is side-effect free so the app can show omissions before saving the filtered copy. */
+export function loadUserData(removed?: Set<string>): UserData {
   if (typeof localStorage === "undefined") return emptyUserData();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return emptyUserData();
-    const data = mergeUserData(JSON.parse(raw));
-    const clean = JSON.stringify(data);
-    if (clean !== raw) {
-      try {
-        localStorage.setItem(STORAGE_KEY, clean);
-      } catch {
-        // A read-only browser can still use the filtered copy.
-      }
-    }
-    return data;
+    return mergeUserData(JSON.parse(raw), removed);
   } catch {
     return emptyUserData();
   }
 }
 
-export function saveUserData(data: UserData): void {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, serializeUserData(data));
+export function saveUserData(data: UserData): string[] {
+  const removed = new Set<string>();
+  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, serializeUserData(data, undefined, removed));
+  return [...removed];
 }
 
-export function serializeUserData(data: UserData, space?: number): string {
-  return JSON.stringify(mergeUserData(data), null, space);
+export function serializeUserData(data: UserData, space?: number, removed?: Set<string>): string {
+  return JSON.stringify(mergeUserData(data, removed), null, space);
 }
 
 /**
@@ -199,13 +192,13 @@ export function serializeUserData(data: UserData, space?: number): string {
  * (the entry is skipped). Missing substitutions and equivalences become empty lists.
  * A missing catalog year stays unset.
  */
-export function decodeDegreePlan(raw: unknown, identities: readonly string[] = []): DegreePlan | null {
+export function decodeDegreePlan(raw: unknown, privacy: PlannerPrivacy = {}): DegreePlan | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const source = raw as DegreePlan;
   if (source.completed != null && !Array.isArray(source.completed)) return null;
   if (source.terms != null && !Array.isArray(source.terms)) return null;
   if (source.catalogYear != null && typeof source.catalogYear !== "number") return null;
-  const plan = storedFields(source, stored.degree, identities);
+  const plan = storedFields(source, stored.degree, privacy);
   if (!plan.name) plan.name = "Degree Plan";
   if (typeof plan.id !== "string") plan.id = newId();
   if (!Array.isArray(plan.completed)) plan.completed = [];
@@ -230,20 +223,20 @@ export function decodeDegreePlan(raw: unknown, identities: readonly string[] = [
 }
 
 /** Tolerant merge: unknown or broken entries are skipped. */
-export function mergeUserData(raw: unknown): UserData {
+export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
   const base = emptyUserData();
   if (!raw || typeof raw !== "object") return base;
   const o = raw as Partial<UserData>;
-  const identities = [...studentIdentities(o), ...arrayOf(o.degreePlans).flatMap(studentIdentities)];
+  const privacy = { identities: [...studentIdentities(o), ...arrayOf(o.degreePlans).flatMap(studentIdentities)], removed };
   base.version = typeof o.version === "number" ? o.version : 1;
   if (o.preferences && typeof o.preferences === "object") {
-    base.preferences = { ...base.preferences, ...storedFields(o.preferences, stored.preferences, identities) };
+    base.preferences = { ...base.preferences, ...storedFields(o.preferences, stored.preferences, privacy) };
   }
-  base.saved = arrayOf<SavedCourse>(o.saved).map((item) => storedFields(item, stored.saved, identities))
+  base.saved = arrayOf<SavedCourse>(o.saved).map((item) => storedFields(item, stored.saved, privacy))
     .filter((item) => item?.termCode && item.key);
-  base.recents = arrayOf<RecentCourse>(o.recents).map((item) => storedFields(item, stored.recent, identities))
+  base.recents = arrayOf<RecentCourse>(o.recents).map((item) => storedFields(item, stored.recent, privacy))
     .filter((item) => item?.termCode && item.key);
-  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) => storedFields(plan, stored.schedule, identities))
+  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) => storedFields(plan, stored.schedule, privacy))
     .filter((plan) => plan?.termCode && Array.isArray(plan.courses))
     .map((plan) => ({
       ...plan, id: plan.id || newId(), name: plan.name || "My schedule",
@@ -252,17 +245,17 @@ export function mergeUserData(raw: unknown): UserData {
         migratePlanCourse({ ...course, excludedCRNs: course.excludedCRNs ?? [] })),
       selectedCRNs: plan.selectedCRNs ?? [], favoriteCombinations: plan.favoriteCombinations ?? [],
     }));
-  base.watchlist = cleanWatchlist(o.watchlist, identities);
+  base.watchlist = cleanWatchlist(o.watchlist, privacy);
   base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item)).filter(Boolean).slice(0, 12);
   base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
-    const decoded = decodeDegreePlan(plan, identities);
+    const decoded = decodeDegreePlan(plan, privacy);
     return decoded ? [decoded] : [];
   });
   return base;
 }
 
-export function cleanWatchlist(items: unknown, identities: readonly string[] = []): WatchItem[] {
-  return arrayOf<WatchItem>(items).map((item) => storedFields(item, stored.watch, identities))
+export function cleanWatchlist(items: unknown, privacy: PlannerPrivacy = {}): WatchItem[] {
+  return arrayOf<WatchItem>(items).map((item) => storedFields(item, stored.watch, privacy))
     .filter((item) => item?.termCode && item.crn && item.courseKey);
 }
 

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { catalogKey, isCRN, isPlanId, isTermCode, publicLabel, studentIdentities } from "./privacy";
+import { catalogKey, isCRN, isPlanId, isTermCode, plannerLabel, studentIdentities, type PlannerPrivacy } from "./privacy";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan, DegreePlanCourse } from "./requirements";
 import type { AppPreferences, SchedulePlan, WatchItem } from "./user";
@@ -77,32 +77,33 @@ export const stored = {
   recent: { termCode: "term", key: "key", viewedAt: "number" },
 } satisfies Record<string, Fields>;
 
-function select(value: unknown, rule: Rule, identities: readonly string[]): unknown {
+function select(value: unknown, rule: Rule, privacy: PlannerPrivacy, field = ""): unknown {
   if (value == null) return value;
   switch (rule) {
     case "number": return Number.isFinite(value) ? value : undefined;
     case "boolean": return typeof value === "boolean" ? value : undefined;
-    case "text": return typeof value === "string" ? publicLabel(value, "", identities) : undefined;
-    case "id": return isPlanId(value, identities) ? value : undefined;
+    case "text": return typeof value === "string" ? plannerLabel(field, value, privacy) : undefined;
+    case "id": return isPlanId(value, privacy.identities) ? value : undefined;
     case "term": return isTermCode(value) ? value : undefined;
     case "crn": return isCRN(value) ? value : undefined;
     case "key": return catalogKey(value) ?? undefined;
   }
   if (Array.isArray(rule)) {
     if (!Array.isArray(value)) return undefined;
-    return value.map((item) => select(item, rule[0], identities)).filter((item) => item != null);
+    return value.map((item) => select(item, rule[0], privacy, field)).filter((item) => item != null);
   }
   if (typeof value !== "object" || Array.isArray(value)) return undefined;
   const source = value as Record<string, unknown>;
   const result: Record<string, unknown> = {};
   for (const [field, child] of Object.entries(rule)) {
     if (!Object.hasOwn(source, field)) continue;
-    const next = select(source[field], child, identities);
+    const next = select(source[field], child, privacy, field);
     if (next !== undefined) result[field] = next;
   }
   return result;
 }
 
-export function storedFields<T>(value: T, fields: Fields, identities: readonly string[] = []): T {
-  return select(value, fields, [...identities, ...studentIdentities(value)]) as T;
+export function storedFields<T>(value: T, fields: Fields, privacy: PlannerPrivacy = {}): T {
+  const identities = [...(privacy.identities ?? []), ...studentIdentities(value)];
+  return select(value, fields, { ...privacy, identities }) as T;
 }

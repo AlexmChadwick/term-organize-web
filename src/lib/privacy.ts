@@ -34,6 +34,21 @@ export function publicLabel(text: string, fallback = "", identities: readonly st
   return privateText(text, identities) ? fallback : text;
 }
 
+export interface PlannerPrivacy {
+  identities?: readonly string[];
+  removed?: Set<string>;
+}
+
+/** Only report field names from the planner schema, never the matched text. */
+export function plannerLabel(field: string, text: string, privacy: PlannerPrivacy, fallback = ""): string {
+  const label = publicLabel(text, fallback, privacy.identities);
+  if (label !== text) {
+    const name = field === "name" ? "plan name" : field === "title" ? "course title" : field;
+    privacy.removed?.add(name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase());
+  }
+  return label;
+}
+
 /** Legacy imports can repeat a student header in a plan name or row title. */
 export function studentIdentities(raw: unknown): string[] {
   if (!raw || typeof raw !== "object") return [];

@@ -64,6 +64,9 @@ test("audit headers stay out of course requests, logs, local storage and downloa
   expect(payload.keys).toContainEqual({ subject: "CS", number: "3000" });
   expect(payload).not.toHaveProperty("plan");
   await page.getByLabel("Plan name").fill("PrivacyFixture 000000000");
+  const warning = page.getByRole("alert").filter({ hasText: "excluded from saves" });
+  await expect(warning).toContainText("plan name");
+  await expect(warning).not.toContainText(sensitive);
   const text = await downloadText(page, "Export text");
   expect(text).toContain("Algorithms");
   expect(text).not.toMatch(sensitive);
@@ -72,6 +75,7 @@ test("audit headers stay out of course requests, logs, local storage and downloa
   expect(stored).not.toMatch(sensitive);
   await page.getByRole("navigation").getByRole("link", { name: /^(Settings|More)$/ }).click();
   await expect(page).toHaveURL(/\/settings$/);
+  await expect(warning).toBeVisible();
   await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
   const backup = await downloadText(page, "Export JSON");
   expect(JSON.parse(backup).degreePlans[0].completed[0].title).toBe("Algorithms");
@@ -86,6 +90,8 @@ test("schedule exports use catalog data and keep private plan labels out of file
   await page.getByRole("button", { name: /^CS 3000 ·/ }).click();
   await page.getByRole("combobox", { name: "Section", exact: true }).selectOption("31308");
   await page.getByLabel("Plan name").fill("privacyfixture@example.invalid");
+  const warning = page.getByRole("alert").filter({ hasText: "excluded from saves" });
+  await expect(warning).toContainText("plan name");
   const calendar = await downloadText(page, "Export .ics");
   expect(calendar).toContain("BEGIN:VEVENT\r\n");
   expect(calendar).toContain("SUMMARY:CS 3000");
@@ -93,6 +99,70 @@ test("schedule exports use catalog data and keep private plan labels out of file
   const image = page.waitForEvent("download");
   await page.getByRole("button", { name: "Share image" }).click();
   expect((await image).suggestedFilename()).not.toMatch(sensitive);
+  await page.getByLabel("Plan name").fill("Fall @ Oakland");
+  await expect(warning).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Plan name")).toHaveValue("Fall @ Oakland");
+});
+
+test("shows which legacy fields changed before replacing storage and on JSON import", async ({ page }) => {
+  await page.addInitScript((key) => {
+    localStorage.setItem(key, JSON.stringify({
+      plans: [{ name: "Fall @ Oakland", termCode: "202730", courses: [] }],
+      degreePlans: [{ name: "privacyfixture@example.invalid", completed: [], terms: [] }],
+    }));
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key && this === localStorage && !sessionStorage.getItem("firstWrite")) {
+        const notice = document.querySelector("main [role=alert]");
+        sessionStorage.setItem("firstWrite", notice?.textContent || "missing");
+      }
+      write.call(this, name, value);
+    };
+  }, storageKey);
+  await page.goto("/settings");
+  const notice = page.getByRole("alert").filter({ hasText: "removed text" });
+  await expect(notice).toContainText("plan name");
+  await expect(notice).not.toContainText(sensitive);
+  expect(await page.evaluate(() => sessionStorage.getItem("firstWrite"))).toContain("plan name");
+  const stored = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
+  expect(stored).not.toMatch(sensitive);
+  expect(JSON.parse(stored).plans[0].name).toBe("Fall @ Oakland");
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "backup.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      degreePlans: [{ name: "Keep GPA at 3.5", completed: [{ title: "PrivacyFixture 000000000" }], terms: [] }],
+    })),
+  });
+  await expect(notice).toContainText("course title");
+  await expect(notice).not.toContainText(sensitive);
+  const backup = await downloadText(page, "Export JSON");
+  expect(backup).not.toMatch(sensitive);
+  expect(JSON.parse(backup).degreePlans[0].name).toBe("Keep GPA at 3.5");
+});
+
+test("flags filtered audit fields and lets the user correct a private course draft", async ({ page }) => {
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: { courses: [] } }));
+  await page.goto("/degree");
+  await expect(page.getByRole("button", { name: "New plan" })).toBeEnabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "audit.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Student: PrivacyFixture\nPlan Name: PrivacyFixture\nCompleted Courses:\nCS 3000 (4.0 Hours) Algorithms"),
+  });
+  await expect(page.getByRole("status").filter({ hasText: "removed text" })).toContainText("plan name");
+  await expect(page.getByLabel("Plan name")).toHaveValue("Imported Plan");
+  const draft = page.getByPlaceholder("CS 2500", { exact: true });
+  await draft.fill("privacyfixture@example.invalid");
+  const add = page.getByRole("button", { name: "Add completed" });
+  await expect(add).toBeDisabled();
+  await expect(page.getByText("Remove personal details before adding this course.")).toBeVisible();
+  await draft.fill("Work @ library");
+  await add.click();
+  await expect(page.getByText("Work @ library", { exact: true })).toBeVisible();
 });
 
 test("an old search URL is removed from history and omitted from subsequent referrers", async ({ page }) => {

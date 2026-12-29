@@ -17,7 +17,7 @@ import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, 
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
-import { catalogKey } from "@/lib/privacy";
+import { catalogKey, privateText } from "@/lib/privacy";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -66,7 +66,10 @@ export default function DegreePage() {
       const parsed = parseDegreePlanText(text);
       parsed.plan.isPrimary = true;
       updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, parsed.plan], parsed.plan.id) }));
-      setNotice(parsed.skippedLineCount ? `Imported with ${parsed.skippedLineCount} skipped lines.` : "Imported the degree audit plan.");
+      const summary = parsed.skippedLineCount ? `Imported with ${parsed.skippedLineCount} skipped lines.` : "Imported the degree audit plan.";
+      setNotice(parsed.removedFields.length
+        ? `${summary} We removed text that looked personal from the audit (${parsed.removedFields.join(", ")}).`
+        : summary);
     } catch (error) {
       setNotice(error instanceof DegreeImportError ? error.message : "Could not read that file.");
     }
@@ -176,7 +179,7 @@ export default function DegreePage() {
           </label>
         </div>
       </header>
-      {notice ? <p className="text-sm text-muted">{notice}</p> : null}
+      {notice ? <p role="status" className="text-sm text-muted">{notice}</p> : null}
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (
@@ -462,6 +465,7 @@ function PlanEditor({
   onDismissEquivalence: (prompt: DegreeEquivalencePrompt) => void;
 }) {
   const [draft, setDraft] = useState("CS 3000");
+  const privateDraft = privateText(draft);
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
@@ -507,7 +511,7 @@ function PlanEditor({
       </div>
       <div className="flex flex-wrap gap-2">
         <TextInput className="max-w-xs" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="CS 2500" />
-        <Button variant="soft" type="button" onClick={() => addCourse("completed")}>Add completed</Button>
+        <Button variant="soft" type="button" disabled={privateDraft} onClick={() => addCourse("completed")}>Add completed</Button>
         <Button
           variant="ghost"
           type="button"
@@ -521,6 +525,7 @@ function PlanEditor({
           Add semester
         </Button>
       </div>
+      {privateDraft ? <p role="alert" className="text-sm text-warn">Remove personal details before adding this course.</p> : null}
       {addMessage ? <p className="text-sm text-muted">{addMessage}</p> : null}
       {prompts.length ? (
         <div className="grid gap-2">
@@ -546,7 +551,7 @@ function PlanEditor({
             </Select>
             <TextInput className="w-28" value={String(term.year)} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, year: Number(event.target.value) || item.year } : item)) })} />
             <span className="text-sm text-muted">{termCreditTotal(term.courses)} credits</span>
-            <Button className="tiny" variant="ghost" type="button" onClick={() => addCourse(termIndex)}>
+            <Button className="tiny" variant="ghost" type="button" disabled={privateDraft} onClick={() => addCourse(termIndex)}>
               Add course
             </Button>
             <Button className="tiny" variant="ghost" type="button" onClick={() => onChange({ ...plan, terms: plan.terms.filter((item) => item.id !== term.id) })}>

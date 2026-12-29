@@ -33,8 +33,6 @@ export function missingDetails(catalog: TermCatalog): boolean {
   return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
 }
 
-/* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
-
 export type ThemeChoice = "light" | "dark" | "system";
 
 export type { TermOption };
@@ -43,7 +41,10 @@ interface AppContextValue {
   ready: boolean;
   user: UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
-  replaceUser: (user: UserData) => void;
+  replaceUser: (raw: unknown) => void;
+  removedFields: string;
+  dismissRemoval: () => void;
+  unsavedFields: string;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
   termCode: string;
@@ -101,15 +102,9 @@ function applyTheme(theme: ThemeChoice) {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [pendingSearch, setPendingSearch] = useState("");
   const [ready, setReady] = useState(false);
-  const readyRef = useRef(false);
-  const [user, setUserState] = useState<UserData>(emptyUserData());
-  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
-    setUserState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (readyRef.current) saveUserData(next);
-      return next;
-    });
-  }, []);
+  const [user, setUser] = useState<UserData>(emptyUserData);
+  const [removedFields, setRemovedFields] = useState("");
+  const [unsavedFields, setUnsavedFields] = useState("");
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
@@ -120,9 +115,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const termCode = initialTermCode(user.preferences.selectedTermCode);
 
   useEffect(() => {
-    const stored = loadUserData();
+    const removed = new Set<string>();
+    const stored = loadUserData(removed);
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
-    readyRef.current = true;
+    setRemovedFields([...removed].join(", "));
     setUser(stored);
     const themeValue = localStorage.getItem(THEME_KEY);
     const savedTheme = themeValue === "dark" || themeValue === "light" ? themeValue : "system";
@@ -142,7 +138,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready) return;
-    saveUserData(user);
+    // The notice for a loaded session or backup is in the DOM before this first write.
+    setUnsavedFields(saveUserData(user).join(", "));
   }, [user, ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
@@ -264,8 +261,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUser((prev) => fn(prev));
   }, []);
 
-  const replaceUser = useCallback((next: UserData) => {
-    setUser(mergeUserData(next));
+  const replaceUser = useCallback((raw: unknown) => {
+    const removed = new Set<string>();
+    setUser(mergeUserData(raw, removed));
+    setRemovedFields([...removed].join(", "));
   }, []);
 
   const setTheme = useCallback((next: ThemeChoice) => {
@@ -487,6 +486,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     user,
     updateUser,
     replaceUser,
+    removedFields,
+    dismissRemoval: () => setRemovedFields(""),
+    unsavedFields,
     theme,
     setTheme,
     termCode,

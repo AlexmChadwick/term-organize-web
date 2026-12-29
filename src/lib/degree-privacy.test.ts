@@ -23,6 +23,7 @@ describe("degree plan privacy", () => {
   it("drops headers, repeated names and skipped line contents while retaining the courses", () => {
     const result = parseDegreePlanText(audit);
     expect(JSON.stringify(result)).not.toMatch(privateFields);
+    expect(result.removedFields).toEqual(["plan name", "course title"]);
     expect(result.skippedLineCount).toBe(1);
     expect(result.plan.name).toBe("Imported Plan");
     expect(result.plan.completed[0]?.title).toBe("Algorithms");

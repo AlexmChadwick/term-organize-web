@@ -7,7 +7,7 @@
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
-import { emptyUserData, mergeUserData, serializeUserData } from "@/lib/user";
+import { emptyUserData, serializeUserData } from "@/lib/user";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -94,8 +94,7 @@ export default function SettingsPage() {
                 event.target.value = "";
                 if (!file) return;
                 try {
-                  const parsed = mergeUserData(JSON.parse(await file.text()));
-                  replaceUser(parsed);
+                  replaceUser(JSON.parse(await file.text()));
                   setNotice("Imported your data.");
                 } catch {
                   setNotice("That file is not a Term Organize export.");

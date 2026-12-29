@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey } from "./models";
-import { publicLabel, studentIdentities } from "./privacy";
+import { plannerLabel, publicLabel, studentIdentities } from "./privacy";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
@@ -26,6 +26,7 @@ export class DegreeImportError extends Error {
 export interface ParseResult {
   plan: DegreePlan;
   skippedLineCount: number;
+  removedFields: string[];
 }
 
 export function parseDegreePlanText(text: string): ParseResult {
@@ -45,6 +46,7 @@ export function parseDegreePlanText(text: string): ParseResult {
   const lines = text.split(/\r\n?|\n/).map(normalizePlanLine);
   const studentHeader = /^(?:student(?:\s*(?:name|id|number|email))?|nu\s*id|e-?mail)\s*:\s*(.*)$/i;
   const identities = lines.flatMap((line) => line.match(studentHeader)?.[1] || []);
+  const privacy = { identities, removed: new Set<string>() };
   let sawStructure = false;
   type Section = "header" | "completed" | "term" | "between";
   let section: Section = "header";
@@ -59,13 +61,13 @@ export function parseDegreePlanText(text: string): ParseResult {
     if (studentHeader.test(line)) continue;
     const name = headerValue(line, "Degree Audit Plan Name:") ?? headerValue(line, "Plan Name:");
     if (name != null) {
-      plan.name = publicLabel(name, "Imported Plan", identities);
+      plan.name = plannerLabel("name", name, privacy, "Imported Plan");
       sawStructure = true;
       continue;
     }
     const program = headerValue(line, "Program:");
     if (program != null) {
-      plan.program = publicLabel(program.trim(), "", identities) || null;
+      plan.program = plannerLabel("program", program.trim(), privacy) || null;
       continue;
     }
     if (line.toLowerCase().startsWith("completed courses")) {
@@ -86,8 +88,8 @@ export function parseDegreePlanText(text: string): ParseResult {
     }
     const course = parseCourseLine(line);
     if (course) {
-      course.label = publicLabel(course.label, "Course", identities);
-      course.title = publicLabel(course.title, "", identities);
+      course.label = plannerLabel("label", course.label, privacy, "Course");
+      course.title = plannerLabel("title", course.title, privacy);
       if (section === "term") plan.terms[plan.terms.length - 1]!.courses.push(course);
       else if (section === "between") {
         if (plan.terms.length === 0) plan.completed.push(course);
@@ -106,7 +108,7 @@ export function parseDegreePlanText(text: string): ParseResult {
   }
   if (!plan.name) plan.name = "Imported Plan";
   sortPlanTerms(plan);
-  return { plan, skippedLineCount };
+  return { plan, skippedLineCount, removedFields: [...privacy.removed] };
 }
 
 export function parseTermHeader(line: string): DegreePlanTerm | null {

@@ -23,7 +23,7 @@ const LINKS = [
 
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { terms, termCode, setTermCode, theme, setTheme, index } = useApp();
+  const { terms, termCode, setTermCode, theme, setTheme, index, removedFields, dismissRemoval, unsavedFields } = useApp();
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
@@ -61,7 +61,20 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
-      <main className="main">{children}</main>
+      <main className="main">
+        {removedFields ? (
+          <div className="card mb-4 flex items-center justify-between gap-3 p-3 text-sm" role="alert">
+            <p>We removed text that looked personal from your saved data. Check these fields ({removedFields}).</p>
+            <button className="btn ghost tiny" type="button" onClick={dismissRemoval}>Dismiss</button>
+          </div>
+        ) : null}
+        {unsavedFields ? (
+          <p className="card sticky top-18 z-20 mb-4 p-3 text-sm" role="alert">
+            Text that looks personal is excluded from saves and exports. Edit these fields to keep your changes ({unsavedFields}).
+          </p>
+        ) : null}
+        {children}
+      </main>
       <p className="footer-note">
         {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
         {index ? ` · ${index.courses.length.toLocaleString()} courses in this snapshot` : ""}.{" "}

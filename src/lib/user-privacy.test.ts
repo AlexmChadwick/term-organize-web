@@ -62,14 +62,18 @@ describe("user storage and backups", () => {
     expect(mergeUserData(JSON.parse(serializeUserData(data)))).toEqual(data);
   });
 
-  it("rewrites the legacy storage key on load, and filters later writes and JSON exports independently", () => {
+  it("reports filtered fields before any storage write, then filters saves and exports independently", () => {
     const original = legacy();
     const store = new Map([["term-organize.user.v1", JSON.stringify(original)], ["unrelated", "untouched"]]);
     vi.stubGlobal("localStorage", { getItem: store.get.bind(store), setItem: store.set.bind(store) });
-    const clean = loadUserData();
+    const removed = new Set<string>();
+    const clean = loadUserData(removed);
     expect(JSON.stringify(clean)).not.toMatch(marker);
+    expect(removed).toEqual(new Set(["plan name", "label", "course title", "note"]));
+    expect(store.get("term-organize.user.v1")).toBe(JSON.stringify(original));
+    expect(saveUserData(clean)).toEqual([]);
     expect(store.get("term-organize.user.v1")).toBe(JSON.stringify(clean));
-    saveUserData(original);
+    expect(new Set(saveUserData(original))).toEqual(removed);
     expect(store.get("term-organize.user.v1")).not.toMatch(marker);
     expect(serializeUserData(original, 2)).not.toMatch(marker);
     expect(original.degreePlans[0]?.studentID).toBe(id);
@@ -105,7 +109,7 @@ describe("user storage and backups", () => {
     const loaded = loadUserData();
     expect(loaded.degreePlans[0]?.substitutions[0]?.note).toBe("Approved at 3.5 GPA");
     loaded.degreePlans[0]!.substitutions[0]!.note = "Keep GPA at 3.5";
-    saveUserData(loaded);
+    expect(saveUserData(loaded)).toEqual([]);
     const reloaded = loadUserData();
     const restored = mergeUserData(JSON.parse(serializeUserData(reloaded, 2)));
     expect(restored.plans[0]).toMatchObject({
