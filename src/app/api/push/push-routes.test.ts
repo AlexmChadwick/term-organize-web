@@ -191,3 +191,25 @@ it("lets only one sender claim an opening while delivery is in flight", async ()
   expect(await first).toBe(1);
   expect(webpush.sendNotification).toHaveBeenCalledOnce();
 });
+
+it.each(["removed", "replaced", "unsubscribed"])("skips a second opening %s while the first send is blocked", async change => {
+  const second = { ...watch, crn: "23456" };
+  await subscribe(request({ subscription, baseRevision: 0, watchlist: [watch, second], revision: 1 }));
+  vi.mocked(refreshWatched).mockResolvedValueOnce([open, { ...open, crn: second.crn }]);
+  let finish!: () => void;
+  const blocked = new Promise<void>(resolve => { finish = resolve; });
+  vi.mocked(webpush.sendNotification).mockImplementationOnce(async () => {
+    await blocked;
+    return { statusCode: 201, body: "", headers: {} };
+  });
+  const sending = sendDuePushes(1_000_000);
+  await vi.waitFor(() => expect(webpush.sendNotification).toHaveBeenCalledOnce());
+  const watchlist = change === "removed" ? [watch] : [watch, { ...second, addedAt: 2 }];
+  const edit = change === "unsubscribed"
+    ? await unsubscribe(request({ endpoint: subscription.endpoint, revision: 2 }))
+    : await subscribe(request({ subscription, baseRevision: 1, watchlist, revision: 2 }));
+  finish();
+  expect(edit.status).toBe(200);
+  expect(await sending).toBe(1);
+  expect(webpush.sendNotification).toHaveBeenCalledExactlyOnceWith(subscription, expect.stringContaining("/section/202710/12345"), expect.any(Object));
+});

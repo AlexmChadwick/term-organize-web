@@ -13,7 +13,7 @@ import webpush from "web-push";
 import { refreshWatched } from "./banner-server";
 import { fetchWatchlist } from "./watch-refresh";
 import { pushPayload, subscriptionIsDue, type PushSubscriptionRecord } from "./push-logic";
-import { loadPushSubscriptions, markPushDelivered, removePushSubscription, savePushCheck, withPushClaim } from "./push-store";
+import { loadPushSubscriptions, markPushDelivered, removePushSubscription, savePushCheck, stillPending, withPushClaim } from "./push-store";
 import { watchId } from "./user";
 import { compareWatchlist } from "./watchlist";
 
@@ -56,6 +56,8 @@ async function pushOne(record: PushSubscriptionRecord, now: number): Promise<num
   if (!(await savePushCheck(record, outcome.items, now, outcome.checkedTermCodes))) return 0;
   let sent = 0;
   for (const alert of outcome.alerts) {
+    const start = record.watchlist.find(item => watchId(item) === watchId(alert))!;
+    if (!(await stillPending(record, start))) continue;
     const payload = pushPayload(alert);
     try {
       const response = await webpush.sendNotification(
@@ -72,8 +74,7 @@ async function pushOne(record: PushSubscriptionRecord, now: number): Promise<num
       }
       continue;
     }
-    const start = record.watchlist.find(item => watchId(item) === watchId(alert))!;
-    await markPushDelivered(record.endpoint, start, now);
+    await markPushDelivered(record, start, now);
     sent += 1;
   }
   return sent;

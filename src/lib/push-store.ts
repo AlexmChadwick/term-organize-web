@@ -159,17 +159,29 @@ export function savePushCheck(start: PushSubscriptionRecord, watchlist: WatchIte
   });
 }
 
+function pendingOpening(subscriptions: PushSubscriptionRecord[], subscription: PushSubscriptionRecord, start: WatchItem) {
+  const record = subscriptions.find(item => item.endpoint === subscription.endpoint);
+  if (!record || !isDeepStrictEqual(record.keys, subscription.keys)) return;
+  const item = record.watchlist.find(item => watchId(item) === watchId(start));
+  if (item?.pendingDelivery && item.addedAt === start.addedAt && item.checkVersion === start.checkVersion! + 1) {
+    return item;
+  }
+}
+
+/** A previous send in the same batch may have taken several seconds. */
+export async function stillPending(subscription: PushSubscriptionRecord, start: WatchItem) {
+  await state.__termOrganizePushWrite;
+  return !!pendingOpening(await loadPushSubscriptions(), subscription, start);
+}
+
 /** Confirm only the opening claimed by this sender, even if membership changed during delivery. */
-export function markPushDelivered(endpoint: string, start: WatchItem, now: number) {
+export function markPushDelivered(subscription: PushSubscriptionRecord, start: WatchItem, now: number) {
   return updateSubscriptions(({ subscriptions }) => {
-    const record = subscriptions.find(item => item.endpoint === endpoint);
-    const item = record?.watchlist.find(item => watchId(item) === watchId(start));
-    if (!item?.pendingDelivery || item.addedAt !== start.addedAt || item.checkVersion !== start.checkVersion! + 1) {
-      return false;
-    }
+    const item = pendingOpening(subscriptions, subscription, start);
+    if (!item) return false;
     delete item.pendingDelivery;
     item.lastNotifiedAt = now;
-    item.checkVersion++;
+    item.checkVersion = item.checkVersion! + 1;
     return true;
   });
 }
