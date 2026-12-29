@@ -30,6 +30,7 @@ export default function SchedulePage() {
   const app = useApp();
   const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode, catalogStatus, catalogDetail, catalogError } = app;
   const courseSearch = useRef<HTMLInputElement>(null);
+  const coursesHeading = useRef<HTMLHeadingElement>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
   const [message, setMessage] = useState<string | null>(null);
@@ -293,7 +294,7 @@ export default function SchedulePage() {
           </section>
 
           <section className="card p-4">
-            <h2 className="font-semibold">Courses</h2>
+            <h2 ref={coursesHeading} tabIndex={-1} className="font-semibold">Courses</h2>
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
               {(active?.courses ?? []).map((course, courseIndex) => {
@@ -314,8 +315,8 @@ export default function SchedulePage() {
                         type="button"
                         aria-label={`Remove ${row} from schedule`}
                         onClick={() => {
+                          coursesHeading.current?.focus();
                           updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections));
-                          courseSearch.current?.focus();
                         }}
                       >
                         Remove
@@ -924,11 +925,11 @@ function InstructorNames({
   names: string[];
   onChange: (names: string[]) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const [draft, setDraft] = useState("");
   return (
     <div className="grid gap-1">
-      <span className="label">{label}</span>
+      <h3 ref={heading} tabIndex={-1} className="label">{label}</h3>
       {names.length ? (
         <div className="flex flex-wrap gap-1">
           {names.map((name) => (
@@ -938,7 +939,7 @@ function InstructorNames({
               type="button"
               aria-label={`Remove ${name} from ${label}`}
               onClick={() => {
-                input.current?.focus();
+                heading.current?.focus();
                 onChange(names.filter((item) => item !== name));
               }}
             >
@@ -948,7 +949,6 @@ function InstructorNames({
         </div>
       ) : null}
       <TextInput
-        ref={input}
         aria-label={label}
         value={draft}
         placeholder={placeholder}

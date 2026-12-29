@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   // These meeting times and CRNs come from the bundled Spring 2027 snapshot.
@@ -17,6 +17,44 @@ async function addCourse(page: Page, code: string) {
   const row = page.getByRole("listitem").filter({ has: page.getByRole("link", { name: code }) });
   return row.getByRole("combobox", { name: "Section" });
 }
+
+async function removeAndCheckFocus(remove: Locator, heading: Locator, isMobile: boolean) {
+  if (isMobile) await remove.tap();
+  else await remove.press("Enter");
+  await expect(remove).toHaveCount(0);
+  await expect(heading).toBeFocused();
+  await expect(heading).toBeInViewport();
+}
+
+test("course removal focuses the Courses heading and Tab reaches the remaining course", async ({ page, isMobile }) => {
+  await addCourse(page, "CS 3000");
+  await addCourse(page, "CS 3200");
+  const heading = page.getByRole("heading", { name: "Courses", exact: true });
+  const remove = (code: string) => page.getByRole("button", { name: `Remove ${code} from schedule` });
+  await removeAndCheckFocus(remove("CS 3000"), heading, isMobile);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "CS 3200" })).toBeFocused();
+  await removeAndCheckFocus(remove("CS 3200"), heading, isMobile);
+  await expect(page.getByText("Add a course to start a week.")).toBeVisible();
+});
+
+test("professor chip removal focuses its own heading before the next chip or field", async ({ page, isMobile }) => {
+  for (const label of ["Prefer these professors", "Avoid these professors"]) {
+    const field = page.getByRole("textbox", { name: label });
+    for (const name of ["Example A", "Example B"]) {
+      await field.fill(name);
+      await field.press("Enter");
+    }
+    const heading = page.getByRole("heading", { name: label });
+    const remove = (name: string) => page.getByRole("button", { name: `Remove ${name} from ${label}` });
+    await removeAndCheckFocus(remove("Example A"), heading, isMobile);
+    await page.keyboard.press("Tab");
+    await expect(remove("Example B")).toBeFocused();
+    await removeAndCheckFocus(remove("Example B"), heading, isMobile);
+    await page.keyboard.press("Tab");
+    await expect(field).toBeFocused();
+  }
+});
 
 test("apply an alternative generated week and keep the pinned section after reload", async ({ page }) => {
   const algorithms = await addCourse(page, "CS 3000");
@@ -107,7 +145,7 @@ test("course selection and blocked time edits retain keyboard focus and expose t
   await expect(section).toBeFocused();
   await expect(page.getByRole("checkbox", { name: "Required for CS 3000, CRN 31308" })).toBeChecked();
   await page.getByRole("button", { name: "Remove CS 3000, CRN 31308 from schedule" }).press("Enter");
-  await expect(search).toBeFocused();
+  await expect(page.getByRole("heading", { name: "Courses", exact: true })).toBeFocused();
 
   const add = page.getByRole("button", { name: "Add blocked time" });
   await add.press("Enter");
