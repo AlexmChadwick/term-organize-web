@@ -424,7 +424,7 @@ export interface CourseReport {
   reservedCRNs?: string[];
 }
 
-export type ConflictReason = "overlap" | "travelTime";
+export type ConflictReason = "overlap" | "travelTime" | "noDistinctSections";
 
 export interface ConflictPair {
   first: ScheduleRowKey;
@@ -1156,13 +1156,14 @@ function conflictingPairs(
     if (!slots[a]!.isRequired) continue;
     for (let b = a + 1; b < slots.length; b++) {
       if (!slots[b]!.isRequired) continue;
-      if (search.hasCompatiblePair(a, b)) continue;
+      const reason = search.pairConflict(a, b);
+      if (!reason) continue;
       const first = slots[a]!.courseIndex;
       const second = slots[b]!.courseIndex;
       pairs.push({
         first: rowKey(courses[first]!, first),
         second: rowKey(courses[second]!, second),
-        reason: search.hasOverlapFreePair(a, b) ? "travelTime" : "overlap",
+        reason,
       });
     }
   }
@@ -1726,7 +1727,7 @@ class ScheduleSearch {
     private readonly slots: readonly SearchSlot[],
     private readonly masks: readonly ScheduleSlotMask[],
     private readonly weekly: readonly Meeting[][],
-    sections: readonly CourseSection[],
+    private readonly sections: readonly CourseSection[],
     private readonly target: number | null,
     private readonly rules: SearchRules,
     private readonly limits: GeneratorLimits,
@@ -1786,7 +1787,7 @@ class ScheduleSearch {
     this.domains = new Uint32Array((this.slotCount + 1) * this.domainTotal);
   }
 
-  hasCompatiblePair(slotA: number, slotB: number): boolean {
+  private hasCompatiblePair(slotA: number, slotB: number): boolean {
     const words = this.slotWords[slotB]!;
     const slot = this.slots[slotA]!;
     for (let j = 0; j < slot.size; j++) {
@@ -1797,18 +1798,23 @@ class ScheduleSearch {
     return false;
   }
 
-  hasOverlapFreePair(slotA: number, slotB: number): boolean {
-    if (this.rules.travelMinutes <= 0) return this.hasCompatiblePair(slotA, slotB);
+  pairConflict(slotA: number, slotB: number): ConflictReason | null {
+    if (this.hasCompatiblePair(slotA, slotB)) return null;
     const a = this.slots[slotA]!;
     const b = this.slots[slotB]!;
+    let distinct = false;
     for (let i = 0; i < a.size; i++) {
       for (let j = 0; j < b.size; j++) {
         const g = a.start + i;
         const h = b.start + j;
-        if (!(this.masks[g]!.conflicts(this.masks[h]!) && meetingsConflict(this.weekly[g]!, this.weekly[h]!))) return true;
+        // Reusing a CRN is impossible even if it has no meetings.
+        if (this.sections[g]!.crn === this.sections[h]!.crn) continue;
+        distinct = true;
+        if (this.rules.travelMinutes <= 0) return "overlap";
+        if (!this.masks[g]!.conflicts(this.masks[h]!) || !meetingsConflict(this.weekly[g]!, this.weekly[h]!)) return "travelTime";
       }
     }
-    return false;
+    return distinct ? "overlap" : "noDistinctSections";
   }
 
   private reset(maxLeaves: number, timeBudget: number): void {

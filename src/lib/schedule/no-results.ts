@@ -131,6 +131,9 @@ export const ScheduleNoResultsText = {
         parts.push(key.pinnedCRN ? `your rules exclude CRN ${key.pinnedCRN}` : `your rules rule out every ${keyId(key)} section`);
       }
       const name = ScheduleNoResultsText.list([key]);
+      if (blockers.clashes(key, "noDistinctSections").length) {
+        parts.push(`these ${keyId(key)} rows need different sections`);
+      }
       const overlaps = blockers.clashes(key, "overlap");
       const walks = blockers.clashes(key, "travelTime");
       if (overlaps.length) parts.push(`${name} overlaps ${ScheduleNoResultsText.list(overlaps)}`);
@@ -210,6 +213,13 @@ export const ScheduleNoResultsText = {
 };
 
 function pairReason(pair: ConflictPair, diagnostics: ScheduleDiagnostics): NoResultsReason {
+  if (pair.reason === "noDistinctSections") {
+    return {
+      symbol: "number.circle",
+      title: `These ${keyId(pair.first)} rows need different sections`,
+      detail: "Both rows can only use the same CRN. Make one optional or allow another section.",
+    };
+  }
   const repeated = sameKey(pair.first, pair.second);
   const first = repeated ? ScheduleNoResultsText.list([pair.first]) : keyId(pair.first);
   const second = repeated ? ScheduleNoResultsText.list([pair.second]) : keyId(pair.second);

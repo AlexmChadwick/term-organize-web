@@ -99,6 +99,32 @@ describe("Swift weekly and per-section scores", () => {
 });
 
 describe("Conflict explanations", () => {
+  it.each([0, 15])("requires distinct CRNs for two untimed rows with a %i minute gap", (gap) => {
+    const untimed = { ...section("111", "CS", "5976", [], 0, 0), meetings: [] };
+    const courses = [2, 4].map((credits) => course("CS", "5976", [untimed], { credits }));
+    const p = emptyPreferences();
+    if (gap) {
+      p.breaks = "atLeast";
+      p.minimumBreakStrength = "required";
+      p.minimumBreakMinutes = gap;
+    }
+    const result = generate(courses, p);
+    expect(result.totalFound).toBe(0);
+    expect(result.diagnostics.conflictingPairs.map((pair) => pair.reason)).toEqual(["noDistinctSections"]);
+    expect(ScheduleNoResultsText.reasons(result.diagnostics, "Fall")).toEqual([{
+      symbol: "number.circle",
+      title: "These CS 5976 rows need different sections",
+      detail: "Both rows can only use the same CRN. Make one optional or allow another section.",
+    }]);
+    const blockers = reviveBlockerAnalysis(structuredClone(analyzeBlockers(courses, result.diagnostics.filters, p, result.diagnostics)));
+    expect(blockers.options.map((option) => ScheduleNoResultsText.detail(option, blockers, "Fall"))).toEqual([
+      "1 schedule · these CS 5976 rows need different sections",
+      "1 schedule · these CS 5976 rows need different sections",
+    ]);
+    const another = course("CS", "5976", [{ ...untimed, crn: "222" }]);
+    expect(generate([courses[0]!, another], p).totalFound).toBe(1);
+  });
+
   it.each([
     [9.5, "overlap", "A 1 and B 1 always overlap", "A 1 (CRN 1) overlaps B 1 (CRN 2)"],
     [10, "travelTime", "A 1 and B 1 are always too close together", "not enough travel time between A 1 (CRN 1) and B 1 (CRN 2)"],
