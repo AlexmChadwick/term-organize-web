@@ -150,11 +150,10 @@ async function lookupCourseCatalogOnce(input: CatalogQuery): Promise<CourseCatal
       const facts = infoStore.suggestionEvidence(key);
       if (facts) evidence[keyId(key)] = facts;
     }
-    if (Object.keys(evidence).length) {
-      for (const key of [...input.keys, ...input.alsoComparing]) {
-        const title = infoStore.publicTitle(key);
-        if (title) titles[keyId(key)] = title;
-      }
+    // A current course can match a retired course from a different batch.
+    for (const key of [...input.keys, ...input.alsoComparing]) {
+      const title = infoStore.publicTitle(key);
+      if (title) titles[keyId(key)] = title;
     }
   }
 

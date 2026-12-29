@@ -14,9 +14,14 @@ import { keyId } from "./models";
 import { loadCourseFacts } from "./plan-course-info";
 
 vi.mock("./catalog-store", () => ({
-  listStoredTermCodes: async () => ["202730"],
-  loadBestCatalog: async () => ({
-    term: { code: "202730" }, courses: [], sections: [], subjects: [], attributes: [], campuses: [],
+  listStoredTermCodes: async () => ["202710", "202730"],
+  loadBestCatalog: async (code: string) => ({
+    term: { code }, sections: [], subjects: [], attributes: [], campuses: [],
+    courses: [{
+      subject: "TA", number: code === "202710" ? "1000" : "1080",
+      title: code === "202710" ? "Human Computer Interaction" : "Principles of Human Computer Interaction",
+      description: "", attributes: [], minCredits: 4, maxCredits: 4, detailsLoaded: true,
+    }],
   }),
 }));
 
@@ -24,6 +29,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+function useCatalogRoute() {
+  const fetch = vi.fn((path: string, init: RequestInit) => POST(new Request("http://localhost" + path, init)));
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
 
 function importedPlan() {
   const { plan } = parseDegreePlanText(`Student: NAME_MARKER
@@ -57,8 +68,7 @@ it("posts only codes and options including unrelated pairs for attributes, and m
     new Map(keys.map((key) => [keyId(key), { kind: "notFound" as const }])),
   );
   const attributes = vi.spyOn(CourseAttributeRepository.prototype, "lookup").mockResolvedValue(new Map());
-  const fetch = vi.fn((path: string, init: RequestInit) => POST(new Request("http://localhost" + path, init)));
-  vi.stubGlobal("fetch", fetch);
+  const fetch = useCatalogRoute();
 
   const facts = await loadCourseFacts({
     keys, attributes: true, suggest: true, plan,
@@ -76,6 +86,79 @@ it("posts only codes and options including unrelated pairs for attributes, and m
   });
   expect(attributes.mock.calls[0]![0].map(keyId).sort()).toEqual(["CS 2484", "IS 4200", "IS 4300"]);
   expect(facts.suggestions(keys[0]!).map((item) => keyId(item.candidate))).toEqual(["CS 2484"]);
+});
+
+it("matches a retired course to the only public title in a second batch of an 81-course plan", async () => {
+  const rows = Array.from({ length: 81 }, (_, i) => `TA ${1000 + i} (4 Hours)`);
+  const { plan } = parseDegreePlanText(["Completed Courses:", ...rows].join("\n"));
+  const keys = planCourseKeys(plan);
+  expect(keys).toHaveLength(81);
+  expect(plan.completed[80]!.title).toBe("");
+  vi.spyOn(CourseInfoRepository.prototype, "lookup").mockImplementation(async (pending) =>
+    new Map(pending.map((key) => [keyId(key), { kind: "notFound" as const }])),
+  );
+  vi.spyOn(CourseAttributeRepository.prototype, "lookup").mockImplementation(async (wanted) =>
+    new Map(wanted.map((key) => [keyId(key), { type: "notFound" as const }])),
+  );
+  const fetch = useCatalogRoute();
+
+  const request = { keys, attributes: true, suggest: true, plan };
+  const facts = await loadCourseFacts(request);
+  expect(facts.suggestions(keys[0]!)).toMatchObject([{
+    candidate: keys[80], similarTitle: "Principles of Human Computer Interaction", together: 0,
+  }]);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).keys)).toEqual([
+    keys.slice(0, 80).map(keyId), ["TA 1080"],
+  ]);
+  for (const key of [keys[0]!, keys[80]!]) {
+    expect(facts.state(key)).toBe("found");
+    expect(facts.attribute(key)?.type).toBe("notFound");
+  }
+  await loadCourseFacts(request);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("loads the 201st comparison title without repeating course or attribute lookups", async () => {
+  const retired = { subject: "TA", number: "1000" };
+  const current = { subject: "TA", number: "1080" };
+  const others = Array.from({ length: 200 }, (_, i) => ({ subject: "TA", number: String(2000 + i) }));
+  const attributes = vi.spyOn(CourseAttributeRepository.prototype, "lookup").mockResolvedValue(new Map());
+  const fetch = useCatalogRoute();
+  const facts = await loadCourseFacts({
+    keys: [retired], attributes: true, suggest: true, alsoComparing: [...others, current],
+  });
+
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+    { keys: ["TA 1000"], attributes: true, suggest: true, attributeEquivalences: [], alsoComparing: others.map(keyId) },
+    { keys: [], attributes: false, suggest: true, alsoComparing: ["TA 1080"] },
+  ]);
+  expect(attributes).toHaveBeenCalledTimes(1);
+  expect(facts.suggestions(retired)).toMatchObject([{ candidate: current, together: 0 }]);
+});
+
+it("keeps successful course facts and retries incomplete evidence before caching suggestions", async () => {
+  const keys = Array.from({ length: 81 }, (_, i) => ({ subject: "ZZ", number: String(1000 + i) }));
+  const request = { keys, attributes: false, suggest: true, alsoComparing: keys };
+  const batch = (courses: typeof keys) => Response.json({
+    courses: courses.map((key) => ({ id: keyId(key), kind: "notFound" })),
+    evidence: { [keyId(courses[0]!)]: { suggestions: [], dependents: 0 } },
+    titles: { [keyId(courses[0]!)]: "Human Computer Interaction" },
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(batch(keys.slice(0, 80)))
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(batch(keys.slice(0, 80)))
+    .mockResolvedValueOnce(batch(keys.slice(80)));
+  vi.stubGlobal("fetch", fetch);
+  const partial = await loadCourseFacts(request);
+  expect(partial.state(keys[0]!)).toBe("notFound");
+  expect(partial.state(keys[80]!)).toBe("failed");
+  expect(partial.suggestions(keys[0]!)).toEqual([]);
+
+  const complete = await loadCourseFacts(request);
+  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(complete.suggestions(keys[0]!)).toMatchObject([{ candidate: keys[80] }]);
+  expect(complete.suggestions(keys[80]!)).toMatchObject([{ candidate: keys[0] }]);
 });
 
 it("omits declarations and comparisons for a prerequisite-only lookup", async () => {

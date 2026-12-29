@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
+import { COMPARISON_KEY_LIMIT, COURSE_KEY_LIMIT } from "@/lib/course-catalog-limits";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
 import { parseCourseKey, type CourseKey } from "@/lib/models";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-const KEY_LIMIT = 80;
 
 function courseKey(value: unknown): CourseKey | null {
   if (typeof value === "string") return parseCourseKey(value);
@@ -39,9 +38,8 @@ export async function POST(request: Request) {
     if (seen.has(id)) continue;
     seen.add(id);
     keys.push(key);
-    if (keys.length >= KEY_LIMIT) break;
+    if (keys.length >= COURSE_KEY_LIMIT) break;
   }
-  if (!keys.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
 
   const attributeEquivalences: [CourseKey, CourseKey][] = [];
   if (body.attributes === true && Array.isArray(body.attributeEquivalences)) {
@@ -57,9 +55,11 @@ export async function POST(request: Request) {
     for (const item of body.alsoComparing) {
       const key = courseKey(item);
       if (key) alsoComparing.push(key);
-      if (alsoComparing.length >= 200) break;
+      if (alsoComparing.length >= COMPARISON_KEY_LIMIT) break;
     }
   }
+  // A final batch may need only public titles for additional comparisons.
+  if (!keys.length && !alsoComparing.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
 
   try {
     const result = await lookupCourseCatalog({

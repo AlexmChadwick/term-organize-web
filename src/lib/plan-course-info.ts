@@ -11,6 +11,7 @@
 
 "use client";
 
+import { COMPARISON_KEY_LIMIT, COURSE_KEY_LIMIT } from "@/lib/course-catalog-limits";
 import type { CourseCatalogLookup } from "@/lib/course-catalog-lookup";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
@@ -70,7 +71,7 @@ interface Memory {
   attributes: Map<string, AttributeAnswer>;
   suggestions: Map<string, EquivalenceSuggestion[]>;
   suggestionSignature: Map<string, string>;
-  equivalenceGroups: CourseKey[][];
+  equivalences: CourseEquivalences;
   at: Map<string, number>;
 }
 
@@ -79,7 +80,7 @@ const memory: Memory = {
   attributes: new Map(),
   suggestions: new Map(),
   suggestionSignature: new Map(),
-  equivalenceGroups: [],
+  equivalences: CourseEquivalences.none(),
   at: new Map(),
 };
 
@@ -105,18 +106,26 @@ function declarationCodes(plan?: DegreePlan | null) {
 
 // Build the wire format from course codes only. Even a nested key from a JSON import
 // can have extra properties, so never serialize a plan, a row, or a declaration directly.
-function lookupPayload(request: CourseFactsRequest) {
+function* lookupBatches(request: CourseFactsRequest) {
   const requested = new Set(request.keys.map(keyId));
+  const keys = [...requested];
   const candidates = request.suggest
     ? uniquePlanKeys([...(request.plan ? planCourseKeys(request.plan) : []), ...(request.alsoComparing ?? [])])
     : [];
-  return {
-    keys: [...requested],
-    attributes: request.attributes,
-    suggest: request.suggest,
-    attributeEquivalences: request.attributes ? declarationCodes(request.plan) : undefined,
-    alsoComparing: candidates.map(keyId).filter((id) => !requested.has(id) && !request.catalogTitles?.[id]?.trim()),
-  };
+  const comparisons = candidates.map(keyId).filter((id) => !requested.has(id) && !request.catalogTitles?.[id]?.trim());
+  const pairs = request.attributes ? declarationCodes(request.plan) : undefined;
+  const count = Math.max(Math.ceil(keys.length / COURSE_KEY_LIMIT), Math.ceil(comparisons.length / COMPARISON_KEY_LIMIT));
+  for (let i = 0; i < count; i++) {
+    const batch = keys.slice(i * COURSE_KEY_LIMIT, (i + 1) * COURSE_KEY_LIMIT);
+    const attributes = request.attributes && batch.length > 0;
+    yield {
+      keys: batch,
+      attributes,
+      suggest: request.suggest,
+      attributeEquivalences: attributes ? pairs : undefined,
+      alsoComparing: comparisons.slice(i * COMPARISON_KEY_LIMIT, (i + 1) * COMPARISON_KEY_LIMIT),
+    };
+  }
 }
 
 export function factsSignature(request: CourseFactsRequest): string {
@@ -189,7 +198,7 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
     attribute(key) {
       return memory.attributes.get(keyId(key)) ?? null;
     },
-    equivalences: new CourseEquivalences(memory.equivalenceGroups),
+    equivalences: memory.equivalences,
     suggestions(key) {
       return memory.suggestions.get(keyId(key)) ?? [];
     },
@@ -228,60 +237,83 @@ export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFact
   return job;
 }
 
+async function loadBatches(request: CourseFactsRequest) {
+  const titles: CourseCatalogLookup["titles"] = {};
+  const evidence: CourseCatalogLookup["evidence"] = {};
+  let groups: CourseKey[][] | undefined;
+  let complete = true;
+  for (const batch of lookupBatches(request)) {
+    try {
+      const res = await fetch("/api/banner/course-info", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(batch),
+      });
+      if (!res.ok) throw new Error("Banner's course catalog did not answer.");
+      const body = (await res.json()) as Partial<CourseCatalogLookup>;
+      const stamp = Date.now();
+      for (const course of body.courses ?? []) {
+        memory.courses.set(course.id, { kind: course.kind, info: course.info });
+        memory.at.set(course.id, stamp);
+      }
+      if (batch.attributes) {
+        for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
+      }
+      if (Array.isArray(body.equivalences)) {
+        groups ??= [];
+        groups.push(...body.equivalences);
+      }
+      Object.assign(titles, body.titles);
+      Object.assign(evidence, body.evidence);
+    } catch {
+      complete = false;
+      const stamp = Date.now();
+      for (const id of batch.keys) {
+        if (!needsCourse(id, stamp)) continue;
+        if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
+        memory.at.set(id, stamp);
+      }
+    }
+  }
+  if (complete && groups) memory.equivalences = new CourseEquivalences(groups);
+  return { complete, titles, evidence };
+}
+
 async function loadCourseFactsOnce(request: CourseFactsRequest, signature: string): Promise<CourseFactsSnapshot> {
   const now = Date.now();
-  const missing = request.keys.filter((key) => needsCourse(keyId(key), now));
+  const coursesFresh = !request.keys.some((key) => needsCourse(keyId(key), now));
   const suggestionsFresh = !request.suggest || request.keys.every((key) => memory.suggestionSignature.get(keyId(key)) === signature);
   const attributesFresh = !request.attributes || request.keys.every((key) => memory.attributes.has(keyId(key)));
-  if (missing.length === 0 && suggestionsFresh && attributesFresh) return snapshotCourseFacts();
+  if (coursesFresh && suggestionsFresh && attributesFresh) return snapshotCourseFacts();
 
   for (const key of request.keys) loadingIds.add(keyId(key));
   notify();
   try {
-    const res = await fetch("/api/banner/course-info", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(lookupPayload(request)),
-    });
-    if (!res.ok) throw new Error("Banner's course catalog did not answer.");
-    const body = (await res.json()) as Partial<CourseCatalogLookup>;
-    const stamp = Date.now();
-    for (const course of body.courses ?? []) {
-      memory.courses.set(course.id, { kind: course.kind, info: course.info });
-      memory.at.set(course.id, stamp);
-    }
-    if (request.attributes) {
-      for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
-    }
-    if (Array.isArray(body.equivalences)) memory.equivalenceGroups = body.equivalences;
-    if (request.suggest) {
-      const known = new CourseEquivalences(memory.equivalenceGroups).merging(equivalencesFromDeclarations(request.plan?.courseEquivalences ?? []));
+    const body = await loadBatches(request);
+    // A missing batch can change the ranking for any key. Leave suggestions stale until a complete retry.
+    if (request.suggest && !body.complete) {
+      for (const key of request.keys) memory.suggestionSignature.delete(keyId(key));
+    } else if (request.suggest) {
+      const known = memory.equivalences.merging(equivalencesFromDeclarations(request.plan?.courseEquivalences ?? []));
       for (const key of request.keys) {
         const id = keyId(key);
-        const evidence = body.evidence?.[id];
+        const evidence = body.evidence[id];
         const suggestions = evidence ? suggestionsForPlan(evidence, {
           retired: key,
           plan: request.plan ?? null,
           known,
           catalogTitles: request.catalogTitles ?? {},
-          publicTitle: (candidate) => body.titles?.[keyId(candidate)],
+          publicTitle: (candidate) => body.titles[keyId(candidate)],
           alsoComparing: request.alsoComparing ?? [],
         }) : [];
         memory.suggestions.set(id, suggestions);
         memory.suggestionSignature.set(id, signature);
       }
     }
-  } catch {
-    const stamp = Date.now();
-    for (const key of missing) {
-      const id = keyId(key);
-      if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
-      memory.at.set(id, stamp);
-    }
   } finally {
     for (const key of request.keys) loadingIds.delete(keyId(key));
+    notify();
   }
-  notify();
   return snapshotCourseFacts();
 }
 
