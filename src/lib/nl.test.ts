@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Day } from "./models";
-import { confirmBlock, interpretPreferences } from "./nl";
+import { confirmBlock, groundDraft, interpretPreferences } from "./nl";
 import { emptyPreferences } from "./preferences";
 import { filterReasonBit, preferenceRejectionBits } from "./schedule/preference-rules";
 import { course, generate, section } from "./schedule/swift-fixtures";
@@ -180,6 +180,20 @@ describe("natural language time bounds", () => {
     const { preferences } = interpretPreferences(description);
     expect(preferences.earliestStart?.strength).toBe(strength);
     if (preferences.latestEnd) expect(preferences.latestEnd.strength).toBe(strength);
+  });
+
+  it.each([
+    "Ideally after 10am, done by 12am",
+    "Ideally after 10am, done by 9am",
+  ])("ignores a dropped end clock when grounding strength in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.earliestStart).toEqual({ minutes: 600, strength: "preferred" });
+    expect(preferences.latestEnd).toBeFalsy();
+  });
+
+  it("normalizes curly apostrophes when grounding a draft directly", () => {
+    const grounded = groundDraft({ earliestStart: "8am" }, "Ideally after 8am, I can’t do classes before 9");
+    expect(grounded.timeLimitsAreFlexible).toBe(true);
   });
 });
 

@@ -691,7 +691,7 @@ export function isEnglish(text: string): boolean {
 /** Drops answers the student's own words give no sign of. Non-English descriptions are left alone. */
 export function groundDraft(draft: SchedulePreferencesDraft, description: string): SchedulePreferencesDraft {
   if (!isEnglish(description)) return draft;
-  const text = ` ${description.toLowerCase()} `;
+  const text = ` ${description.replace(/’/g, "'").toLowerCase()} `;
   const copy: SchedulePreferencesDraft = {
     ...draft,
     preferredTimes: draft.preferredTimes ? [...draft.preferredTimes] : undefined,
@@ -711,13 +711,21 @@ export function groundDraft(draft: SchedulePreferencesDraft, description: string
   // Follow the same first valid start and end as the reader. A day off or
   // an ignored clock in another clause cannot make a soft limit required.
   const clocks: ClockLimits = {};
-  const limitClauses = [];
+  const limitClauses: { clause: string; side: "start" | "end" }[] = [];
   for (const clause of clauses) {
     const { earliestStart, latestEnd } = clocks;
     extractBounds(clause, clocks);
-    if (clocks.earliestStart !== earliestStart || clocks.latestEnd !== latestEnd) limitClauses.push(clause);
+    if (clocks.earliestStart !== earliestStart) limitClauses.push({ clause, side: "start" });
+    if (clocks.latestEnd !== latestEnd) limitClauses.push({ clause, side: "end" });
   }
-  copy.timeLimitsAreFlexible = limitClauses.length > 0 && limitClauses.every((clause) => mentionsCue(clause, GROUND_CUES.soft) && !mentionsCue(clause, GROUND_CUES.firm));
+  // Drop what the merge would ignore: an unreadable clock, a start of 24:00,
+  // an end of 0:00, or an end that conflicts with the start.
+  const start = clocks.earliestStart != null ? minutesFromClockText(clocks.earliestStart) : null;
+  const end = clocks.latestEnd != null ? minutesFromClockText(clocks.latestEnd) : null;
+  const startKept = start != null && start < 1440;
+  const endKept = end != null && end > 0 && !(startKept && start >= end);
+  const counted = limitClauses.filter(({ side }) => (side === "start" ? startKept : endKept));
+  copy.timeLimitsAreFlexible = counted.length > 0 && counted.every(({ clause }) => mentionsCue(clause, GROUND_CUES.soft) && !mentionsCue(clause, GROUND_CUES.firm));
   const offClauses = clauses.filter((clause) => requestedDaysOff(clause).length > 0);
   copy.daysOffAreRequired = offClauses.some((clause) => mentionsCue(clause, GROUND_CUES.firm) || mentionsCue(clause, GROUND_CUES.noClassesOn));
   return copy;
