@@ -162,9 +162,9 @@ function dailyLimits(text: string) {
 const DAY = /\b(?:sun|mon|tue|wed|thu|fri|sat|tues|thurs?|(?:satur|sun|mon|tues|wednes|thurs|fri)days?|weekends?)\b/;
 const DAY_SEPARATOR = /(?:, *(?:(?:and|or|nor) )?| (?:and|or|nor|&) |\/| )/;
 const DAY_LIST = DAY.source + "(?:" + DAY_SEPARATOR.source + DAY.source + ")*";
-// Leave a following "Mondays off" or "Mondays and Wednesdays free" intact.
-const OFF_REQUEST = DAY_LIST + " (?:off|free)\\b";
-const TRAILING_DAYS = DAY.source + "(?:" + DAY_SEPARATOR.source + "(?!" + OFF_REQUEST + ")" + DAY.source + ")*";
+// Leave a following "Mondays off" or "Mondays and Wednesdays before 9" intact.
+const NEXT_DAY_REQUEST = DAY_LIST + " (?:off|free|before|after)\\b";
+const TRAILING_DAYS = DAY.source + "(?:" + DAY_SEPARATOR.source + "(?!" + NEXT_DAY_REQUEST + ")" + DAY.source + ")*";
 
 function dayNumbers(list: string): number[] {
   const days = new Set<number>();
@@ -203,27 +203,34 @@ function extractRanges(text: string, draft: PreferenceDraft): string {
 }
 
 function extractExclusions(text: string, draft: PreferenceDraft): string {
-  // A second, opposite bound shares the first one's negation and weekday list.
-  // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
-  const days = "(?:(?:on )?(" + DAY_LIST + ") (?:class(?:es)? )?)?";
-  const clock = CLOCK.source + "(?: " + QUALIFIER.source + ")?";
-  const join = ",? (?:and|or|nor) ";
-  const before = "before " + clock;
-  const after = "after " + clock;
-  const pair = "(" + before + "(?:" + join + after + ")?|" + after + "(?:" + join + before + ")?)";
-  const bounds = new RegExp("\\b(" + NEGATED + ") " + days + pair + "(?: on (" + TRAILING_DAYS + "))?", "g");
-  return text.replace(bounds, (_, cue, leading, limits: string, trailing) => {
-    const list = leading ?? trailing;
-    const parts = limits.matchAll(new RegExp("(before|after) " + BOUND_CLOCK, "g"));
-    if (!list) {
-      // Keep global limits in place for clause strength and first-mention order.
-      return Array.from(parts, ([bound]) => cue + " " + bound).join(" or ");
+  // Even a missing or malformed clock belongs to the partial day. Leaving the
+  // prefix in the text would turn "no classes on Friday after" into a day off.
+  const candidate = /(?:noon|midnight|\d[\d:]*(?: *[ap]\.?m\.?)?\w*)(?![\w:])/;
+  const leading = "(?:(?:on )?" + DAY_LIST + " (?:class(?:es)? )?)?";
+  const clock = "(?: (" + candidate.source + ")(?: (" + QUALIFIER.source + "))?)?";
+  const bound = leading + "(before|after)\\b" + clock + "(?: on " + TRAILING_DAYS + ")?";
+  const pair = new RegExp("\\b(" + NEGATED + ") (" + bound + "(?:,? (?:and|or|nor) " + bound + ")?)", "g");
+  return text.replace(pair, (match, cue, limits: string) => {
+    const parts = Array.from(limits.matchAll(new RegExp(bound, "g")), ([words, side, time, period]) =>
+      ({ words, side, time, period, days: dayNumbers(words) }));
+    const shared = parts.find((part) => part.days.length)?.days;
+    if (!shared) {
+      // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
+      if (parts.length === 1 || parts[0].side === parts[1].side) return match;
+      return parts.map(({ words }) => cue + " " + words).join(" or ");
     }
-    for (const [, side, time, period] of parts) {
-      const clock = scheduleClock(time, period) ?? time;
+    for (const { days, side, time, period } of parts) {
+      const scope = days.length ? days : shared;
+      const clock = time && scheduleClock(time, period);
+      if (!clock) {
+        const names = scope.map((day) => DAY_SHORT[day]).join(", ");
+        const reason = time ? "invalid time " + time : "missing time after '" + side + "'";
+        draft.notes.push(`Skipped ${names} restriction (${reason}).`);
+        continue;
+      }
       draft.blockedTimes.push({
         label: "No classes",
-        days: dayNumbers(list),
+        days: scope,
         start: side === "before" ? "00:00" : clock,
         end: side === "before" ? clock : "midnight",
       });
@@ -302,7 +309,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   draft.daysOffAreRequired = grounded.daysOffAreRequired;
   const { preferences, appliedStart, appliedEnd, conflict, addedBlocks, blockNotes, offers } = mergeDraft(grounded, base, "description");
 
-  const summary: string[] = [];
+  const summary = draft.notes;
   const titles = (bands: TimeBand[]) => TIME_BANDS.filter((band) => bands.includes(band)).map((band) => TIME_BAND_RANGE[band].title).join(", ");
   if (draft.preferredTimes.length) summary.push("Prefer " + titles(draft.preferredTimes));
   if (draft.avoidedTimes.length) summary.push("Avoid " + titles(draft.avoidedTimes));
@@ -324,7 +331,6 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   if (draft.breaks) summary.push(draft.breaks === "timeToWalk" ? "Time to walk" : "Avoid back-to-back classes");
   if (draft.seats) summary.push(draft.seats === "openSeatsOnly" ? "Open seats only" : "Waitlist OK");
   if (!summary.length) summary.push("Nothing specific was recognized. Try “no classes before 10am, Fridays off, lunch break”.");
-  draft.notes = summary;
   return { preferences, draft, summary, offers };
 }
 

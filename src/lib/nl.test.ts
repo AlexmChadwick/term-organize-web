@@ -201,6 +201,55 @@ describe("days off", () => {
   });
 
   it.each([
+    "No classes on Fridays after 3pm and before 9am on Mondays",
+    "No classes after 3pm on Fridays and before 9am on Mondays",
+    "No classes on Fridays after 3pm or on Mondays before 9am",
+    "I can't do after 3pm on Fridays and Mondays before 9am",
+  ])("attaches each clock to its own days in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences).toEqual({
+      ...emptyPreferences(),
+      blockedTimes: [
+        expect.objectContaining({ days: Day.friday, start: 900, end: 1440 }),
+        expect.objectContaining({ days: Day.monday, start: 0, end: 540 }),
+      ],
+    });
+    const blocked = filterReasonBit("blockedTime");
+    for (const [day, hour, reason] of [[5, 8, 0], [5, 15, blocked], [1, 8, blocked], [1, 15, 0]]) {
+      expect(preferenceRejectionBits(section("1", "CS", "3000", [day], hour, hour + 1), preferences)).toBe(reason);
+    }
+  });
+
+  it("keeps two explicit weekday lists separate", () => {
+    const { preferences } = interpretPreferences("No classes on Mon and Wed before 9am or after 3pm on Tue and Thu");
+    expect(preferences.blockedTimes).toMatchObject([
+      { days: Day.monday | Day.wednesday, start: 0, end: 540 },
+      { days: Day.tuesday | Day.thursday, start: 900, end: 1440 },
+    ]);
+  });
+
+  it.each([
+    "on Fridays after 9:345", "on Fridays before 9:", "before 9:345 on Fridays",
+    "on Fridays after 25:00", "on Fri and Sat before 10abc", "on Fridays after", "on Fridays before",
+  ])("rejects a malformed weekday limit %s without changing saved days", (limit) => {
+    const base = interpretPreferences("Mondays off, prefer mornings").preferences;
+    const { preferences, draft, summary } = interpretPreferences("No classes " + limit + ", 2 classes per day", base);
+    expect(preferences).toEqual({ ...base, maxClassesPerDay: 2 });
+    expect(draft.daysOff).toEqual([]);
+    expect(summary).toContain("Up to 2 classes a day");
+    expect(summary.join(" ")).toMatch(/Skipped.*(?:clock|time)/);
+    expect(summary.join(" ")).toContain(limit.match(/[\d:]+[a-z]*/)?.[0] ?? "missing");
+  });
+
+  it("keeps the valid half of a weekday restriction when the other clock is invalid", () => {
+    const { preferences, summary } = interpretPreferences("No classes on Fridays after 9:345 or before 9am");
+    expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start: 0, end: 540 }]);
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(summary.join(" ")).toContain("9:345");
+  });
+
+  it.each([
     "No classes after 3pm on Fridays, Mondays off",
     "No classes after 3pm on Fridays and Mondays free",
     "No classes on Fridays after 3pm, Mondays off",
