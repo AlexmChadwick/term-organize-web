@@ -9,7 +9,7 @@ import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/require
 import { registrationText, scheduleImage, shareImage } from "@/lib/schedule/export";
 import { GeneratedSchedule, courseInputsFor, generateSchedules } from "@/lib/schedule/generator";
 import { ScheduleNoResultsText, analyzeEmptyResult } from "@/lib/schedule/no-results";
-import { pinSectionOnPlan, selectSectionOnPlan } from "@/lib/schedule/pins";
+import { applyCourseMoves, pinSectionOnPlan, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import {
   PlanDataStore,
   ResolvedPlan,
@@ -540,6 +540,46 @@ describe("registration export", () => {
     const dismissed = removeStaleCRNs(["B1"], item, index);
     expect(dismissed.courses).toEqual(confirmed.courses);
     expect(dismissed.selectedCRNs).toEqual(["B1", "A1"]);
+  });
+
+  describe.each([true, false])("editing a stale pin (destination first: %s)", (destinationFirst) => {
+    it.each(["replace", "clear", "remove", "move", "remove with undo"])("keeps the confirmed section on %s", (edit) => {
+      const index = clashingIndex();
+      const item = plan(["CS 3000", "MATH 2331"], ["B1", "A1"]);
+      for (const row of item.courses) row.pinnedCRN = "B1";
+      item.favoriteCombinations = [["B1"]];
+      if (destinationFirst) item.courses.reverse();
+      const cs = destinationFirst ? 1 : 0;
+      const key = item.courses[cs].key;
+      const sections = index.sectionsOf(key);
+      let changed: SchedulePlan;
+      if (edit === "remove") {
+        changed = removePlanEntry(item, cs, sections);
+      } else if (edit === "move") {
+        changed = applyCourseMoves(item, [key], [], (course) => index.sectionsOf(course), ["B1"]);
+      } else if (edit === "remove with undo") {
+        const store = new PlanDataStore();
+        store.plans.push(item);
+        const removal = removePlanCourse(new ResolvedPlan(item, index).entries[cs], item, index, store);
+        expect(removal.selectedCRNs).toEqual(["A1"]);
+        expect(removal.favoriteCombinations).toEqual([]);
+        changed = item;
+      } else {
+        changed = selectSectionOnPlan(item, cs, edit === "replace" ? "A1" : "", sections);
+      }
+      expect(changed.favoriteCombinations).toEqual([["B1"]]);
+      expect(changed.selectedCRNs.filter((crn) => crn === "B1")).toHaveLength(1);
+      const resolved = new ResolvedPlan(changed, index);
+      expect(resolved.reassignedPins).toEqual([]);
+      expect(resolved.orphanedCRNs).toEqual([]);
+      expect(resolved.entryFor(parseCourseKey("MATH 2331")!)?.planCourse.pinnedCRN).toBe("B1");
+      const expected = edit === "replace" ? (destinationFirst ? ["B1", "A1"] : ["A1", "B1"]) : ["B1"];
+      expect(registrationText(resolved.selectedSections)).toBe(expected.join("\n"));
+      expect(sectionsToICS(resolved.selectedSections, item.name, "plan").match(/^UID:.*$/gm))
+        .toEqual(expected.map((crn) => `UID:plan-${crn}-0@neuclasssearch`));
+      expect(scheduleImage(resolved, index.catalog.term).rows.map((row) => row.lines[1]))
+        .toEqual(expected.map((crn) => `Lecture 01 · CRN ${crn}`));
+    });
   });
 
   it("reserves a sibling's pin when another row needs a fallback", () => {
