@@ -407,6 +407,26 @@ describe("ScheduleSupportTests", () => {
     expect(addDismissal(key, addDismissal("b", dismissed), 2)).toBe(`b\n${key}`);
   });
 
+  it("offers just the other planned section of a pinned course on a partial schedule", () => {
+    const index = indexOf(
+      [catalogCourse("CS", "5976")],
+      [section("111", "CS", "5976", [1], 8, 9), section("222", "CS", "5976", [2], 8, 9)],
+    );
+    const target = plan(["CS 5976"], ["111"]);
+    target.courses[0].pinnedCRN = "111";
+    const degree = emptyPlan("Topics");
+    degree.terms = [term("fall", "fall", 2026, [" 111 ", "", " 222 ", "222"].map((crn) => ({ ...course("CS 5976"), crn })))];
+    const nudge = (plan: SchedulePlan) => autofillNudge(
+      autofillSuggestions({ plan, terms: [], degreePlans: [degree], schedulePlans: [], index }), plan.id, "",
+    );
+    const suggestion = nudge(target);
+    expect(suggestion?.crns).toEqual(["222"]);
+    const { next } = prepareAutofill(target, suggestion!, index);
+    expect(next.courses.map((row) => row.pinnedCRN)).toEqual(["111", "222"]);
+    expect(next.selectedCRNs).toEqual(["111", "222"]);
+    expect(nudge(next)).toBeUndefined();
+  });
+
   it("prepares required rows once with the preview colors, variable credits and valid same-term pins", () => {
     const index = indexOf(
       [{ ...catalogCourse("CS", "3000", 1), maxCredits: 4, defaultCredits: 3 }, catalogCourse("MATH", "2331")],

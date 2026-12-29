@@ -503,7 +503,7 @@ export function autofillSuggestions(options: {
     degreePlans: [...degreePlans],
     schedulePlans: [...schedulePlans],
     excludingPlanID: plan.id,
-    alreadyInPlan: new Set(plan.courses.map((course) => keyId(course.key))),
+    targetCourses: plan.courses,
     index,
   });
 }

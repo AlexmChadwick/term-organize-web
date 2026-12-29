@@ -97,6 +97,23 @@ test("copy a schedule or choose the closest semester without reusing its section
   await expect(section).toHaveValue("31308");
 });
 
+test("add and undo a second planned section without changing the first pin", async ({ page }) => {
+  const card = await openSchedule(page, {
+    plans: [schedule("First", true)],
+    degreePlans: [degree("Main", [row("3000", "31308"), row("3000", "31897")])],
+  });
+  await expect(card.getByRole("listitem")).toHaveText(["CS 3000 · CRN 31897"]);
+  await card.getByRole("button", { name: "Add 1 course" }).click();
+  const sections = page.getByRole("combobox", { name: "Section", exact: true });
+  await expect(sections).toHaveCount(2);
+  await expect(sections.first()).toHaveValue("31308");
+  await expect(sections.last()).toHaveValue("31897");
+  await expect(card).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(sections).toHaveValue("31308");
+  await expect(card.getByRole("listitem")).toHaveText(["CS 3000 · CRN 31897"]);
+});
+
 test("undo keeps the original pin and favorites, dismissal applies only to the current schedule", async ({ page }) => {
   const card = await openSchedule(page, {
     plans: [schedule("First", true), schedule("Second", false)],

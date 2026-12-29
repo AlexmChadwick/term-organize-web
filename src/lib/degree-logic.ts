@@ -14,7 +14,7 @@ import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, re
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
 import { canPlacePlanCourse } from "./schedule/pins";
-import type { SchedulePlan } from "./user";
+import type { PlanCourse, SchedulePlan } from "./user";
 import { newId } from "./user";
 
 export type PrerequisiteStatus = { kind: "met" } | { kind: "missing"; text: string } | { kind: "unknown" };
@@ -360,26 +360,30 @@ export interface AutofillSuggestion {
   source: { type: "degree"; planId: string; termId: string } | { type: "schedule"; planId: string };
 }
 
+type AutofillRow = Pick<PlanCourse, "key" | "pinnedCRN">;
+
 export function scheduleSuggestions(options: {
   term: Term;
   degreePlans: DegreePlan[];
   schedulePlans: SchedulePlan[];
   excludingPlanID?: string;
-  alreadyInPlan?: Set<string>;
+  targetCourses?: readonly AutofillRow[];
   index?: CatalogIndex | null;
 }): AutofillSuggestion[] {
-  const { term, index } = options;
-  const already = options.alreadyInPlan ?? new Set<string>();
+  const { term, index, targetCourses = [] } = options;
   const target = monthIndexOfTerm(term);
   const exact: AutofillSuggestion[] = [];
   const closest: AutofillSuggestion[] = [];
   const catalog = index?.catalog.term.code === term.code ? index : null;
-  const split = (entries: { key: CourseKey; crn?: string | null }[]) => {
-    const offered: { key: CourseKey; pinnedCRN?: string }[] = [];
+  const missing = (key: CourseKey, crn?: string | null): AutofillRow[] => {
+    const pinnedCRN = crn?.trim() || undefined;
+    return canPlacePlanCourse(targetCourses, key, pinnedCRN) ? [{ key, pinnedCRN }] : [];
+  };
+  const split = (entries: AutofillRow[]) => {
+    const offered: AutofillRow[] = [];
     const unavailable: CourseKey[] = [];
     const unavailableSections: AutofillSuggestion["unavailableSections"] = [];
-    for (const { key, crn } of entries) {
-      const pin = crn?.trim() || undefined;
+    for (const { key, pinnedCRN: pin } of entries) {
       const sections = catalog?.sectionsOf(key);
       if (sections?.length === 0) {
         if (!unavailable.some((other) => sameKey(other, key))) unavailable.push(key);
@@ -403,8 +407,8 @@ export function scheduleSuggestions(options: {
       // CRNs identify sections only in their own term, even if a number is reused.
       const sameTerm = planTerm.season === planSeasonFromTerm(term) && planTerm.year === termCalendarYear(term.code);
       const entries = planTerm.courses.flatMap((c) => {
-        if (!c.key || done.has(keyId(c.key)) || already.has(keyId(c.key))) return [];
-        return [{ key: c.key, crn: sameTerm ? c.crn : null }];
+        if (!c.key || done.has(keyId(c.key))) return [];
+        return missing(c.key, sameTerm ? c.crn : null);
       });
       if (!entries.length) return [];
       const month = planTerm.year * 12 + seasonStartMonth(planTerm.season) - 1;
@@ -433,10 +437,7 @@ export function scheduleSuggestions(options: {
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, 2)
     .flatMap((plan) => {
-      const entries = plan.courses.flatMap((course) => {
-        if (already.has(keyId(course.key))) return [];
-        return [{ key: course.key, crn: course.pinnedCRN ?? null }];
-      });
+      const entries = plan.courses.flatMap((course) => missing(course.key, course.pinnedCRN));
       if (!entries.length) return [];
       return [
         {
