@@ -609,6 +609,37 @@ describe("Banner detail failures and live refreshes", () => {
     expect(live.coursePatch).toMatchObject({ minCredits: 0, maxCredits: 6, defaultCredits: 0 });
   });
 
+  it("reaches the thirteenth missing faculty record after cache expiry and keeps earlier results", async () => {
+    const term = "209850";
+    const rows = Array.from({ length: 13 }, (_, i) => bannerSection(String(62001 + i), "ITC", "6200"));
+    const stored = rows.map((row) => fixtureSection(row.courseReferenceNumber, "ITC", "6200", []));
+    store.catalogs.set(term, fixtureCatalog(term, [fixtureCourse("ITC", "6200", true)], stored));
+    const fallback = mockBannerFetch({ "ITC 6200": rows }, {});
+    const requested: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      if (!url.includes("getFacultyMeetingTimes")) return fallback(url, init);
+      const crn = new URL(url).searchParams.get("courseReferenceNumber")!;
+      requested.push(crn);
+      if (crn === "62002") return errorResponse(429);
+      return Response.json({ fmt: [{ faculty: [{ displayName: "Instructor " + crn }] }] });
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      const first = await refreshCourse(term, "ITC", "6200");
+      expect(requested).toHaveLength(12);
+      expect(first.sections[12]?.instructors).toBeNull();
+      expect(await refreshCourse(term, "ITC", "6200")).toBe(first);
+      now.mockReturnValue(61_001);
+      const second = await refreshCourse(term, "ITC", "6200");
+      expect(requested).toEqual(rows.map((row) => row.courseReferenceNumber));
+      expect(second.sections[0]?.instructors?.[0]?.name).toBe("Instructor 62001");
+      expect(second.sections[1]?.instructors).toBeNull();
+      expect(second.sections[12]?.instructors?.[0]?.name).toBe("Instructor 62013");
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("rejects a transient empty search for a known course without caching the result", async () => {
     const term = "209924";
     seed(term);

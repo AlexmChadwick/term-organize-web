@@ -107,6 +107,37 @@ describe("term catalog loading", () => {
     expect(idbSetCatalog).toHaveBeenCalledExactlyOnceWith(term, partial);
   });
 
+  it("finishes 25 restrictions across three productive passes with 1, 1 and 0 courses remaining", async () => {
+    const termCatalog = catalog();
+    termCatalog.sections = Array.from({ length: 25 }, (_, i) => ({
+      ...termCatalog.sections[0]!, crn: String(10001 + i), restrictions: null,
+    }));
+    const remaining = [1, 1, 0];
+    let pass = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (!url.endsWith("/details")) return Response.json(termCatalog);
+      for (const section of termCatalog.sections.slice(pass * 12, (pass + 1) * 12)) section.restrictions = [];
+      return Response.json({ catalog: termCatalog, filled: 1, remaining: remaining[pass++] });
+    });
+    const events = callbacks();
+    await loadCatalogForTerm(term, events);
+    expect(pass).toBe(3);
+    expect(events.onDetail.mock.calls).toEqual([[expect.stringContaining("1 left")], [expect.stringContaining("1 left")], [null]]);
+    expect(vi.mocked(idbSetCatalog).mock.calls.map(([, value]) => value.sections.filter((s) => s.restrictions != null).length))
+      .toEqual([0, 12, 24, 25]);
+  });
+
+  it("stops and reports a stalled fill instead of polling indefinitely", async () => {
+    const pending = catalog(term, false);
+    const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith("/details")
+      ? { catalog: pending, filled: 0, remaining: 1 } : pending));
+    vi.stubGlobal("fetch", fetcher);
+    const events = callbacks();
+    await loadCatalogForTerm(term, events);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(events.onDetail).toHaveBeenLastCalledWith(expect.stringContaining("could not be read"));
+  });
+
   it("installs completed CPS restrictions even when section timestamps and course detail counts tie", async () => {
     const cached = catalog();
     cached.sections[0]!.restrictions = null;

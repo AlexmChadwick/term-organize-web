@@ -652,16 +652,30 @@ export async function refreshCourse(term: string, subject: string, number: strin
 }
 
 const LIVE_FACULTY_CAP = 12;
+const facultyOffsets = new Map<string, number>();
 
 /** Faculty responses belong to one CRN, even when several sections share a course. */
-async function fillLiveInstructors(term: string, sections: CourseSection[]): Promise<void> {
+async function fillLiveInstructors(term: string, key: string, sections: CourseSection[]): Promise<void> {
   const missing = sections.filter((section) => section.instructors == null);
-  await mapPool(missing.slice(0, LIVE_FACULTY_CAP), 4, async (section) => {
+  // Rotate even when a lookup fails. An unreadable first batch must not
+  // prevent later CRNs from ever being requested.
+  const offset = facultyOffsets.get(key) ?? 0;
+  const start = offset < missing.length ? offset : 0;
+  const batch = missing.slice(start, start + LIVE_FACULTY_CAP);
+  facultyOffsets.delete(key);
+  if (start + batch.length < missing.length) {
+    if (facultyOffsets.size >= 1000) facultyOffsets.delete(facultyOffsets.keys().next().value!);
+    facultyOffsets.set(key, start + batch.length);
+  }
+  const previous = new Map(cache.get(key)?.value.sections.map((section) => [section.crn, section.instructors]));
+  for (const section of missing) section.instructors = previous.get(section.crn) ?? null;
+  await mapPool(batch, 4, async (section) => {
     try {
       const response = await bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: section.crn }), {}, 1);
       const result = await response.json() as { fmt?: BannerSection["meetingsFaculty"] };
+      if (!Array.isArray(result.fmt)) return;
       const seen = new Set<string>();
-      const instructors = (result.fmt ?? []).flatMap((meeting) => meeting.faculty ?? []).flatMap((faculty) => {
+      const instructors = result.fmt.flatMap((meeting) => meeting.faculty ?? []).flatMap((faculty) => {
         const instructor = facultyToInstructor(faculty);
         if (!instructor || seen.has(instructor.name)) return [];
         seen.add(instructor.name);
@@ -688,7 +702,7 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
     const known = stored?.courses.find((course) => course.subject === subject && course.number === number);
     const [detail] = await Promise.all([
       loadCourseDetailPatch(term, sections[0]!.crn, lookup, stub.specialTopics || !!known?.specialTopics).catch(() => null),
-      fillLiveInstructors(term, sections),
+      fillLiveInstructors(term, key, sections),
     ]);
     // Section ranges take precedence over the generic catalog HTML.
     if (raw.some((row) => row.creditHourLow != null || row.creditHourHigh != null || row.creditHours != null)) {

@@ -65,7 +65,7 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
   for (let pass = 0; pass < 400 && !signal.aborted; pass += 1) {
     try {
       const response = await fetch(url + "/details", { method: "POST", signal });
-      const body = await response.json() as { error?: string; remaining?: number; catalog?: TermCatalog };
+      const body = await response.json() as { error?: string; filled?: number; remaining?: number; catalog?: TermCatalog };
       if (signal.aborted) return;
       if (!response.ok || !body.catalog) {
         onDetail(body.error ?? "Could not load this term's course descriptions.");
@@ -79,7 +79,9 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
       if (signal.aborted) return;
       const remaining = body.remaining ?? 0;
       if (remaining <= 0) break;
-      if (remaining >= previous) {
+      // One course can take several batches of 12 restriction reads. The
+      // pending course count stays flat until its last section is complete.
+      if (remaining >= previous && (body.filled ?? 0) <= 0) {
         onDetail("Some course descriptions could not be read from Banner.");
         return;
       }
