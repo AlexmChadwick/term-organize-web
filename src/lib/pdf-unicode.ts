@@ -43,9 +43,13 @@ function selectableText(page: PDFPage, text: string, x: number, y: number, width
   const step = Math.ceil(units.length / 94);
   const mappings: string[] = [];
   let codes = "";
-  for (let i = 0; i < units.length; i += step) {
+  for (let i = 0; i < units.length;) {
     const code = (33 + mappings.length).toString(16);
-    const value = units.slice(i, i + step).join("");
+    // A mapping starting with whitespace may be treated entirely as a space.
+    let end = i + step;
+    while (end < units.length && /^\s/u.test(units[end]!)) end++;
+    const value = units.slice(i, end).join("");
+    i = end;
     // ToUnicode uses UTF-16BE without the byte order mark.
     mappings.push("<" + code + "> <" + PDFHexString.fromText(value).asString().slice(4) + ">");
     codes += code;

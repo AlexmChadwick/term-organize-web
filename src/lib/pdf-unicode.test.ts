@@ -34,6 +34,13 @@ describe("Unicode degree PDF", () => {
     expect(result.completed.map((c) => c.title)).toEqual(plan.completed.map((c) => c.title));
   }, 30_000);
 
+  it("keeps words intact in long Unicode headers", async () => {
+    const name = ("数学 ABC ").repeat(16).trim();
+    const plan = parseDegreePlanText("Plan Name: " + name).plan;
+    const text = await textFromPDF(await renderDegreePlanPDF(plan));
+    expect(parseDegreePlanText(text).plan.name).toBe(name);
+  }, 30_000);
+
   it("omits excluded student fields from the text layer", async () => {
     const plan = parseDegreePlanText("Plan Name: テスト\nStudent: 示例\nStudentID: SAMPLE").plan;
     const output = await textFromPDF(await renderDegreePlanPDF(plan));
