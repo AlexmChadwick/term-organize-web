@@ -241,6 +241,10 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
     .filter((plan) => plan?.termCode && Array.isArray(plan.courses))
     .map((plan) => ({
       ...plan, id: plan.id || newId(), name: plan.name || "My schedule",
+      // Older local schedules predate the metadata required in a complete v1 export.
+      isPrimary: plan.isPrimary ?? false,
+      createdAt: plan.createdAt ?? plan.updatedAt ?? Date.now(),
+      updatedAt: plan.updatedAt ?? plan.createdAt ?? Date.now(),
       filters: { ...emptyPlanFilters(), ...plan.filters },
       courses: plan.courses.filter((course) => course.key).map((course) =>
         migratePlanCourse({ ...course, excludedCRNs: course.excludedCRNs ?? [] })),

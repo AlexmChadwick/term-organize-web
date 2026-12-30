@@ -5,7 +5,7 @@ import { decodeBackup } from "./backup";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
-import { emptyUserData, mergeUserData } from "./user";
+import { emptyUserData, mergeUserData, serializeUserData } from "./user";
 
 function populatedBackup() {
   const data = emptyUserData();
@@ -26,6 +26,15 @@ describe("web backups", () => {
       const exported = JSON.parse(JSON.stringify(data));
       expect(decodeBackup(exported)).toEqual({ data: exported, removed: new Set() });
     }
+  });
+
+  it("turns a legacy local schedule into a complete, importable backup", () => {
+    const schedule = { name: "Fall @ Oakland", termCode: "202730", courses: [] };
+    const loaded = mergeUserData({ plans: [schedule] });
+    const exported = JSON.parse(serializeUserData(loaded));
+    expect(decodeBackup(exported)?.data.plans).toEqual(loaded.plans);
+    expect(loaded.plans[0]).toMatchObject(schedule);
+    expect(decodeBackup({ ...exported, plans: [schedule] })).toBeNull();
   });
 
   it("requires the version, preferences and all collections before applying defaults", () => {

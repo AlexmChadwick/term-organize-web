@@ -1,3 +1,4 @@
+import type { UserData } from "../src/lib/user";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -159,47 +160,62 @@ test("schedule exports use catalog data and keep private plan labels out of file
   await expect(page.getByLabel("Plan name")).toHaveValue("Fall @ Oakland");
 });
 
-test("shows which legacy fields changed before replacing storage and on JSON import", async ({ page }) => {
-  await page.addInitScript((key) => {
+test("the first legacy write and JSON import keep both fall plans and report private text", async ({ page }) => {
+  const terms = ["Algorithms", "Linear Algebra"].map((title, i) => ({
+    id: `fall-${i}`, season: "fall", year: 2026 + i,
+    courses: [{ id: `row-${i}`, label: `Course ${i}`, title, credits: 4 }],
+  }));
+  await page.addInitScript(({ key, terms }) => {
     localStorage.setItem(key, JSON.stringify({
       plans: [{ name: "Fall @ Oakland", termCode: "202730", courses: [] }],
-      degreePlans: [{ name: "privacyfixture@example.invalid", completed: [], terms: [] }],
+      degreePlans: [
+        { name: "privacyfixture@example.invalid", studentName: "Al", completed: [], terms: [terms[0]] },
+        {
+          name: "Alternate", completed: [], terms: [terms[1]],
+          substitutions: [{
+            id: "sub", ruleID: "core", ruleTitle: "Core", note: "Check with Al.", createdAt: 1, change: { type: "waive" },
+          }],
+        },
+      ],
     }));
     const write = Storage.prototype.setItem;
     Storage.prototype.setItem = function (name, value) {
       if (name === key && this === localStorage && !sessionStorage.getItem("firstWrite")) {
         const notice = document.querySelector("main [role=alert]");
-        sessionStorage.setItem("firstWrite", notice?.textContent || "missing");
+        sessionStorage.setItem("firstWrite", JSON.stringify({ notice: notice?.textContent, data: JSON.parse(value) }));
       }
       write.call(this, name, value);
     };
-  }, storageKey);
+  }, { key: storageKey, terms });
   await page.goto("/settings");
   const notice = page.getByRole("alert").filter({ hasText: "removed text" });
   await expect(notice).toContainText("plan name");
+  await expect(notice).toContainText("note");
   await expect(notice).not.toContainText(sensitive);
-  expect(await page.evaluate(() => sessionStorage.getItem("firstWrite"))).toContain("plan name");
-  const stored = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
-  expect(stored).not.toMatch(sensitive);
-  expect(JSON.parse(stored).plans[0].name).toBe("Fall @ Oakland");
+  const first = await page.evaluate(() => JSON.parse(sessionStorage.getItem("firstWrite")!));
+  expect(first.notice).toContain("plan name");
+  const exported = JSON.parse(await downloadText(page, "Export JSON"));
+  function checkPlans(data: UserData) {
+    expect(JSON.stringify(data)).not.toMatch(sensitive);
+    expect(data.plans[0].name).toBe("Fall @ Oakland");
+    expect(data.degreePlans.map((plan) => plan.terms)).toEqual([[terms[0]], [terms[1]]]);
+    expect(data.degreePlans[1].substitutions[0].note).toBe("");
+  }
+  checkPlans(first.data);
+  checkPlans(exported);
   await notice.getByRole("button", { name: "Dismiss" }).click();
   await expect(notice).toHaveCount(0);
-  await page.locator('input[type="file"]').setInputFiles({
-    name: "backup.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify({
-      ...JSON.parse(stored),
-      degreePlans: [{
-        ...JSON.parse(stored).degreePlans[0], name: "Keep GPA at 3.5",
-        completed: [{ id: "row", label: "CS 3000", title: "PrivacyFixture 000000000", credits: 4 }],
-      }],
-    })),
+  exported.degreePlans[0].name = "Keep GPA at 3.5";
+  exported.degreePlans[0].completed = [{ id: "row", label: "CS 3000", title: "PrivacyFixture 000000000", credits: 4 }];
+  await page.getByLabel("Import JSON").setInputFiles({
+    name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(exported)),
   });
+  await expect(page.getByRole("status")).toContainText("Imported your data.");
   await expect(notice).toContainText("course title");
   await expect(notice).not.toContainText(sensitive);
-  const backup = await downloadText(page, "Export JSON");
-  expect(backup).not.toMatch(sensitive);
-  expect(JSON.parse(backup).degreePlans[0].name).toBe("Keep GPA at 3.5");
+  const backup = JSON.parse(await downloadText(page, "Export JSON"));
+  checkPlans(backup);
+  expect(backup.degreePlans[0].name).toBe("Keep GPA at 3.5");
 });
 
 test("flags filtered audit fields and lets the user correct a private course draft", async ({ page }) => {
