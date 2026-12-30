@@ -181,6 +181,12 @@ test("Keep current watchlist replaces plans only after a valid backup and a choi
 });
 
 test("Tab reaches Import JSON and keyboard dismissal returns focus to the picker", async ({ page }) => {
+  // Enable picker interception before navigation and keep it active across keyboard opens.
+  let opened = 0;
+  page.on("filechooser", async (picker) => {
+    await picker.setFiles(opened === 0 ? [] : backupFile(backupData()));
+    opened++;
+  });
   await page.goto("/settings");
   await page.getByLabel("Show Saturday").check();
   const before = await stored(page);
@@ -192,12 +198,6 @@ test("Tab reaches Import JSON and keyboard dismissal returns focus to the picker
   await expect(input).toBeFocused();
   await expect(page.locator("label").filter({ has: input })).toHaveCSS("outline-style", "solid");
 
-  // Keep interception active when reopening the native picker from the keyboard.
-  let opened = 0;
-  page.on("filechooser", async (picker) => {
-    await picker.setFiles(opened === 0 ? [] : backupFile(backupData()));
-    opened++;
-  });
   await page.keyboard.press("Enter");
   await expect.poll(() => opened).toBe(1);
   await expect(input).toBeFocused();
