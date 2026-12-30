@@ -9,7 +9,7 @@ import { bannerCodeForSeason } from "@/lib/degree-format";
 import { sameKey, type CourseKey, type CourseSection } from "@/lib/models";
 import type { DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import type { PlanCourse, UserData } from "@/lib/user";
-import { applyChosenCredits, clampChosenCredits, courseCreditBounds, creditMark, scheduleSelection, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
+import { applyChosenCredits, clampChosenCredits, courseCreditBounds, creditMark, refreshRowCredits, scheduleSelection, sectionCreditBounds, type CourseCredits } from "@/lib/variable-credits";
 
 function scheduleMark(course: PlanCourse): string {
   return creditMark(course.key, course.pinnedCRN);
@@ -116,7 +116,13 @@ export function refreshCreditsFromCatalog(
   courseOf: (key: CourseKey) => CourseCredits | null | undefined,
   sectionOf?: (crn: string) => Pick<CourseSection, "subject" | "number" | "creditLow" | "creditHigh" | "creditHours"> | null | undefined,
 ): UserData {
-  function refresh<T extends PlanCourse | DegreePlanCourse>(row: T, key: CourseKey, crn?: string | null): T {
+  function refresh<T extends { credits?: number; creditsFromImport?: boolean; creditLow?: number | null; creditHigh?: number | null }>(
+    row: T,
+    key: CourseKey,
+    crn?: string | null,
+  ): T {
+    // Printed hours from a View Plan import stay until the user edits the row; only the range refreshes.
+    if (row.creditsFromImport) return refreshRowCredits(row, courseOf(key));
     const section = crn?.trim() ? sectionOf?.(crn.trim()) : null;
     const bounds = sectionCreditBounds(key, section) ?? courseCreditBounds(courseOf(key));
     return bounds ? applyChosenCredits(row, bounds) : row;
