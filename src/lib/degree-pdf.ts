@@ -20,6 +20,12 @@ const FIRST_BASELINE = 54;
 const LAST_BASELINE = 774;
 const INDENT_X = [36, 96, 126];
 
+export class UnsupportedPDFCharacter extends Error {
+  constructor() {
+    super("The PDF font cannot display some characters. Choose Export text to keep them.");
+  }
+}
+
 export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date()): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.setTitle("Degree Audit Plan");
@@ -35,6 +41,14 @@ export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date
     blank,
     blank,
   ];
+  // Both Helvetica faces use WinAnsi. Check only the lines selected for this
+  // download and never include an offending character in the error message.
+  const supported = new Set(regular.getCharacterSet());
+  for (const line of lines) {
+    for (const char of line.text) {
+      if (char !== "\t" && !supported.has(char.codePointAt(0)!)) throw new UnsupportedPDFCharacter();
+    }
+  }
   const lastVisible = lines.findLastIndex((line) => line.text !== " ");
   let page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
   let baseline = FIRST_BASELINE;

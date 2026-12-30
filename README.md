@@ -70,6 +70,12 @@ A variable-credit course, where Banner’s low and high differ, gets a whole-num
 
 ### Degree plan
 
+View Plan imports discard student headers and the source filename. If the importer cannot separate the headers, import text with each header on its own line. If the PDF font cannot display a character, use Export text.
+
+View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
+
+A course-wide substitution can use the first available copy. Once the course is in the plan, you can bind the substitution to a specific row. Review any substitutions marked "row missing" after changing or removing repeated courses or importing shortened titles.
+
 Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export the same A4 Helvetica layout as a PDF or as text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
@@ -104,7 +110,7 @@ When the filter changes planner text in a saved session or JSON backup, the app 
 
 Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
 
-Course lookups send course codes, equivalence pairs and public catalog information to this app's server. They omit plan names, editable titles, grades, notes and semester assignments. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 
 ## Web Push seat alerts
 

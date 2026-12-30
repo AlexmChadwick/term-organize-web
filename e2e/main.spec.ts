@@ -1,4 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import { PDFDocument, StandardFonts } from "pdf-lib";
+import { textFromPDF } from "../src/lib/pdf-text";
 
 const NOTICE = "Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
 
@@ -39,7 +42,9 @@ test("rooms, settings, and the license", async ({ page }) => {
   await expect(page.getByText(/free/).first()).toBeVisible();
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Export JSON" })).toBeVisible();
+  const backup = page.getByRole("button", { name: "Export JSON" });
+  await expect(backup).toBeVisible();
+  await expect(backup).toHaveAccessibleDescription(/omits student headers and source filenames/);
   await page.goto("/legal");
   await expect(page.getByText(NOTICE).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
@@ -58,7 +63,7 @@ test("schedule generator and natural-language preferences", async ({ page }) => 
   await expect(page.getByText(/\d+ schedules? fit\.|don't share a conflict-free week|No section/)).toBeVisible();
 });
 
-async function mockAuditCatalog(page: Page) {
+async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
   const indexHtml = `<a href="/undergraduate/computer-information-science/computer-science/bscs/">Computer Science, BSCS</a>`;
   const programHtml = `
 <html><body>
@@ -74,6 +79,7 @@ async function mockAuditCatalog(page: Page) {
 </body></html>`;
   await page.route("**/api/catalog-site**", async (route) => {
     const target = new URL(route.request().url()).searchParams.get("url") ?? "";
+    if (!target.includes("azindex")) await waitForProgram;
     const body = target.includes("azindex") ? indexHtml : programHtml;
     await route.fulfill({ status: 200, contentType: "text/html", body });
   });
@@ -96,7 +102,9 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   expect(pdfPath).toBeTruthy();
 
   await page.locator('input[type="file"]').setInputFiles(pdfPath!);
-  await expect(page.getByText(/Imported/)).toBeVisible();
+  await page.getByRole("button", { name: "Import as new plan" }).click();
+  await expect(page.getByRole("status")).toHaveText("Imported Audit plan 2.");
+  await expect(page.getByLabel("Plan name")).toHaveValue("Audit plan 2");
   await expect(page.getByRole("link", { name: "CS 3000" }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Load programs" }).click();
@@ -154,6 +162,347 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
 });
 
+async function checkPlanDownload(page: Page, format: "PDF" | "text", name: string) {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export " + format }).click();
+  const downloaded = await pending;
+  expect(downloaded.suggestedFilename()).toBe("degree-plan" + (format === "PDF" ? ".pdf" : ".txt"));
+  const path = await downloaded.path();
+  const bytes = await readFile(path);
+  if (format === "PDF") {
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getTitle()).toBe("Degree Audit Plan");
+    expect([doc.getTitle(), doc.getAuthor(), doc.getSubject(), doc.getKeywords(), doc.getCreator()].join()).not.toMatch(/ID-FIXTURE|TEST ONLY/);
+  }
+  const text = format === "PDF" ? await textFromPDF(bytes) : bytes.toString("utf8");
+  expect(text).toContain(name);
+  expect(text).not.toMatch(/Student|ID-FIXTURE|TEST ONLY/);
+  return path;
+}
+
+test("keyboard import focuses the choices and announces the saved name, cancellation and errors", async ({ page }) => {
+  // Keep interception active across repeated keyboard opens of the native picker.
+  page.on("filechooser", async (picker) => {
+    await picker.setFiles({ name: "sample.txt", mimeType: "text/plain", buffer: Buffer.from("Plan Name: Sample") });
+  });
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  const status = page.getByRole("status");
+  const choices = page.getByRole("group", { name: "Import options" });
+  const chooseSample = async () => {
+    await expect(file).toBeFocused();
+    await page.keyboard.press("Enter");
+  };
+  await expect(file).toBeEnabled();
+  await page.getByRole("button", { name: "New plan" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator("label").filter({ has: file })).toHaveCSS("outline-style", "solid");
+  await chooseSample();
+  await expect(status).toHaveText("Imported Sample.");
+  await chooseSample();
+  await expect(choices).toBeFocused();
+  await expect(choices).toHaveAccessibleDescription(/Updating replaces its courses and keeps requirements/);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Import as new plan" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveText("Imported Sample 2.");
+  await expect(page.getByLabel("Plan name")).toHaveValue("Sample 2");
+  await chooseSample();
+  await expect(choices).toBeFocused();
+  await page.getByRole("button", { name: "Cancel" }).press("Enter");
+  await expect(status).toHaveText("Import canceled.");
+  await expect(file).toBeFocused();
+  await file.setInputFiles({ name: "invalid.txt", mimeType: "text/plain", buffer: Buffer.from("Unrecognized file") });
+  await expect(status).toHaveText(/doesn't look like a degree audit plan/);
+});
+
+test("private headers after a carriage return stay out of saved plans and downloads", async ({ page }) => {
+  await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "ID-FIXTURE.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\rStudentID: ID-FIXTURE\u2028Student: TEST ONLY\nCompleted Courses:\nCS 4973 (1 Hour) Seminar"),
+  });
+  await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+  const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+  expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample" }]);
+  expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+  await checkPlanDownload(page, "PDF", "Sample");
+  await checkPlanDownload(page, "text", "Sample");
+});
+
+async function columnPDF(label: string, fragmentGap?: number) {
+  const doc = await PDFDocument.create();
+  const sheet = doc.addPage();
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const column = (text: string, y: number) => {
+    const x = 300;
+    const size = 12;
+    if (fragmentGap === undefined) {
+      sheet.drawText(text, { x, y, size });
+      return;
+    }
+    const prefix = text.slice(0, 3);
+    sheet.drawText(prefix, { x, y, size, font: bold });
+    sheet.drawText(text.slice(3), { x: x + bold.widthOfTextAtSize(prefix, size) + fragmentGap, y, size });
+  };
+  sheet.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
+  column(label + ": ID-FIXTURE", 650);
+  sheet.drawText("Program: CS", { x: 30, y: 620, size: 12 });
+  column("Student: TEST ONLY", 620);
+  return { name: "ID-FIXTURE.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) };
+}
+
+for (const { label, gap } of [
+  { label: "StudentID", gap: undefined },
+  { label: "Student ID", gap: undefined },
+  { label: "StudentID", gap: 0 },
+]) {
+  test(`side-by-side PDF fields keep ${gap === 0 ? "mixed-font " : ""}${label} out of storage, notices and both downloads`, async ({ page }) => {
+    await page.goto("/degree");
+    const file = page.getByLabel("Import PDF or text");
+    await expect(file).toBeEnabled();
+    await file.setInputFiles(await columnPDF(label, gap));
+    await expect(page.getByRole("status")).toHaveText("Imported Sample.");
+    await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+    expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample", program: "CS" }]);
+    expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+    await checkPlanDownload(page, "PDF", "Sample");
+    await checkPlanDownload(page, "text", "Sample");
+
+    await file.setInputFiles(gap === 0 ? await columnPDF(label, 4) : {
+      name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(`Plan Name: Other ${label}: ID-FIXTURE`),
+    });
+    await expect(page.getByRole("status")).toHaveText(/each header on its own line/);
+    await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(stored);
+  });
+}
+
+test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {
+  const requests: unknown[] = [];
+  await page.route("**/api/banner/course-info", async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: {} });
+  });
+  await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
+  const upload = async (number: string) => {
+    await page.getByLabel("Import PDF or text").setInputFiles({
+      name: "private.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(`Plan Name: Private\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\nCS ${number} (4 Hours) Local title`),
+    });
+  };
+  const checkLookup = async (count: number, number: string) => {
+    await expect(page.getByLabel("Plan name")).toHaveValue("Private");
+    await expect.poll(() => requests.length).toBe(count);
+    expect(requests[count - 1]).toEqual({ keys: [{ subject: "CS", number }], attributes: true, suggest: true });
+  };
+  await upload("4973");
+  await checkLookup(1, "4973");
+  await page.reload();
+  await checkLookup(2, "4973");
+  await upload("3000");
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  await checkLookup(3, "3000");
+});
+
+test("student details stay out of repeated imports, updates and exports", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.locator('input[type="file"]');
+  const sample = {
+    name: "fixture.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Privacy\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\nCS 4973 (1 Hour) Seminar"),
+  };
+  await expect(file).toBeEnabled();
+  await file.setInputFiles(sample);
+  await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
+  await expect(page.getByLabel(/student name and ID/i)).toHaveCount(0);
+  const pdf = await checkPlanDownload(page, "PDF", "Privacy");
+  await checkPlanDownload(page, "text", "Privacy");
+  await file.setInputFiles(pdf);
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  await expect(page.getByRole("status")).toHaveText("Imported Privacy.");
+  await checkPlanDownload(page, "PDF", "Privacy");
+  await checkPlanDownload(page, "text", "Privacy");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+});
+
+test("an unsupported glyph explains the text option without disclosing student headers", async ({ page }) => {
+  const downloads: string[] = [];
+  page.on("download", (download) => downloads.push(download.suggestedFilename()));
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "glyph.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Glyph \u738b\nStudent: TEST ONLY \u738b\nStudentID: ID-FIXTURE"),
+  });
+  await page.getByRole("button", { name: "Export PDF" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toHaveText(/PDF font.*Export text/);
+  await expect(status).not.toContainText(/TEST ONLY|ID-FIXTURE|\u738b/);
+  expect(downloads).toEqual([]);
+  await checkPlanDownload(page, "text", "Glyph \u738b");
+  await page.getByLabel("Plan name").fill("Glyph");
+  await checkPlanDownload(page, "PDF", "Glyph");
+  await expect(status).toHaveText("PDF export started.");
+});
+
+test("a late program response keeps the latest imported courses and discarded student headers private", async ({ page }) => {
+  const gate = Promise.withResolvers<void>();
+  await mockAuditCatalog(page, gate.promise);
+  await page.goto("/degree");
+  const file = page.locator('input[type="file"]');
+  const sample = (code: string) => ({
+    name: "sample.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(`Plan Name: Sample\nProgram: CS\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\n${code} (4 Hours) Sample`),
+  });
+  await expect(file).toBeEnabled();
+  await file.setInputFiles(sample("CS 3000"));
+  await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await expect(page.getByText(/Reading Computer Science/)).toBeVisible();
+  await file.setInputFiles(sample("CS 4500"));
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  gate.resolve();
+  await expect(page.getByRole("heading", { name: "Substitutions, petitions, and waivers" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "CS 4500" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "CS 3000" })).toHaveCount(0);
+  const saved = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+  expect(saved).not.toMatch(/TEST ONLY|ID-FIXTURE/);
+  expect(JSON.parse(saved!).degreePlans).toMatchObject([{
+    program: "CS", catalogProgramTitle: "Computer Science, BSCS", completed: [{ label: "CS 4500" }],
+  }]);
+});
+
+test("the audit is scoped to the saved plan and catalog year", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByLabel("Plan name").fill("First");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const rule = page.getByRole("listitem").filter({ has: page.getByText("CS 4500", { exact: true }) });
+  await expect(rule).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "second.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Second\nProgram: EE\nCompleted Courses:\nEECE 2150 (4 Hours) Circuits"),
+  });
+  await expect(page.getByLabel("Plan name")).toHaveValue("Second");
+  await expect(rule).toHaveCount(0);
+  await page.getByRole("button", { name: "First", exact: true }).click();
+  await expect(rule).toBeVisible();
+  await page.getByLabel("Catalog year").selectOption({ index: 1 });
+  await expect(rule).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Computer Science, BSCS" })).toHaveCount(0);
+});
+
+test("an invalid course-wide code focuses the field and explains how to correct it", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const change = page.getByRole("combobox", { name: "Change" });
+  await change.selectOption({ label: "Count a course" });
+  const code = page.getByRole("textbox", { name: "Course code (course-wide)", exact: true });
+  const add = page.getByRole("button", { name: "Add to the plan" });
+  const error = page.getByRole("alert").filter({ hasText: "CS 4973" });
+  for (const invalid of ["4973", "", "CS 4973, CS 3000"]) {
+    await code.fill(invalid);
+    await add.click();
+    await expect(code).toBeFocused();
+    await expect(code).toHaveAttribute("aria-invalid", "true");
+    await expect(code).toHaveAccessibleDescription(/subject and number.*CS 4973/);
+    await expect(error).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Saved requirement changes" })).toHaveCount(0);
+  }
+  await change.selectOption({ label: "Petition (replace the rule)" });
+  await expect(error).toHaveCount(0);
+  await expect(page.getByLabel("Courses", { exact: true })).toHaveAccessibleDescription("");
+  await change.selectOption({ label: "Count a course" });
+  await code.fill("4973");
+  await add.click();
+  await expect(error).toBeVisible();
+  await code.fill("CS 4973");
+  await expect(error).toHaveCount(0);
+  await expect(code).not.toHaveAttribute("aria-invalid", "true");
+  await expect(code).toHaveAccessibleDescription("");
+  await add.click();
+  await expect(page.getByText(/CS 4973 \(course-wide, not in plan\)/)).toBeVisible();
+});
+
+test("a typed course-wide substitution can be bound to an imported copy", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  const sample = (rows: string) => ({
+    name: "copies.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Copies\nProgram: CS\nCompleted Courses:\n" + rows),
+  });
+  await expect(file).toBeEnabled();
+  await file.setInputFiles(sample(""));
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await page.getByRole("combobox", { name: "Requirement" }).selectOption({ label: "CS 4500" });
+  await page.getByRole("combobox", { name: "Change" }).selectOption({ label: "Count a course" });
+  await page.getByLabel("Course code (course-wide)").fill("CS 4973");
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  const binding = page.getByRole("combobox", { name: /Bind CS 4973 to a copy for CS 4500/ });
+  await expect(page.getByText(/CS 4973 \(course-wide, not in plan\)/)).toBeVisible();
+  await expect(binding).toHaveCount(0);
+  await file.setInputFiles(sample("CS 4973 (1 Hour) Logic\nCS 4973 (1.25 Hours) Robotics"));
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  await expect(page.getByText(/CS 4973 \(course-wide\)/)).toBeVisible();
+  await expect(binding).toHaveValue("");
+  const copy = "CS 4973 (2) · completed · 1.25 credits";
+  await binding.selectOption({ label: copy });
+  const saved = page.getByText("Count a course · CS 4500 · " + copy);
+  await expect(saved).toBeVisible();
+  const rule = page.getByRole("listitem").filter({ has: page.getByText("CS 4500", { exact: true }) });
+  await expect(rule).toContainText("CS 4973 (2)");
+  await page.reload();
+  await expect(saved).toBeVisible();
+});
+
+test("a missing substitution row stays visible after reimport and reload without a catalog", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  const file = page.locator('input[type="file"]');
+  const semester = "Fall 2026 (4 Hours)\nCS 4973 (4 Hours) Seminar\n";
+  const sample = (copies: number) => ({
+    name: "copies.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Copies\nProgram: CS\n" + semester.repeat(copies)),
+  });
+  await expect(file).toBeEnabled();
+  await file.setInputFiles(sample(2));
+  await expect(page.getByRole("link", { name: "CS 4973 (2)" })).toBeVisible();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await page.getByRole("combobox", { name: "Requirement" }).selectOption({ label: "CS 4500" });
+  await page.getByRole("combobox", { name: "Change" }).selectOption({ label: "Count a course" });
+  await page.getByLabel("Plan row").selectOption({ index: 0 });
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  await file.setInputFiles(sample(1));
+  await page.getByRole("button", { name: "Update existing plan" }).click();
+  const missing = page.getByText(/CS 4500.*CS 4973 \(row missing\)/);
+  await expect(missing).toBeVisible();
+  await page.reload();
+  await expect(missing).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Requirement" })).toHaveCount(0);
+  await page.getByRole("listitem").filter({ has: missing }).getByRole("button", { name: "Remove" }).click();
+  await expect(missing).toHaveCount(0);
+});
+
 test("waivers and course substitutions update only the selected audit requirements", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
@@ -187,7 +536,7 @@ test("waivers and course substitutions update only the selected audit requiremen
 
   await requirement.selectOption({ label: "CS 3000" });
   await change.selectOption({ label: "Count a course" });
-  await page.getByLabel("Plan row").selectOption({ label: "CS 3200 · completed" });
+  await page.getByLabel("Plan row").selectOption({ label: "CS 3200 · completed · 4 credits" });
   await page.getByLabel("Note", { exact: true }).fill("Substitution example");
   await add.click();
   await expect(algorithms).toContainText("complete");

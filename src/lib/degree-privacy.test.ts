@@ -30,7 +30,7 @@ describe("degree plan privacy", () => {
     expect(result.plan.terms[0]?.courses[0]?.label).toBe("CS 4000");
   });
 
-  it("sends only catalog fields to course lookup, including equivalence codes without notes", async () => {
+  it("sends only valid course keys and flags even when given extra plan fields", async () => {
     const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () => Response.json({}));
     vi.stubGlobal("fetch", fetch);
     const plan = parseDegreePlanText(audit).plan;
@@ -40,12 +40,12 @@ describe("degree plan privacy", () => {
     plan.completed[0]!.title = "Edited locally";
     plan.courseEquivalences.push({ id: "local", note: "Private note", course, countsAs });
     const key = { ...course, studentID: "000000000" };
-    await loadCourseFacts({ keys: [key, { subject: "NUID", number: "000000000" }], plan, attributes: true, suggest: true });
+    const request = { keys: [key, { subject: "NUID", number: "000000000" }], plan, attributes: true, suggest: true };
+    await loadCourseFacts(request);
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe("/api/banner/course-info");
     expect(JSON.parse(String(init.body))).toEqual({
       keys: [course], attributes: true, suggest: true,
-      courseEquivalences: [{ course, countsAs }], catalogTitles: {}, planKeys: [course, countsAs], alsoComparing: [],
     });
   });
 
