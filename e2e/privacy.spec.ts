@@ -45,6 +45,38 @@ test("home and live search keep free text local and retain shareable catalog lin
   expect(observed.join("\n")).not.toMatch(sensitive);
 });
 
+test("Back from a course restores the free-text search and results in this tab only", async ({ page }) => {
+  await page.goto("/search?q=CS%203000");
+  const input = page.getByPlaceholder("fundies, orgo, CS 3000, 12345");
+  const results = page.getByRole("grid", { name: "Search results" });
+  const result = results.getByRole("row").filter({ hasText: /linear algebra/i }).first().getByRole("link");
+  const query = "linear algebra";
+  const checkPrivacy = async () => {
+    await expect(page).toHaveURL(/\/search$/);
+    const saved = await page.evaluate(() => JSON.stringify([history.state, localStorage, sessionStorage]));
+    expect(saved).not.toMatch(/linear(?: |%20|\+)algebra/i);
+  };
+
+  await expect(input).toHaveValue("CS 3000");
+  await expect(page).toHaveURL(/\/search\?q=CS%203000$/);
+  await input.fill(query);
+  await expect(result).toBeVisible();
+  const course = await result.getAttribute("href");
+  await checkPrivacy();
+  await result.click();
+  await expect(page).toHaveURL(course!);
+  await expect(page.getByRole("heading", { level: 1, name: /linear algebra/i })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/search$/);
+  await expect(input).toHaveValue(query);
+  await expect(result).toHaveAttribute("href", course!);
+  await checkPrivacy();
+
+  await page.reload();
+  await expect(input).toHaveValue("");
+  await expect(results).toHaveCount(0);
+});
+
 test("audit headers stay out of course requests, logs, local storage and downloads", async ({ page }) => {
   const observed = observe(page);
   await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: { courses: [] } }));
@@ -170,9 +202,10 @@ test("an old search URL is removed from history and omitted from subsequent refe
   page.on("request", (request) => referrers.push(request.headers().referer ?? ""));
   const response = await page.goto("/search?q=privacyfixture%40example.invalid");
   expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
+  expect(await response!.text()).not.toMatch(sensitive);
   await expect(page).toHaveURL(/\/search$/);
   await expect(page.getByPlaceholder("fundies, orgo, CS 3000, 12345")).toHaveValue("privacyfixture@example.invalid");
-  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(sensitive);
+  expect(await page.evaluate(() => JSON.stringify([history.state, localStorage, sessionStorage]))).not.toMatch(sensitive);
   expect(referrers.join("\n")).not.toMatch(sensitive);
 });
 

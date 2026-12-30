@@ -15,25 +15,14 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 function SearchScreen() {
   const params = useSearchParams();
-  const { index, catalogStatus, catalogDetail, catalogError, rememberSearch, pendingSearch, setPendingSearch, user, updateUser, termCode } = useApp();
+  const { index, catalogStatus, catalogDetail, catalogError, rememberSearch, freeTextSearch, user, updateUser, termCode } = useApp();
   const search = useRef<HTMLInputElement>(null);
-  const initial = params.get("q") ?? "";
-  const published = useRef(initial);
-  const [text, setText] = useState(initial || pendingSearch || "");
+  const urlQuery = params.get("q");
+  const published = useRef(urlQuery);
+  const [text, setText] = useState(() => urlQuery ?? freeTextSearch.current);
   const [filters, setFilters] = useState<SearchFilters>(emptySearchFilters());
   const [sort, setSort] = useState<SearchSort>("relevance");
   const [showFilters, setShowFilters] = useState(false);
-
-  useEffect(() => {
-    if (pendingSearch) setPendingSearch("");
-  }, [pendingSearch, setPendingSearch]);
-
-  useEffect(() => {
-    if (initial !== published.current) {
-      published.current = initial;
-      setText(initial);
-    }
-  }, [initial]);
 
   useEffect(() => {
     const band = user.preferences.searchLevel;
@@ -42,16 +31,30 @@ function SearchScreen() {
   }, [user.preferences.searchLevel]);
 
   useEffect(() => {
+    // A link or browser navigation can change q while Search is already mounted.
+    if (urlQuery !== published.current) {
+      published.current = urlQuery;
+      setText(urlQuery ?? freeTextSearch.current);
+      return;
+    }
+    const shared = catalogQuery(text, index?.courseCountBySubject);
+    freeTextSearch.current = shared ? "" : text;
+    if (!shared) {
+      // Drop a stale catalog code even if a result is opened before the debounce.
+      if (params.size) {
+        published.current = null;
+        window.history.replaceState(null, "", "/search");
+      }
+      return;
+    }
     const handle = window.setTimeout(() => {
-      const next = catalogQuery(text, index?.courseCountBySubject);
-      if (next) rememberSearch(next);
-      if (next === published.current && params.size === (next ? 1 : 0)) return;
-      published.current = next;
-      const query = next ? `?q=${encodeURIComponent(next)}` : "";
-      window.history.replaceState(null, "", `/search${query}`);
+      rememberSearch(shared);
+      if (shared === published.current && params.size === 1) return;
+      published.current = shared;
+      window.history.replaceState(null, "", `/search?q=${encodeURIComponent(shared)}`);
     }, 250);
     return () => window.clearTimeout(handle);
-  }, [text, index, params, rememberSearch]);
+  }, [text, index, params, urlQuery, freeTextSearch, rememberSearch]);
 
   const response = useMemo(() => {
     if (!index) return null;

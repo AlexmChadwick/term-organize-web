@@ -45,7 +45,7 @@ const schedule = {
 } satisfies Record<keyof SchedulePlan, Rule>;
 
 const row = {
-  ...credits, id: "id", label: "text", title: "text", key: "key", crn: "crn",
+  ...credits, creditsFromImport: "boolean", id: "id", label: "text", title: "text", key: "key", crn: "crn",
 } satisfies Record<keyof DegreePlanCourse, Rule>;
 
 const degree = {

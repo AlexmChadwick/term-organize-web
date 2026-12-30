@@ -28,7 +28,7 @@ import { decodeDismissed, DISMISSED_EQUIVALENCE_KEY } from "./degree/suggestions
 import { catalogQuery } from "./search";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
 export function missingDetails(catalog: TermCatalog): boolean {
@@ -38,6 +38,12 @@ export function missingDetails(catalog: TermCatalog): boolean {
 export type ThemeChoice = "light" | "dark" | "system";
 
 export type { TermOption };
+
+declare global {
+  interface Window {
+    __termOrganizeQuery?: string;
+  }
+}
 
 interface AppContextValue {
   ready: boolean;
@@ -65,8 +71,7 @@ interface AppContextValue {
   isSaved: (key: CourseKey) => boolean;
   rememberCourse: (key: CourseKey) => void;
   rememberSearch: (query: string) => void;
-  pendingSearch: string;
-  setPendingSearch: (query: string) => void;
+  freeTextSearch: RefObject<string>;
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
@@ -104,7 +109,8 @@ function applyTheme(theme: ThemeChoice) {
 export function AppProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const informationOnly = isInformationPage(pathname);
-  const [pendingSearch, setPendingSearch] = useState("");
+  // Keep only the current free-text search across in-app navigation, outside UserData.
+  const freeTextSearch = useRef(typeof window === "undefined" ? "" : window.__termOrganizeQuery ?? "");
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<UserData>(emptyUserData);
   const [removedFields, setRemovedFields] = useState("");
@@ -120,6 +126,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const termCode = initialTermCode(user.preferences.selectedTermCode);
 
   useEffect(() => {
+    delete window.__termOrganizeQuery;
     const themeValue = localStorage.getItem(THEME_KEY);
     const savedTheme = themeValue === "dark" || themeValue === "light" ? themeValue : "system";
     if (themeValue && themeValue !== savedTheme) localStorage.removeItem(THEME_KEY);
@@ -294,6 +301,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const replaceUser = useCallback((raw: unknown) => {
     const removed = new Set<string>();
+    freeTextSearch.current = "";
     setUser(mergeUserData(raw, removed));
     setRemovedFields([...removed].join(", "));
   }, []);
@@ -539,8 +547,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     isSaved,
     rememberCourse,
     rememberSearch,
-    pendingSearch,
-    setPendingSearch,
+    freeTextSearch,
     watchSection,
     unwatch,
     isWatched,

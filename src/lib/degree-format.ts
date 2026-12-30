@@ -43,7 +43,8 @@ export function parseDegreePlanText(text: string): ParseResult {
     courseEquivalences: [],
   };
   let skippedLineCount = 0;
-  const lines = text.split(/\r\n?|\n/).map(normalizePlanLine);
+  // Split all View Plan newline forms before normalization can join two headers.
+  const lines = text.split(/[\r\n\v\f\u0085\u2028\u2029]+/u).map(normalizePlanLine);
   const studentHeader = /^(?:student(?:\s*(?:name|id|number|email))?|nu\s*id|e-?mail)\s*:\s*(.*)$/i;
   const identities = lines.flatMap((line) => line.match(studentHeader)?.[1] || []);
   const privacy = { identities, removed: new Set<string>() };
@@ -53,12 +54,20 @@ export function parseDegreePlanText(text: string): ParseResult {
 
   for (const line of lines) {
     if (!line || line === "-" || line === "•") continue;
+    // Only accept a complete leading label. If spacing still hides a label
+    // in another field, reject the import before any of its values are saved.
+    const student = studentHeader.exec(line);
+    const value = student?.[1] ?? line;
+    const compact = value.replaceAll(" ", "");
+    if (/student(?:id|name|number|email)?:/i.test(compact) || (student && /(?:printed|planname|program):/i.test(compact))) {
+      throw new DegreeImportError("unreadable", "Could not separate student details. Import text with each header on its own line.");
+    }
+    if (student) continue;
     const printed = headerValue(line, "Printed:");
     if (printed != null) {
       plan.printedAt = parsePrintedDate(printed) ?? undefined;
       continue;
     }
-    if (studentHeader.test(line)) continue;
     const name = headerValue(line, "Degree Audit Plan Name:") ?? headerValue(line, "Plan Name:");
     if (name != null) {
       plan.name = plannerLabel("name", name, privacy, "Imported Plan");
@@ -124,7 +133,7 @@ export function parseCourseLine(line: string): DegreePlanCourse | null {
   const match = line.match(/^(.+?)\s*\(\s*(\d+(?:\.\d+)?)\s*Hours?\s*\)\s*(.*)$/i);
   if (!match) return null;
   const credits = Number(match[2]);
-  if (Number.isNaN(credits)) return null;
+  if (!Number.isFinite(credits)) return null;
   const code = match[1]!.trim();
   const title = match[3]!.trim();
   const key = parseAuditCourseCode(code);
@@ -202,8 +211,12 @@ export function parsePrintedDate(value: string): number | null {
   return utcGuess;
 }
 
+// Keep the audit's decimal point for whole hours. Use plain decimal notation
+// even when Number.toString() would use an exponent the parser cannot read.
+const hoursFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+
 export function hoursLabel(credits: number): string {
-  const number = credits.toFixed(1);
+  const number = hoursFormat.format(credits) + (Number.isInteger(credits) ? ".0" : "");
   return `(${number} ${credits === 1 ? "Hour" : "Hours"})`;
 }
 

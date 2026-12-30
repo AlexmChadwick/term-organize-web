@@ -12,7 +12,7 @@
 
 Keep a private backup before upgrading. Opening a saved session or importing an older backup removes student headers and original filenames. The app warns you when it filters planner text. Review your plan after importing and check downloads before sharing.
 
-Your audit files, identity and degree plans stay on this device. The server handles public course lookups, including course codes from your plan and equivalence pairs. If you turn on closed-browser alerts, it also stores your push subscription and watched sections. See **Privacy** in the footer for details and removal instructions.
+Your audit files and degree plans stay on this device. The server receives course codes from your plan for public catalog lookups. Your browser compares titles and applies your declared equivalences locally. If you turn on closed-browser alerts, the server also stores your push subscription and watched sections. See **Privacy** in the footer for details and removal instructions.
 
 ## Run locally
 

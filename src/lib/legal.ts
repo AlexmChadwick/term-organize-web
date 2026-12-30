@@ -33,7 +33,7 @@ export const SEARCHNEU_URL = "https://github.com/sandboxnu/searchneu";
 export const SOURCE_OFFER = `Term Organize is free software licensed under the GNU Affero General Public License v3.0. Its complete corresponding source code is available at ${SOURCE_URL}.`;
 
 export const PRIVACY_NOTICE =
-  "Your identity, audit files, schedules and degree plans stay on this device. Course codes from your plans are sent to this server for public catalog lookups, and this server stores your push subscription and watched sections if you enable closed-browser alerts. Term Organize has no accounts, analytics or tracking.";
+  "Your audit files, schedules and degree plans stay on this device. Course codes from your plans are sent to this server for public catalog lookups. Your browser compares titles and applies your declared equivalences. If you enable closed-browser alerts, this server stores your push subscription and watched sections. Term Organize has no accounts, analytics or tracking.";
 
 export const DATA_NOTICE =
   "Course information is © Northeastern University and is retrieved from its public class search. Northeastern University and its marks belong to their owners and are used only to say where the data comes from. The bundled Fall 2026 and Spring 2027 snapshots are outside the license grant.";

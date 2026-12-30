@@ -14,7 +14,7 @@ import path from "node:path";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { normalizeEquivalents } from "@/lib/degree-logic";
 import { OfferingHistoryRepository } from "@/lib/offering-history";
-import { equivalenceSuggestions, type EquivalenceSuggestion, type PrerequisiteListing } from "@/lib/degree/suggestions";
+import { listedTogether, rankEquivalenceSuggestions, type EquivalenceSuggestion, type PrerequisiteEvidence, type PrerequisiteListing } from "@/lib/degree/suggestions";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   compareCourseKeys,
@@ -30,10 +30,6 @@ import {
   type Term,
 } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
-
-export interface LookupPlan extends Pick<DegreePlan, "completed" | "terms"> {
-  courseEquivalences: { course: CourseKey; countsAs: CourseKey }[];
-}
 
 /** What one term's catalog says about a course, whether or not it has sections. */
 export interface CourseInfo {
@@ -442,7 +438,7 @@ export class CourseInfoStore {
   }
 
   /** Banner and cross-listed equivalences, plus the ones `plan` declares. */
-  equivalences(plan: LookupPlan | null): CourseEquivalences {
+  equivalences(plan: DegreePlan | null): CourseEquivalences {
     if (!plan) return this.derived;
     return this.derived.merging(equivalencesFromDeclarations(plan.courseEquivalences));
   }
@@ -495,32 +491,37 @@ export class CourseInfoStore {
     }
   }
 
+  /** Null means the course is ineligible, even for a title match. */
+  prerequisiteEvidence(key: CourseKey): PrerequisiteEvidence | null {
+    const newest = this.indexes[0];
+    if (!newest || newest.course(key)) return null;
+    const status = this.state(key);
+    if (status === "found" && this.infos.get(keyId(key))?.isRetired === false) return null;
+    if (status !== "found" && status !== "notFound") return null;
+    return listedTogether(key, this.prerequisiteList(newest), (candidate) => newest.course(candidate) != null, this.derived);
+  }
+
   /**
    * Courses a retired course may count as. Empty when the newest catalog lists it, when Banner
    * still lists it, or when `load` has not finished with it.
    */
   equivalenceSuggestions(
     key: CourseKey,
-    plan: LookupPlan | null = null,
+    plan: DegreePlan | null = null,
     catalogTitles: Readonly<Record<string, string>> = {},
     alsoComparing: readonly CourseKey[] = [],
     limit = 3,
   ): EquivalenceSuggestion[] {
-    const newest = this.indexes[0];
-    if (!newest || newest.course(key)) return [];
-    const status = this.state(key);
-    if (status === "found" && this.infos.get(keyId(key))?.isRetired === false) return [];
-    if (status !== "found" && status !== "notFound") return [];
+    const evidence = this.prerequisiteEvidence(key);
+    if (!evidence) return [];
     const planKeys = plan
       ? [
           ...plan.completed.flatMap((course) => (course.key ? [course.key] : [])),
           ...plan.terms.flatMap((term) => term.courses.flatMap((course) => (course.key ? [course.key] : []))),
         ]
       : [];
-    return equivalenceSuggestions({
+    return rankEquivalenceSuggestions(evidence, {
       retired: key,
-      prerequisites: this.prerequisiteList(newest),
-      isCurrent: (candidate) => newest.course(candidate) != null,
       known: this.equivalences(plan),
       limit,
       title: (candidate) => this.titleOf(candidate, catalogTitles, plan),
@@ -557,7 +558,7 @@ export class CourseInfoStore {
     this.version += 1;
   }
 
-  private titleOf(key: CourseKey, catalogTitles: Readonly<Record<string, string>>, plan: LookupPlan | null): string | null {
+  private titleOf(key: CourseKey, catalogTitles: Readonly<Record<string, string>>, plan: DegreePlan | null): string | null {
     const fromCatalog = nilIfBlank(catalogTitles[keyId(key)]);
     if (fromCatalog) return fromCatalog;
     const fromInfo = nilIfBlank(this.infos.get(keyId(key))?.title);

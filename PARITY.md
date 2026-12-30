@@ -17,9 +17,9 @@ This site ports the user-facing behavior of Term Organize that a browser can do.
 | Preferences survey | `/schedule` | Ported. Time of day, limits and how strict they are, days off, class-day layout, blocked times, breaks, gaps, lunch length, classes and hours per day, format, seats, campus, professors, a credit target, and hide-full. |
 | Natural-language preferences (`ScheduleAssistant`, Apple Intelligence) | `src/lib/nl.ts` | Web substitute. A deterministic reader uses the same cues (times, days off, lunch, format, seats). It does not call a model. |
 | Export `.ics`, copy CRNs, share image | `/schedule`, `src/lib/ics.ts` | Ported. The ICS export includes weekly meetings aligned to the first class day, final exams (timed and all-day), America/New_York VTIMEZONE, and RFC 5545 line folding. The image is a PNG download. |
-| Degree-plan text import/export | `src/lib/degree-format.ts` | Ported, including the View Plan line layout. |
-| Degree-plan PDF import | `src/lib/pdf-text.ts` (pdf.js) | Ported in the browser. |
-| Degree-plan PDF export (A4, Helvetica 12 pt, dash bullets) | `src/lib/degree-pdf.ts` | Ported |
+| Degree-plan text import/export | `src/lib/degree-format.ts` | Ported with the View Plan layout. For privacy, Web discards the source filename and omits `Student:` and `StudentID:` on import and export, while Swift keeps those fields and can export both lines on request. |
+| Degree-plan PDF import | `src/lib/pdf-text.ts` (pdf.js) | Ported in the browser with the same student header and filename exclusions. |
+| Degree-plan PDF export (A4, Helvetica 12 pt, dash bullets) | `src/lib/degree-pdf.ts` | Ported without student headers. |
 | Plan editing, credits, duplicate and prerequisite checks, autofill | `/degree` | Ported. Prerequisites the open term does not list come from Banner’s course catalog (`CourseInfoStore.requisiteLookup`). |
 | Semester-move suggestions (`DegreePlanReordering`, offering history) | `src/lib/degree/reordering.ts`, `src/lib/offering-history.ts`, `/api/banner/offerings` | Ported. The degree plan lists a move when a course is missing a prerequisite or has no section in the open term. An empty schedule lists the same moves for the blocking courses when a degree-plan semester matches the term. History covers about two years of Northeastern terms, summers included, and is cached. |
 | Degree audit, optimal matching, substitutions, petitions, waivers | `src/lib/degree/audit.ts` | Ported. A petition is a replacement on a requirement; a waiver removes it; “count a course” forces a placement. |

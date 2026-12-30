@@ -17,7 +17,7 @@ test("privacy, license and web source are accessible from the footer", async ({ 
   await expect(main).toContainText("Course codes from your plans are sent to this server for public catalog lookups");
   await expect(main).toContainText("by course code, with no user identifier");
   await expect(main).not.toContainText("No student personal data leaves the browser");
-  await expect(main).toContainText("equivalence pairs");
+  await expect(main).toContainText("compares course titles and applies your declared equivalences locally");
   await expect(main).toContainText("push subscription");
   await footer.getByRole("link", { name: "About and license" }).click();
   await expect(main).toContainText(`Web version ${manifest.version}`);

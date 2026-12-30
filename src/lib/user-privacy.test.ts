@@ -3,7 +3,7 @@ import { makePlan } from "./app-state";
 import { decodeDismissed, dismissPair } from "./degree/suggestions";
 import { samplePlan } from "./degree/swift-fixtures";
 import { emptyPreferences } from "./preferences";
-import { privateText } from "./privacy";
+import { catalogKey, privateText } from "./privacy";
 import { normalizeSubscription } from "./push-logic";
 import { catalogQuery } from "./search";
 import { emptyUserData, loadUserData, mergeUserData, saveUserData, serializeUserData } from "./user";
@@ -121,6 +121,17 @@ describe("user storage and backups", () => {
     });
   });
 
+  it("keeps ID reminders and office contacts in saved labels and notes", () => {
+    const original = legacy();
+    original.plans[0]!.preferences.blockedTimes[0]!.label = "Renew NUID card";
+    original.degreePlans[0]!.substitutions[0]!.note = "Bring student ID to lab";
+    original.degreePlans[0]!.courseEquivalences[0]!.note = "Call advising (617) 373-2000";
+    const restored = mergeUserData(JSON.parse(serializeUserData(original)));
+    expect(restored.plans[0]?.preferences?.blockedTimes[0]?.label).toBe("Renew NUID card");
+    expect(restored.degreePlans[0]?.substitutions[0]?.note).toBe("Bring student ID to lab");
+    expect(restored.degreePlans[0]?.courseEquivalences[0]?.note).toBe("Call advising (617) 373-2000");
+  });
+
   it("selects public watch fields before retaining a closed-browser subscription", () => {
     const subscription = { endpoint: "https://push.example.invalid/1", keys: { p256dh: "p", auth: "a" } };
     const record = normalizeSubscription(subscription, legacy().watchlist, 15);
@@ -133,14 +144,18 @@ describe("text and search privacy", () => {
   it.each([address, "sample @ example.invalid", "Sample [at] example [dot] invalid", "sample%40example.invalid",
     "sample (at) example.invalid", "sample%2540example.invalid", "000_000_000",
     "sample+alias@sub.example.invalid", "Sample [at] example.invalid", "sample@example dot invalid",
-    "Student Name: Sample Person", "Student ID: 1234", "NUID 1234", "ID 000 000 000", "ID: 000 00 0000",
+    "Student Name: Sample Person", "Student: Sample Person", "Student ID: 001234567",
+    "Student ID: 1234", "Student Number #1234", "NUID 1234", "NUID1234", "ID 000 000 000", "ID: 000 00 0000",
     "000.000.000", "000-000-000", "000-00-0000", "000000000",
-    "０００００００００", "000\u200b000000", "(000) 000-0000"])("drops identifying text %s", (value) => {
+    "０００００００００", "000\u200b000000"])("drops identifying text %s", (value) => {
     expect(privateText(value)).toBe(true);
     expect(catalogQuery(value)).toBe("");
   });
 
   it.each([
+    "Bring student ID to lab", "Student ID required for lab access", "Renew student ID", "Renew NUID card",
+    "Student name", "Student:", "Student ID:", "Student email", "Email: ask registrar",
+    "(000) 000-0000", "(617) 373-2000", "Call advising (617) 373-2000",
     "Meet at noon. Bring notes.", "Student Affairs", "CS 3000 (4.0 Hours)",
     "Work @ library", "Fall @ Oakland", "Keep GPA at 3.5", "Approved at 4.0 credits",
     "Approved at 3.5 GPA", "Credit capped at 4.0 hours", "Rooms 101 102 103", "Take 2500 2510 3000",
@@ -148,6 +163,10 @@ describe("text and search privacy", () => {
     "@example.invalid", "Review at example.invalid", "GPA @ 3.50", "Lab @ hall.a",
   ])("preserves ordinary planner text %s", (value) => {
     expect(privateText(value)).toBe(false);
+  });
+
+  it("rejects a labeled ID even when its parts look like a catalog key", () => {
+    expect(catalogKey({ subject: "NUID", number: "1234" })).toBeNull();
   });
 
   it("keeps arbitrary searches local while retaining recognized catalog queries", () => {

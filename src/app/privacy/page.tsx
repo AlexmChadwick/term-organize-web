@@ -28,10 +28,11 @@ export default function PrivacyPage() {
 
       <h2 className="text-xl font-semibold">Course and seat lookups</h2>
       <p>
-        Opening or importing a plan can trigger lookups. This server receives public course codes, including codes for
-        completed and planned courses, declared equivalence pairs and catalog titles. Seat checks use term and course
-        codes. The server requests public information from Northeastern’s Banner and academic catalog sites.
-        These requests omit plan names, editable titles, grades, notes and semester assignments.
+        Opening or importing a plan can trigger lookups. This server receives course codes for completed and planned
+        courses and flags indicating whether to look up attributes and prerequisite evidence. Your browser compares
+        course titles and applies your declared equivalences locally. Seat checks use term and course codes.
+        The server requests public information from Northeastern’s Banner and academic catalog sites.
+        These requests omit plan names, titles, grades, notes and semester assignments.
         The server caches these public lookup results by course code, with no user identifier.
       </p>
       <p>

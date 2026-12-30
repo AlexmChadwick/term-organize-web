@@ -1,0 +1,48 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { declareEquivalence, planCourseKeys } from "@/lib/degree/suggestions";
+import { course, emptyPlan } from "@/lib/degree/swift-fixtures";
+import { loadCourseFacts, promptsForPlan } from "@/lib/plan-course-info";
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("sends only catalog keys and flags, then compares plan titles and declarations locally", async () => {
+  const plan = emptyPlan("Private plan");
+  const retired = course("IS 4300", 4, "Human Computer Interaction");
+  const current = course("CS 2484", 4, "Principles of Human-Computer Interaction");
+  plan.completed = [retired, current];
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+    courses: [
+      { id: "IS 4300", kind: "notFound", evidence: { suggestions: [], dependents: 0 } },
+      { id: "CS 2484", kind: "notFound", evidence: null },
+    ],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const keys = planCourseKeys(plan).map((key) => ({ ...key, note: "LOCAL-NOTE" }));
+  const facts = await loadCourseFacts({ keys, attributes: false, suggest: true });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    keys: [retired.key, current.key], attributes: false, suggest: true,
+  });
+  const prompts = () => promptsForPlan({ plan, facts, listed: [] }).forPlanCourses;
+  expect(prompts()).toMatchObject([{ course: retired.key, countsAs: current.key }]);
+  declareEquivalence(plan, retired.key!, current.key!, "LOCAL-NOTE");
+  expect(prompts()).toEqual([]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("compares the 200th program title independently of courses already in the plan", async () => {
+  const plan = emptyPlan();
+  const retired = course("CS 3000", 4, "Edited locally");
+  plan.completed = [retired];
+  vi.stubGlobal("fetch", async () => Response.json({
+    courses: [{ id: "CS 3000", kind: "notFound", evidence: { suggestions: [], dependents: 0 } }],
+  }));
+  const facts = await loadCourseFacts({ keys: planCourseKeys(plan), attributes: false, suggest: true });
+  const title = "Distributed Database Systems";
+  const catalogTitles = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`CS ${4000 + i}`, "Other"]));
+  catalogTitles["CS 3000"] = title;
+  catalogTitles["CS 4200"] = title;
+  const prompts = () => promptsForPlan({ plan, facts, listed: [], catalogTitles }).forPlanCourses;
+  expect(prompts()).toEqual([]);
+  catalogTitles["CS 4199"] = title;
+  expect(prompts()).toMatchObject([{ course: retired.key, countsAs: { subject: "CS", number: "4199" } }]);
+});

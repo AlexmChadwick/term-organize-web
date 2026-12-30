@@ -96,6 +96,12 @@ A variable-credit course, where Banner’s low and high differ, gets a whole-num
 
 Import a degree-audit View Plan PDF or a text file, or start a blank plan. The editor flags missing prerequisites and marks duplicate rows individually. Removing one copy leaves the others in place. Export the plan as an A4 PDF in Helvetica or as plain text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
+View Plan imports discard student headers and the source filename. If the importer cannot separate the headers, import text with each header on its own line. If the PDF font cannot display a character, use Export text.
+
+View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
+
+A course-wide substitution can use the first available copy. Once the course is in the plan, you can bind the substitution to a specific row. Review any substitutions marked "row missing" after changing or removing repeated courses or importing shortened titles.
+
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
 
 ### Rooms, professors, and alerts
@@ -124,13 +130,15 @@ Read **Privacy** in the footer or open [the local privacy page](http://127.0.0.1
 
 Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
 
-Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
+Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
 
 When the filter changes planner text in a saved session or JSON backup, the app lists the affected fields before writing the cleaned data to this browser. Audit imports also list affected fields. If an edit looks personal, a warning stays visible until you correct or remove the text. The entire matching field is omitted or replaced with a default in saved data and exports. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
 
-Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
+Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory in the current tab so Back restores the latest query and results. Clearing the box, replacing the query, reloading the page or closing the tab discards that text. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
 
-Opening a plan can trigger lookups. The server receives public course codes, including completed and planned codes, declared equivalence pairs and catalog titles for course comparisons. Offering history and seat checks also use course codes. These requests omit plan names, editable titles, grades, notes and semester assignments. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+Opening or importing a plan can trigger catalog lookups. The browser sends course subjects and numbers for completed and planned courses, along with flags for attributes and prerequisite evidence. The server can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. Offering history and seat checks also use course codes. These requests omit plan names, titles, grades, notes and semester assignments.
+
+If you turn on closed-browser seat alerts, this server stores your browser’s push subscription, watched sections and check interval. It uses them only to check seats and send alerts.
 
 ## Web Push seat alerts
 
