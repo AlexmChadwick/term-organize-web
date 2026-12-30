@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { BannerHttpError, buildTermCatalog } from "@/lib/banner-server";
+import { buildTermCatalog } from "@/lib/banner-server";
+import { CATALOG_BUILD_ERROR } from "@/lib/catalog-errors";
 import { loadBestCatalog } from "@/lib/catalog-store";
+import { catalogErrorResponse } from "./error-response";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -24,8 +26,6 @@ export async function POST(request: Request, context: { params: Promise<{ term: 
     const catalog = await buildTermCatalog(term, body?.refreshDetails === true);
     return NextResponse.json(catalog, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    const message = error instanceof BannerHttpError || error instanceof Error ? error.message : "Couldn't download that term.";
-    const status = error instanceof BannerHttpError ? error.status : 502;
-    return NextResponse.json({ error: message }, { status: status >= 400 && status < 600 ? status : 502 });
+    return catalogErrorResponse(error, CATALOG_BUILD_ERROR);
   }
 }

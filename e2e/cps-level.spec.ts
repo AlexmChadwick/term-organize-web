@@ -286,13 +286,13 @@ test("a rejected section refresh keeps all visible rows and their last known sea
 test("an empty course lookup shows a failed catalog build and lets the user retry", async ({ page }) => {
   const catalog = cpsCatalog();
   await mockTermSwitch(page, catalog);
-  const failure = "Could not download sections for this term.";
+  const path = "/srv/example/data/built/term-202710.json";
   let failBuild!: () => void;
   const building = new Promise<void>((resolve) => { failBuild = resolve; });
   await page.route("**/api/catalog/202710", async (route) => {
     if (route.request().method() === "GET") return route.fulfill({ status: 404, json: {} });
     await building;
-    await route.fulfill({ status: 502, json: { error: failure } });
+    await route.fulfill({ status: 502, json: { error: `EACCES: permission denied, open '${path}'` } });
   });
   let retry = false;
   await page.route("**/api/banner/course?*", (route) => route.fulfill({
@@ -306,7 +306,8 @@ test("an empty course lookup shows a failed catalog build and lets the user retr
   await expect(page.getByText("Looking up ITC 1000…")).toBeVisible();
   failBuild();
   const alert = page.getByRole("main").getByRole("alert");
-  await expect(alert).toHaveText(failure);
+  await expect(alert).toHaveText("Couldn't download that term.");
+  await expect(page.locator("body")).not.toContainText(path);
   retry = true;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("grid", { name: "Sections" })).toContainText("34087");

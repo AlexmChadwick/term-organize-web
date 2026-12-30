@@ -10,6 +10,7 @@
 import path from "node:path";
 import { catalogCodesContain, facultyToInstructor, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, stubCourses, subjectLookup, type BannerSection } from "./banner";
 import { parseRestrictions, type SectionRestriction } from "./restrictions";
+import { bannerHttpMessage } from "./catalog-errors";
 import { listStoredTermCodes, loadBestCatalog, normalizeBundledCatalog, saveBuiltCatalog } from "./catalog-store";
 import type { CourseInfo } from "./course-info";
 import { OfferingHistory } from "./degree/reordering";
@@ -22,7 +23,7 @@ const BASE = "https://nubanner.neu.edu/StudentRegistrationSsb/ssb/";
 
 export class BannerHttpError extends Error {
   constructor(readonly status: number) {
-    super(status === 429 ? "Northeastern's registration system is busy. Please try again shortly." : `Northeastern's registration system returned an error (HTTP ${status}).`);
+    super(bannerHttpMessage(status));
   }
 }
 

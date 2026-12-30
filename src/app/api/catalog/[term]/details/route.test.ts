@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BannerHttpError } from "@/lib/banner-server";
 
 type Filled = { filled: number; remaining: number; catalog: unknown } | null;
 
 let outcome: () => Promise<Filled> = async () => null;
 const fill = vi.fn<(term: string) => Promise<Filled>>(() => outcome());
 
-vi.mock("@/lib/banner-server", () => ({ fillTermCourseDetails: (term: string) => fill(term) }));
+vi.mock("@/lib/banner-server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/banner-server")>(),
+  fillTermCourseDetails: (term: string) => fill(term),
+}));
 
 const context = (term: string) => ({ params: Promise.resolve({ term }) });
 const post = (term: string) => new Request(`http://localhost/api/catalog/${term}/details`, { method: "POST" });
@@ -42,14 +46,25 @@ describe("POST /api/catalog/[term]/details", () => {
     expect(await response.json()).toEqual(result);
   });
 
-  it("maps a Banner failure to 502 with its message, or a fallback", async () => {
+  it("returns only the public message for a Banner HTTP error", async () => {
     const { POST } = await import("./route");
-    outcome = async () => {
-      throw new Error("Banner is down.");
-    };
+    const busy = new BannerHttpError(429);
+    busy.message += " at /srv/example/data/built";
+    fill.mockRejectedValueOnce(busy);
+    const failed = await POST(post("209910"), context("209910"));
+    expect(failed.status).toBe(429);
+    expect(await failed.json()).toEqual({ error: "Northeastern's registration system is busy. Please try again shortly." });
+  });
+
+  it("keeps failed catalog write paths and unexpected errors out of the response", async () => {
+    const { POST } = await import("./route");
+    const path = "/srv/example/data/built/term-209910.json";
+    fill.mockRejectedValueOnce(new Error(`EACCES: permission denied, open '${path}'`));
     const failed = await POST(post("209910"), context("209910"));
     expect(failed.status).toBe(502);
-    expect(await failed.json()).toEqual({ error: "Banner is down." });
+    const text = await failed.text();
+    expect(text).not.toContain(path);
+    expect(JSON.parse(text)).toEqual({ error: "Couldn't read course descriptions." });
 
     outcome = async () => {
       throw "boom";

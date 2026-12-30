@@ -1,3 +1,4 @@
+import { CATALOG_BUILD_ERROR, CATALOG_DETAILS_ERROR, catalogErrorMessage } from "./catalog-errors";
 import { normalizeBundledCatalog } from "./catalog-normalize";
 import { idbGetCatalog, idbSetCatalog } from "./idb";
 import { catalogIsNewer, needsCourseDetails, needsRestrictions, type TermCatalog } from "./models";
@@ -62,7 +63,7 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
     });
     const body = await response.json().catch(() => ({}));
     if (signal.aborted) return;
-    if (!response.ok) throw new Error(body.error ?? "Couldn't download that term.");
+    if (!response.ok) throw new Error(catalogErrorMessage(response.status, body?.error, CATALOG_BUILD_ERROR));
     shown = normalizeBundledCatalog(body, term);
     onCatalog(shown);
     await idbSetCatalog(term, shown);
@@ -76,7 +77,7 @@ export async function loadCatalogForTerm(term: string, { signal, rebuild, onBuil
       const body = await response.json() as { error?: string; filled?: number; remaining?: number; catalog?: TermCatalog };
       if (signal.aborted) return;
       if (!response.ok || !body.catalog) {
-        onDetail(body.error ?? "Could not load this term's course descriptions.");
+        onDetail(catalogErrorMessage(response.status, body?.error, CATALOG_DETAILS_ERROR));
         return;
       }
       const catalog = normalizeBundledCatalog(body.catalog, term);
