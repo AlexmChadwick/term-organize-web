@@ -13,8 +13,8 @@ import { fetchCatalogEntry, fetchSectionAttributes, fetchTerms, offeringReposito
 import { CatalogIndex } from "@/lib/catalog-index";
 import { listStoredTermCodes, loadBestCatalog } from "@/lib/catalog-store";
 import { CourseAttributeRepository } from "@/lib/degree/attributes";
-import type { PrerequisiteEvidence } from "@/lib/degree/suggestions";
-import { CourseInfoRepository, CourseInfoStore, type CourseInfo } from "@/lib/course-info";
+import type { CatalogAttributeAnswer, CatalogCourseAnswer, CourseCatalogLookup } from "@/lib/course-info-api";
+import { CourseInfoRepository, CourseInfoStore } from "@/lib/course-info";
 import type { CourseKey } from "@/lib/models";
 import { keyId } from "@/lib/models";
 
@@ -53,26 +53,6 @@ async function storedIndexes(): Promise<CatalogIndex[]> {
   }
   indexes.sort((a, b) => (a.catalog.term.code < b.catalog.term.code ? 1 : a.catalog.term.code > b.catalog.term.code ? -1 : 0));
   return indexes;
-}
-
-export interface CatalogCourseAnswer {
-  id: string;
-  kind: "found" | "notFound" | "failed";
-  info?: CourseInfo;
-  evidence?: PrerequisiteEvidence | null;
-}
-
-export interface CatalogAttributeAnswer {
-  id: string;
-  type: "found" | "notFound" | "failed";
-  codes?: string[];
-  term?: string;
-}
-
-export interface CourseCatalogLookup {
-  courses: CatalogCourseAnswer[];
-  attributes: CatalogAttributeAnswer[];
-  equivalences: CourseKey[][];
 }
 
 let tail: Promise<void> = Promise.resolve();
