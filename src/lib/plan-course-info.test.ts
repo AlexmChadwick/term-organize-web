@@ -61,3 +61,43 @@ it("replaces a stalled lookup without letting a late reply overwrite the retry",
   await pending;
   expect(retry.state(key)).toBe("notFound");
 });
+
+it("combines courses, attributes and equivalences across the 80-key route limit", async () => {
+  const keys = Array.from({ length: 82 }, (_, i) => ({ subject: "CS", number: String(5000 + i) }));
+  const batches: number[] = [];
+  vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+    const { keys: requested } = JSON.parse(String(options.body)) as { keys: typeof keys };
+    batches.push(requested.length);
+    const accepted = requested.slice(0, 80);
+    const ids = accepted.map((key) => `CS ${key.number}`);
+    return Response.json({
+      courses: ids.map((id) => ({ id, kind: "notFound" })),
+      attributes: ids.map((id) => ({ id, type: "found", codes: ["AD"] })),
+      equivalences: [accepted.slice(0, 2)],
+    });
+  });
+  const request = { keys, attributes: true, suggest: true };
+  const facts = await loadCourseFacts(request);
+  expect(batches).toEqual([80, 2]);
+  expect(keys.every((key) => facts.state(key) === "notFound" && facts.attribute(key)?.type === "found")).toBe(true);
+  expect(facts.equivalences.groupOf(keys[0]!)).toEqual(keys.slice(0, 2));
+  expect(facts.equivalences.groupOf(keys[80]!)).toEqual(keys.slice(80));
+  await retryCourseFacts(request);
+  expect(batches).toEqual([80, 2]);
+});
+
+it("retains successful batches and retries only the failed part of a long lookup", async () => {
+  const keys = Array.from({ length: 81 }, (_, i) => ({ subject: "EECE", number: String(4000 + i) }));
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ courses: keys.slice(0, 80).map(({ number }) => ({ id: `EECE ${number}`, kind: "notFound" })) }))
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(Response.json({ courses: [{ id: "EECE 4080", kind: "notFound" }] }));
+  vi.stubGlobal("fetch", fetcher);
+  const request = { keys, attributes: false, suggest: true };
+  const facts = await loadCourseFacts(request);
+  expect(facts.state(keys[0]!)).toBe("notFound");
+  expect(facts.state(keys[80]!)).toBe("failed");
+  const retried = await retryCourseFacts(request);
+  expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body)).keys).toEqual([keys[80]]);
+  expect(retried.state(keys[80]!)).toBe("notFound");
+});

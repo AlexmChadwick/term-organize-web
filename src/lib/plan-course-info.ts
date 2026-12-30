@@ -11,6 +11,7 @@
 
 "use client";
 
+import { COURSE_INFO_LIMIT } from "./banner-limits";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
@@ -212,58 +213,59 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSig
 
   for (const key of missing) loadingIds.add(keyId(key));
   notify();
-  try {
-    const res = await fetch("/api/banner/course-info", {
-      signal,
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        keys: missing.map((key) => ({ subject: key.subject, number: key.number })),
-        attributes: request.attributes,
-        suggest: request.suggest,
-      }),
-    });
-    if (!res.ok) throw new Error("Banner's course catalog did not answer.");
-    const body = (await res.json()) as {
-      courses?: (CourseAnswer & { id: string })[];
-      attributes?: (AttributeAnswer & { id: string })[];
-      equivalences?: CourseKey[][];
-    };
+  const batches = [];
+  for (let start = 0; start < missing.length; start += COURSE_INFO_LIMIT) {
+    const keys = missing.slice(start, start + COURSE_INFO_LIMIT);
+    const body = await fetchCourseBatch({ ...request, keys }, signal).catch(() => null);
     if (signal.aborted) return snapshotCourseFacts();
-    const stamp = Date.now();
-    const answered = new Set<string>();
-    for (const course of body.courses ?? []) {
-      if (!["found", "notFound", "failed"].includes(course.kind) || (course.kind === "found" && !course.info)) continue;
+    if (body) batches.push(body);
+  }
+
+  const answered = new Set<string>();
+  const stamp = Date.now();
+  for (const body of batches) {
+    for (const course of body.courses) {
+      if (!course || !["found", "notFound", "failed"].includes(course.kind) || (course.kind === "found" && !course.info)) continue;
       answered.add(course.id);
       const evidence = request.suggest ? course.evidence ?? null : memory.courses.get(course.id)?.evidence;
       memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
       memory.at.set(course.id, stamp);
     }
-    for (const key of missing) {
-      const id = keyId(key);
-      if (answered.has(id)) continue;
-      memory.courses.set(id, { kind: "failed" });
-      memory.at.set(id, stamp);
+    if (request.attributes && Array.isArray(body.attributes)) {
+      for (const attribute of body.attributes) if (attribute) memory.attributes.set(attribute.id, attribute);
     }
-    if (request.attributes) {
-      for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
-    }
-    if (Array.isArray(body.equivalences)) memory.equivalenceGroups = body.equivalences;
-  } catch {
-    if (signal.aborted) return snapshotCourseFacts();
-    const stamp = Date.now();
-    for (const key of missing) {
-      const id = keyId(key);
-      if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
-      memory.at.set(id, stamp);
-    }
-  } finally {
-    if (!signal.aborted) {
-      for (const key of missing) loadingIds.delete(keyId(key));
-    }
+  }
+  const groups = batches.flatMap((batch) => batch.equivalences ?? []);
+  if (batches.some((batch) => batch.equivalences)) memory.equivalenceGroups = groups;
+  for (const key of missing) {
+    const id = keyId(key);
+    loadingIds.delete(id);
+    if (answered.has(id)) continue;
+    memory.courses.set(id, { kind: "failed" });
+    memory.at.set(id, stamp);
   }
   notify();
   return snapshotCourseFacts();
+}
+
+async function fetchCourseBatch({ keys, attributes, suggest }: CourseFactsRequest, signal: AbortSignal) {
+  const res = await fetch("/api/banner/course-info", {
+    signal,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      keys: keys.map(({ subject, number }) => ({ subject, number })),
+      attributes,
+      suggest,
+    }),
+  });
+  if (!res.ok) return null;
+  const body = await res.json() as {
+    courses: (CourseAnswer & { id: string })[];
+    attributes?: (AttributeAnswer & { id: string })[];
+    equivalences?: CourseKey[][];
+  };
+  return Array.isArray(body?.courses) ? body : null;
 }
 
 export function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
