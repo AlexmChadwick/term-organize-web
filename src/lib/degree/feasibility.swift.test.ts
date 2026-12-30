@@ -62,6 +62,22 @@ describe("DegreePlanFeasibility", () => {
     expect(report.coursesToMove).toEqual([rows[0].id, rows[2].id]);
   });
 
+  it("flags both joinable classes before a single started class that overlaps both", () => {
+    const full = term("full", "summerFull", 2027, [course("CS 3500")]);
+    const b = term("b", "summerB", 2027, [course("CS 4500"), course("CS 4600")]);
+    const whole = section("1");
+    whole.weekly.push(...section("1", 2).weekly);
+    const catalogs = new Map([
+      ["202750", new Map([["CS 3500", [whole]]])],
+      ["202760", new Map([["CS 4500", [section("2")]], ["CS 4600", [section("3", 2)]]])],
+    ]);
+    const assess = (date: string) => assessPlan({ ...plan, terms: [b, full] }, catalogs, history, Date.parse(date));
+    expect(assess("2027-05-14T12:00:00Z")[0].coursesToMove).toEqual([full.courses[0].id]);
+    const [started, active] = assess("2027-05-20T12:00:00Z");
+    expect(started.problems).toEqual([]);
+    expect(active.problems).toEqual([expect.objectContaining({ kind: "clash", move: b.courses.map((r) => r.id) })]);
+  });
+
   it("checks whole combinations, date windows, distinct sections and search exhaustion", () => {
     const groups = ["1", "2", "3"].map((id) => [section(id), section(id + "a", 2)]);
     expect(combinationFits(groups)).toBe(false);

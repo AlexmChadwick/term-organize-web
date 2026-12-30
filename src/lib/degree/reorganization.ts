@@ -238,6 +238,17 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   function review(changes: Change[], limit: number): SearchResult | null {
     const next = applyChanges(plan, changes);
     if (next === plan) return null;
+    // Placement checks only visit destinations. A source may still overlap a
+    // started term even if every change went to a different semester.
+    if (started.length) {
+      const sessions = next.terms.filter((t) => t.courses.length && !hasEnded(t, now));
+      for (const term of sessions) {
+        if (hasStarted(term, now) || !started.some((t) => concurrentTerms(t, term))) continue;
+        const fits = sessionsFit(term, sessions, catalogs);
+        if (fits === null) return { kind: "limit" };
+        if (!fits) return null;
+      }
+    }
     if (requirements && audit && !preservesAudit(audit, runDegreeAudit(next, requirements, equivalences, attributes))) return null;
     const after = requirements && findMilestone(next, requirements, equivalences, attributes);
     if (milestone && !after) return null;

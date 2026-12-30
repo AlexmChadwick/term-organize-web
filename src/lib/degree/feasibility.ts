@@ -37,7 +37,7 @@ function termWindow(term: DegreePlanTerm) {
 export function concurrentTerms(a: DegreePlanTerm, b: DegreePlanTerm): boolean {
   if (a.year !== b.year) return false;
   if (a.season === b.season) return true;
-  // The approximate dates touch in June, but A and B are consecutive sessions.
+  // The approximate dates overlap in June, but A and B are consecutive sessions.
   if ((a.season === "summerA" && b.season === "summerB") || (a.season === "summerB" && b.season === "summerA")) return false;
   const first = termWindow(a);
   const second = termWindow(b);
@@ -88,6 +88,7 @@ type SectionChoice = SectionTime & { term?: DegreePlanTerm };
 
 interface Group {
   id: string;
+  termID: string;
   label: string;
   sections: SectionChoice[];
 }
@@ -120,29 +121,39 @@ export function combinationFits(groups: SectionChoice[][], budget = { remaining:
 
 // Stream removal sets by size, breaking ties in plan order. Share a budget
 // across trials so a large impossible term cannot enumerate the power set.
-function blockingSet(groups: Group[]): Group[] | null {
+function blockingSet(groups: Group[], started: ReadonlySet<string>): Group[] | null {
   const budget = { remaining: 100_000 };
+  // If the started classes fit together, even moving several joinable classes
+  // is preferable to telling the student to move a class they cannot change.
+  const fixed = groups.filter((g) => started.has(g.termID));
+  let candidates = groups;
+  if (fixed.length && fixed.length < groups.length) {
+    const fixedFit = combinationFits(fixed.map((g) => g.sections), budget);
+    if (fixedFit === null) return null;
+    if (fixedFit) candidates = groups.filter((g) => !started.has(g.termID));
+  }
   const removed = new Set<Group>();
   function trial(start: number, left: number): boolean | null {
     if (!left) return combinationFits(groups.filter((g) => !removed.has(g)).map((g) => g.sections), budget);
-    for (let i = start; i <= groups.length - left; i++) {
-      removed.add(groups[i]!);
+    for (let i = start; i <= candidates.length - left; i++) {
+      removed.add(candidates[i]!);
       const found = trial(i + 1, left - 1);
       if (found !== false) return found;
-      removed.delete(groups[i]!);
+      removed.delete(candidates[i]!);
     }
     return false;
   }
-  for (let size = 1; size < groups.length; size++) {
+  for (let size = 1; size < candidates.length; size++) {
     const found = trial(0, size);
     if (found !== false) return found ? [...removed] : null;
   }
-  return null;
+  // Removing every joinable row leaves the fixed set already checked above.
+  return candidates.length < groups.length ? candidates : null;
 }
 
-function clashText(groups: Group[], blocking: Group[] | null): string {
-  const first = blocking?.[0];
-  if (first && blocking?.length === 1) {
+function clashText(groups: Group[], blocking: Group[]): string {
+  const first = blocking[0];
+  if (first && blocking.length === 1) {
     const partners = groups.filter((g) => g.label !== first.label && combinationFits([g.sections, first.sections]) === false);
     if (partners.length) return `No conflict-free schedule. ${first.label} overlaps ${partners.map((g) => g.label).join(", ")}.`;
   }
@@ -168,7 +179,7 @@ function sectionGroups(sessions: DegreePlanTerm[], catalogs: Catalogs): Group[] 
       const listed = catalog.get(label);
       if (listed?.length) {
         const sections = sessions.length === 1 ? listed : listed.map((s) => ({ ...s, term }));
-        groups.push({ id: row.id, label, sections });
+        groups.push({ id: row.id, termID: term.id, label, sections });
       }
     }
   }
@@ -207,7 +218,9 @@ export function sessionsFit(term: DegreePlanTerm, terms: DegreePlanTerm[], catal
   return combinationFits(sectionGroups(sessions, catalogs).map((g) => g.sections));
 }
 
-export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history: OfferingHistory, terms = [term]): SemesterReport {
+export function assessSemester(
+  term: DegreePlanTerm, catalogs: Catalogs, history: OfferingHistory, terms = [term], started: ReadonlySet<string> = new Set(),
+): SemesterReport {
   const catalog = catalogs.get(bannerCode(term));
   const name = semesterName(term);
   const problems: Problem[] = [];
@@ -236,9 +249,12 @@ export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history
     const fits = combinationFits(groups.map((g) => g.sections));
     incomplete = fits == null;
     if (fits === false) {
-      const blocking = blockingSet(groups);
-      const move = (blocking ?? groups).map((g) => g.id).filter((id) => inTerm.has(id));
-      if (move.length) problems.push({ kind: "clash", text: clashText(groups, blocking), move });
+      const blocking = blockingSet(groups, started);
+      if (blocking === null) incomplete = true;
+      else {
+        const move = blocking.map((g) => g.id).filter((id) => inTerm.has(id));
+        if (move.length) problems.push({ kind: "clash", text: clashText(groups, blocking), move });
+      }
     }
   }
   for (const load of creditLoads(sessions)) {
@@ -255,9 +271,10 @@ export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history
 }
 
 export function assessPlan(plan: DegreePlan, catalogs: Catalogs, history: OfferingHistory, now: number): SemesterReport[] {
+  const started = new Set(plan.terms.filter((t) => hasStarted(t, now)).map((t) => t.id));
   return plan.terms.filter((term) => term.courses.length && !hasEnded(term, now))
     .sort((a, b) => termSortKey(a) - termSortKey(b))
-    .map((term, _, terms) => assessSemester(term, catalogs, history, terms));
+    .map((term, _, terms) => assessSemester(term, catalogs, history, terms, started));
 }
 
 export function finishWarning(reports: SemesterReport[], plan: DegreePlan, milestone: DegreeMilestone | null): string | null {

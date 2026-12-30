@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dayMask, reqAnd, reqCourse } from "../models";
 import type { DegreePlanTerm, PlanSeason, ProgramRequirements, RequirementRule } from "../requirements";
 import { gatherCandidates } from "./alternatives";
-import { sessionsFit, type SectionTime } from "./feasibility";
+import { bannerCode, sessionsFit, type SectionTime } from "./feasibility";
 import { courseAttributes, EMPTY_ATTRIBUTES } from "./nupath";
 import { applyChanges, reorganize, type ReorganizationInput } from "./reorganization";
 import { course, emptyPlan, key, program, term, year } from "./swift-fixtures";
@@ -318,6 +318,43 @@ describe("DegreePlanReorganization", () => {
     const found = propose(ctx);
     expect(found.changes[0].to.season).toBe("fall");
     expect(found.changes[0].reason).toContain("overlaps");
+  });
+
+  it.each([
+    ["summerFull", "summerB", "2027-05-20", ["CS 4500"]],
+    ["summerFull", "summerB", "2027-05-20", ["CS 4500", "CS 4600"]],
+    ["winter", "spring", "2027-01-16", ["CS 4500"]],
+  ] as const)("keeps started %s fixed and repairs %s on %s with %j", (started, active, date, codes) => {
+    const fixed = semester(started, ["CS 3500"]);
+    const joinable = semester(active, [...codes]);
+    const ctx = input([fixed, joinable, semester("fall", [])],
+      { "CS 4500": fall, "CS 4600": fall }, null, Date.parse(date + "T12:00:00Z"));
+    const weekly = [{ kind: "Class", days: dayMask([1]), start: 600, end: 660 }];
+    ctx.catalogs.set(bannerCode(fixed), new Map([["CS 3500", [{ crn: "1", weekly }]]]));
+    ctx.catalogs.set(bannerCode(joinable), new Map([["CS 4500", [{ crn: "2", weekly }]]]));
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 3500"], [], codes]);
+    expect(found.changes[0].reason).toContain("CS 4500 overlaps CS 3500");
+  });
+
+  it("rejects a proposal that leaves a fixed clash in an overlapping session", () => {
+    const full = semester("summerFull", ["CS 3500", "CS 3600"]);
+    const b = semester("summerB", ["CS 4500", "CS 4600"]);
+    const ctx = input([full, b, semester("fall", [])], { "CS 4600": fall }, null, Date.parse("2027-05-20T12:00:00Z"));
+    const weekly = [{ kind: "Class", days: dayMask([1]), start: 600, end: 660 }];
+    ctx.catalogs.set("202750", new Map([["CS 3500", [{ crn: "1", weekly }]], ["CS 3600", [{ crn: "2", weekly }]]]));
+    ctx.catalogs.set("202760", new Map([["CS 4500", [{ crn: "3", weekly: [] }]]]));
+    expect(reorganize(ctx).kind).toBe("unavailable");
+  });
+
+  it("stops at the section limit when reviewing an overlapping session after a move", () => {
+    const full = semester("summerFull", ["CS 1000", "CS 2000"]);
+    const b = semester("summerB", ["CS 3000", "CS 4000", "CS 5000"]);
+    const ctx = input([full, b, semester("fall", [])], { "CS 5000": fall }, null, Date.parse("2027-05-20T12:00:00Z"));
+    ctx.catalogs.set("202750", largeCatalog());
+    ctx.catalogs.set("202760", largeCatalog());
+    ctx.requisites.set("CS 5000", { prereqs: reqCourse(key("CS 1000")) });
+    expect(reorganize(ctx).kind).toBe("limit");
   });
 
   it("checks full Summer and Summer B together for both ordinary and co-op limits", () => {
