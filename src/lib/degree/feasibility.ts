@@ -22,15 +22,37 @@ export function semesterName(term: DegreePlanTerm): string {
   return `${PLAN_SEASON_SHORT[term.season]} ${term.year}`;
 }
 
+// The search revisits the same campus dates for each candidate placement.
+const windows = new Map<string, { start: number; end: number }>();
+
+function termWindow(term: DegreePlanTerm) {
+  const code = bannerCode(term);
+  const cached = windows.get(code);
+  if (cached) return cached;
+  const window = termApproximateWindow(code);
+  if (window) windows.set(code, window);
+  return window;
+}
+
+export function concurrentTerms(a: DegreePlanTerm, b: DegreePlanTerm): boolean {
+  if (a.year !== b.year) return false;
+  if (a.season === b.season) return true;
+  // The approximate dates touch in June, but A and B are consecutive sessions.
+  if ((a.season === "summerA" && b.season === "summerB") || (a.season === "summerB" && b.season === "summerA")) return false;
+  const first = termWindow(a);
+  const second = termWindow(b);
+  return !!first && !!second && first.start <= second.end && second.start <= first.end;
+}
+
 export function hasEnded(term: DegreePlanTerm, now: number): boolean {
-  return (termApproximateWindow(bannerCode(term))?.end ?? Infinity) < now;
+  return (termWindow(term)?.end ?? Infinity) < now;
 }
 
 /** Add-period allowance: a term that started this recently can still be joined. */
 const ADD_PERIOD_MS = 14 * 86_400_000;
 
 export function hasStarted(term: DegreePlanTerm, now: number): boolean {
-  return (termApproximateWindow(bannerCode(term))?.start ?? -Infinity) + ADD_PERIOD_MS <= now;
+  return (termWindow(term)?.start ?? -Infinity) + ADD_PERIOD_MS <= now;
 }
 
 export function isCoop(row: DegreePlanCourse): boolean {

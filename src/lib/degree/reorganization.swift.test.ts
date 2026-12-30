@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayMask, reqCourse } from "../models";
+import { dayMask, reqAnd, reqCourse } from "../models";
 import type { DegreePlanTerm, PlanSeason, ProgramRequirements, RequirementRule } from "../requirements";
 import { gatherCandidates } from "./alternatives";
 import type { SectionTime } from "./feasibility";
@@ -254,6 +254,14 @@ describe("DegreePlanReorganization", () => {
     expect(found.delay).toBeNull();
   });
 
+  it("allows corequisites in overlapping sessions in either plan order", () => {
+    const ctx = input([semester("summerA", ["CS 3500"]), semester("summerFull", ["CS 3501"])],
+      { "CS 3500": summer, "CS 3501": summer });
+    ctx.requisites.set("CS 3500", { coreqs: reqCourse(key("CS 3501")) });
+    ctx.requisites.set("CS 3501", { coreqs: reqCourse(key("CS 3500")) });
+    expect(reorganize(ctx).kind).toBe("unchanged");
+  });
+
   it("blames a delay on the real cause when the prerequisite is already met", () => {
     const heavy = semester("fall", ["CS 6000"], 2027);
     heavy.courses[0].credits = 20;
@@ -264,6 +272,22 @@ describe("DegreePlanReorganization", () => {
     expect(found.codes).toEqual([["CS 3500"], ["CS 6000"], [], ["CS 4500"]]);
     expect(found.delay).toContain("CS 4500 has only been offered in fall");
     expect(found.delay).not.toContain("needs CS 3500");
+  });
+
+  it("names only the unmet part of a prerequisite at the original finish", () => {
+    const ctx = input([semester("fall", ["CS 3000"], 2026), semester("spring", ["CS 3500", "CS 4500"])],
+      { "CS 3000": fall, "CS 3500": spring, "CS 4500": fall });
+    ctx.requisites.set("CS 4500", { prereqs: reqAnd([reqCourse(key("CS 3000")), reqCourse(key("CS 3500"))]) });
+    const { delay } = propose(ctx);
+    expect(delay).toContain("CS 4500 needs CS 3500");
+    expect(delay).not.toContain("CS 3000");
+  });
+
+  it("counts Summer A before Summer B for delay reasons as well as placement", () => {
+    const ctx = input([semester("summerA", ["CS 3500"]), semester("summerB", ["CS 4500"])],
+      { "CS 3500": summer, "CS 4500": fall });
+    ctx.requisites.set("CS 4500", { prereqs: reqCourse(key("CS 3500")) });
+    expect(propose(ctx).delay).toContain("CS 4500 has only been offered in fall");
   });
 
   it("tries an absent spring semester inside the plan before proposing a delay", () => {
