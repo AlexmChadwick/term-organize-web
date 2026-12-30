@@ -135,6 +135,7 @@ it("keeps successful course facts and retries incomplete evidence before ranking
   const partial = await loadCourseFacts(request);
   expect(partial.state(keys[0]!)).toBe("notFound");
   expect(partial.state(keys[80]!)).toBe("failed");
+  expect(partial.equivalences.areEquivalent(keys[0]!, { subject: "XX", number: "1000" })).toBe(true);
   expect(promptsForPlan({ plan, facts: partial, listed: [] }).forPlanCourses).toEqual([]);
 
   const complete = await loadCourseFacts(request);

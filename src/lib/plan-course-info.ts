@@ -256,9 +256,9 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
         for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
       }
     }
-    if (complete) {
-      memory.equivalences = new CourseEquivalences(batches.flatMap((body) => body.equivalences ?? []));
-    }
+    // Public groups can satisfy the audit even while suggestion rankings are incomplete.
+    const groups = new CourseEquivalences(batches.flatMap((body) => body.equivalences ?? []));
+    memory.equivalences = complete ? groups : memory.equivalences.merging(groups);
   } finally {
     for (const key of missing) loadingIds.delete(keyId(key));
   }
