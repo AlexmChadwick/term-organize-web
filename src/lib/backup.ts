@@ -4,6 +4,7 @@ import { catalogKey } from "./privacy";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan, DegreePlanCourse, RequirementSubstitution } from "./requirements";
 import { mergeUserData, type AppPreferences, type PlanCourse, type SchedulePlan, type UserData } from "./user";
+import { tokens } from "./user-fields";
 import { decodeWatchItem } from "./watch-data";
 
 type Check = (value: unknown) => boolean;
@@ -21,7 +22,6 @@ function shape<T = Record<string, unknown>>(fields: Record<keyof T, Check>): Che
 const list = (check: Check): Check => (value) => Array.isArray(value) && value.every(check);
 const optional = (check: Check): Check => (value) => value === undefined || check(value);
 const nullable = (check: Check): Check => (value) => value == null || check(value);
-const oneOf = (...values: string[]): Check => (value) => typeof value === "string" && values.includes(value);
 const text: Check = (value) => typeof value === "string";
 const id: Check = (value) => typeof value === "string" && value.trim().length > 0;
 const bool: Check = (value) => typeof value === "boolean";
@@ -35,22 +35,22 @@ const preferences = shape<AppPreferences>({
   selectedTermCode: nullable(termCode), preferredCampus: nullable(text), hasCompletedOnboarding: bool,
   showWeekends: bool, autoRefreshSeats: bool, backgroundRefreshEnabled: bool, notificationsEnabled: bool,
   calendarStartHour: between(6, 12), calendarEndHour: between(16, 23), watchlistIntervalMinutes: between(1, 120),
-  searchLevel: optional(oneOf("all", "undergrad", "grad")),
+  searchLevel: optional(tokens.searchLevel),
 });
 
-const strength = oneOf("preferred", "required");
+const strength = tokens.strength;
 const timeLimit = nullable(shape({ minutes: number, strength }));
 const schedulePreferences = shape<SchedulePreferences>({
-  timeOfDay: (value) => isObject(value) && Object.values(value).every(oneOf("avoid", "okay", "prefer")),
+  timeOfDay: (value) => isObject(value) && Object.values(value).every(tokens.time),
   earliestStart: timeLimit, latestEnd: timeLimit, daysOff: number, daysOffStrength: strength,
-  dayLayout: oneOf("noPreference", "fewerDays", "spreadOut"),
+  dayLayout: tokens.dayLayout,
   maxClassesPerDay: nullable(number), maxMinutesPerDay: nullable(number),
-  gaps: oneOf("compact", "noPreference", "fine"), breaks: oneOf("fine", "avoidBackToBack", "atLeast"),
+  gaps: tokens.gaps, breaks: tokens.breaks,
   minimumBreakMinutes: number, minimumBreakStrength: strength,
   lunch: nullable(shape({ start: number, end: number, minutes: number })),
   blockedTimes: list(shape({ id, label: text, days: number, start: number, end: number, strength, isEnabled: bool })),
-  format: oneOf("noPreference", "inPerson", "hybrid", "online"), formatStrength: strength,
-  campus: nullable(text), campusStrength: strength, seats: oneOf("any", "waitlistOK", "openOnly"),
+  format: tokens.format, formatStrength: strength,
+  campus: nullable(text), campusStrength: strength, seats: tokens.seats,
   preferredInstructors: list(text), avoidedInstructors: list(text),
   creditTarget: nullable(shape({ lower: number, upper: number })),
 });
@@ -77,8 +77,8 @@ const degreeCourse = shape<DegreePlanCourse>({
 const replacement = shape({
   count: nullable(number), hours: nullable(number), likeRuleID: nullable(text), likeRuleTitle: nullable(text),
   courses: list(courseKey),
-  courseNumbers: nullable((limit) => isObject(limit) && (limit.type === "anyNumber" ||
-    limit.type === "sameAsRequirement" || (limit.type === "atLeast" && number(limit.minimum)))),
+  courseNumbers: nullable((limit) => isObject(limit) && tokens.courseNumbers(limit.type) &&
+    (limit.type !== "atLeast" || number(limit.minimum))),
 });
 const substitution = shape<RequirementSubstitution>({
   id, ruleID: text, ruleTitle: text, note: text, approvedOn: nullable(number), createdAt: number,
@@ -90,7 +90,7 @@ const degreePlan = shape<DegreePlan>({
   ...planFields, program: nullable(text),
   completed: list(degreeCourse),
   terms: list(shape({
-    id, season: oneOf("winter", "spring", "summerA", "summerFull", "summerB", "fall"),
+    id, season: tokens.season,
     year: Number.isInteger, courses: list(degreeCourse),
   })),
   printedAt: nullable(number), catalogYear: nullable(number),

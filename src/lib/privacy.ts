@@ -28,7 +28,13 @@ export function privateText(text: string, identities: readonly string[] = []): b
   return /\bstudent(?:[ _-]*name)?\s*:\s*\p{L}/u.test(value)
     || hasEmail(value)
     || hasIdentifier(value)
-    || identities.some((identity) => identity.length >= 2 && value.includes(normalized(identity)));
+    || identities.some((identity) => {
+      const token = normalized(identity);
+      if (!token || !value.includes(token)) return false;
+      // A short name like Al is a word in "Ask Al", but only part of "Fall" or "Algebra".
+      if (/^[\p{L}\p{M}]{1,4}$/u.test(token)) return value.split(/[^\p{L}\p{M}\p{N}]+/u).includes(token);
+      return token.length >= 2;
+    });
 }
 
 export function publicLabel(text: string, fallback = "", identities: readonly string[] = []): string {
