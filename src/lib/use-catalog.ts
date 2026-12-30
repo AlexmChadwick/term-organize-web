@@ -154,6 +154,7 @@ export function useCatalog(ready: boolean, termCode: string) {
       setCatalogStatus("ready");
     } catch (error) {
       if (signal.aborted) return;
+      setDetails(null);
       setCatalogStatus(error instanceof EmptyCatalog ? "empty" : "error");
       setCatalogError(failure);
     }

@@ -122,7 +122,7 @@ function CatalogNotices({ showDetails }: { showDetails: boolean }) {
 
   return (
     <>
-      {message && (showDetails || !details) ? (
+      {message && (showDetails || catalogStatus !== "details") ? (
         <RequestNotice
           message={message + (failed ? snapshot : "")}
           pending={!failed}

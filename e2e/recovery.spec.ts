@@ -156,10 +156,14 @@ test.describe("individual requests", () => {
     const request = await pending.promise;
     await expect(retry).toBeFocused();
     await expect(retry).toBeDisabled();
+    await expect(retry).toHaveCSS("opacity", "0.5");
+    await expect(retry).toHaveCSS("cursor", "not-allowed");
     await request.fulfill({ json: empty });
     await expect(warning).toContainText("empty");
     await expect(retry).toBeFocused();
     await expect(retry).toBeEnabled();
+    await expect(retry).toHaveCSS("opacity", "1");
+    await expect(retry).toHaveCSS("cursor", "pointer");
     await expect(row).toBeVisible();
     response = "ok";
     await page.getByRole("button", { name: "Retry catalog" }).click();
@@ -204,6 +208,27 @@ test.describe("individual requests", () => {
       await pending.fulfill({ json: { catalog, remaining: 0 } });
     }
   });
+
+  for (const failure of ["HTTP 502", "network error", "stalled progress"]) {
+    test(`schedule shows and retries a details failure after ${failure}`, async ({ page }) => {
+      const details = "**/api/catalog/202730/details";
+      await page.route(details, (route) => {
+        if (failure === "HTTP 502") return route.fulfill({ status: 502 });
+        if (failure === "network error") return route.abort();
+        return route.fulfill({ json: { catalog, remaining: 1 } });
+      }, { times: failure === "stalled progress" ? 2 : 1 });
+      await page.goto("/schedule");
+      const warning = page.getByRole("alert").filter({ hasText: "descriptions and restrictions" });
+      await expect(warning).toContainText("last available snapshot");
+      const retry = page.getByRole("button", { name: "Retry catalog" });
+      await expect(retry).toBeVisible();
+      const refreshed = page.waitForResponse(details);
+      await retry.click();
+      expect((await refreshed).ok()).toBe(true);
+      await expect(warning).toHaveCount(0);
+      await expect(retry).toHaveCount(0);
+    });
+  }
 
   test("a cached term needs no build or details requests when the server has no matching snapshot", async ({ page }) => {
     const row = page.getByRole("row", { name: /CS 1000/ });
