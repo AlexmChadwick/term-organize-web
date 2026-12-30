@@ -49,7 +49,7 @@ npm run e2e
 
 Run `npm run bench` to measure the stored term with the most sections. The benchmark uses local catalogs only. It times index construction separately from warm course searches, an open-seat title sort, exhaustive ranking for three large courses, and a synthetic 48-row audit with 24 choice lists covering the catalog. The generator gets a longer deadline and sampling is off so each run ranks the same combinations.
 
-Compare medians on the same machine, Node version and catalog. Check the printed result counts first. Timings are informational because machine load varies. Unit tests bound repeated lookups and section comparisons. After a production build, `npm run check:bundles` counts the gzipped JavaScript files in each page and the shared layout once per route. CI checks these initial downloads separately from chunks fetched on demand.
+Compare medians on the same machine, Node version and catalog. Check the printed result counts first. Timings are informational because machine load varies. Unit tests bound repeated lookups and section comparisons. After a production build, `npm run check:bundles` measures the gzipped size of the initial JavaScript for `/search`, `/schedule` and `/degree`. It counts each file once per route, including the shared layout, and excludes chunks loaded on demand.
 
 ## What it does
 
