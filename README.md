@@ -114,7 +114,7 @@ A catalog audit loads a year, program, and concentration from the academic catal
 
 Free rooms are the classrooms with no meeting in the current snapshot at the time you pick. Times are Northeastern campus time. A professor page lists that person’s sections and a teaching calendar.
 
-Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
+Watch a section from its course page. With automatic checks on, the watchlist refreshes on a timer while a tab is open. Press Check now for a manual refresh. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
 Settings lets you change appearance and export or import schedules, plans, and saved courses as JSON. The browser saves these settings and records in `localStorage` and caches the catalog snapshot in IndexedDB.
 
@@ -144,11 +144,13 @@ When the filter changes planner text in a saved session or JSON backup, the app 
 
 Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory in the current tab so Back restores the latest query and results. Clearing the box, replacing the query, reloading the page or closing the tab discards that text. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
 
-Opening or importing a plan can trigger catalog lookups. The browser sends course subjects and numbers for completed and planned courses, along with flags for attributes and prerequisite evidence. The server can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. Offering history and seat checks also use course codes. These requests omit plan names, titles, grades, notes and semester assignments.
+Opening or importing a plan can trigger catalog lookups. The browser sends course subjects and numbers for completed and planned courses, declared equivalents, possible course renumberings and outstanding requirements, along with flags for attributes and prerequisite evidence. The server can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. Offering history and seat checks also use course codes. These requests omit equivalence pairings, plan names, titles, grades, notes and semester assignments.
 
 ## Web Push seat alerts
 
-If you turn on closed-browser seat alerts, this server stores the push subscription, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
+If you turn on closed-browser seat alerts, this server stores the push subscription, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts. It receives no watch titles, section labels or browser activity times.
+
+New watches go first. Seat alerts shows which sections fall within the limit. Adding a 41st watch moves the last entry out of range. Removing a covered watch brings the next one into range on the next sync. Imported watchlists keep their order.
 
 Leave the VAPID variables unset for the default configuration. To enable this optional feature, generate a VAPID key pair privately and supply `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and a contact URI in `VAPID_SUBJECT` via the server environment. Keep the private key out of builds, logs and source control. The host must also allow outbound connections to the browser push service.
 

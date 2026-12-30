@@ -590,3 +590,44 @@ test("waivers and course substitutions update only the selected audit requiremen
   await expect(algorithms).not.toContainText("CS 3200");
   await expect(page.getByRole("link", { name: "CS 3200" })).toBeVisible();
 });
+
+test("a declared equivalent outside 80 plan rows is sent as a code and the last lookup can be retried", async ({ page }) => {
+  const keys = Array.from({ length: 80 }, (_, i) => ({ subject: "TEST", number: String(4000 + i) }));
+  const target = { subject: "TEST", number: "5000" };
+  const courses = keys.map((key) => ({
+    id: key.number, key, label: `TEST ${key.number}`, credits: 4, title: "Local title",
+  }));
+  const plan = {
+    id: "audit", name: "Local plan", isPrimary: true, createdAt: 1, updatedAt: 2,
+    completed: courses.slice(0, 79), terms: [{ id: "fall", year: 2026, season: "fall", courses: courses.slice(79) }],
+    substitutions: [], courseEquivalences: [{ id: "pair", course: keys[0], countsAs: target, note: "Local note" }],
+  };
+  await page.addInitScript((plan) => {
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({ version: 1, degreePlans: [plan] }));
+  }, plan);
+  const requests: unknown[] = [];
+  await page.route("**/api/banner/course-info", async (route) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    // A successful HTTP response can still omit a course.
+    const ids = requests.length === 2 ? [] : body.keys.map(({ number }: { number: string }) => `TEST ${number}`);
+    await route.fulfill({ json: {
+      courses: ids.map((id: string) => id === "TEST 4079"
+        ? { id, kind: "found", info: { prerequisites: { s: "TEST", n: "1000" } } }
+        : { id, kind: "notFound" }),
+      attributes: ids.map((id: string) => ({ id, type: "found", codes: ["ND"] })),
+    } });
+  });
+  await page.goto("/degree");
+  const flags = { attributes: true, suggest: true };
+  const last = { ...flags, keys: [keys[79]] };
+  await expect.poll(() => requests).toEqual([
+    { ...flags, keys: [keys[0], target, ...keys.slice(1, 79)] }, last,
+  ]);
+  const retry = page.getByRole("button", { name: "Retry course lookups" });
+  await retry.click();
+  await expect(page.getByText("TEST 4079 is missing TEST 1000")).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(requests).toHaveLength(3);
+  expect(requests[2]).toEqual(last);
+});

@@ -22,7 +22,7 @@ import { degreePlanText, parseDegreePlanText, DegreeImportError, type ParseResul
 import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
 import { catalogKey, privateText } from "@/lib/privacy";
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
-import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
+import { promptsForPlan, retryCourseFacts, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
@@ -202,6 +202,16 @@ export default function DegreePage() {
   }, [plan, audit, index]);
   // Both lookups populate the same catalog cache. Only this browser sees the plan.
   useCourseFacts(listed.length ? { keys: listed, attributes: false, suggest: true } : null);
+  const failedCore = coreRequest?.keys.filter((key) =>
+    core.state(key) === "failed" || core.attribute(key)?.type === "failed",
+  ) ?? [];
+  const failedListed = listed.filter((key) =>
+    core.state(key) === "failed" && !failedCore.some((other) => sameKey(other, key)),
+  );
+  function retryLookups() {
+    if (failedCore.length) void retryCourseFacts({ keys: failedCore, attributes: true, suggest: true });
+    if (failedListed.length) void retryCourseFacts({ keys: failedListed, attributes: false, suggest: true });
+  }
   const prompts = useMemo(() => plan ? promptsForPlan({
     plan, listed, facts: core, catalogTitles: requirements?.courseTitles,
   }) : null, [plan, listed, core, requirements]);
@@ -282,6 +292,12 @@ export default function DegreePage() {
         </section>
       ) : null}
       <p role="status" className="text-sm text-muted empty:sr-only">{notice}</p>
+      {failedCore.length || failedListed.length ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          Some course details could not be loaded. Prerequisite and requirement checks may be incomplete.
+          <Button type="button" variant="ghost" onClick={retryLookups}>Retry course lookups</Button>
+        </div>
+      ) : null}
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (

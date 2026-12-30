@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
-import { PRIVACY_NOTICE, UNOFFICIAL_NOTICE } from "@/lib/legal";
+import { PRIVACY_NOTICE } from "@/lib/legal";
+import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -28,9 +29,11 @@ export default function PrivacyPage() {
 
       <h2 className="text-xl font-semibold">Course and seat lookups</h2>
       <p>
-        Opening or importing a plan can trigger lookups. This server receives course codes for completed and planned
-        courses and flags indicating whether to look up attributes and prerequisite evidence. Your browser compares
-        course titles and applies your declared equivalences locally. Seat checks use term and course codes.
+        Opening or importing a plan can trigger lookups for completed and planned courses, declared equivalents,
+        possible course renumberings and outstanding requirements. This server receives course subjects and numbers
+        and flags indicating whether to look up attributes and prerequisite evidence. Your browser compares
+        course titles and applies your declared equivalences locally. The lookup sends no pairings or notes.
+        Seat checks use term and course codes.
         The server requests public information from Northeastern’s Banner and academic catalog sites.
         These requests omit plan names, titles, grades, notes and semester assignments.
         The server caches these public lookup results by course code, with no user identifier.
@@ -42,8 +45,17 @@ export default function PrivacyPage() {
 
       <h2 className="text-xl font-semibold">Optional alerts and removal</h2>
       <p>
-        If you enable closed-browser alerts, this server stores your browser’s push subscription,
-        watched sections and check interval. It sends alerts through your browser’s push service.
+        If you enable closed-browser alerts, this server stores your push subscription, check interval and
+        the time of its last check. For the first {PUSH_WATCH_LIMIT} watched sections across all terms, it stores
+        the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice.
+        Watch titles, labels and browser activity times stay local. The server sends alerts through your browser’s push service.
+      </p>
+      <p>
+        New watches go first. Imported lists keep their order. Sections beyond the limit stay on the local list.
+        Removing a covered section moves the next one into range when the list syncs.
+        See which sections are within the limit in Seat alerts.
+      </p>
+      <p>
         Turn off “Also alert when this browser is closed” in{" "}
         <Link className="underline" href="/watchlist">Seat alerts</Link> while online to request removal.
       </p>
@@ -52,7 +64,6 @@ export default function PrivacyPage() {
         “Erase local data” to clear saved plans and watches. Clear site data in your browser to remove cached
         catalogs as well. Delete downloaded files separately.
       </p>
-      <p className="text-sm text-muted">{UNOFFICIAL_NOTICE}</p>
     </article>
   );
 }

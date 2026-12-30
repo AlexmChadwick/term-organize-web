@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
+import { emptyPlanFilters, emptyUserData } from "../src/lib/user";
 import manifest from "../package.json";
 
 test("privacy, license and web source are accessible from the footer", async ({ page }) => {
@@ -21,7 +22,12 @@ test("privacy, license and web source are accessible from the footer", async ({ 
   await expect(main).toContainText("by course code, with no user identifier");
   await expect(main).not.toContainText(/no student (personal )?data leaves the browser/i);
   await expect(main).toContainText("compares course titles and applies your declared equivalences locally");
+  await expect(footer).toContainText("Term Organize is unofficial.");
+  await expect(page.getByText(/Term Organize is unofficial\./)).toHaveCount(1);
+  await expect(main).toContainText("declared equivalents, possible course renumberings and outstanding requirements");
   await expect(main).toContainText("push subscription");
+  await expect(main).toContainText("first 40 watched sections across all terms");
+  await expect(main).toContainText("last seat and waitlist counts");
   await footer.getByRole("link", { name: "About and license" }).click();
   await expect(main).toContainText(`Web version ${manifest.version}`);
   await main.getByRole("link", { name: "GNU Affero General Public License v3.0" }).click();
@@ -51,6 +57,39 @@ for (const path of ["/", "/privacy", "/legal", "/settings"]) {
 }
 
 test("direct privacy visits leave saved plans alone and defer course requests", async ({ page }) => {
+  const key = "term-organize.user.v1";
+  const data = emptyUserData();
+  data.preferences.selectedTermCode = "202730";
+  data.plans.push({
+    id: "saved", name: "Saved test schedule", isPrimary: true, termCode: "202730", createdAt: 1, updatedAt: 2,
+    courses: [{ key: { subject: "CS", number: "3000" }, colorIndex: 0, excludedCRNs: [], isRequired: true }],
+    filters: emptyPlanFilters(), selectedCRNs: [], favoriteCombinations: [],
+  });
+  const fixture = JSON.stringify(data, null, 2);
+  await page.addInitScript(({ key, fixture }) => {
+    // Seed only once. A full page navigation must not mask deletion or reset the log.
+    const log = "fixture-access";
+    if (sessionStorage.getItem(log) === null) {
+      localStorage.setItem(key, fixture);
+      sessionStorage.setItem(log, "");
+    }
+    for (const method of ["getItem", "setItem", "removeItem", "clear"] as const) {
+      const original = Storage.prototype[method];
+      Object.defineProperty(Storage.prototype, method, {
+        value(this: Storage, ...args: string[]) {
+          if (this === localStorage && (args[0] === key || method === "clear")) {
+            sessionStorage.setItem(log, sessionStorage.getItem(log) + method + " ");
+          }
+          return Reflect.apply(original, this, args);
+        },
+      });
+    }
+  }, { key, fixture });
+  const checkUntouched = async () => {
+    // Read the named property directly to avoid recording our own assertion.
+    expect(await page.evaluate((key) => localStorage[key], key)).toBe(fixture);
+    expect(await page.evaluate(() => sessionStorage.getItem("fixture-access"))).toBe("");
+  };
   const requests: string[] = [];
   page.on("request", (request) => {
     const { pathname } = new URL(request.url());
@@ -63,14 +102,19 @@ test("direct privacy visits leave saved plans alone and defer course requests", 
   const details = "/api/catalog/202730/details";
   await page.route(`**${details}`, (route) => route.fulfill({ status: 503, json: {} }));
   await page.goto("/privacy");
+  await checkUntouched();
   await page.getByRole("contentinfo").getByRole("link", { name: "About and license" }).click();
+  await expect(page).toHaveURL(/\/legal$/);
+  await checkUntouched();
   await page.getByRole("main").getByRole("link", { name: "GNU Affero General Public License v3.0" }).click();
   await expect(page.getByRole("main").locator("pre")).toBeVisible();
   expect(requests).toEqual([]);
-  expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBeNull();
+  await checkUntouched();
 
   await page.getByRole("link", { name: "Term Organize home" }).click();
   await expect(page.getByRole("heading", { name: "Busy subjects" })).toBeVisible();
+  await expect(page.getByText("Saved test schedule", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("fixture-access"))).toMatch(/^getItem /);
   expect(requests).toContain("/api/catalog/202730");
   expect(requests).not.toContain(details);
   const loading = page.waitForRequest(`**${details}`);

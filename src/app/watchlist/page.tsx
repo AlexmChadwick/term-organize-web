@@ -109,7 +109,11 @@ export default function WatchlistPage() {
               <Link className="font-semibold underline" href={sectionHref(item.termCode, item.crn)}>
                 {keyId(item.courseKey)} · CRN {item.crn}
               </Link>
-              {!covered.has(item) ? <p className="text-sm text-warn">Outside the closed-browser alert limit</p> : null}
+              {subscribed || user.watchlist.length >= PUSH_WATCH_LIMIT ? (
+                covered.has(item)
+                  ? <p className="text-sm text-muted">Within the closed-browser alert limit</p>
+                  : <p className="text-sm text-warn">Outside the closed-browser alert limit</p>
+              ) : null}
               <div className="text-sm text-muted">
                 {item.sectionLabel} · {item.courseTitle}
               </div>

@@ -85,16 +85,23 @@ test("only chosen watch IDs and seat state reach an existing push subscription",
 
   const incoming = backupData();
   const display = {
+    sectionLabel: "Student Name - TEST ONLY",
+    courseTitle: "(000) 000-0000",
+    addedAt: 101, lastCheckedAt: 102, lastNotifiedAt: 103,
+  };
+  Object.assign(incoming.watchlist[0], display);
+  const other = {
+    ...watch("34567"),
     sectionLabel: "/Users/ExampleStudent/Documents/audit.pdf",
     courseTitle: "/Users/ExampleStudent/Downloads/title.txt",
   };
-  Object.assign(incoming.watchlist[0], display);
+  incoming.watchlist.push(other);
   await selectBackup(page, incoming);
   for (const body of uploads) expect(body).toEqual(expectedUpload(["12345"]));
   await page.getByRole("button", { name: "Use backup watchlist" }).click();
-  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(["23456"]));
+  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(["23456", "34567"]));
   expect(JSON.stringify(uploads)).not.toMatch(/studentID|ExampleStudent|courseTitle|sectionLabel/);
-  expect((await stored(page)).watchlist).toEqual([{ ...watch("23456"), ...display }]);
+  expect((await stored(page)).watchlist).toEqual([{ ...watch("23456"), ...display }, other]);
   expect((await stored(page)).preferences).toEqual({ ...before.preferences, showWeekends: true });
 });
 
@@ -118,7 +125,15 @@ test("import keeps 41 watches locally and warns which section misses push covera
   await page.goto("/watchlist");
   await expect(page.getByRole("status")).toContainText("first 40 of your 41");
   await expect(page.getByRole("listitem").filter({ hasText: "Outside the closed-browser alert limit" })).toHaveCount(1);
-  await expect(page.getByRole("listitem").filter({ hasText: "CRN 10040" })).toContainText("Outside the closed-browser alert limit");
+  const row = (crn: string) => page.getByRole("listitem").filter({ hasText: `CRN ${crn}` });
+  await expect(row("10040")).toContainText("Outside the closed-browser alert limit");
+  await expect(row("10039")).toContainText("Within the closed-browser alert limit");
+  await row("10000").getByRole("button", { name: "Remove" }).click();
+  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(crns.slice(1)));
+  await expect(row("10000")).toHaveCount(0);
+  await expect(row("10040")).toContainText("Within the closed-browser alert limit");
+  await expect(page.getByText(/Outside the closed-browser alert limit/)).toHaveCount(0);
+  expect((await stored(page)).watchlist).toEqual(data.watchlist.slice(1));
 });
 
 function withPlans(name: string) {
