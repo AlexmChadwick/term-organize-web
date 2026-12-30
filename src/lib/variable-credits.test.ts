@@ -11,11 +11,13 @@ import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits }
 import { applyChosenCredits, bannerCreditBounds, clampChosenCredits, creditsCaption, defaultChosenCredits, importCreditWarning, migrateDegreeCourse, migratePlanCourse } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
-  it("defaults to creditHours inside the range and otherwise the low end", () => {
+  it("clamps the in-range Banner default or the lower bound to an available choice", () => {
     expect(defaultChosenCredits({ low: 1, high: 8, creditHours: 4 })).toBe(4);
     expect(defaultChosenCredits({ low: 2, high: 4, creditHours: 4 })).toBe(4);
     expect(defaultChosenCredits({ low: 2, high: 4, creditHours: 1 })).toBe(2);
     expect(defaultChosenCredits({ low: 1, high: 8, creditHours: null })).toBe(1);
+    expect(defaultChosenCredits({ low: 1, high: 4, creditHours: 2.5 })).toBe(3);
+    expect(defaultChosenCredits({ low: 0.25, high: 0.75, creditHours: 0.5 })).toBe(0.25);
   });
 
   it("clamps to a whole number inside the range", () => {

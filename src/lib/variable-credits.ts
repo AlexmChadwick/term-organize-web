@@ -40,7 +40,7 @@ export function bannerCreditBounds(section: {
   return { ...orderedCreditBounds(low, high), creditHours: section.creditHours ?? null };
 }
 
-/** `creditHours` when it sits in the range, otherwise the low end. */
+/** Clamp the in-range Banner default or the lower bound to an available choice. */
 export function defaultChosenCredits(bounds: CreditBounds): number {
   const hours = bounds.creditHours;
   const { low, high } = orderedCreditBounds(bounds.low, bounds.high);
