@@ -123,19 +123,24 @@ async function searchPage(
 /** Banner filters by prefix. An exact course may first appear on a later page. */
 async function searchSections(cookie: string, term: string, course: CourseKey, existenceOnly = false): Promise<BannerSection[]> {
   const pageSize = existenceOnly ? 20 : 500;
-  const matches = new Map<string, BannerSection>();
+  const seen = new Set<string>();
+  const matches: BannerSection[] = [];
   let total: number | undefined;
   for (let offset = 0; total == null || offset < total; offset += pageSize) {
     const page = await searchPage(cookie, term, offset, pageSize, course.subject, course.number);
     total ??= page.totalCount;
     if (page.totalCount !== total) throw new Error("Banner section count changed during the search.");
     for (const row of page.data) {
+      // The total includes prefix hits, even those we discard below.
+      if (seen.has(row.courseReferenceNumber)) throw new Error("Banner did not return unique sections.");
+      seen.add(row.courseReferenceNumber);
       if (row.subject !== course.subject || row.courseNumber !== course.number) continue;
       if (existenceOnly) return [row];
-      if (!matches.has(row.courseReferenceNumber)) matches.set(row.courseReferenceNumber, row);
+      matches.push(row);
     }
   }
-  return [...matches.values()];
+  if (seen.size !== total) throw new Error("Banner did not return the expected number of unique sections.");
+  return matches;
 }
 
 export async function fetchCampuses(term: string): Promise<Campus[]> {
@@ -717,7 +722,7 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
   }
   await loadSectionRestrictions(term, sections);
   const value = { sections, coursePatch: patch };
-  if (!stub || patch.detailsLoaded) cache.set(key, { at: Date.now(), value });
+  if (sections.length && patch.detailsLoaded) cache.set(key, { at: Date.now(), value });
   return value;
 }
 

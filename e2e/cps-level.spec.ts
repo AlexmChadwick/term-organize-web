@@ -258,6 +258,31 @@ for (const first of ["empty refresh", "IndexedDB"]) {
   });
 }
 
+test("a rejected section refresh keeps all visible rows and their last known seats", async ({ page }) => {
+  const catalog = cpsCatalog();
+  catalog.sections.push({ ...catalog.sections[0]!, crn: "34088", sectionNumber: "02" });
+  await mockTermSwitch(page, catalog);
+  const live = catalog.sections.map((section) => ({ ...section, seatsRemaining: 3 }));
+  let duplicate = false;
+  await page.route("**/api/banner/course?*", (route) => route.fulfill(duplicate
+    ? { status: 502, json: { error: "Banner did not return unique sections." } }
+    : { json: { sections: live, coursePatch: {} } }));
+  await page.goto("/course/202710/ITC/1000");
+  const success = page.getByText("Seats refreshed from Banner.");
+  await expect(success).toBeVisible();
+  duplicate = true;
+  await page.getByRole("button", { name: "Refresh seats" }).click();
+  await expect(page.getByText(/Banner did not return unique sections/)).toBeVisible();
+  await expect(success).toHaveCount(0);
+  const grid = page.getByRole("grid", { name: "Sections" });
+  for (const section of live) {
+    await expect(grid.getByRole("row").filter({ hasText: section.crn })).toContainText("3 of 20 open");
+  }
+  await grid.getByRole("link", { name: "34088" }).click();
+  await expect(page).toHaveURL(/\/section\/202710\/34088$/);
+  await expect(page.getByText("3 of 20 open")).toBeVisible();
+});
+
 test("an empty course lookup shows a failed catalog build and lets the user retry", async ({ page }) => {
   const catalog = cpsCatalog();
   await mockTermSwitch(page, catalog);

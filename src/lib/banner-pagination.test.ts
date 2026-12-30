@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeCatalog, type BannerSection } from "./banner";
-import { buildTermCatalog, fetchAllSections, fetchSectionAttributes, refreshWatched } from "./banner-server";
+import { buildTermCatalog, fetchAllSections, fetchSectionAttributes, refreshCourse, refreshWatched } from "./banner-server";
 import type { TermCatalog } from "./models";
 
 const store = vi.hoisted(() => new Map<string, TermCatalog>());
@@ -176,6 +176,30 @@ describe("Banner section pagination", () => {
     expect(resets).toEqual(["session=1"]);
     expect(searches.map(({ offset }) => offset)).toEqual([0, 500, 0]);
     expect(await fetchSectionAttributes(term, [course])).toEqual(new Map([["ITC 1000", new Set(["NCAD"])]]));
+  });
+
+  it("rejects a duplicate CRN instead of returning half of a live course", async () => {
+    const existing = mergeCatalog({ term: { code: term, bannerDescription: "Spring" }, fresh: rows(2) });
+    store.set(term, existing);
+    installBanner(() => ({ totalCount: 2, data: [row(0), row(0)] }));
+    await expect(refreshCourse(term, course.subject, course.number)).rejects.toThrow(/unique/);
+    expect(existing.sections.map((section) => section.crn)).toEqual(["10000", "10001"]);
+  });
+
+  it("rejects a repeated prefix page even when none of its rows are exact matches", async () => {
+    const prefix = rows(500, { courseNumber: "1000A" });
+    const { searches } = installBanner(({ offset }) => ({
+      totalCount: 1001, data: offset === 1000 ? [row(1000)] : prefix,
+    }));
+    await expect(refreshCourse(term, course.subject, course.number)).rejects.toThrow(/unique/);
+    expect(searches.map(({ offset }) => offset)).toEqual([0, 500]);
+  });
+
+  it("rejects a changing total even when each filtered page has the advertised length", async () => {
+    installBanner(({ offset }) => offset === 0
+      ? { totalCount: 501, data: rows(500) }
+      : { totalCount: 502, data: [row(500), row(501)] });
+    await expect(refreshCourse(term, course.subject, course.number)).rejects.toThrow(/count changed/);
   });
 
   it("fails the entire seat check if the session cannot be reset", async () => {

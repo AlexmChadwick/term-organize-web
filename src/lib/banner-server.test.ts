@@ -652,4 +652,14 @@ describe("Banner detail failures and live refreshes", () => {
     vi.stubGlobal("fetch", mockBannerFetch({ "ITC 6000": [bannerSection("60001", "ITC", "6000")] }, {}));
     expect((await refreshCourse(term, "ITC", "6000")).sections).toHaveLength(1);
   });
+
+  it("retries an empty search immediately when there is no stored catalog", async () => {
+    const term = "209923";
+    const rows: ReturnType<typeof bannerSection>[] = [];
+    vi.stubGlobal("fetch", mockBannerFetch({ "ITC 6000": rows }, {}));
+    expect((await refreshCourse(term, "ITC", "6000")).sections).toEqual([]);
+    rows.push(bannerSection("60001", "ITC", "6000"));
+    expect((await refreshCourse(term, "ITC", "6000")).sections).toMatchObject([{ crn: "60001" }]);
+    expect(calls.filter(({ url }) => url.includes("searchResults/searchResults"))).toHaveLength(2);
+  });
 });
