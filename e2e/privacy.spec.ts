@@ -166,7 +166,11 @@ test("shows which legacy fields changed before replacing storage and on JSON imp
     name: "backup.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify({
-      degreePlans: [{ name: "Keep GPA at 3.5", completed: [{ title: "PrivacyFixture 000000000" }], terms: [] }],
+      ...JSON.parse(stored),
+      degreePlans: [{
+        ...JSON.parse(stored).degreePlans[0], name: "Keep GPA at 3.5",
+        completed: [{ id: "row", label: "CS 3000", title: "PrivacyFixture 000000000", credits: 4 }],
+      }],
     })),
   });
   await expect(notice).toContainText("course title");

@@ -44,6 +44,12 @@ npx playwright install chromium
 npm run e2e
 ```
 
+### Serving the planner
+
+Next.js renders each page with a [fresh script nonce](https://nextjs.org/docs/15/app/guides/content-security-policy). If you use a reverse proxy, preserve the Content-Security-Policy header and avoid sharing cached HTML between requests. Static assets can still be cached.
+
+Pages and [workers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#csp_in_workers) restrict network connections to this server. Inline styles support the calendar and dialogs. Only the development bundler needs script evaluation. The academic catalog proxy requests paths on the catalog site and returns markup as plain text for the degree parser.
+
 ## What it does
 
 Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. Any other term Banner lists is downloaded the first time you open it, with that term’s course descriptions, then cached in this browser (IndexedDB).
@@ -88,6 +94,8 @@ Watch a section from its course page. While a tab is open, the watchlist refresh
 
 Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
 
+Settings accepts complete version 1 JSON backups up to 16 MiB. It checks the backup before replacing any data. Imports keep this browser’s seat check interval, automatic checks and notification settings. If either watchlist has entries, choose which list to keep. Automatic checks send course codes to this server. An active Web Push subscription syncs only the first 40 sections on the chosen watchlist across all terms. New watches go first. Import preserves list order. Additional sections stay on your local list without closed-browser alerts.
+
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
 Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute. Catalog HTML is cached for a week.
@@ -110,7 +118,7 @@ When the filter changes planner text in a saved session or JSON backup, the app 
 
 Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory in the current tab so Back restores the latest query and results. Clearing the box, replacing the query, reloading the page or closing the tab discards that text. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
 
-Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores the push subscription, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
 
 ## Web Push seat alerts
 

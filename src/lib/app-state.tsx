@@ -14,7 +14,6 @@ import {
   keepOnePrimaryDegree,
   keepOnePrimaryPlan,
   loadUserData,
-  mergeUserData,
   newId,
   nextColorIndex,
   saveUserData,
@@ -47,7 +46,7 @@ interface AppContextValue {
   ready: boolean;
   user: UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
-  replaceUser: (raw: unknown) => void;
+  replaceUser: (data: UserData, removed?: Set<string>) => void;
   removedFields: string;
   dismissRemoval: () => void;
   unsavedFields: string;
@@ -268,10 +267,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUser((prev) => fn(prev));
   }, []);
 
-  const replaceUser = useCallback((raw: unknown) => {
-    const removed = new Set<string>();
+  const replaceUser = useCallback((data: UserData, removed = new Set<string>()) => {
     freeTextSearch.current = "";
-    setUser(mergeUserData(raw, removed));
+    setUser(data);
     setRemovedFields([...removed].join(", "));
   }, []);
 

@@ -7,7 +7,7 @@
 
 import type { WatchAlert } from "./watchlist";
 import { isTermCode, isCRN } from "./privacy";
-import { cleanWatchlist, type WatchItem } from "./user";
+import { pushWatchlist, type PushWatch } from "./watch-data";
 
 export interface PushSubscriptionKeys {
   p256dh: string;
@@ -17,7 +17,7 @@ export interface PushSubscriptionKeys {
 export interface PushSubscriptionRecord {
   endpoint: string;
   keys: PushSubscriptionKeys;
-  watchlist: WatchItem[];
+  watchlist: PushWatch[];
   intervalMinutes: number;
   lastRunAt: number;
 }
@@ -42,8 +42,10 @@ export function pushPayload(alert: WatchAlert): PushNotificationPayload {
   };
 }
 
-export function normalizeSubscription(input: unknown, watchlist: WatchItem[], intervalMinutes: number, now = Date.now()): PushSubscriptionRecord | null {
+export function normalizeSubscription(input: unknown, watches: unknown, intervalMinutes: unknown, now = Date.now()): PushSubscriptionRecord | null {
   if (!input || typeof input !== "object") return null;
+  const watchlist = pushWatchlist(watches);
+  if (!watchlist || typeof intervalMinutes !== "number" || !Number.isFinite(intervalMinutes)) return null;
   const body = input as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
   if (typeof body.endpoint !== "string" || !body.endpoint.startsWith("https://")) return null;
   const p256dh = body.keys?.p256dh;
@@ -52,7 +54,7 @@ export function normalizeSubscription(input: unknown, watchlist: WatchItem[], in
   return {
     endpoint: body.endpoint,
     keys: { p256dh, auth },
-    watchlist: cleanWatchlist(watchlist),
+    watchlist,
     intervalMinutes: Math.min(120, Math.max(1, intervalMinutes || 15)),
     lastRunAt: now,
   };

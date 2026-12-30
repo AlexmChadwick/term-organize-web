@@ -50,7 +50,7 @@ test("rooms, settings, and the license", async ({ page }) => {
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
 });
 
-test("schedule generator and natural-language preferences", async ({ page }) => {
+test("schedule generator and natural-language preferences", async ({ page, request }) => {
   await page.goto("/schedule");
   await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
   await page.getByLabel("Add a course").fill("CS 3000");
@@ -59,7 +59,11 @@ test("schedule generator and natural-language preferences", async ({ page }) => 
   await page.getByLabel("Describe the week").fill("no classes before 10am, Fridays off, prefer afternoons");
   await page.getByRole("button", { name: "Read that into preferences" }).click();
   await expect(page.getByText(/No classes before/)).toBeVisible();
+  const worker = page.waitForEvent("worker");
   await page.getByRole("button", { name: "Generate schedules" }).click();
+  const chunk = await request.head((await worker).url());
+  expect(chunk.ok()).toBe(true);
+  expect(chunk.headers()["content-security-policy"]).toContain("connect-src 'self'");
   await expect(page.getByText(/\d+ schedules? fit\.|don't share a conflict-free week|No section/)).toBeVisible();
 });
 
