@@ -136,7 +136,8 @@ export const ScheduleNoResultsText = {
       }
       const name = ScheduleNoResultsText.list([key]);
       if (blockers.clashes(key, "noDistinctSections").length) {
-        parts.push(`these ${keyId(key)} rows need different sections`);
+        const shortage = `these ${keyId(key)} rows need different sections`;
+        if (!parts.includes(shortage)) parts.push(shortage);
       }
       const overlaps = blockers.clashes(key, "overlap");
       const walks = blockers.clashes(key, "travelTime");
@@ -218,9 +219,11 @@ export const ScheduleNoResultsText = {
 
 function pairReason(pair: ConflictPair, diagnostics: ScheduleDiagnostics): NoResultsReason {
   if (pair.reason === "noDistinctSections") {
+    const moreThanTwo = diagnostics.courses.filter((course) => sameKey(course.key, pair.first)).length > 2;
+    const rows = moreThanTwo ? ScheduleNoResultsText.list([pair.first, pair.second]) : `These ${keyId(pair.first)} rows`;
     return {
       symbol: "number.circle",
-      title: `These ${keyId(pair.first)} rows need different sections`,
+      title: `${rows} need different sections`,
       detail: "Both rows can only use the same CRN. Make one optional or allow another section.",
     };
   }

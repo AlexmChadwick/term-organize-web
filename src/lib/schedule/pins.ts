@@ -8,7 +8,7 @@
 
 import type { CatalogIndex } from "@/lib/catalog-index";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { sameKey } from "@/lib/models";
+import { normalizedCRN, sameKey } from "@/lib/models";
 import type { PlanCourse, SchedulePlan } from "@/lib/user";
 import { nextColorIndex } from "@/lib/user";
 
@@ -30,7 +30,7 @@ export function placePlanCourse(
   pinnedCRN?: string | null,
   chosen?: { credits: number; creditLow?: number | null; creditHigh?: number | null },
 ): SchedulePlan {
-  pinnedCRN = pinnedCRN?.trim();
+  pinnedCRN = normalizedCRN(pinnedCRN);
   if (!canPlacePlanCourse(plan.courses, key, pinnedCRN)) return plan;
   const course: PlanCourse = {
     key,
@@ -87,9 +87,10 @@ function choicesAfterEdit(plan: SchedulePlan, index: number, catalog: SectionCat
 export function selectSectionOnPlan(
   plan: SchedulePlan,
   courseIndex: number,
-  crn: string,
+  rawCRN: string,
   catalog: SectionCatalog | null,
 ): SchedulePlan {
+  const crn = normalizedCRN(rawCRN);
   const current = plan.courses[courseIndex];
   if (!current) return plan;
   const siblingPins = new Set(
@@ -100,13 +101,15 @@ export function selectSectionOnPlan(
   if (crn && remaining.includes(crn)) return plan;
   const selectedCRNs = crn ? [...remaining, crn] : remaining;
   const courses = plan.courses.map((course, index) => index === courseIndex
-    ? { ...course, pinnedCRN: crn || undefined, generatedCRN: undefined }
+    ? { ...course, pinnedCRN: crn, generatedCRN: undefined }
     : course);
   return { ...plan, courses, selectedCRNs };
 }
 
 /** "Use this section": pin the open entry, or add another entry when the CRN is new. */
-export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string, catalog: SectionCatalog | null): SchedulePlan {
+export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, rawCRN: string, catalog: SectionCatalog | null): SchedulePlan {
+  const crn = normalizedCRN(rawCRN);
+  if (!crn) return plan;
   const same = plan.courses.filter((course) => sameKey(course.key, key));
   if (same.some((course) => course.pinnedCRN === crn)) {
     return plan.selectedCRNs.includes(crn) ? plan : { ...plan, selectedCRNs: [...plan.selectedCRNs, crn] };

@@ -137,6 +137,32 @@ describe("CRN pins", () => {
     expect(next.selectedCRNs).toEqual(["B2"]);
   });
 
+  it("normalizes selections before checking sibling pins and treats a blank selection as clear", () => {
+    const index = topicsIndex();
+    const open = entry("CS", "5976");
+    const selected = selectSectionOnPlan(schedule([open]), 0, " 111 ", index);
+    expect(selected.courses[0]!.pinnedCRN).toBe("111");
+    expect(selected.selectedCRNs).toEqual(["111"]);
+    const cleared = selectSectionOnPlan(selected, 0, "   ", index);
+    expect(cleared.courses[0]!.pinnedCRN).toBeUndefined();
+    expect(cleared.selectedCRNs).toEqual([]);
+    const siblings = placePlanCourse(selected, open.key, "222");
+    expect(selectSectionOnPlan(siblings, 0, " 222 ", index)).toBe(siblings);
+    expect(selectSectionOnPlan(siblings, 0, "   ", index)).toBe(siblings);
+  });
+
+  it("normalizes a pin before filling an open row or restoring a selection and ignores blank pins", () => {
+    const index = topicsIndex();
+    const open = entry("CS", "5976");
+    const plan = schedule([open]);
+    expect(pinSectionOnPlan(plan, open.key, "   ", index)).toBe(plan);
+    const pinned = pinSectionOnPlan(plan, open.key, " 111 ", index);
+    expect(pinned.courses[0]!.pinnedCRN).toBe("111");
+    expect(pinned.selectedCRNs).toEqual(["111"]);
+    expect(pinSectionOnPlan({ ...pinned, selectedCRNs: [] }, open.key, " 111 ", index)).toEqual(pinned);
+    expect(pinSectionOnPlan(pinned, open.key, " 111 ", index)).toBe(pinned);
+  });
+
   it("auto-pick does not trade a pin for a section with more seats", () => {
     const result = generate([{ ...course("CS", "5976", topics), pinnedCRN: "111" }]);
     expect(result.schedules.every((item) => item.crns.length === 1 && item.crns[0] === "111")).toBe(true);

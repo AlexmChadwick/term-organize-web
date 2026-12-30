@@ -99,6 +99,22 @@ describe("Swift weekly and per-section scores", () => {
 });
 
 describe("Conflict explanations", () => {
+  it("names each pair sharing a CRN but explains the shortage once per option", () => {
+    const untimed = { ...section("111", "CS", "5976", [], 0, 0), meetings: [] };
+    const courses = [1, 2, 4].map((credits) => course("CS", "5976", [untimed], { credits }));
+    const { diagnostics } = generate(courses);
+    const blockers = analyzeBlockers(courses, diagnostics.filters, diagnostics.preferences, diagnostics);
+    expect(blockers.options).toHaveLength(3);
+    for (const option of blockers.options) {
+      expect(ScheduleNoResultsText.detail(option, blockers, "Fall")).toBe("1 schedule · these CS 5976 rows need different sections");
+    }
+    expect(ScheduleNoResultsText.reasons(diagnostics, "Fall").map((reason) => reason.title)).toEqual([
+      "CS 5976 (row 1) and CS 5976 (row 2) need different sections",
+      "CS 5976 (row 1) and CS 5976 (row 3) need different sections",
+      "CS 5976 (row 2) and CS 5976 (row 3) need different sections",
+    ]);
+  });
+
   it.each([0, 15])("requires distinct CRNs for two untimed rows with a %i minute gap", (gap) => {
     const untimed = { ...section("111", "CS", "5976", [], 0, 0), meetings: [] };
     const courses = [2, 4].map((credits) => course("CS", "5976", [untimed], { credits }));
