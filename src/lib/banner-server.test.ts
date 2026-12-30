@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Course, CourseSection, TermCatalog } from "@/lib/models";
 import { sectionIsCpsOnly, type SectionRestriction } from "@/lib/restrictions";
@@ -36,6 +37,9 @@ function page(heading: string, values: string[]): string {
   return `<h3>${heading}</h3><ul>${items}</ul>`;
 }
 
+// Public searchResults/getCorequisites for CS 3200, term 202730, CRN 31060.
+// Captured 2026-12-30, with line endings and trailing whitespace normalized.
+const EMPTY_COREQS_HTML = readFileSync(new URL("./fixtures/banner-empty-corequisites.html", import.meta.url), "utf8");
 const CPS_HTML = page("Must be enrolled in one of the following Levels:", [UC]);
 const OPEN_HTML = page("Must be enrolled in one of the following Levels:", [UC, "Undergraduate", "Graduate"]);
 
@@ -480,7 +484,7 @@ describe("Banner detail failures and live refreshes", () => {
   });
 
   it.each([403, " ", "<html><body>Session expired</body></html>", "<div>Session expired</div>",
-    "<section>No corequisite information available.</section>", "<table><tbody></tbody></table>",
+    "<section>No corequisite information available.</section>", EMPTY_COREQS_HTML, "<table><tbody></tbody></table>",
     "<table><tbody><tr><td>And</td></tr></tbody></table>",
     "<table><tbody><tr><td></td><td></td><td></td><td></td><td>ITC</td><td>5000</td></tr></tbody></table>",
   ])(
@@ -521,7 +525,7 @@ describe("Banner detail failures and live refreshes", () => {
       vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
         if (url.endsWith(endpoint) && failed) return fakeResponse("<div>Session expired</div>");
         if (url.endsWith("getSectionPrerequisites")) return fakeResponse("<section>No prerequisite information available.</section>");
-        if (url.endsWith("getCorequisites")) return fakeResponse("<section>No corequisite information available.</section>");
+        if (url.endsWith("getCorequisites")) return fakeResponse(EMPTY_COREQS_HTML);
         return fallback(url, init);
       });
       const pending = await fillTermCourseDetails(term);

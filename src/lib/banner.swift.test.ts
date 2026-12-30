@@ -80,6 +80,14 @@ describe("BannerParserTests", () => {
     expect.soft(parseCorequisites(html, subjects)).toEqual(reqCourse({ subject: "CS", number: "3001" }));
   });
 
+  it.each([
+    "<section>No course description is available.</section>",
+    "<section>No course description has been provided for this term.</section>",
+    "<p>Course description: No information available at this time.</p>",
+  ])("treats a no-data description as empty: %s", (html) => {
+    expect(parseDescription(html)).toBe("");
+  });
+
   it("parsesDescriptionAndCatalogDetails", () => {
     const description = `<section aria-labelledby="courseDescription">
             <!--display course description-->

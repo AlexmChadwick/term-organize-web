@@ -48,7 +48,9 @@ export function subjectLookup(subjects: { code: string; name: string }[]): Subje
  * no-data message can clear a previously known requisite. */
 function requisiteRows(html: string, kind: "prerequisite" | "corequisite"): string[][] | null {
   const message = plainText(html.replace(/<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/gi, "")).toLowerCase().replace(/\.$/, "");
-  if (!/<table\b/i.test(html) && (message === "no information available" || message === "no " + kind + " information available")) return null;
+  const noData = message === "no information available" || message === `no ${kind} information available` ||
+    (kind === "corequisite" && message === "no corequisite course information available");
+  if (noData && !/<table\b/i.test(html)) return null;
   const rows = tableRows(html);
   const body = html.match(/<table\b[^>]*>[\s\S]*?<tbody\b[^>]*>([\s\S]*?)<\/tbody>[\s\S]*?<\/table>/i)?.[1];
   if (!body || !rows?.length || rows.length !== body.match(/<tr\b/gi)?.length ||
@@ -141,7 +143,8 @@ export function parseCorequisites(html: string, subjects: SubjectLookup): Requis
 
 export function parseDescription(html: string): string {
   const text = plainText(html);
-  if (/^no (?:course description(?: information)?|information) available\.?$/i.test(text)) return "";
+  const lowered = text.toLowerCase();
+  if (lowered.startsWith("no course description") || lowered.includes("no information available")) return "";
   if (!text || (/</.test(html) && !/<section\b[^>]*>[\s\S]*?<\/section>/i.test(html)) ||
       /^(?:your )?session (?:has )?expired\b/i.test(text)) {
     throw new Error("Banner returned an invalid course description.");
