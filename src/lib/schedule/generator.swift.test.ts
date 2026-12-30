@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { Day, emptyScheduleFilters } from "@/lib/models";
-import { ScheduleSlotMask, courseInputsFor } from "@/lib/schedule/generator";
+import { emptyPreferences } from "@/lib/preferences";
+import { GeneratedSchedule, ScheduleSlotMask, courseInputsFor } from "@/lib/schedule/generator";
 import { course, crnSets, expectSets, generate, section } from "@/lib/schedule/swift-fixtures";
 
 describe("ScheduleGeneratorTests", () => {
@@ -59,6 +60,37 @@ describe("ScheduleGeneratorTests", () => {
     expect(crnSets(result)).toEqual(expectSets([["R", "O2"]]));
     const single = generate(courses, undefined, { ...emptyScheduleFilters(), courseCount: 1 });
     expect(single.schedules.map((schedule) => schedule.crns)).toEqual([["R"]]);
+  });
+
+  it("checks each cross-course pair once, including the second word of a mask", () => {
+    const many = Array.from({ length: 33 }, (_, i) => section(`B${i}`, "CS", "2000", [1], i < 32 ? 10 : 12, 13));
+    const conflicts = vi.spyOn(ScheduleSlotMask.prototype, "conflicts");
+    try {
+      const result = generate([
+        course("CS", "2000", many),
+        course("CS", "1000", [section("A", "CS", "1000", [1], 10, 11)]),
+      ]);
+      expect(conflicts.mock.calls.length).toBeLessThanOrEqual(many.length);
+      expect(result.schedules.map((s) => s.crns)).toEqual([["B32", "A"]]);
+    } finally {
+      conflicts.mockRestore();
+    }
+  });
+
+  it("keeps seats, scores and reasons specific to each CRN sharing a meeting pattern", () => {
+    const prefs = { ...emptyPreferences(), preferredInstructors: ["Example"], gaps: "compact" as const };
+    const result = generate([
+      course("CS", "2000", [
+        section("A", "CS", "2000", [1], 10, 11, { seats: 1 }),
+        section("B", "CS", "2000", [1], 10, 11, { seats: 20, instructors: ["Example"] }),
+        section("C", "CS", "2000", [2], 14, 15),
+      ]),
+      course("CS", "1000", [section("D", "CS", "1000", [1], 12, 13)]),
+    ], prefs);
+    expect(result.totalFound).toBe(3);
+    for (const schedule of result.schedules) {
+      expect(schedule).toEqual(GeneratedSchedule.fromSections(schedule.sections, prefs));
+    }
   });
 
   it("realCatalogPlanGenerates", async () => {

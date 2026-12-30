@@ -46,6 +46,7 @@ import {
   rangeContains,
   ruleDisplayLabel,
   ruleTitle,
+  ruleTitleAt,
 } from "@/lib/requirements";
 
 export type AuditStatus = "missing" | "partial" | "planned" | "complete" | "waived";
@@ -352,20 +353,23 @@ export function degreeParagraphs(rule: RequirementRule): string[] {
 
 export function degreeShortName(requirements: ProgramRequirements, id: string): string | null {
   const location = degreeLocation(requirements, id);
-  if (!location) return null;
-  if (location.group.rules.length === 1) {
-    const title = ruleTitle(requirements, id);
+  return location ? shortNameAt(location.section, location.group, location.rule) : null;
+}
+
+function shortNameAt(section: RequirementSection, group: RequirementGroup, rule: RequirementRule): string {
+  if (group.rules.length === 1) {
+    const title = ruleTitleAt(section, group, rule);
     if (title) {
-      if (location.section.isConcentration && location.group.title == null && !degreeNamesCourses(location.rule)) {
-        return `${concentrationName(location.section.title)} concentration`;
+      if (section.isConcentration && group.title == null && !degreeNamesCourses(rule)) {
+        return `${concentrationName(section.title)} concentration`;
       }
       return title;
     }
   }
-  if (degreeNamesCourses(location.rule)) return ruleDisplayLabel(location.rule);
-  if (location.group.title) return location.group.title;
-  if (location.section.isConcentration) return `${concentrationName(location.section.title)} concentration`;
-  return location.section.title;
+  if (degreeNamesCourses(rule)) return ruleDisplayLabel(rule);
+  if (group.title) return group.title;
+  if (section.isConcentration) return `${concentrationName(section.title)} concentration`;
+  return section.title;
 }
 
 export function degreeCountingName(requirements: ProgramRequirements, id: string, course: CourseKey): string | null {
@@ -429,7 +433,7 @@ export function degreeRule(requirements: ProgramRequirements, id: string | null 
   for (const section of requirements.sections) {
     for (const group of section.groups) {
       for (const rule of group.rules) {
-        const names = [degreeShortName(requirements, rule.id), ruleTitle(requirements, rule.id)];
+        const names = [shortNameAt(section, group, rule), ruleTitleAt(section, group, rule)];
         if (names.some((item) => item?.toLowerCase() === wanted)) matches.push(rule);
       }
     }
@@ -541,7 +545,8 @@ class AuditEngine {
   readonly rules: RequirementRule[];
   readonly substitutionsByRule: Map<string, RequirementSubstitution[]>;
   readonly unplaced: RequirementSubstitution[];
-  readonly rulesByName: Map<string, Set<string>>;
+  readonly rulesByName = new Map<string, Set<string>>();
+  readonly rulesByID = new Map<string, RequirementRule>();
   readonly pool = new Map<string, CourseUse>();
   readonly instances = new Map<string, string[]>();
   available = new Set<string>();
@@ -559,14 +564,24 @@ class AuditEngine {
     this.attributes = attributes;
     this.sections = applicableSections(requirements, plan.concentrationID);
     this.rules = this.sections.flatMap((section) => section.groups.flatMap((group) => group.rules));
-    this.rulesByName = new Map();
-    for (const rule of this.rules) {
-      for (const name of [degreeShortName(requirements, rule.id), ruleTitle(requirements, rule.id)]) {
-        if (!name) continue;
-        const key = name.toLowerCase();
-        const set = this.rulesByName.get(key) ?? new Set<string>();
-        set.add(rule.id);
-        this.rulesByName.set(key, set);
+    // Replacements can refer to any rule by ID, but name matching only
+    // considers active sections. Neither lookup needs a full scan per rule.
+    if (plan.substitutions.length) {
+      const active = new Set(this.sections);
+      for (const section of requirements.sections) {
+        for (const group of section.groups) {
+          for (const rule of group.rules) {
+            if (!this.rulesByID.has(rule.id)) this.rulesByID.set(rule.id, rule);
+            if (!active.has(section)) continue;
+            for (const name of [shortNameAt(section, group, rule), ruleTitleAt(section, group, rule)]) {
+              if (!name) continue;
+              const key = name.toLowerCase();
+              const set = this.rulesByName.get(key) ?? new Set<string>();
+              set.add(rule.id);
+              this.rulesByName.set(key, set);
+            }
+          }
+        }
       }
     }
     const ids = new Set(this.rules.map((rule) => rule.id));
@@ -744,9 +759,9 @@ class AuditEngine {
     let anyCourse = false;
     const namedSet = replacement.likeRuleTitle ? this.rulesByName.get(replacement.likeRuleTitle.toLowerCase()) : undefined;
     const named = namedSet && namedSet.size === 1 ? [...namedSet][0] : undefined;
-    const byId = replacement.likeRuleID ? degreeRule(this.requirements, replacement.likeRuleID, null) : null;
+    const byId = replacement.likeRuleID ? this.rulesByID.get(replacement.likeRuleID) : null;
     if (!byId && !named && replacement.likeRuleTitle?.toLowerCase().startsWith("general electives")) anyCourse = true;
-    const like = byId ?? (named ? degreeRule(this.requirements, named, null) : null);
+    const like = byId ?? (named ? this.rulesByID.get(named) : null);
     if (like) {
       if (like.kind.type === "required") options = [like.kind.option, ...options];
       else if (like.kind.type === "choose") {
@@ -1163,7 +1178,7 @@ class AuditEngine {
     if (count == null && use.credits <= 0) return null;
     const counted = new Set((this.used.get(ruleID) ?? []).map((item) => keyId(item.satisfies ?? item.key)));
     for (const option of options) {
-      if (optionCourses(option).some((key) => counted.has(keyId(key)))) continue;
+      if (counted.size && optionCourses(option).some((key) => counted.has(keyId(key)))) continue;
       for (const alternative of option.alternatives) {
         const only = alternative[0];
         if (alternative.length === 1 && only && this.equivalences.areEquivalent(only, use.key)) return only;
@@ -1292,6 +1307,11 @@ class AuditEngine {
   }
 
   private isComplete(alternative: readonly CourseKey[]): boolean {
+    if (alternative.length === 1) {
+      return this.equivalences.groupOf(alternative[0]!).some((key) =>
+        this.instances.get(keyId(key))?.some((id) => this.available.has(id)),
+      );
+    }
     const unique = new Set(alternative.map(keyId));
     return this.assign(alternative).length === unique.size;
   }
@@ -1354,6 +1374,7 @@ class AuditEngine {
   }
 
   private ensureBestMatching(): boolean {
+    if (this.rules.every((rule) => this.isMet(rule.id))) return false;
     const pinned = new Set([...this.used.values()].flatMap((uses) => uses.filter((use) => use.bySubstitution).map((use) => use.id)));
     const free = [...this.pool.keys()].filter((id) => !pinned.has(id)).sort((a, b) => (this.comesFirst(a, b) ? -1 : 1));
     if (free.length === 0 || free.length > CourseBits.capacity) return false;
@@ -1397,11 +1418,8 @@ class AuditEngine {
     const current = currentSpecific * electiveScale + currentElectives;
     const mayImprove = needs.some((need) => !this.isMet(need.ruleID) && canStillMeet(need, all, credits)) || electivesMet(all) > electivesMet(now);
     if (!mayImprove) return false;
-    const order = needs.map((_, position) => position).sort((a, b) => {
-      const left = fillsFor(needs[a]!, all, 400).length;
-      const right = fillsFor(needs[b]!, all, 400).length;
-      return left - right || a - b;
-    });
+    const fillCounts = needs.map((need) => fillsFor(need, all, 400).length);
+    const order = needs.map((_, position) => position).sort((a, b) => fillCounts[a]! - fillCounts[b]! || a - b);
     let best: Map<number, number[]> | null = null;
     let bestScore = current;
     let bestSpecific = currentSpecific;
@@ -1418,8 +1436,8 @@ class AuditEngine {
       if (earlier != null && earlier >= met) return;
       visited.set(key, met);
       let optimistic = met;
-      for (const later of order.slice(depth)) {
-        if (canStillMeet(needs[later]!, available, credits)) optimistic += 1;
+      for (let i = depth; i < order.length; i++) {
+        if (canStillMeet(needs[order[i]!]!, available, credits)) optimistic += 1;
       }
       const electivesAtBest = electivesMet(available);
       if (optimistic * electiveScale + electivesAtBest <= bestScore) return;
@@ -1453,7 +1471,7 @@ class AuditEngine {
     const pinned = (this.used.get(ruleID) ?? []).filter((use) => use.bySubstitution);
     if (kind.type === "required") {
       if (pinned.length > 0) return null;
-      const units = kind.option.alternatives.flatMap((alternative) => this.assignments(alternative, free).map((pairs) => this.unit(pairs, 0, index)));
+      const units = kind.option.alternatives.flatMap((alternative) => this.assignments(alternative, index).map((pairs) => this.unit(pairs, 0, index)));
       units.sort(preferredUnit);
       return { ruleID, amount: { type: "alternative" }, units };
     }
@@ -1461,9 +1479,9 @@ class AuditEngine {
     const counted = new Set(pinned.map((use) => keyId(use.satisfies ?? use.key)));
     const units: Unit[] = [];
     kind.options.forEach((option, number) => {
-      if (optionCourses(option).some((key) => counted.has(keyId(key)))) return;
+      if (counted.size && optionCourses(option).some((key) => counted.has(keyId(key)))) return;
       for (const alternative of option.alternatives) {
-        for (const pairs of this.assignments(alternative, free)) units.push(this.unit(pairs, number, index));
+        for (const pairs of this.assignments(alternative, index)) units.push(this.unit(pairs, number, index));
       }
     });
     if (kind.ranges.length > 0 || anyCourse) {
@@ -1494,8 +1512,7 @@ class AuditEngine {
     return { ruleID, amount, units };
   }
 
-  private assignments(alternative: readonly CourseKey[], free: readonly string[]): { named: CourseKey; taken: string }[][] {
-    const freeSet = new Set(free);
+  private assignments(alternative: readonly CourseKey[], index: ReadonlyMap<string, number>): { named: CourseKey; taken: string }[][] {
     const seen = new Set<string>();
     const named = alternative.filter((key) => {
       const id = keyId(key);
@@ -1516,7 +1533,7 @@ class AuditEngine {
       const candidates = [
         ...(this.instances.get(keyId(key)) ?? []),
         ...this.equivalentsSorted(key).flatMap((equivalent) => this.instances.get(keyId(equivalent)) ?? []),
-      ].filter((id) => freeSet.has(id) && !claimed.has(id));
+      ].filter((id) => index.has(id) && !claimed.has(id));
       for (const id of candidates) {
         current.push({ named: key, taken: id });
         claimed.add(id);

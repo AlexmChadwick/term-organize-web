@@ -13,7 +13,9 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "bench": "vite-node --config vitest.config.ts scripts/catalog-perf.ts",
+    "check:bundles": "node scripts/check-client-size.mjs"
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.4.1",
@@ -53,6 +55,7 @@
     "eslint-config-next": "^15.5.27",
     "tailwindcss": "^4",
     "typescript": "^5",
+    "vite-node": "^3.2.4",
     "vitest": "^3.2.7"
   }
 }

@@ -29,6 +29,11 @@ import {
 } from "./models";
 import { normalizeSearch, searchWords } from "./search";
 
+// Reuse locale rules across comparisons, especially for the instructor list.
+const byNumber = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const byRoom = new Intl.Collator(undefined, { numeric: true });
+const byName = new Intl.Collator(undefined, { sensitivity: "base" });
+
 export interface CourseStats {
   sectionCount: number;
   openSectionCount: number;
@@ -71,7 +76,7 @@ export function makeStats(list: CourseSection[]): CourseStats {
   const st = emptyStats();
   const campuses = new Set<string>();
   const types = new Set<string>();
-  const names: string[] = [];
+  const names = new Set<string>();
   for (const s of list) {
     st.sectionCount++;
     if (sectionIsOpen(s)) st.openSectionCount++;
@@ -87,12 +92,12 @@ export function makeStats(list: CourseSection[]): CourseStats {
     const instructors = [...(s.instructors ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary));
     for (const i of instructors) {
       const name = instructorDisplayName(i.name);
-      if (!names.includes(name)) names.push(name);
+      names.add(name);
     }
   }
   st.campuses = [...campuses];
   st.classTypes = [...types];
-  st.instructorNames = names;
+  st.instructorNames = [...names];
   return st;
 }
 
@@ -137,8 +142,7 @@ export interface SearchDocument {
   titleNormalized: string;
   titleWords: string[];
   subjectWords: string[];
-  instructorWords: string[];
-  instructorNames: string[];
+  instructors: { name: string; words: string[] }[];
   descriptionWords: Set<string>;
   topicWords: string[];
   nupathShorts: Set<string>;
@@ -146,18 +150,17 @@ export interface SearchDocument {
   numeric: number;
 }
 
-function makeDocument(course: Course, subjectName: string, stats: CourseStats | undefined, sections: CourseSection[]): SearchDocument {
+function makeDocument(course: Course, subjectWords: string[], stats: CourseStats, sections: CourseSection[], names: Map<string, string[]>): SearchDocument {
   const titles = course.specialTopics ? [...new Set(sections.map((s) => s.title))] : [];
-  const names = stats?.instructorNames ?? [];
+  const titleNormalized = normalizeSearch(course.title);
   return {
     key: courseKeyOf(course),
     subjectLower: course.subject.toLowerCase(),
     numberLower: course.number.toLowerCase(),
-    titleNormalized: normalizeSearch(course.title),
-    titleWords: searchWords(course.title),
-    subjectWords: searchWords(subjectName),
-    instructorNames: names,
-    instructorWords: names.flatMap(searchWords),
+    titleNormalized,
+    titleWords: titleNormalized ? titleNormalized.split(" ") : [],
+    subjectWords,
+    instructors: stats.instructorNames.map((name) => ({ name, words: names.get(name) ?? searchWords(name) })),
     descriptionWords: new Set(searchWords(course.description).filter((w) => w.length >= 3)),
     topicWords: titles.flatMap(searchWords),
     nupathShorts: new Set(nupathsFromAttributes(course.attributes).map((p) => p.short.toLowerCase())),
@@ -174,7 +177,7 @@ export function sortedSections(list: CourseSection[]): CourseSection[] {
     const bo = TYPE_ORDER[b.classType] ?? 9;
     if (ao !== bo) return ao - bo;
     if (a.classType !== b.classType) return a.classType < b.classType ? -1 : 1;
-    return a.sectionNumber.localeCompare(b.sectionNumber, undefined, { numeric: true, sensitivity: "base" });
+    return byNumber.compare(a.sectionNumber, b.sectionNumber);
   });
 }
 
@@ -208,6 +211,8 @@ export class CatalogIndex {
   readonly instructors: InstructorSummary[];
   readonly buildings: BuildingSummary[];
   readonly documents: SearchDocument[];
+  readonly documentsBySubject = new Map<string, SearchDocument[]>();
+  readonly instructorWords = new Map<string, string[]>();
   readonly subjectCodes: Set<string>;
 
   private constructor(parts: {
@@ -334,24 +339,33 @@ export class CatalogIndex {
         code,
         name: buildingNames.get(code)?.name ?? code,
         campusCode: buildingNames.get(code)?.campus,
-        rooms: list.sort((a, b) => a.room.localeCompare(b.room, undefined, { numeric: true })),
+        rooms: list.sort((a, b) => byRoom.compare(a.room, b.room)),
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-    const documents = catalog.courses.map((course) =>
-      makeDocument(course, index.subjectsByCode.get(course.subject)?.name ?? "", index.stats(courseKeyOf(course)), index.sectionsOf(courseKeyOf(course))),
-    );
+      .sort((a, b) => byName.compare(a.name, b.name));
+    for (const { displayName } of instructors) index.instructorWords.set(displayName, searchWords(displayName));
+    const subjects = new Map(catalog.subjects.map(({ code, name }) => [code, searchWords(name)]));
+    for (const course of catalog.courses) {
+      const doc = makeDocument(course, subjects.get(course.subject) ?? [], index.stats(course), index.sectionsOf(course), index.instructorWords);
+      index.documents.push(doc);
+      const group = index.documentsBySubject.get(doc.subjectLower) ?? [];
+      group.push(doc);
+      index.documentsBySubject.set(doc.subjectLower, group);
+    }
     const campusNames = [...campusCounts.entries()]
       .sort((a, b) => b[1] - a[1])
       .map(([name]) => name)
       .filter((name) => !name.toLowerCase().includes("no campus"));
     const classTypes = [...typeCounts.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
-    return Object.assign(index, { campusNames, classTypes, activeSubjects: active, instructors, buildings, documents });
+    return Object.assign(index, { campusNames, classTypes, activeSubjects: active, instructors, buildings });
   }
 
   replaceCourse(key: CourseKey, course: Course | null, sections: CourseSection[]): CatalogIndex {
-    const catalog: TermCatalog = structuredClone(this.catalog);
-    catalog.sections = catalog.sections.filter((s) => !sameKey(sectionKey(s), key));
-    catalog.sections.push(...sections);
+    // build() takes the deep snapshot after the replacement.
+    const catalog = {
+      ...this.catalog,
+      courses: [...this.catalog.courses],
+      sections: [...this.catalog.sections.filter((s) => !sameKey(s, key)), ...sections],
+    };
     if (course) {
       const i = catalog.courses.findIndex((c) => sameKey(courseKeyOf(c), key));
       if (i >= 0) catalog.courses[i] = course;
@@ -366,6 +380,7 @@ export class CatalogIndex {
 
 function makeInstructors(sections: CourseSection[]): InstructorSummary[] {
   const entries = new Map<string, InstructorSummary>();
+  const seen = new Map<string, Set<string>>();
   for (const s of sections) {
     for (const i of s.instructors ?? []) {
       const existing = entries.get(i.name) ?? {
@@ -376,14 +391,20 @@ function makeInstructors(sections: CourseSection[]): InstructorSummary[] {
         courseKeys: [],
       };
       existing.crns.push(s.crn);
-      if (!existing.courseKeys.some((k) => sameKey(k, sectionKey(s)))) existing.courseKeys.push(sectionKey(s));
+      const courses = seen.get(i.name) ?? new Set<string>();
+      const id = keyId(s);
+      if (!courses.has(id)) {
+        courses.add(id);
+        existing.courseKeys.push(sectionKey(s));
+        seen.set(i.name, courses);
+      }
       if (!existing.email && i.email) existing.email = i.email;
       entries.set(i.name, existing);
     }
   }
   return [...entries.values()]
     .map((e) => ({ ...e, courseKeys: [...e.courseKeys].sort(compareCourseKeys) }))
-    .sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" }));
+    .sort((a, b) => byName.compare(a.displayName, b.displayName));
 }
 
 export function popularSubjects(index: CatalogIndex, limit = 8): Subject[] {

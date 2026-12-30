@@ -21,6 +21,7 @@ import {
   meetingOverlaps,
   parseCourseKey,
   rangeLabel,
+  sectionIsFull,
   sameKey,
   waitlistLabel,
   weeklyMeetings,
@@ -28,13 +29,7 @@ import {
 import type { BlockedTime } from "@/lib/preferences";
 import { blockedTimeIsValid } from "@/lib/preferences";
 import type { DegreePlan } from "@/lib/requirements";
-import {
-  applyRelaxation,
-  makeCoursesOptional,
-  type GeneratedSchedule,
-  type ScheduleRelaxation,
-} from "@/lib/schedule/generator";
-import { sectionIsFull } from "@/lib/schedule/preference-rules";
+import type { GeneratedSchedule } from "@/lib/schedule/generator";
 import { canPlacePlanCourse } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
@@ -143,37 +138,49 @@ export class ResolvedPlan {
   constructor(plan: SchedulePlan, index: CatalogIndex | null) {
     this.plan = plan;
     this.hasCatalog = index != null;
+    const pins = new Map<string, Set<string>>();
+    const unpinned = new Map<string, number>();
+    for (const { key, pinnedCRN } of plan.courses) {
+      const id = keyId(key);
+      if (pinnedCRN) {
+        const crns = pins.get(id) ?? new Set<string>();
+        crns.add(pinnedCRN);
+        pins.set(id, crns);
+      } else {
+        unpinned.set(id, (unpinned.get(id) ?? 0) + 1);
+      }
+    }
     const bySection = new Map<string, CourseSection>();
+    const byCourse = new Map<string, CourseSection[]>();
     if (index) {
       for (const crn of plan.selectedCRNs) {
         const section = index.sectionByCRN(crn);
-        if (section) bySection.set(crn, section);
+        if (!section) continue;
+        bySection.set(crn, section);
+        const id = keyId(section);
+        if (pins.get(id)?.has(crn)) continue;
+        const list = byCourse.get(id) ?? [];
+        list.push(section);
+        byCourse.set(id, list);
       }
     }
     const claimed = new Set<string>();
     const entries: ResolvedEntry[] = [];
     for (const planCourse of plan.courses) {
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const siblingPins = new Set(
-        plan.courses.flatMap((course) => (course !== planCourse && course.pinnedCRN && sameKey(course.key, planCourse.key) ? [course.pinnedCRN] : [])),
-      );
-      const selected = plan.selectedCRNs.flatMap((crn) => {
-        const section = bySection.get(crn);
-        if (!section || !sameKey({ subject: section.subject, number: section.number }, planCourse.key)) return [];
-        if (planCourse.pinnedCRN) {
-          if (crn !== planCourse.pinnedCRN) return [];
-        } else if (siblingPins.has(crn) || claimed.has(crn)) {
-          return [];
-        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key))) {
-          return [];
-        }
-        claimed.add(crn);
-        return [section];
-      });
-      if (planCourse.pinnedCRN && !claimed.has(planCourse.pinnedCRN)) {
+      const id = keyId(planCourse.key);
+      const selected: CourseSection[] = [];
+      if (planCourse.pinnedCRN) {
         const section = bySection.get(planCourse.pinnedCRN);
-        if (section) {
-          claimed.add(planCourse.pinnedCRN);
+        if (section && (!claimed.has(section.crn) || sameKey(section, planCourse.key))) {
+          claimed.add(section.crn);
+          selected.push(section);
+        }
+      } else if (unpinned.get(id) === 1) {
+        // More than one unpinned copy leaves the selected CRNs ambiguous.
+        for (const section of byCourse.get(id) ?? []) {
+          if (claimed.has(section.crn)) continue;
+          claimed.add(section.crn);
           selected.push(section);
         }
       }
@@ -384,16 +391,6 @@ export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan): Sc
     ...plan,
     selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn)),
   };
-}
-
-/** Applies one "no schedules fit" suggestion to the plan's courses, filters, or preferences. */
-export function applyPlanEdit(relaxation: ScheduleRelaxation, plan: SchedulePlan): void {
-  applyRelaxation(relaxation, plan);
-}
-
-/** Makes courses optional, so they are only added to a schedule when they fit. */
-export function makePlanCoursesOptional(keys: readonly CourseKey[], plan: SchedulePlan): void {
-  makeCoursesOptional(keys, plan.courses);
 }
 
 /** How a blocked time reads in a list. */

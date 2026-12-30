@@ -25,7 +25,7 @@ import {
 import type { CourseKey, Requisite } from "@/lib/models";
 import { keyId, offeringTermLabel, parseCourseKey } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 
 export interface CatalogEntry {
   key: CourseKey;
@@ -263,29 +263,24 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Pr
   });
 }
 
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function currentGeneration() {
+  return generation;
+}
+
 /** The degree plan's catalog facts. A null request reads whatever is already cached. */
 export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsSnapshot {
-  const signature = request ? factsSignature(request) : "";
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const onChange = () => setTick((value) => value + 1);
-    listeners.add(onChange);
-    return () => {
-      listeners.delete(onChange);
-    };
-  }, []);
+  const signature = useMemo(() => request ? factsSignature(request) : "", [request]);
+  // Cache writes already notify subscribers. A fresh cache hit needs no render.
+  const tick = useSyncExternalStore(subscribe, currentGeneration, currentGeneration);
   useEffect(() => {
     if (!request || !signature) return;
-    let cancel = false;
-    const timer = window.setTimeout(() => {
-      void loadCourseFacts(request).finally(() => {
-        if (!cancel) setTick((value) => value + 1);
-      });
-    }, 250);
-    return () => {
-      cancel = true;
-      window.clearTimeout(timer);
-    };
+    const timer = window.setTimeout(() => { void loadCourseFacts(request); }, 250);
+    return () => window.clearTimeout(timer);
     // The signature is the request. A new object with the same courses does not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);

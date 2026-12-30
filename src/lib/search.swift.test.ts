@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "./catalog-index";
 import { loadBundledCatalog } from "./catalog-store";
 import {
@@ -16,7 +16,7 @@ import {
   type SearchFilters,
   type TermCatalog,
 } from "./models";
-import { searchCatalog } from "./search";
+import { editDistance, normalizeSearch, searchCatalog } from "./search";
 
 let index: CatalogIndex;
 
@@ -199,3 +199,46 @@ function tinyCatalog(courses: Course[]): TermCatalog {
     campuses: [],
   };
 }
+
+describe("search work per query", () => {
+  it("looks up only matching courses for a code prefix", () => {
+    const lookup = vi.spyOn(index, "course");
+    try {
+      const response = searchCatalog(index, "cs 30", emptySearchFilters(), "relevance");
+      expect(response.results.length).toBeGreaterThan(0);
+      expect(lookup.mock.calls.length).toBeLessThanOrEqual(response.results.length);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it("reuses stats when every section qualifies and recounts a filtered subset", () => {
+    const catalog = tinyCatalog([listed({ subject: "CS", number: "1000", title: "Test" })]);
+    const section = catalog.sections[0]!;
+    catalog.sections.push({ ...section, crn: "99999", campus: "Other" });
+    const tiny = CatalogIndex.build(catalog);
+    const both = searchCatalog(tiny, "", { ...emptySearchFilters(), campuses: ["Boston", "Other"] }, "title");
+    expect(both.results[0]?.stats).toBe(tiny.stats(section));
+    const one = searchCatalog(tiny, "cs", { ...emptySearchFilters(), campuses: ["Boston"] }, "relevance");
+    expect(one.results[0]?.stats.sectionCount).toBe(1);
+    expect(tiny.stats(section).sectionCount).toBe(2);
+  });
+
+  it("retains accent folding, punctuation and bounded typo matches", () => {
+    expect(normalizeSearch("  CÁFÉ&Art... &  音楽")).toBe("cafe and art and 音楽");
+    for (const [a, b, distance] of [
+      ["algoritms", "algorithms", 1],
+      ["course", "curse", 1],
+      ["program", "progra", 1],
+      ["calculus", "claculus", 2],
+      ["circuit", "circuits", 1],
+      ["xxab", "abyy", 4],
+    ] as const) {
+      for (const limit of [0, 1, 2]) {
+        const actual = editDistance(a, b, limit);
+        if (distance <= limit) expect(actual).toBe(distance);
+        else expect(actual).toBeGreaterThan(limit);
+      }
+    }
+  });
+});

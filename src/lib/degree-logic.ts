@@ -165,21 +165,47 @@ export function prerequisiteStatus(
   equivalences = CourseEquivalences.none(),
   crn?: string | null,
 ): PrerequisiteStatus {
-  const taken = coursesBefore(plan, termIndex);
   const counting = planEquivalences(plan, equivalences);
+  return checkPrerequisite(key, crn, counting.expanding(coursesBefore(plan, termIndex)), catalog, lookup);
+}
+
+/** Each semester sees completed courses and earlier terms, never its peers. */
+export function planPrerequisites(
+  plan: DegreePlan,
+  catalog: CatalogIndex | null,
+  lookup?: (key: CourseKey, crn?: string | null) => Requisite | null | undefined,
+  equivalences = CourseEquivalences.none(),
+): Map<string, PrerequisiteStatus> {
+  const counting = planEquivalences(plan, equivalences);
+  const covered = counting.expanding(coursesBefore(plan, 0));
+  const statuses = new Map<string, PrerequisiteStatus>();
+  for (const term of plan.terms) {
+    for (const row of term.courses) {
+      if (row.key) statuses.set(row.id, checkPrerequisite(row.key, row.crn, covered, catalog, lookup));
+    }
+    for (const { key } of term.courses) {
+      if (!key || covered.has(keyId(key))) continue;
+      for (const equivalent of counting.groupOf(key)) covered.add(keyId(equivalent));
+    }
+  }
+  return statuses;
+}
+
+function checkPrerequisite(
+  key: CourseKey,
+  crn: string | null | undefined,
+  covered: Set<string>,
+  catalog: CatalogIndex | null,
+  lookup?: (key: CourseKey, crn?: string | null) => Requisite | null | undefined,
+): PrerequisiteStatus {
+  const section = crn ? catalog?.sectionByCRN(crn) : null;
   const listed = catalog?.course(key);
-  if (crn && catalog) {
-    const section = catalog.sectionByCRN(crn);
-    if (section && section.prereqs !== undefined) return statusOf(section.prereqs, taken, counting);
-  }
-  if (listed?.detailsLoaded) {
-    return statusOf(listed.prereqs, taken, counting);
-  }
-  if (lookup) {
-    const known = lookup(key, crn);
-    if (known !== undefined) return statusOf(known, taken, counting);
-  }
-  return { kind: "unknown" };
+  const requisite = section?.prereqs !== undefined
+    ? section.prereqs
+    : listed?.detailsLoaded ? listed.prereqs ?? null : lookup?.(key, crn);
+  if (requisite === undefined) return { kind: "unknown" };
+  const missing = requisite && unmet(requisite, covered);
+  return missing ? { kind: "missing", text: missing } : { kind: "met" };
 }
 
 export function statusOf(requisite: Requisite | null | undefined, taken: Set<string>, equivalences = CourseEquivalences.none()): PrerequisiteStatus {
@@ -193,33 +219,84 @@ export function planCourseRows(plan: DegreePlan): DegreePlanCourse[] {
   return [...plan.completed, ...plan.terms.flatMap((term) => term.courses)];
 }
 
-/**
- * Course numbers that do not count separately.
- * A pair warns when it has no CRN, or the same CRN, and neither title contains “topic”.
- * Different manual CRNs, or a title containing “topic”, do not warn. Every row still counts.
- */
-export function duplicateKeys(plan: DegreePlan): Set<string> {
-  const rows = planCourseRows(plan).filter((course): course is DegreePlanCourse & { key: CourseKey } => course.key != null);
-  const warned = new Set<string>();
-  for (let index = 0; index < rows.length; index += 1) {
-    for (let earlier = 0; earlier < index; earlier += 1) {
-      const left = rows[index]!;
-      const right = rows[earlier]!;
-      if (!sameKey(left.key, right.key) || entriesCountSeparately(left, right)) continue;
-      warned.add(keyId(left.key));
+/** The pairwise entriesCountSeparately rules, grouped by course number. */
+function hasDuplicate(rows: DegreePlanCourse[]): boolean {
+  if (rows.length < 2) return false;
+  const pins = new Set<string>();
+  const titles = new Set<string>();
+  const unpinned: DegreePlanCourse[] = [];
+  for (const row of rows) {
+    if (!row.crn) {
+      unpinned.push(row);
+      continue;
     }
+    if (pins.has(row.crn)) return true;
+    pins.add(row.crn);
+    const title = normalizeTitle(row.title);
+    if (!title.includes("topic")) titles.add(title);
   }
-  return warned;
+  // Two distinct pins always count separately. Every other pair uses
+  // credits and titles, with a blank title matching any non-topic title.
+  if (unpinned.length && rows.some((row) => row.credits <= 0)) return true;
+  for (const row of unpinned) {
+    const title = normalizeTitle(row.title);
+    if (title.includes("topic")) continue;
+    if (titles.has(title) || titles.has("") || (!title && titles.size > 0)) return true;
+    titles.add(title);
+  }
+  return false;
+}
+
+/** Collect copy numbers and warning locations once for the entire editor. */
+export function planRowIndex(plan: DegreePlan) {
+  const groups = new Map<string, DegreePlanCourse[]>();
+  const labels = new Map<string, string>();
+  const unkeyedCounts = new Map<string, number>();
+  const duplicates = new Set<string>();
+  const locations = new Map<string, DegreePlanTerm | null>();
+  const terms = new Map<string, Map<DegreePlanTerm | null, number>>();
+  function add(row: DegreePlanCourse, term: DegreePlanTerm | null) {
+    if (!row.key) {
+      const count = (unkeyedCounts.get(row.label) ?? 0) + 1;
+      unkeyedCounts.set(row.label, count);
+      labels.set(row.id, count === 1 ? row.label : `${row.label} (${count})`);
+      return;
+    }
+    const id = keyId(row.key);
+    const rows = groups.get(id) ?? [];
+    rows.push(row);
+    groups.set(id, rows);
+    labels.set(row.id, rows.length === 1 ? id : `${id} (${rows.length})`);
+    locations.set(row.id, term);
+    const counts = terms.get(id) ?? new Map<DegreePlanTerm | null, number>();
+    counts.set(term, (counts.get(term) ?? 0) + 1);
+    terms.set(id, counts);
+  }
+  for (const row of plan.completed) add(row, null);
+  for (const term of plan.terms) for (const row of term.courses) add(row, term);
+  for (const [id, rows] of groups) if (hasDuplicate(rows)) duplicates.add(id);
+
+  function note(row: DegreePlanCourse, termName?: string): string | null {
+    if (!row.key || !duplicates.has(keyId(row.key))) return null;
+    const counts = terms.get(keyId(row.key))!;
+    const own = locations.get(row.id);
+    const named = (term: DegreePlanTerm) => `${PLAN_SEASON_SHORT[term.season]} ${term.year}`;
+    if (own && counts.has(null)) return "Already in your completed courses. Each copy still counts.";
+    if (own && counts.get(own)! > 1) return `Listed more than once in ${termName ?? named(own)}. Each copy still counts.`;
+    const others = [...counts.keys()].flatMap((term) => term && term !== own ? [named(term)] : []);
+    if (others.length) return `Also planned in ${others.join(", ")}. Each copy still counts.`;
+    return "Listed more than once in completed courses. Each copy still counts.";
+  }
+  return { duplicates, labels, note };
+}
+
+export function duplicateKeys(plan: DegreePlan): Set<string> {
+  return planRowIndex(plan).duplicates;
 }
 
 /** Number repeated course codes and unkeyed labels in plan order, starting with the second copy. */
 export function courseCopyLabel(plan: DegreePlan, course: DegreePlanCourse): string {
-  const label = course.key ? keyId(course.key) : course.label;
-  const copies = planCourseRows(plan).filter((item) => course.key
-    ? item.key && sameKey(item.key, course.key)
-    : !item.key && item.label === label);
-  const index = copies.findIndex((item) => item.id === course.id);
-  return index > 0 ? `${label} (${index + 1})` : label;
+  return planRowIndex(plan).labels.get(course.id) ?? (course.key ? keyId(course.key) : course.label);
 }
 
 /** Plan header. `count` is the number of course numbers that appear more than once. */
@@ -240,22 +317,7 @@ export function duplicateAddNote(term: string): string {
  * `termName` names the semester a planned row sits in (e.g. "Fall 2026").
  */
 export function duplicateRowNote(plan: DegreePlan, course: DegreePlanCourse, termName?: string): string | null {
-  if (!course.key || !duplicateKeys(plan).has(keyId(course.key))) return null;
-  const key = course.key;
-  const named = (term: DegreePlanTerm) => `${PLAN_SEASON_SHORT[term.season]} ${term.year}`;
-  const holds = (courses: readonly DegreePlanCourse[]) => courses.some((item) => item.id !== course.id && item.key != null && sameKey(item.key, key));
-  if (plan.completed.some((item) => item.id === course.id)) {
-    const planned = plan.terms.filter((term) => holds(term.courses));
-    return planned.length > 0
-      ? `Also planned in ${planned.map(named).join(", ")}. Each copy still counts.`
-      : "Listed more than once in completed courses. Each copy still counts.";
-  }
-  if (holds(plan.completed)) return "Already in your completed courses. Each copy still counts.";
-  const ownTerm = plan.terms.find((term) => term.courses.some((item) => item.id === course.id));
-  if (ownTerm && holds(ownTerm.courses)) return `Listed more than once in ${termName ?? named(ownTerm)}. Each copy still counts.`;
-  const others = plan.terms.filter((term) => term !== ownTerm && holds(term.courses));
-  if (others.length > 0) return `Also planned in ${others.map(named).join(", ")}. Each copy still counts.`;
-  return null;
+  return planRowIndex(plan).note(course, termName);
 }
 
 /** Removes exactly one row by id, leaving sibling copies of the same course number in place. */

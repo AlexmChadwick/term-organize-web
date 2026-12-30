@@ -569,6 +569,14 @@ export function sectionIsOpen(s: CourseSection): boolean {
   return openSeats(s) > 0;
 }
 
+/**
+ * A section with a seat limit and no seats left. Sections listed without any limit
+ * (independent study) are never full.
+ */
+export function sectionIsFull(section: CourseSection): boolean {
+  return section.seatCapacity > 0 && openSeats(section) <= 0;
+}
+
 export function sectionHasWaitlist(s: CourseSection): boolean {
   return (s.waitlistCount ?? 0) > 0;
 }

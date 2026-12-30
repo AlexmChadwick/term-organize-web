@@ -15,6 +15,8 @@ import {
 import { analyzeEmptyResult, explainGeneration, type ScheduleNoResults } from "@/lib/schedule/no-results";
 import type { GenerateRequest, GenerateResponse } from "@/lib/schedule/generator.worker";
 
+export { courseInputsFor } from "@/lib/schedule/generator";
+
 export interface GenerateOutcome {
   result: ScheduleGenerationResult;
   empty: ScheduleNoResults | null;

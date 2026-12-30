@@ -5,37 +5,36 @@ import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
-import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
-import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
+import type { CatalogIndex } from "@/lib/catalog-index";
+import { planTermMatches, scheduleSuggestions, type AutofillSuggestion } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
+import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, emptySearchFilters, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
-import { generateOffThread } from "@/lib/schedule/generate-client";
-import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
+import type { ScheduleGenerationResult, ScheduleNoResults, ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
-import { newId } from "@/lib/user";
+import { newId, type PlanCourse } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
+
+const EmptyGeneration = dynamic(() => import("@/components/empty-generation"));
 
 export default function SchedulePage() {
   const app = useApp();
   const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode, catalogStatus, catalogDetail, catalogError } = app;
-  const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
   const [message, setMessage] = useState<string | null>(null);
   const [emptyHelp, setEmptyHelp] = useState<ScheduleNoResults | null>(null);
-  const [wish, setWish] = useState("");
-  const [results, setResults] = useState<ScheduleGenerationResult | null>(null);
-  const [picked, setPicked] = useState(0);
+  const [results, setResults] = useState<(ScheduleGenerationResult & { generation: number }) | null>(null);
   const [generating, setGenerating] = useState(false);
   const generation = useRef(0);
   const active = plan;
@@ -52,10 +51,18 @@ export default function SchedulePage() {
     });
   }, [index, user.degreePlans, user.plans, active]);
 
-  const hits = useMemo(() => {
-    if (!index || query.trim().length < 2) return [];
-    return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
-  }, [index, query]);
+  const courses = active?.courses;
+  const survey = useMemo(() => schedulePreferencesContext({ courses: courses ?? [] }, index), [courses, index]);
+  const selection = useMemo(() => {
+    const pins = new Map<string, PlanCourse>();
+    const byCourse = new Map<string, PlanCourse>();
+    for (const course of courses ?? []) {
+      if (course.pinnedCRN && !pins.has(course.pinnedCRN)) pins.set(course.pinnedCRN, course);
+      const id = keyId(course.key);
+      if (!byCourse.has(id) || (byCourse.get(id)?.pinnedCRN && !course.pinnedCRN)) byCourse.set(id, course);
+    }
+    return { pins, byCourse, selected: new Set(active?.selectedCRNs) };
+  }, [courses, active?.selectedCRNs]);
 
   const selected = useMemo(() => {
     if (!index || !active) return [] as CourseSection[];
@@ -85,11 +92,8 @@ export default function SchedulePage() {
   }
 
   function colorFor(section: CourseSection) {
-    const course =
-      active?.courses.find((item) => item.pinnedCRN === section.crn) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number);
-    return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
+    const course = selection.pins.get(section.crn) ?? selection.byCourse.get(keyId(section));
+    return course?.colorIndex ?? courseColorIndex(keyId(section));
   }
 
   function add(key: CourseKey, pinnedCRN?: string | null) {
@@ -104,36 +108,39 @@ export default function SchedulePage() {
           }
         : undefined;
     updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
-    setQuery("");
   }
 
-  function run() {
+  async function run() {
     if (!index || generating) return;
     const target = ensureManualPins(current(), (crn) => index.sectionByCRN(crn));
     if (target !== current()) updatePlan(target.id, () => target);
-    const inputs = courseInputsFor(target.courses, {
-      course: (key) => index.course(key) ?? null,
-      sectionsFor: (key) => index.sectionsOf(key),
-      sectionByCrn: (crn) => index.sectionByCRN(crn),
-    });
     const id = ++generation.current;
     setGenerating(true);
     setMessage("Generating schedules…");
     setEmptyHelp(null);
-    void generateOffThread({
-      courses: inputs,
-      filters: target.filters,
-      preferences: target.preferences ?? emptyPreferences(),
-      sort,
-      termLabel: termName(index.catalog.term),
-    }).then((outcome) => {
+    try {
+      const { courseInputsFor, generateOffThread } = await import("@/lib/schedule/generate-client");
+      const inputs = courseInputsFor(target.courses, {
+        course: (key) => index.course(key) ?? null,
+        sectionsFor: (key) => index.sectionsOf(key),
+        sectionByCrn: (crn) => index.sectionByCRN(crn),
+      });
+      const outcome = await generateOffThread({
+        courses: inputs,
+        filters: target.filters,
+        preferences: target.preferences ?? emptyPreferences(),
+        sort,
+        termLabel: termName(index.catalog.term),
+      });
       if (id !== generation.current) return;
-      setResults(outcome.result);
-      setPicked(0);
+      setResults({ ...outcome.result, generation: id });
       setEmptyHelp(outcome.empty);
       setMessage(outcome.message);
-      setGenerating(false);
-    });
+    } catch {
+      if (id === generation.current) setMessage("Could not generate schedules. Please try again.");
+    } finally {
+      if (id === generation.current) setGenerating(false);
+    }
   }
 
   if (!index) {
@@ -249,34 +256,16 @@ export default function SchedulePage() {
                 }}
               />
             </label>
-            <label className="label mt-3">
-              Add a course
-              <TextInput value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS 3000 or fundies" />
-            </label>
-            {hits.length ? (
-              <ul className="mt-2 grid gap-1 text-sm">
-                {hits.map((hit) => (
-                  <li key={hit.id}>
-                    <button className="w-full rounded-xl px-2 py-1 text-left hover:bg-surface-2" type="button" onClick={() => add({ subject: hit.course.subject, number: hit.course.number })}>
-                      {hit.course.subject} {hit.course.number} · {hit.course.title}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {suggestions[0] ? (
-              <button
-                className="btn soft mt-3 w-full"
-                type="button"
-                onClick={() => {
-                  const target = current();
-                  suggestions[0]!.courses.forEach((key, index) => add(key, suggestions[0]!.crns?.[index]));
-                  updatePlan(target.id, (item) => item);
-                }}
-              >
-                Autofill {suggestions[0].title}
-              </button>
-            ) : null}
+            <CoursePicker
+              index={index}
+              suggestion={suggestions[0]}
+              onAdd={add}
+              onAutofill={(suggestion) => {
+                const target = current();
+                suggestion.courses.forEach((key, i) => add(key, suggestion.crns?.[i]));
+                updatePlan(target.id, (item) => item);
+              }}
+            />
           </section>
 
           <section className="card p-4">
@@ -286,7 +275,8 @@ export default function SchedulePage() {
               {(active?.courses ?? []).map((course, courseIndex) => {
                 const listed = index.course(course.key);
                 const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+                const chosen = sections.find((section) => section.crn === course.pinnedCRN)
+                  ?? sections.find((section) => selection.selected.has(section.crn) && !selection.pins.has(section.crn));
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
@@ -433,22 +423,12 @@ export default function SchedulePage() {
 
           <section className="card grid gap-3 p-4">
             <h2 className="font-semibold">Generate</h2>
-            <label className="label">
-              Describe the week
-              <TextArea value={wish} onChange={(event) => setWish(event.target.value)} placeholder="No classes before 10am, Fridays off, lunch break, prefer afternoons" />
-            </label>
-            <Button
-              variant="soft"
-              type="button"
-              onClick={() => {
-                const target = current();
-                const read = interpretPreferences(wish, target.preferences ?? emptyPreferences());
-                updatePlan(target.id, (item) => ({ ...item, preferences: read.preferences }));
-                setMessage(read.summary.join(" · "));
-              }}
-            >
-              Read that into preferences
-            </Button>
+            <WeekDescription onRead={(wish) => {
+              const target = current();
+              const read = interpretPreferences(wish, target.preferences ?? emptyPreferences());
+              updatePlan(target.id, (item) => ({ ...item, preferences: read.preferences }));
+              setMessage(read.summary.join(" · "));
+            }} />
             <div className="flex flex-wrap gap-1">
               {TIME_BANDS.map((band) => (
                 <button key={band} className="chip" type="button" onClick={() => cycleBand(current().id, band)}>
@@ -574,7 +554,7 @@ export default function SchedulePage() {
             </div>
             <ScheduleSurveyExtras
               prefs={prefs}
-              credits={schedulePreferencesContext(active ?? { courses: [] }, index)}
+              credits={survey}
               onChange={(preferences) => updatePlan(current().id, (item) => ({ ...item, preferences }))}
             />
             <label className="label flex-row items-center gap-2">
@@ -590,10 +570,8 @@ export default function SchedulePage() {
             ) : null}
             {results && results.schedules.length ? (
               <ScheduleOption
-                schedule={results.schedules[Math.min(picked, results.schedules.length - 1)]!}
-                rank={Math.min(picked, results.schedules.length - 1)}
-                total={results.schedules.length}
-                onPick={setPicked}
+                key={results.generation}
+                schedules={results.schedules}
                 onUse={(crns) => updatePlan(current().id, (item) => applyGeneratedCRNs(item, crns, (crn) => index.sectionByCRN(crn)))}
               />
             ) : null}
@@ -631,19 +609,68 @@ export default function SchedulePage() {
   }
 }
 
-function ScheduleOption({
-  schedule,
-  rank,
-  total,
-  onPick,
-  onUse,
-}: {
-  schedule: ScheduleGenerationResult["schedules"][number];
-  rank: number;
-  total: number;
-  onPick: (index: number) => void;
+function CoursePicker({ index, suggestion, onAdd, onAutofill }: {
+  index: CatalogIndex;
+  suggestion?: AutofillSuggestion;
+  onAdd: (key: CourseKey) => void;
+  onAutofill: (suggestion: AutofillSuggestion) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const hits = useMemo(() => query.trim().length < 2
+    ? []
+    : runSearch(index, query, emptySearchFilters(), "relevance").results.slice(0, 6), [index, query]);
+  return (
+    <>
+      <label className="label mt-3">
+        Add a course
+        <TextInput value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS 3000 or fundies" />
+      </label>
+      {hits.length ? (
+        <ul className="mt-2 grid gap-1 text-sm">
+          {hits.map(({ id, course }) => (
+            <li key={id}>
+              <button className="w-full rounded-xl px-2 py-1 text-left hover:bg-surface-2" type="button" onClick={() => {
+                onAdd({ subject: course.subject, number: course.number });
+                setQuery("");
+              }}>
+                {id} · {course.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {suggestion ? (
+        <button className="btn soft mt-3 w-full" type="button" onClick={() => {
+          onAutofill(suggestion);
+          setQuery("");
+        }}>
+          Autofill {suggestion.title}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+function WeekDescription({ onRead }: { onRead: (wish: string) => void }) {
+  const [wish, setWish] = useState("");
+  return (
+    <>
+      <label className="label">
+        Describe the week
+        <TextArea value={wish} onChange={(event) => setWish(event.target.value)} placeholder="No classes before 10am, Fridays off, lunch break, prefer afternoons" />
+      </label>
+      <Button variant="soft" type="button" onClick={() => onRead(wish)}>Read that into preferences</Button>
+    </>
+  );
+}
+
+function ScheduleOption({ schedules, onUse }: {
+  schedules: ScheduleGenerationResult["schedules"];
   onUse: (crns: string[]) => void;
 }) {
+  const [rank, setRank] = useState(0);
+  const schedule = schedules[rank]!;
+  const total = schedules.length;
   return (
     <div className="rounded-2xl border border-line p-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -663,10 +690,10 @@ function ScheduleOption({
       </ul>
       <p className="mt-1 text-sm text-muted">{schedule.sections.map((section) => `${section.subject} ${section.number} ${section.crn}`).join(" · ")}</p>
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button className="tiny" type="button" onClick={() => onPick(Math.max(0, rank - 1))} disabled={rank === 0}>
+        <Button className="tiny" type="button" onClick={() => setRank(Math.max(0, rank - 1))} disabled={rank === 0}>
           Previous
         </Button>
-        <Button className="tiny" type="button" onClick={() => onPick(Math.min(total - 1, rank + 1))} disabled={rank >= total - 1}>
+        <Button className="tiny" type="button" onClick={() => setRank(Math.min(total - 1, rank + 1))} disabled={rank >= total - 1}>
           Next
         </Button>
         <Button className="tiny" type="button" onClick={() => onUse(schedule.crns)}>
@@ -676,41 +703,6 @@ function ScheduleOption({
           Copy CRNs
         </Button>
       </div>
-    </div>
-  );
-}
-
-function EmptyGeneration({
-  help,
-  termLabel,
-  onOptional,
-  degree,
-  semesterID,
-  index,
-  onMove,
-}: {
-  help: ScheduleNoResults;
-  termLabel: string;
-  onOptional: (keys: CourseKey[]) => void;
-  degree: import("@/lib/requirements").DegreePlan | null;
-  semesterID: string | null;
-  index: import("@/lib/catalog-index").CatalogIndex;
-  onMove: (option: MoveOption) => void;
-}) {
-  const blocking = help.blockers.allBlockingCourses.slice(0, 4);
-  return (
-    <div className="grid gap-3">
-      {help.blockers.options.slice(0, 4).map((option) => (
-        <div key={option.id} className="rounded-2xl border border-line p-3">
-          <strong className="text-sm">Works without {ScheduleNoResultsText.list(option.courses)}</strong>
-          <p className="mt-1 text-sm text-muted">{ScheduleNoResultsText.detail(option, help.blockers, termLabel)}</p>
-          <Button className="tiny mt-2" type="button" onClick={() => onOptional(option.courses)}>
-            {option.courses.length === 1 ? "Make optional" : "Make all optional"}
-          </Button>
-        </div>
-      ))}
-      {!degree && blocking.length ? <p className="text-sm text-muted">Import a degree plan to get suggestions for moving a course to another semester.</p> : null}
-      {degree && semesterID && blocking.length ? <SemesterMoves plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
     </div>
   );
 }

@@ -37,7 +37,7 @@ import {
   filterReasonBit,
   isDefaultPreferences,
   preferenceRejectionBits,
-  scheduleReasons,
+  reasonsForIntervals,
   sectionHasNoCampus,
   sectionScore,
   sectionsTooClose,
@@ -55,6 +55,7 @@ import {
   scoreWeightsFor,
   scoreWithWeights,
   type ScoreWeights,
+  type ScheduleMeasure,
   type ScheduleMeasureOptions,
 } from "@/lib/schedule/scoring";
 import { analyzeEmptyResult } from "@/lib/schedule/no-results";
@@ -364,7 +365,7 @@ export class GeneratedSchedule {
       totalSeats,
       fullSections: full,
       score: scoreWithWeights(scoreWeightsFor(preferences), raw, full, seatsFloor) + points,
-      reasons: scheduleReasons(sections, preferences),
+      reasons: usePrefs ? reasonsForIntervals(sections, intervals, preferences) : [],
     });
   }
 
@@ -749,9 +750,10 @@ export function makeCoursesOptional(
   keys: readonly CourseKey[],
   courses: { key: CourseKey; isRequired: boolean }[],
 ): void {
-  for (const key of keys) {
-    const course = courses.find((entry) => sameKey(entry.key, key));
-    if (course) course.isRequired = false;
+  const remaining = new Set(keys.map(keyId));
+  for (const course of courses) {
+    // Preserve the first matching copy when multiple rows share a key.
+    if (remaining.delete(keyId(course.key))) course.isRequired = false;
   }
 }
 
@@ -945,8 +947,7 @@ function run(
   const sections: CourseSection[] = [];
   const masks: ScheduleSlotMask[] = [];
   const weekly: Meeting[][] = [];
-  const intervalStart: number[] = [];
-  const intervals: ScheduleInterval[] = [];
+  const intervals: ScheduleInterval[][] = [];
   const sectionPoints: number[] = [];
   const dayClasses: number[][] = [];
   const dayMinutes: number[][] = [];
@@ -971,8 +972,7 @@ function run(
       const meetings = weeklyMeetings(candidate.section);
       weekly.push(meetings);
       masks.push(new ScheduleSlotMask(meetings));
-      intervalStart.push(intervals.length);
-      intervals.push(...candidate.intervals);
+      intervals.push(candidate.intervals);
       sectionPoints.push(candidate.points);
       const load = dayLoad(candidate.intervals);
       dayClasses.push(load.classes);
@@ -989,7 +989,6 @@ function run(
     slotMinCredits.push(minCredits);
     slotMaxCredits.push(Math.max(minCredits, maxCredits));
   }
-  intervalStart.push(intervals.length);
 
   const rules: SearchRules = {
     maxClassesPerDay: preferences.maxClassesPerDay ?? INT32_MAX,
@@ -1009,7 +1008,6 @@ function run(
     sort,
     Math.max(1, limits.maxResults),
     slots.map((slot) => slot.start),
-    intervalStart,
     intervals,
     sections.map((section) => Math.max(0, openSeats(section))),
     sectionPoints,
@@ -1055,15 +1053,17 @@ function run(
   }
 
   const schedules: GeneratedSchedule[] = [];
+  const planOrder = slots.map((_, i) => i).sort((a, b) => slots[a]!.courseIndex - slots[b]!.courseIndex);
   for (const ranked of collector.ranked()) {
-    const picked: { course: number; id: number }[] = [];
-    for (let s = 0; s < slots.length; s++) {
+    const chosen: CourseSection[] = [];
+    const chosenIntervals: ScheduleInterval[] = [];
+    for (const s of planOrder) {
       const pick = ranked.picks[s]!;
       if (pick === SKIP_MARKER) continue;
-      picked.push({ course: slots[s]!.courseIndex, id: slots[s]!.start + pick });
+      const id = slots[s]!.start + pick;
+      chosen.push(sections[id]!);
+      if (hasPreferences) chosenIntervals.push(...intervals[id]!);
     }
-    picked.sort((a, b) => a.course - b.course);
-    const chosen = picked.map((item) => sections[item.id]!);
     const m = ranked.metrics;
     schedules.push(
       new GeneratedSchedule({
@@ -1078,7 +1078,7 @@ function run(
         totalSeats: m.totalSeats,
         fullSections: m.full,
         score: m.score,
-        reasons: hasPreferences ? scheduleReasons(chosen, preferences) : [],
+        reasons: hasPreferences ? reasonsForIntervals(chosen, chosenIntervals, preferences) : [],
       }),
     );
   }
@@ -1423,7 +1423,38 @@ interface CollectorEntry {
   base: number;
 }
 
+/**
+ * Sections with identical intervals share a measurement, even if seats or
+ * instructor preferences differ. Give each slot one digit, reserving zero
+ * for "skipped". Cap the product so both the key and cache stay small.
+ */
+function measurementKeys(starts: readonly number[], intervals: readonly ScheduleInterval[][]): number[] | null {
+  const keys: number[] = [];
+  let stride = 1;
+  let hasRepeat = false;
+  for (let s = 0; s < starts.length; s++) {
+    const patterns = new Map<string, number>();
+    const end = starts[s + 1] ?? intervals.length;
+    for (let i = starts[s]!; i < end; i++) {
+      const pattern = JSON.stringify(intervals[i]);
+      let digit = patterns.get(pattern);
+      if (digit == null) {
+        digit = patterns.size + 1;
+        patterns.set(pattern, digit);
+      } else {
+        hasRepeat = true;
+      }
+      keys.push(stride * digit);
+    }
+    stride *= patterns.size + 1;
+    if (stride > 32_768) return null;
+  }
+  return hasRepeat ? keys : null;
+}
+
 class ScheduleCollector {
+  private readonly measurementKeys: number[] | null;
+  private readonly measurements: ScheduleMeasure[] = [];
   private entries: CollectorEntry[] = [];
   private pickStore: number[] = [];
   private members = new Set<bigint>();
@@ -1434,22 +1465,35 @@ class ScheduleCollector {
     private readonly sort: ScheduleSortOption,
     private readonly capacity: number,
     private readonly slotStart: readonly number[],
-    private readonly intervalStart: readonly number[],
-    private readonly intervals: readonly ScheduleInterval[],
+    private readonly intervals: readonly ScheduleInterval[][],
     private readonly seatsRemaining: readonly number[],
     private readonly sectionPoints: readonly number[],
     private readonly weights: ScoreWeights,
     private readonly options: ScheduleMeasureOptions,
   ) {
     this.slotCount = slotStart.length;
+    this.measurementKeys = measurementKeys(slotStart, intervals);
   }
 
   get count(): number {
     return this.entries.length;
   }
 
-  offer(picks: readonly number[]): void {
+  private measure(picks: readonly number[], key: number): ScheduleMeasure {
+    const cached = this.measurements[key];
+    if (cached) return cached;
     const scratch: ScheduleInterval[] = [];
+    for (let s = 0; s < this.slotCount; s++) {
+      const pick = picks[s]!;
+      if (pick >= 0) scratch.push(...this.intervals[this.slotStart[s]! + pick]!);
+    }
+    const result = measureIntervals(scratch, this.options);
+    if (this.measurementKeys) this.measurements[key] = result;
+    return result;
+  }
+
+  offer(picks: readonly number[]): void {
+    let key = 0;
     let minSeats = Number.MAX_SAFE_INTEGER;
     let totalSeats = 0;
     let full = 0;
@@ -1458,14 +1502,14 @@ class ScheduleCollector {
       const pick = picks[s]!;
       if (pick < 0) continue;
       const g = this.slotStart[s]! + pick;
-      for (let k = this.intervalStart[g]!; k < this.intervalStart[g + 1]!; k++) scratch.push(this.intervals[k]!);
+      if (this.measurementKeys) key += this.measurementKeys[g]!;
       const seats = this.seatsRemaining[g]!;
       minSeats = Math.min(minSeats, seats);
       totalSeats += seats;
       if (seats === 0) full += 1;
       points += this.sectionPoints[g]!;
     }
-    const raw = measureIntervals(scratch, this.options);
+    const raw = this.measure(picks, key);
     const seatsFloor = minSeats === Number.MAX_SAFE_INTEGER ? 0 : minSeats;
     const metrics: LeafMetrics = {
       classDays: raw.classDays,
@@ -1669,7 +1713,6 @@ class ScheduleSearch {
   private readonly slotWords: number[];
   private readonly domainOffset: number[];
   private readonly domainTotal: number;
-  private readonly compatOffsets: Int32Array;
   private readonly compat: Uint32Array;
   private readonly domains: Uint32Array;
   private readonly limitsDays: boolean;
@@ -1714,39 +1757,25 @@ class ScheduleSearch {
     }
     this.domainTotal = Math.max(1, total);
 
-    const sectionTotal = masks.length;
-    this.compatOffsets = new Int32Array(Math.max(1, sectionTotal * this.slotCount));
-    let cursor = 0;
-    for (let g = 0; g < sectionTotal; g++) {
-      for (let s = 0; s < this.slotCount; s++) {
-        this.compatOffsets[g * this.slotCount + s] = cursor;
-        cursor += this.slotWords[s]!;
-      }
-    }
-    this.compat = new Uint32Array(Math.max(1, cursor));
-
-    const slotOf = new Int32Array(sectionTotal);
-    for (let s = 0; s < this.slotCount; s++) {
-      const slot = slots[s]!;
-      for (let g = slot.start; g < slot.start + slot.size; g++) slotOf[g] = s;
-    }
-    for (let g = 0; g < sectionTotal; g++) {
-      const own = slotOf[g]!;
-      for (let s = 0; s < this.slotCount; s++) {
-        if (s === own) continue;
-        const base = this.compatOffsets[g * this.slotCount + s]!;
-        const slot = slots[s]!;
-        for (let j = 0; j < slot.size; j++) {
-          const h = slot.start + j;
-          if (sections[g]!.crn === sections[h]!.crn) continue;
-          if (masks[g]!.conflicts(masks[h]!) && meetingsConflict(weekly[g]!, weekly[h]!)) continue;
-          if (
-            rules.travelMinutes > 0 &&
-            sectionsTooClose(sections[g]!, weekly[g]!, sections[h]!, weekly[h]!, rules.travelMinutes)
-          ) {
-            continue;
+    // Every section has one row with the same layout as a search domain.
+    // Check each pair once and set both directions for skipped optional slots.
+    this.compat = new Uint32Array(masks.length * this.domainTotal);
+    for (let a = 0; a < slots.length; a++) {
+      const left = slots[a]!;
+      for (let b = a + 1; b < slots.length; b++) {
+        const right = slots[b]!;
+        for (let i = 0; i < left.size; i++) {
+          const g = left.start + i;
+          const forward = g * this.domainTotal + this.domainOffset[b]!;
+          for (let j = 0; j < right.size; j++) {
+            const h = right.start + j;
+            if (sections[g]!.crn === sections[h]!.crn) continue;
+            if (masks[g]!.conflicts(masks[h]!) && meetingsConflict(weekly[g]!, weekly[h]!)) continue;
+            if (rules.travelMinutes > 0 && sectionsTooClose(sections[g]!, weekly[g]!, sections[h]!, weekly[h]!, rules.travelMinutes)) continue;
+            const reverse = h * this.domainTotal + this.domainOffset[a]!;
+            this.compat[forward + (j >> 5)]! |= 1 << (j & 31);
+            this.compat[reverse + (i >> 5)]! |= 1 << (i & 31);
           }
-          this.compat[base + (j >> 5)] = (this.compat[base + (j >> 5)]! | (1 << (j & 31))) >>> 0;
         }
       }
     }
@@ -1758,7 +1787,7 @@ class ScheduleSearch {
     const slot = this.slots[slotA]!;
     for (let j = 0; j < slot.size; j++) {
       const g = slot.start + j;
-      const base = this.compatOffsets[g * this.slotCount + slotB]!;
+      const base = g * this.domainTotal + this.domainOffset[slotB]!;
       for (let k = 0; k < words; k++) if (this.compat[base + k] !== 0) return true;
     }
     return false;
@@ -1828,14 +1857,13 @@ class ScheduleSearch {
     const g = this.slots[depth]!.start + local;
     const srcBase = depth * this.domainTotal;
     const dstBase = (depth + 1) * this.domainTotal;
+    // Only skipped optional courses can be reconsidered at a maximal leaf.
+    const checkSkipped = this.target == null && this.rules.creditWindow == null;
     for (let s = 0; s < this.slotCount; s++) {
+      if (s === depth || (s < depth && (!checkSkipped || this.picks[s] !== -1))) continue;
       const off = this.domainOffset[s]!;
       const w = this.slotWords[s]!;
-      if (s === depth) {
-        for (let k = 0; k < w; k++) this.domains[dstBase + off + k] = this.domains[srcBase + off + k]!;
-        continue;
-      }
-      const base = this.compatOffsets[g * this.slotCount + s]!;
+      const base = g * this.domainTotal + off;
       let any = 0;
       for (let k = 0; k < w; k++) {
         const v = (this.domains[srcBase + off + k]! & this.compat[base + k]!) >>> 0;
