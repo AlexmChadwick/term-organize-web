@@ -358,7 +358,7 @@ export default function DegreePage() {
           prompts={prompts?.forPlanCourses ?? []}
           retiredNote={(key) => core.retiredNote(key)}
           cpsNote={(key) => courseCpsNote(index?.sectionsOf(key) ?? [])}
-          onCredits={(courseId, credits) => updateUser((prev) => setDegreeRowCredits(prev, plan.id, courseId, credits))}
+          onCredits={(courseId, credits) => updateUser((prev) => setDegreeRowCredits(prev, plan.id, courseId, credits, index ? (crn) => index.sectionByCRN(crn) : undefined))}
           onConfirmEquivalence={confirmEquivalence}
           onDismissEquivalence={(prompt) => {
             core.dismiss(prompt.course, prompt.countsAs);

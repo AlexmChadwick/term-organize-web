@@ -16,7 +16,7 @@ function scheduleMark(course: PlanCourse): string {
 }
 
 /** Set one degree-plan row and the matching schedule rows. Other copies are left alone. */
-export function setDegreeRowCredits(data: UserData, planId: string, courseId: string, credits: number): UserData {
+export function setDegreeRowCredits(data: UserData, planId: string, courseId: string, credits: number, sectionOf?: (crn: string) => CourseKey | null | undefined): UserData {
   const plan = data.degreePlans.find((item) => item.id === planId);
   if (!plan) return data;
   let term: DegreePlanTerm | null = null;
@@ -51,7 +51,10 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
     if (schedule.termCode !== termCode) return schedule;
     const generated = term.courses.find((item) =>
       item.autofillScheduleId === schedule.id && item.key && sameKey(item.key, key) &&
-      item.crn && schedule.selectedCRNs.some((crn) => crn.trim() === item.crn?.trim()),
+      item.crn && schedule.selectedCRNs.some((crn) => crn.trim() === item.crn?.trim()) &&
+      // Write through only when the schedule resolves this exact section for the course.
+      // Ambiguous selections resolve no section, so a stale generated row must not edit the schedule.
+      (!sectionOf || schedule.courses.some((row) => sameKey(row.key, key) && scheduleSelection(row, schedule, sectionOf).crn === item.crn?.trim())),
     );
     if (generated && !course.crn) return schedule;
     const same = schedule.courses.flatMap((row, index) => (scheduleMark(row) === mark ? [index] : []));

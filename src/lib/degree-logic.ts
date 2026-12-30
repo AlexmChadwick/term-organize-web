@@ -523,8 +523,12 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
         if (bounds && row.credits != null) Object.assign(source, applyChosenCredits({ credits: row.credits }, bounds));
         continue;
       }
+      // An unresolved generated section (no catalog, selections not yet resolvable) is
+      // ambiguous: never consume an untagged manual or completed row. Insert a fresh
+      // tagged row instead so a catalog recovery updates only this generated row in place.
+      const unresolved = !index && !pin && !source && uniqueUnpinned && plan.selectedCRNs.length > 0;
       const mark = creditMark(row.key, pin);
-      const match = source ? unmatched.indexOf(source) : unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
+      const match = source ? unmatched.indexOf(source) : unresolved ? -1 : unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
       const matched = match < 0 ? undefined : unmatched.splice(match, 1)[0];
       const changedSection = source && previous !== pin;
       if (uniqueUnpinned && matched && courses.includes(matched)) matched.autofillScheduleId = plan.id;

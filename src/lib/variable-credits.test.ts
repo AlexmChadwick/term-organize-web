@@ -450,6 +450,60 @@ describe("schedule credits in degree autofill", () => {
     }
   });
 
+  it.each([4, undefined])("keeps an untagged planned repeat separate across offline-first autofill and recovery (choice %s)", (credits) => {
+    const schedule = makeSchedule([row("8982", credits)]);
+    schedule.selectedCRNs = ["10002"];
+    const draft = emptyPlan("Offline first");
+    const manual = course("CS 8982", 3, "Other readings");
+    draft.terms = [term("fall", "fall", 2026, [{ ...manual }])];
+    let data = withData(draft, [schedule]);
+    let generatedId: string | undefined;
+    for (const [catalog, expected] of [[null, credits ?? 4], [fall, 1], [null, 1]] as const) {
+      addScheduleCourses(data.degreePlans[0]!, data.plans, () => catalog);
+      data = mergeUserData(JSON.parse(JSON.stringify(data)));
+      const plan = data.degreePlans[0]!;
+      const rows = plan.terms[0]!.courses;
+      expect(rows).toHaveLength(2);
+      expect(rows[0]).toMatchObject({ id: manual.id, credits: 3 });
+      expect(rows[0]!.crn).toBeUndefined();
+      expect(rows[0]!.autofillScheduleId).toBeUndefined();
+      const generated = rows[1]!;
+      generatedId ??= generated.id;
+      expect(generated.id).toBe(generatedId);
+      expect(generated.autofillScheduleId).toBe(schedule.id);
+      expect(generated.credits).toBe(expected);
+      expect(generated.crn).toBe(expected === 1 ? "10002" : undefined);
+      expect(runDegreeAudit(plan, requirements()).plannedHours).toBe(3 + expected);
+    }
+  });
+
+  it("keeps a positive-credit completed repeat separate across offline-first autofill and recovery", () => {
+    const schedule = makeSchedule([row("8982", 4)]);
+    schedule.selectedCRNs = ["10002"];
+    const draft = emptyPlan("Completed repeat");
+    const completed = course("CS 8982", 3, "Earlier readings");
+    draft.completed = [{ ...completed }];
+    let data = withData(draft, [schedule]);
+    let generatedId: string | undefined;
+    for (const [catalog, expected] of [[null, 4], [fall, 1], [null, 1]] as const) {
+      addScheduleCourses(data.degreePlans[0]!, data.plans, () => catalog);
+      data = mergeUserData(JSON.parse(JSON.stringify(data)));
+      const plan = data.degreePlans[0]!;
+      expect(plan.completed).toMatchObject([{ id: completed.id, credits: 3 }]);
+      expect(plan.completed[0]!.crn).toBeUndefined();
+      expect(plan.completed[0]!.autofillScheduleId).toBeUndefined();
+      const rows = plan.terms[0]!.courses;
+      expect(rows).toHaveLength(1);
+      const generated = rows[0]!;
+      generatedId ??= generated.id;
+      expect(generated.id).toBe(generatedId);
+      expect(generated.autofillScheduleId).toBe(schedule.id);
+      expect(generated.credits).toBe(expected);
+      expect(generated.crn).toBe(expected === 1 ? "10002" : undefined);
+      expect(runDegreeAudit(plan, requirements())).toMatchObject({ completedHours: 3, plannedHours: expected });
+    }
+  });
+
   it("remembers a matched variable section and its limits on an offline retry", () => {
     const plan = makeSchedule([row("8982")]);
     plan.selectedCRNs = ["10001"];
@@ -521,6 +575,25 @@ describe("schedule credits in degree autofill", () => {
     expect(saved.plans[0]!.courses[0]!.credits).toBe(1);
     expect(saved.plans[0]!.courses[0]!.creditHigh).toBeUndefined();
     expect(setDegreeRowCredits(saved, draft.id, rows[1]!.id, 3).plans[0]!.courses[0]!.credits).toBe(1);
+  });
+
+  it("writes degree edits through only when the generated section is uniquely resolved", () => {
+    const schedule = makeSchedule([row("8982", 4)]);
+    const draft = emptyPlan("Generated");
+    const generated = { ...course("CS 8982", 1), crn: "10002", autofillScheduleId: schedule.id };
+    draft.terms = [term("fall", "fall", 2026, [{ ...generated }])];
+    const data = withData(draft, [schedule]);
+    const sectionOf = (crn: string) => fall.sectionByCRN(crn);
+    // Both selected CRNs belong to CS 8982, so the schedule resolves no unique section.
+    schedule.selectedCRNs = ["10001", "10002"];
+    const ambiguous = setDegreeRowCredits(data, draft.id, generated.id, 3, sectionOf);
+    expect(ambiguous.degreePlans[0]!.terms[0]!.courses[0]!.credits).toBe(3);
+    expect(ambiguous.plans[0]!.courses[0]!.credits).toBe(4);
+    // A single resolvable selection still writes through to the schedule row.
+    schedule.selectedCRNs = ["10002"];
+    const unique = setDegreeRowCredits(data, draft.id, generated.id, 3, sectionOf);
+    expect(unique.degreePlans[0]!.terms[0]!.courses[0]!.credits).toBe(3);
+    expect(unique.plans[0]!.courses[0]!.credits).toBe(3);
   });
 
   it("updates a matched generated section only for an explicit choice and keeps its identity", () => {
