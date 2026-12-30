@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui";
+import { planCourseKeys, uniquePlanKeys } from "@/lib/degree/suggestions";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { loadCourseFacts, snapshotCourseFacts, withTimeout } from "@/lib/plan-course-info";
 import { loadSemesterMoves, type MoveOption } from "@/lib/semester-moves";
@@ -31,11 +32,7 @@ export function SemesterMoves({
     if (!blockingKey) return;
     let cancelled = false;
     setPhase("loading");
-    const keys = [
-      ...blocking,
-      ...plan.completed.flatMap((course) => (course.key ? [course.key] : [])),
-      ...plan.terms.flatMap((term) => term.courses.flatMap((course) => (course.key ? [course.key] : []))),
-    ];
+    const keys = uniquePlanKeys([...blocking, ...planCourseKeys(plan)]);
     const factsPromise = withTimeout(loadCourseFacts({ keys, attributes: false, suggest: false }), 30_000, snapshotCourseFacts());
     void loadSemesterMoves({
       plan,

@@ -8,10 +8,10 @@ import { POST } from "@/app/api/banner/course-info/route";
 import { CourseInfoRepository } from "./course-info";
 import { parseDegreePlanText } from "./degree-format";
 import { CourseAttributeRepository } from "./degree/attributes";
-import { planCourseKeys } from "./degree/suggestions";
-import { PRIVACY_NOTICE } from "./legal";
+import { declareEquivalence, planCourseKeys } from "./degree/suggestions";
+import { course, emptyPlan } from "./degree/swift-fixtures";
 import { keyId } from "./models";
-import { loadCourseFacts } from "./plan-course-info";
+import { loadCourseFacts, promptsForPlan } from "./plan-course-info";
 
 vi.mock("./catalog-store", () => ({
   listStoredTermCodes: async () => ["202710", "202730"],
@@ -36,56 +36,30 @@ function useCatalogRoute() {
   return fetch;
 }
 
-function importedPlan() {
-  const { plan } = parseDegreePlanText(`Student: NAME_MARKER
-Student ID: ID_MARKER
-Plan Name: PLAN_MARKER
-Program: PROGRAM_MARKER
-Completed Courses:
-IS 4300 (4 Hours) Human Computer Interaction
-Elective (4 Hours) UNKEYED_MARKER
-Fall 2027 (4 Hours)
-CS 2484 (4 Hours) Principles of Human Computer Interaction`, "FILE_MARKER.txt");
-  const course = { ...plan.completed[0]!.key!, extra: "KEY_MARKER" };
-  plan.completed[0]!.key = course;
-  plan.courseEquivalences.push({ id: "PAIR_MARKER", course, countsAs: { subject: "IS", number: "4200" }, note: "NOTE_MARKER" });
-  plan.courseEquivalences.push({
-    id: "UNRELATED_MARKER", course: { subject: "CS", number: "2500" }, countsAs: { subject: "CS", number: "2510" }, note: "OTHER_NOTE_MARKER",
+it("sends only catalog keys and flags, then compares plan titles and declarations locally", async () => {
+  const plan = emptyPlan("Private plan");
+  plan.studentName = "TEST ONLY";
+  plan.studentID = "ID-FIXTURE";
+  const retired = course("IS 4300", 4, "Human Computer Interaction");
+  const current = course("CS 2484", 4, "Principles of Human-Computer Interaction");
+  plan.completed = [retired, current];
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({
+    courses: [
+      { id: "IS 4300", kind: "notFound", evidence: { suggestions: [], dependents: 0 } },
+      { id: "CS 2484", kind: "notFound", evidence: null },
+    ],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const keys = planCourseKeys(plan).map((key) => ({ ...key, note: "LOCAL-NOTE" }));
+  const facts = await loadCourseFacts({ keys, attributes: false, suggest: true });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    keys: [retired.key, current.key], attributes: false, suggest: true,
   });
-  plan.substitutions.push({ id: "SUB_MARKER", ruleID: "rule", ruleTitle: "title", change: { type: "waive" }, note: "PRIVATE", createdAt: 1 });
-  return plan;
-}
-
-it("discloses that attribute checks send all declared course-code pairs", () => {
-  expect(PRIVACY_NOTICE).toContain("When checking course attributes, the browser also sends all course-code pairs you marked as equivalent on this plan.");
-});
-
-it("posts only codes and options including unrelated pairs for attributes, and matches imported titles locally", async () => {
-  const plan = importedPlan();
-  expect(plan).toMatchObject({ studentName: "NAME_MARKER", studentID: "ID_MARKER", importedFrom: "FILE_MARKER.txt" });
-  const keys = planCourseKeys(plan);
-  vi.spyOn(CourseInfoRepository.prototype, "lookup").mockResolvedValue(
-    new Map(keys.map((key) => [keyId(key), { kind: "notFound" as const }])),
-  );
-  const attributes = vi.spyOn(CourseAttributeRepository.prototype, "lookup").mockResolvedValue(new Map());
-  const fetch = useCatalogRoute();
-
-  const facts = await loadCourseFacts({
-    keys, attributes: true, suggest: true, plan,
-    catalogTitles: { "CS 3000": "Algorithms" },
-    alsoComparing: [{ subject: "CS", number: "3000" }, { subject: "CS", number: "3500" }],
-  });
-
-  expect(fetch).toHaveBeenCalledTimes(1);
-  const [path, init] = fetch.mock.calls[0]!;
-  expect(path).toBe("/api/banner/course-info");
-  expect(init.method).toBe("POST");
-  expect(JSON.parse(String(init.body))).toEqual({
-    keys: ["IS 4300", "CS 2484"], attributes: true, suggest: true,
-    attributeEquivalences: [["IS 4300", "IS 4200"], ["CS 2500", "CS 2510"]], alsoComparing: ["CS 3500"],
-  });
-  expect(attributes.mock.calls[0]![0].map(keyId).sort()).toEqual(["CS 2484", "IS 4200", "IS 4300"]);
-  expect(facts.suggestions(keys[0]!).map((item) => keyId(item.candidate))).toEqual(["CS 2484"]);
+  const prompts = () => promptsForPlan({ plan, facts, listed: [] }).forPlanCourses;
+  expect(prompts()).toMatchObject([{ course: retired.key, countsAs: current.key }]);
+  declareEquivalence(plan, retired.key!, current.key!, "LOCAL-NOTE");
+  expect(prompts()).toEqual([]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
 it("matches a retired course to the only public title in a second batch of an 81-course plan", async () => {
@@ -102,13 +76,15 @@ it("matches a retired course to the only public title in a second batch of an 81
   );
   const fetch = useCatalogRoute();
 
-  const request = { keys, attributes: true, suggest: true, plan };
+  declareEquivalence(plan, { subject: "CS", number: "2500" }, { subject: "CS", number: "2510" }, "LOCAL-NOTE");
+  const request = { keys, attributes: true, suggest: true };
   const facts = await loadCourseFacts(request);
-  expect(facts.suggestions(keys[0]!)).toMatchObject([{
-    candidate: keys[80], similarTitle: "Principles of Human Computer Interaction", together: 0,
+  expect(promptsForPlan({ plan, facts, listed: [] }).forPlanCourses).toMatchObject([{
+    course: keys[0], countsAs: keys[80], evidence: "Similar title: Principles of Human Computer Interaction",
   }]);
-  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).keys)).toEqual([
-    keys.slice(0, 80).map(keyId), ["TA 1080"],
+  expect(fetch.mock.calls.map(([path, init]) => [path, JSON.parse(String(init.body))])).toEqual([
+    ["/api/banner/course-info", { keys: keys.slice(0, 80), attributes: true, suggest: true }],
+    ["/api/banner/course-info", { keys: keys.slice(80), attributes: true, suggest: true }],
   ]);
   for (const key of [keys[0]!, keys[80]!]) {
     expect(facts.state(key)).toBe("found");
@@ -118,31 +94,37 @@ it("matches a retired course to the only public title in a second batch of an 81
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it("loads the 201st comparison title without repeating course or attribute lookups", async () => {
-  const retired = { subject: "TA", number: "1000" };
-  const current = { subject: "TA", number: "1080" };
-  const others = Array.from({ length: 200 }, (_, i) => ({ subject: "TA", number: String(2000 + i) }));
-  const attributes = vi.spyOn(CourseAttributeRepository.prototype, "lookup").mockResolvedValue(new Map());
-  const fetch = useCatalogRoute();
-  const facts = await loadCourseFacts({
-    keys: [retired], attributes: true, suggest: true, alsoComparing: [...others, current],
+it("compares the 201st catalog title locally without requesting comparison codes", async () => {
+  const plan = emptyPlan();
+  const retired = course("TC 1000", 4, "Human Computer Interaction");
+  plan.completed = [retired];
+  const catalogTitles = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`TC ${2000 + i}`, "Algorithms"]));
+  catalogTitles["TC 3000"] = "Principles of Human Computer Interaction";
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
+    courses: [{ id: "TC 1000", kind: "notFound", evidence: { suggestions: [], dependents: 0 } }],
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const facts = await loadCourseFacts({ keys: planCourseKeys(plan), attributes: false, suggest: true });
+  const prompts = promptsForPlan({ plan, facts, listed: [], catalogTitles });
+  expect(prompts.forPlanCourses).toMatchObject([{ course: retired.key, countsAs: { subject: "TC", number: "3000" } }]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual({
+    keys: [retired.key], attributes: false, suggest: true,
   });
-
-  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
-    { keys: ["TA 1000"], attributes: true, suggest: true, attributeEquivalences: [], alsoComparing: others.map(keyId) },
-    { keys: [], attributes: false, suggest: true, alsoComparing: ["TA 1080"] },
-  ]);
-  expect(attributes).toHaveBeenCalledTimes(1);
-  expect(facts.suggestions(retired)).toMatchObject([{ candidate: current, together: 0 }]);
 });
 
-it("keeps successful course facts and retries incomplete evidence before caching suggestions", async () => {
-  const keys = Array.from({ length: 81 }, (_, i) => ({ subject: "ZZ", number: String(1000 + i) }));
-  const request = { keys, attributes: false, suggest: true, alsoComparing: keys };
+it("keeps successful course facts and retries incomplete evidence before ranking suggestions", async () => {
+  const plan = emptyPlan();
+  plan.completed = Array.from({ length: 81 }, (_, i) =>
+    course(`ZZ ${1000 + i}`, 4, i === 0 || i === 80 ? "Human Computer Interaction" : ""),
+  );
+  const keys = planCourseKeys(plan);
+  const request = { keys, attributes: false, suggest: true };
   const batch = (courses: typeof keys) => Response.json({
-    courses: courses.map((key) => ({ id: keyId(key), kind: "notFound" })),
-    evidence: { [keyId(courses[0]!)]: { suggestions: [], dependents: 0 } },
-    titles: { [keyId(courses[0]!)]: "Human Computer Interaction" },
+    courses: courses.map((key, i) => ({
+      id: keyId(key), kind: "notFound", evidence: i === 0 ? { suggestions: [], dependents: 0 } : null,
+    })),
+    equivalences: [[courses[0], { subject: "XX", number: courses[0]!.number }]],
   });
   const fetch = vi.fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(batch(keys.slice(0, 80)))
@@ -153,34 +135,52 @@ it("keeps successful course facts and retries incomplete evidence before caching
   const partial = await loadCourseFacts(request);
   expect(partial.state(keys[0]!)).toBe("notFound");
   expect(partial.state(keys[80]!)).toBe("failed");
-  expect(partial.suggestions(keys[0]!)).toEqual([]);
+  expect(promptsForPlan({ plan, facts: partial, listed: [] }).forPlanCourses).toEqual([]);
 
   const complete = await loadCourseFacts(request);
   expect(fetch).toHaveBeenCalledTimes(4);
-  expect(complete.suggestions(keys[0]!)).toMatchObject([{ candidate: keys[80] }]);
-  expect(complete.suggestions(keys[80]!)).toMatchObject([{ candidate: keys[0] }]);
+  expect(promptsForPlan({ plan, facts: complete, listed: [] }).forPlanCourses).toMatchObject([
+    { course: keys[0], countsAs: keys[80] },
+    { course: keys[80], countsAs: keys[0] },
+  ]);
+  for (const key of [keys[0]!, keys[80]!]) {
+    expect(complete.equivalences.areEquivalent(key, { subject: "XX", number: key.number })).toBe(true);
+  }
 });
 
-it("omits declarations and comparisons for a prerequisite-only lookup", async () => {
+it("deduplicates prerequisite-only keys and strips extra properties", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({}));
   vi.stubGlobal("fetch", fetch);
   const key = { subject: "CS", number: "3100", extra: "KEY_MARKER" };
-  await loadCourseFacts({ keys: [key, key], attributes: false, suggest: false, plan: importedPlan() });
+  await loadCourseFacts({ keys: [key, key], attributes: false, suggest: false });
   expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual({
-    keys: ["CS 3100"], attributes: false, suggest: false, alsoComparing: [],
+    keys: [{ subject: "CS", number: "3100" }], attributes: false, suggest: false,
   });
 });
 
 it("uses public titles and filters known pairs locally for an audit suggestion", async () => {
+  const { plan } = parseDegreePlanText(`Student: NAME_MARKER
+Student ID: ID_MARKER
+Plan Name: PLAN_MARKER
+Program: PROGRAM_MARKER
+Completed Courses:
+IS 4300 (4 Hours) Human Computer Interaction
+Fall 2027 (4 Hours)
+CS 2484 (4 Hours) Principles of Human Computer Interaction`, "FILE_MARKER.txt", true);
   const retired = { subject: "IS", number: "4200" };
+  declareEquivalence(plan, plan.completed[0]!.key!, retired, "LOCAL-NOTE");
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
-    evidence: { "IS 4200": { suggestions: [], dependents: 2 } },
-    titles: { "IS 4200": "Human Computer Interaction" },
+    courses: [{
+      id: keyId(retired), kind: "found", info: { title: "Human Computer Interaction" },
+      evidence: { suggestions: [], dependents: 2 },
+    }],
   }));
   vi.stubGlobal("fetch", fetch);
-  const facts = await loadCourseFacts({ keys: [retired], attributes: false, suggest: true, plan: importedPlan() });
+  const facts = await loadCourseFacts({ keys: [retired], attributes: false, suggest: true });
   expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual({
-    keys: ["IS 4200"], attributes: false, suggest: true, alsoComparing: ["IS 4300", "CS 2484"],
+    keys: [retired], attributes: false, suggest: true,
   });
-  expect(facts.suggestions(retired).map((item) => keyId(item.candidate))).toEqual(["CS 2484"]);
+  expect(promptsForPlan({ plan, facts, listed: [retired] }).forListed(retired)).toMatchObject({
+    course: { subject: "CS", number: "2484" }, countsAs: retired,
+  });
 });

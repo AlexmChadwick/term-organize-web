@@ -6,4 +6,3 @@
  */
 
 export const COURSE_KEY_LIMIT = 80;
-export const COMPARISON_KEY_LIMIT = 200;

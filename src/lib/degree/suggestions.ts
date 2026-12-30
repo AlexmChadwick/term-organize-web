@@ -99,11 +99,11 @@ export interface PrerequisiteEvidence {
   dependents: number;
 }
 
-/** Public catalog evidence. The browser can rank it against a plan without uploading the plan. */
 export function listedTogether(
   retired: CourseKey,
   prerequisites: readonly PrerequisiteListing[],
   isCurrent: (key: CourseKey) => boolean,
+  known: CourseEquivalences,
   minimumTogether = 2,
   minimumShare = 0.5,
 ): PrerequisiteEvidence {
@@ -121,7 +121,7 @@ export function listedTogether(
   if (total === 0) return { suggestions: [], dependents: 0 };
   const found: EquivalenceSuggestion[] = [];
   for (const bucket of listed.values()) {
-    if (!isCurrent(bucket.key)) continue;
+    if (!isCurrent(bucket.key) || known.areEquivalent(retired, bucket.key)) continue;
     if (bucket.courses.size < minimumTogether) continue;
     if (bucket.courses.size / total < minimumShare) continue;
     found.push({ course: retired, candidate: bucket.key, together: bucket.courses.size, total });
@@ -154,6 +154,27 @@ function similarTitles(
   return found;
 }
 
+/**
+ * Courses a retired course may count as, most likely first. Prerequisite evidence ranks
+ * above titles, and a title suggestion keeps a place when the list would otherwise be full.
+ */
+export function equivalenceSuggestions(options: RankingOptions & {
+  prerequisites: readonly PrerequisiteListing[];
+  isCurrent: (key: CourseKey) => boolean;
+  minimumTogether?: number;
+  minimumShare?: number;
+}): EquivalenceSuggestion[] {
+  const evidence = listedTogether(
+    options.retired,
+    options.prerequisites,
+    options.isCurrent,
+    options.known ?? emptyEquivalences(),
+    options.minimumTogether,
+    options.minimumShare,
+  );
+  return rankEquivalenceSuggestions(evidence, options);
+}
+
 interface RankingOptions {
   retired: CourseKey;
   known?: CourseEquivalences;
@@ -163,54 +184,13 @@ interface RankingOptions {
   minimumTitleSimilarity?: number;
 }
 
-export function equivalenceSuggestions(options: RankingOptions & {
-  prerequisites: readonly PrerequisiteListing[];
-  isCurrent: (key: CourseKey) => boolean;
-  minimumTogether?: number;
-  minimumShare?: number;
-}): EquivalenceSuggestion[] {
-  const evidence = listedTogether(options.retired, options.prerequisites, options.isCurrent, options.minimumTogether, options.minimumShare);
-  return rankSuggestions(evidence, options);
-}
-
-/** Keep the first nonblank title for a repeated course, including untitled candidates. */
-export function planCourseTitles(plan: DegreePlan): Record<string, string> {
-  const titles: Record<string, string> = {};
-  for (const course of [...plan.completed, ...plan.terms.flatMap((term) => term.courses)]) {
-    if (course.key) titles[keyId(course.key)] ||= course.title.trim();
-  }
-  return titles;
-}
-
-export function suggestionsForPlan(evidence: PrerequisiteEvidence, options: {
-  retired: CourseKey;
-  plan: DegreePlan | null;
-  known: CourseEquivalences;
-  catalogTitles: Readonly<Record<string, string>>;
-  publicTitle: (key: CourseKey) => string | null | undefined;
-  alsoComparing: readonly CourseKey[];
-  limit?: number;
-}): EquivalenceSuggestion[] {
-  const { plan, catalogTitles, publicTitle, alsoComparing } = options;
-  const titles = plan ? planCourseTitles(plan) : {};
-  return rankSuggestions(evidence, {
-    retired: options.retired,
-    known: options.known,
-    limit: options.limit,
-    titleCandidates: [...(plan ? planCourseKeys(plan) : []), ...alsoComparing],
-    title(key) {
-      const id = keyId(key);
-      return catalogTitles[id]?.trim() || publicTitle(key) || titles[id];
-    },
-  });
-}
-
-/** Prerequisite evidence ranks above titles, with one place reserved for a title match. */
-function rankSuggestions({ suggestions, dependents }: PrerequisiteEvidence, options: RankingOptions): EquivalenceSuggestion[] {
+/** Combine public prerequisite evidence with titles and declarations local to this plan. */
+export function rankEquivalenceSuggestions(evidence: PrerequisiteEvidence, options: RankingOptions): EquivalenceSuggestion[] {
   const limit = options.limit ?? 3;
   if (limit <= 0) return [];
   const known = options.known ?? emptyEquivalences();
-  const listed = suggestions.filter(({ candidate }) => !known.areEquivalent(options.retired, candidate));
+  const { dependents } = evidence;
+  const listed = evidence.suggestions.filter((item) => !known.areEquivalent(options.retired, item.candidate));
   const similar = similarTitles(
     options.retired,
     options.titleCandidates ?? [],

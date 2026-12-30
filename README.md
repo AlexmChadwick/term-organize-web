@@ -84,7 +84,13 @@ A variable-credit course, where Banner’s low and high differ, gets a whole-num
 
 ### Degree plan
 
-Import a degree-audit View Plan PDF or a text file, or start a blank plan. The editor flags missing prerequisites and marks duplicate rows individually. Removing one copy leaves the others in place. Export the plan as an A4 PDF in Helvetica or as plain text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
+Import a degree-audit View Plan PDF or a text file, or start a blank plan. The editor totals credits, flags missing prerequisites, and marks duplicate rows individually. Removing one copy leaves the others in place. Export the plan as an A4 PDF in Helvetica or as plain text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
+
+Student name and ID are skipped by default. You can save them for one import and separately include them in one PDF or text export. If the importer cannot separate the student headers, import text with each header on its own line. Check the plan name and course titles before sharing. The plan name also appears in the filename and PDF title. If the PDF font cannot display a character, use Export text. Select student details again if you want them included.
+
+View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
+
+A course-wide substitution can use the first available copy. Once the course is in the plan, you can bind the substitution to a specific row. Review any substitutions marked "row missing" after changing or removing repeated courses or importing shortened titles.
 
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
 
@@ -114,10 +120,12 @@ Student addresses such as `husky.neu.edu` are not stored with instructor emails.
 
 There are no accounts or analytics. The browser reads imported PDFs and text files locally. Opening or editing a degree plan can trigger course lookups on the app server.
 
-- `POST /api/banner/course-info` sends course codes from completed and planned courses, any other codes needed for comparison, and flags for attributes and suggestions. Each NUpath attribute lookup sends all course-code pairs you marked as equivalent on this plan, even pairs unrelated to the courses being checked. The browser compares course titles locally.
+- `POST /api/banner/course-info` sends up to 80 distinct course codes per request and two flags for attributes and prerequisite evidence. Codes can include courses from your plan, degree requirements, and courses you marked as equivalent. The browser compares titles and applies your equivalences locally.
 - `POST /api/banner/offerings` sends course codes to check when courses are usually offered. The server can query Banner for public course information.
 
-These lookups exclude the imported file and filename, student name and ID, plan name, semester assignments, credits, and notes. The saved plan can include imported names and student IDs. Check PDF, text, and Settings JSON exports for those fields before sharing.
+These lookups exclude the imported file and filename, student name and ID, plan name, semester assignments, credits, and notes.
+
+View Plan imports discard student name and ID headers unless you opt in for that import. Saved details stay in this browser and are never uploaded. Updating a plan without opting in removes any previously saved student headers. Each PDF or text export requires a separate opt-in to include those details. **Export JSON** in Settings creates a full backup that includes any saved student names and IDs regardless of the View Plan export checkbox. Keep the backup private.
 
 If you turn on closed-browser seat alerts, the server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 

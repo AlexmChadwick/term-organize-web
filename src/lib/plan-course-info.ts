@@ -11,7 +11,7 @@
 
 "use client";
 
-import { COMPARISON_KEY_LIMIT, COURSE_KEY_LIMIT } from "@/lib/course-catalog-limits";
+import { COURSE_KEY_LIMIT } from "@/lib/course-catalog-limits";
 import type { CourseCatalogLookup } from "@/lib/course-catalog-lookup";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
@@ -20,14 +20,13 @@ import {
   DISMISSED_EQUIVALENCE_KEY,
   dismissPair,
   planCourseKeys,
-  planCourseTitles,
-  suggestionsForPlan,
   uniquePlanKeys,
   type DegreeEquivalencePrompts,
-  type EquivalenceSuggestion,
+  rankEquivalenceSuggestions,
+  type PrerequisiteEvidence,
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
-import { keyId, offeringTermLabel } from "@/lib/models";
+import { keyId, offeringTermLabel, parseCourseKey } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
@@ -49,6 +48,7 @@ export type CatalogCourseState = "unknown" | "loading" | "found" | "notFound" | 
 interface CourseAnswer {
   kind: "found" | "notFound" | "failed";
   info?: CatalogEntry;
+  evidence?: PrerequisiteEvidence | null;
 }
 
 interface AttributeAnswer {
@@ -61,16 +61,11 @@ export interface CourseFactsRequest {
   keys: readonly CourseKey[];
   attributes: boolean;
   suggest: boolean;
-  plan?: DegreePlan | null;
-  catalogTitles?: Readonly<Record<string, string>>;
-  alsoComparing?: readonly CourseKey[];
 }
 
 interface Memory {
   courses: Map<string, CourseAnswer>;
   attributes: Map<string, AttributeAnswer>;
-  suggestions: Map<string, EquivalenceSuggestion[]>;
-  suggestionSignature: Map<string, string>;
   equivalences: CourseEquivalences;
   at: Map<string, number>;
 }
@@ -78,8 +73,6 @@ interface Memory {
 const memory: Memory = {
   courses: new Map(),
   attributes: new Map(),
-  suggestions: new Map(),
-  suggestionSignature: new Map(),
   equivalences: CourseEquivalences.none(),
   at: new Map(),
 };
@@ -100,43 +93,11 @@ function needsCourse(id: string, now: number): boolean {
   return age > 5 * 60_000;
 }
 
-function declarationCodes(plan?: DegreePlan | null) {
-  return plan?.courseEquivalences.map(({ course, countsAs }) => [keyId(course), keyId(countsAs)]) ?? [];
-}
-
-// Build the wire format from course codes only. Even a nested key from a JSON import
-// can have extra properties, so never serialize a plan, a row, or a declaration directly.
-function* lookupBatches(request: CourseFactsRequest) {
-  const requested = new Set(request.keys.map(keyId));
-  const keys = [...requested];
-  const candidates = request.suggest
-    ? uniquePlanKeys([...(request.plan ? planCourseKeys(request.plan) : []), ...(request.alsoComparing ?? [])])
-    : [];
-  const comparisons = candidates.map(keyId).filter((id) => !requested.has(id) && !request.catalogTitles?.[id]?.trim());
-  const pairs = request.attributes ? declarationCodes(request.plan) : undefined;
-  const count = Math.max(Math.ceil(keys.length / COURSE_KEY_LIMIT), Math.ceil(comparisons.length / COMPARISON_KEY_LIMIT));
-  for (let i = 0; i < count; i++) {
-    const batch = keys.slice(i * COURSE_KEY_LIMIT, (i + 1) * COURSE_KEY_LIMIT);
-    const attributes = request.attributes && batch.length > 0;
-    yield {
-      keys: batch,
-      attributes,
-      suggest: request.suggest,
-      attributeEquivalences: attributes ? pairs : undefined,
-      alsoComparing: comparisons.slice(i * COMPARISON_KEY_LIMIT, (i + 1) * COMPARISON_KEY_LIMIT),
-    };
-  }
-}
-
 export function factsSignature(request: CourseFactsRequest): string {
   return JSON.stringify({
-    keys: request.keys.map((key) => keyId(key)).sort(),
+    keys: uniquePlanKeys(request.keys).map(keyId).sort(),
     attributes: request.attributes,
     suggest: request.suggest,
-    equiv: declarationCodes(request.plan),
-    catalogTitles: request.catalogTitles ?? {},
-    also: (request.alsoComparing ?? []).map((key) => keyId(key)).sort(),
-    titles: request.suggest && request.plan ? planCourseTitles(request.plan) : {},
   });
 }
 
@@ -153,7 +114,7 @@ export interface CourseFactsSnapshot {
   retiredNote(key: CourseKey): string | null;
   attribute(key: CourseKey): AttributeAnswer | null;
   equivalences: CourseEquivalences;
-  suggestions(key: CourseKey): readonly EquivalenceSuggestion[];
+  evidence(key: CourseKey): PrerequisiteEvidence | null;
   dismissed: ReadonlySet<string>;
   dismiss(course: CourseKey, countsAs: CourseKey): void;
 }
@@ -199,8 +160,8 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
       return memory.attributes.get(keyId(key)) ?? null;
     },
     equivalences: memory.equivalences,
-    suggestions(key) {
-      return memory.suggestions.get(keyId(key)) ?? [];
+    evidence(key) {
+      return memory.courses.get(keyId(key))?.evidence ?? null;
     },
     dismissed: dismissedSet(),
     dismiss(course, countsAs) {
@@ -230,90 +191,78 @@ export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFact
   const signature = factsSignature(request);
   const running = inflight.get(signature);
   if (running) return running;
-  const job = loadCourseFactsOnce(request, signature).finally(() => {
+  const job = loadCourseFactsOnce(request).finally(() => {
     inflight.delete(signature);
   });
   inflight.set(signature, job);
   return job;
 }
 
-async function loadBatches(request: CourseFactsRequest) {
-  const titles: CourseCatalogLookup["titles"] = {};
-  const evidence: CourseCatalogLookup["evidence"] = {};
-  let groups: CourseKey[][] | undefined;
-  let complete = true;
-  for (const batch of lookupBatches(request)) {
-    try {
-      const res = await fetch("/api/banner/course-info", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(batch),
-      });
-      if (!res.ok) throw new Error("Banner's course catalog did not answer.");
-      const body = (await res.json()) as Partial<CourseCatalogLookup>;
-      const stamp = Date.now();
-      for (const course of body.courses ?? []) {
-        memory.courses.set(course.id, { kind: course.kind, info: course.info });
-        memory.at.set(course.id, stamp);
-      }
-      if (batch.attributes) {
-        for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
-      }
-      if (Array.isArray(body.equivalences)) {
-        groups ??= [];
-        groups.push(...body.equivalences);
-      }
-      Object.assign(titles, body.titles);
-      Object.assign(evidence, body.evidence);
-    } catch {
-      complete = false;
-      const stamp = Date.now();
-      for (const id of batch.keys) {
-        if (!needsCourse(id, stamp)) continue;
-        if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
-        memory.at.set(id, stamp);
-      }
-    }
-  }
-  if (complete && groups) memory.equivalences = new CourseEquivalences(groups);
-  return { complete, titles, evidence };
+async function fetchCourseBatch({ keys, attributes, suggest }: CourseFactsRequest): Promise<CourseCatalogLookup> {
+  // Imported keys may have extra properties. Only send the two catalog fields.
+  const res = await fetch("/api/banner/course-info", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      keys: keys.map(({ subject, number }) => ({ subject, number })),
+      attributes,
+      suggest,
+    }),
+  });
+  if (!res.ok) throw new Error("Banner's course catalog did not answer.");
+  return res.json();
 }
 
-async function loadCourseFactsOnce(request: CourseFactsRequest, signature: string): Promise<CourseFactsSnapshot> {
+async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
   const now = Date.now();
-  const coursesFresh = !request.keys.some((key) => needsCourse(keyId(key), now));
-  const suggestionsFresh = !request.suggest || request.keys.every((key) => memory.suggestionSignature.get(keyId(key)) === signature);
-  const attributesFresh = !request.attributes || request.keys.every((key) => memory.attributes.has(keyId(key)));
-  if (coursesFresh && suggestionsFresh && attributesFresh) return snapshotCourseFacts();
+  const missing = uniquePlanKeys(request.keys).filter((key) => {
+    const id = keyId(key);
+    return needsCourse(id, now)
+      || (request.suggest && memory.courses.get(id)?.evidence === undefined)
+      || (request.attributes && !memory.attributes.has(id));
+  });
+  if (!missing.length) return snapshotCourseFacts();
 
-  for (const key of request.keys) loadingIds.add(keyId(key));
+  for (const key of missing) loadingIds.add(keyId(key));
   notify();
   try {
-    const body = await loadBatches(request);
-    // A missing batch can change the ranking for any key. Leave suggestions stale until a complete retry.
-    if (request.suggest && !body.complete) {
-      for (const key of request.keys) memory.suggestionSignature.delete(keyId(key));
-    } else if (request.suggest) {
-      const known = memory.equivalences.merging(equivalencesFromDeclarations(request.plan?.courseEquivalences ?? []));
-      for (const key of request.keys) {
-        const id = keyId(key);
-        const evidence = body.evidence[id];
-        const suggestions = evidence ? suggestionsForPlan(evidence, {
-          retired: key,
-          plan: request.plan ?? null,
-          known,
-          catalogTitles: request.catalogTitles ?? {},
-          publicTitle: (candidate) => body.titles[keyId(candidate)],
-          alsoComparing: request.alsoComparing ?? [],
-        }) : [];
-        memory.suggestions.set(id, suggestions);
-        memory.suggestionSignature.set(id, signature);
+    const batches: CourseCatalogLookup[] = [];
+    let complete = true;
+    for (let i = 0; i < missing.length; i += COURSE_KEY_LIMIT) {
+      const keys = missing.slice(i, i + COURSE_KEY_LIMIT);
+      try {
+        batches.push(await fetchCourseBatch({ ...request, keys }));
+      } catch {
+        complete = false;
+        for (const key of keys) {
+          const id = keyId(key);
+          if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
+          memory.at.set(id, Date.now());
+        }
       }
     }
+
+    const stamp = Date.now();
+    for (const body of batches) {
+      for (const course of body.courses ?? []) {
+        // A missing title can change every ranking. Keep successful facts, but
+        // leave evidence undefined so the next suggestion lookup retries.
+        let evidence = memory.courses.get(course.id)?.evidence;
+        if (request.suggest) evidence = complete ? course.evidence ?? null : undefined;
+        memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
+        memory.at.set(course.id, stamp);
+      }
+      if (request.attributes) {
+        for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
+      }
+    }
+    if (complete) {
+      memory.equivalences = new CourseEquivalences(batches.flatMap((body) => body.equivalences ?? []));
+    }
   } finally {
-    for (const key of request.keys) loadingIds.delete(keyId(key));
-    notify();
+    for (const key of missing) loadingIds.delete(keyId(key));
   }
+  notify();
   return snapshotCourseFacts();
 }
 
@@ -367,16 +316,32 @@ export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsS
 export function promptsForPlan(options: {
   plan: DegreePlan;
   listed: readonly CourseKey[];
-  suggestions: (key: CourseKey) => readonly EquivalenceSuggestion[];
-  dismissed: ReadonlySet<string>;
+  facts: CourseFactsSnapshot;
+  catalogTitles?: Readonly<Record<string, string>>;
 }): DegreeEquivalencePrompts {
-  const planKeys = planCourseKeys(options.plan);
-  const eligible = new Set([...planKeys, ...options.listed].map((key) => keyId(key)));
+  const { plan, facts, catalogTitles = {} } = options;
+  const planKeys = planCourseKeys(plan);
+  const eligible = new Set([...planKeys, ...options.listed].map(keyId));
+  const known = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
+  const titles = new Map<string, string>();
+  for (const row of [...plan.completed, ...plan.terms.flatMap((term) => term.courses)]) {
+    if (row.key && row.title.trim() && !titles.has(keyId(row.key))) titles.set(keyId(row.key), row.title);
+  }
+  const titleCandidates = [...planKeys, ...Object.keys(catalogTitles).flatMap((code) => parseCourseKey(code) ?? [])];
   return buildDegreeEquivalencePrompts({
     planKeys,
     listed: options.listed,
     eligible,
-    dismissed: options.dismissed,
-    suggestions: options.suggestions,
+    dismissed: facts.dismissed,
+    suggestions(retired) {
+      const evidence = facts.evidence(retired);
+      if (!evidence) return [];
+      return rankEquivalenceSuggestions(evidence, {
+        retired,
+        known,
+        titleCandidates,
+        title: (key) => catalogTitles[keyId(key)]?.trim() || facts.info(key)?.title.trim() || titles.get(keyId(key)),
+      });
+    },
   });
 }
