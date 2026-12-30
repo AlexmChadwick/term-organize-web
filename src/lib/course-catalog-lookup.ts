@@ -13,11 +13,10 @@ import { fetchCatalogEntry, fetchSectionAttributes, fetchTerms, offeringReposito
 import { CatalogIndex } from "@/lib/catalog-index";
 import { listStoredTermCodes, loadBestCatalog } from "@/lib/catalog-store";
 import { CourseAttributeRepository } from "@/lib/degree/attributes";
-import type { EquivalenceSuggestion } from "@/lib/degree/suggestions";
+import type { PrerequisiteEvidence } from "@/lib/degree/suggestions";
 import { CourseInfoRepository, CourseInfoStore, type CourseInfo } from "@/lib/course-info";
 import type { CourseKey } from "@/lib/models";
 import { keyId } from "@/lib/models";
-import type { DegreePlan } from "@/lib/requirements";
 
 const directory = path.join(process.cwd(), "data", "built");
 
@@ -60,6 +59,7 @@ export interface CatalogCourseAnswer {
   id: string;
   kind: "found" | "notFound" | "failed";
   info?: CourseInfo;
+  evidence?: PrerequisiteEvidence | null;
 }
 
 export interface CatalogAttributeAnswer {
@@ -73,7 +73,6 @@ export interface CourseCatalogLookup {
   courses: CatalogCourseAnswer[];
   attributes: CatalogAttributeAnswer[];
   equivalences: CourseKey[][];
-  suggestions: { id: string; suggestions: EquivalenceSuggestion[] }[];
 }
 
 let tail: Promise<void> = Promise.resolve();
@@ -87,45 +86,34 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/**
- * Catalog entries, attributes, Banner equivalences, and retired-course suggestions.
- * `indexes` are every stored term, newest first, which is what the app's course store reads.
- */
-export function lookupCourseCatalog(input: {
+interface CatalogLookupOptions {
   keys: readonly CourseKey[];
   withAttributes: boolean;
   suggest: boolean;
-  plan: DegreePlan | null;
-  catalogTitles: Readonly<Record<string, string>>;
-  alsoComparing: readonly CourseKey[];
-}): Promise<CourseCatalogLookup> {
+}
+
+export function lookupCourseCatalog(input: CatalogLookupOptions): Promise<CourseCatalogLookup> {
   return enqueue(() => lookupCourseCatalogOnce(input));
 }
 
-async function lookupCourseCatalogOnce(input: {
-  keys: readonly CourseKey[];
-  withAttributes: boolean;
-  suggest: boolean;
-  plan: DegreePlan | null;
-  catalogTitles: Readonly<Record<string, string>>;
-  alsoComparing: readonly CourseKey[];
-}): Promise<CourseCatalogLookup> {
+async function lookupCourseCatalogOnce(input: CatalogLookupOptions): Promise<CourseCatalogLookup> {
   const indexes = await storedIndexes();
   await infoStore.load(input.keys, indexes);
   const courses: CatalogCourseAnswer[] = input.keys.map((key) => {
     const id = keyId(key);
     const state = infoStore.state(key);
+    const evidence = input.suggest ? infoStore.prerequisiteEvidence(key) : undefined;
     if (state === "found") {
       const info = infoStore.info(key);
-      return info ? { id, kind: "found", info } : { id, kind: "failed" };
+      return info ? { id, kind: "found", info, evidence } : { id, kind: "failed" };
     }
-    if (state === "notFound") return { id, kind: "notFound" };
+    if (state === "notFound") return { id, kind: "notFound", evidence };
     return { id, kind: "failed" };
   });
 
   const attributes: CatalogAttributeAnswer[] = [];
   if (input.withAttributes && input.keys.length > 0) {
-    const derived = infoStore.equivalences(input.plan);
+    const derived = infoStore.equivalences(null);
     const seen = new Set<string>();
     const wanted: CourseKey[] = [];
     for (const key of input.keys) {
@@ -148,18 +136,9 @@ async function lookupCourseCatalogOnce(input: {
     }
   }
 
-  const suggestions: { id: string; suggestions: EquivalenceSuggestion[] }[] = [];
-  if (input.suggest) {
-    for (const key of input.keys) {
-      const list = infoStore.equivalenceSuggestions(key, input.plan, input.catalogTitles, input.alsoComparing);
-      if (list.length > 0) suggestions.push({ id: keyId(key), suggestions: list });
-    }
-  }
-
   return {
     courses,
     attributes,
     equivalences: infoStore.equivalences(null).groups,
-    suggestions,
   };
 }
