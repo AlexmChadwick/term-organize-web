@@ -122,6 +122,14 @@ describe("variable credits", () => {
     ]);
   });
 
+  it("trims a saved degree CRN without clamping credits printed on an import", () => {
+    const plan = emptyPlan("Readings");
+    const imported = { ...course("CS 8982", 6, "Readings"), creditLow: 1, creditHigh: 4, creditsFromImport: true, crn: " 111 " };
+    plan.terms = [term("fall", "fall", 2026, [imported])];
+    const loaded = mergeUserData(withData(plan, []));
+    expect(loaded.degreePlans[0]!.terms[0]!.courses[0]).toEqual({ ...imported, crn: "111" });
+  });
+
   it("migrates saved rows and still loads them", () => {
     const loaded = mergeUserData({
       version: 1,
