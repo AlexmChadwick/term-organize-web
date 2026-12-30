@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { webLicenses } from "./web-notices.mjs";
+import { verifyWebNotices } from "./web-notices.mjs";
 
 const root = process.cwd();
 const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
@@ -27,6 +27,7 @@ if (manifest.version !== lock.version || manifest.version !== lock.packages[""].
 const standalone = path.join(root, ".next", "standalone");
 const built = JSON.parse(await readFile(path.join(standalone, "package.json"), "utf8"));
 if (built.version !== manifest.version) throw new Error("Rebuild before packaging this version.");
+await verifyWebNotices(standalone);
 const folderName = `term-organize-web-${version}`;
 const releaseDir = path.join(root, "release");
 const stage = path.join(releaseDir, folderName);
@@ -35,7 +36,7 @@ const archive = path.join(releaseDir, `${folderName}.tar.gz`);
 await rm(stage, { recursive: true, force: true });
 await mkdir(releaseDir, { recursive: true });
 // Never archive the runtime data directory or environment files from a local run.
-for (const name of ["server.js", "package.json", ".next", "node_modules", "public"]) {
+for (const name of ["server.js", "package.json", ".next", "node_modules", "public", "LICENSE", "NOTICE.md", "WEB-LICENSES.txt"]) {
   await cp(path.join(standalone, name), path.join(stage, name), {
     recursive: true,
     filter: (source) => source !== path.join(standalone, ".next", "cache"),
@@ -50,11 +51,6 @@ for (const name of bundled) {
   await cp(path.join(root, "data", name), path.join(dataDir, name));
 }
 
-for (const name of ["LICENSE", "NOTICE.md"]) {
-  await cp(path.join(root, name), path.join(stage, name));
-}
-
-await writeFile(path.join(stage, "WEB-LICENSES.txt"), await webLicenses(standalone), "utf8");
 await writeFile(path.join(stage, "RUN.md"), runInstructions(version), "utf8");
 await rm(archive, { force: true });
 execFileSync("tar", ["-czf", archive, "-C", releaseDir, folderName], { stdio: "inherit" });
@@ -64,6 +60,8 @@ function runInstructions(releaseVersion) {
   return `# Term Organize ${releaseVersion}
 
 Term Organize is unofficial and is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.
+
+See \`NOTICE.md\` and \`WEB-LICENSES.txt\` for third-party attributions and license texts.
 
 The Next.js server proxies public class searches and serves the bundled catalogs from \`data/\`. Read the privacy notice at /privacy and the license at /license.
 
@@ -82,6 +80,6 @@ Open http://127.0.0.1:3000. Set HOSTNAME and PORT for your host. Use HTTPS for r
 
 The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. Allow one long-running process to write to a private, persistent \`data/built/\` directory for catalogs, cached course lookup results and optional subscriptions. Keep that directory out of the web root.
 
-Closed-browser seat alerts stay off until \`VAPID_PUBLIC_KEY\`, \`VAPID_PRIVATE_KEY\`, and \`VAPID_SUBJECT\` are set.
+Closed-browser seat alerts require \`VAPID_PUBLIC_KEY\` and \`VAPID_PRIVATE_KEY\` at runtime. Set \`VAPID_SUBJECT\` to a contact URI for the host. An active subscription covers up to 40 watched sections across all terms.
 `;
 }

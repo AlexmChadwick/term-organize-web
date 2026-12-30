@@ -1,8 +1,10 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { webLicenses } from "../../scripts/web-notices.mjs";
+import { verifyWebNotices, webLicenses } from "../../scripts/web-notices.mjs";
 import { PRIVACY_NOTICE, UNOFFICIAL_NOTICE, SOURCE_OFFER, SOURCE_URL } from "./legal";
 
 it("lists each locked Web dependency and packages its license", async () => {
@@ -19,10 +21,47 @@ it("lists each locked Web dependency and packages its license", async () => {
     expect(inventory).toContain(`| \`${name}\` | ${version} | ${license}`);
     expect(licenses).toContain(`${name}@${version} (${license})`);
   }
+  for (const file of ["notices/Geist-OFL.txt", "public/standard_fonts/LICENSE_FOXIT", "public/standard_fonts/LICENSE_LIBERATION"]) {
+    expect(licenses).toContain((await readFile(file, "utf8")).trimEnd());
+  }
   for (const notice of [
     "2026 Lucide Icons and Contributors", "2013-present Cole Bemis", "2019 Andrew Dillon",
     "Apache License", "Mozilla Public License Version 2.0", "SIL OPEN FONT LICENSE",
   ]) expect(licenses).toContain(notice);
+});
+
+it("checks the actual server trace, including nested packages outside the direct inventory", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "web-notices-"));
+  try {
+    const typescript = JSON.parse(await readFile("node_modules/typescript/package.json", "utf8"));
+    const directory = path.join(root, "node_modules/typescript");
+    await mkdir(directory, { recursive: true });
+    const file = path.join(directory, "package.json");
+    await writeFile(file, JSON.stringify(typescript));
+    expect(await webLicenses(root)).toContain(`typescript@${typescript.version} (Apache-2.0)`);
+    await writeFile(file, JSON.stringify({ ...typescript, version: "0.0.0" }));
+    await expect(webLicenses(root)).rejects.toThrow(/typescript@0.0.0/);
+    await writeFile(file, JSON.stringify(typescript));
+    const nested = path.join(directory, "node_modules/@fixture/extra");
+    await mkdir(nested, { recursive: true });
+    await writeFile(path.join(nested, "package.json"), JSON.stringify({ name: "@fixture/extra", version: "1.0.0" }));
+    await expect(webLicenses(root)).rejects.toThrow(/@fixture\/extra/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("rejects an output with a missing inventory or a missing Geist license", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "web-output-"));
+  try {
+    await expect(verifyWebNotices(root)).rejects.toThrow(/WEB-LICENSES.txt/);
+    const licenses = await webLicenses(root);
+    const geist = (await readFile("notices/Geist-OFL.txt", "utf8")).trimEnd();
+    await writeFile(path.join(root, "WEB-LICENSES.txt"), licenses.replace(geist, ""));
+    await expect(verifyWebNotices(root)).rejects.toThrow(/WEB-LICENSES.txt does not match/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 describe("privacy notice", () => {

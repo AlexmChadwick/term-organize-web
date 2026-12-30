@@ -29,7 +29,7 @@ Open <http://127.0.0.1:43123>. Start with Spring 2027, search for `CS 3000`, ope
 
 ### Production server
 
-Stop the development server first. The build downloads fonts and assembles `.next/standalone` with browser assets, both bundled catalogs, LICENSE and NOTICE.md.
+Stop the development server first. The build downloads fonts and assembles `.next/standalone` with browser assets, both bundled catalogs, `LICENSE`, `NOTICE.md` and `WEB-LICENSES.txt`. The release archive includes the same notices and license texts.
 
 ```bash
 npm run build

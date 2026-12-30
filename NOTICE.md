@@ -10,7 +10,7 @@ that Northeastern’s course data is not part of the license grant.
 ## Web dependencies
 
 The [Web source](https://github.com/AlexmChadwick/term-organize-web) includes the lockfile for these direct dependencies.
-The standalone archive includes `WEB-LICENSES.txt` with the package notices and license texts.
+Both the standalone server directory and the release archive include `WEB-LICENSES.txt` with the package notices and license texts.
 It covers the installed production dependencies, additional packages included by Next.js in the standalone server,
 and the license files for libraries bundled with Next.js. Some packages support optional features or other platforms.
 

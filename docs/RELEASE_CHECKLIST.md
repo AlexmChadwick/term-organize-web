@@ -12,7 +12,7 @@ Run these commands in Bash from the repository root. **done** records local veri
 | --- | --- | --- |
 | done | Inspect open work and the release baseline | `gh pr list --state open --limit 100` and `git log --oneline v1.1.0-rc.1..HEAD` |
 | done | Check version, dependencies, types, lint and unit tests | Run block 1. All 765 Vitest tests passed in 54 files at `706eeb8`. |
-| done | Check the source offer, disclaimer, privacy page and notices | Review [README](../README.md), [privacy](../src/app/privacy/page.tsx), [legal text](../src/lib/legal.ts), [changelog](../CHANGELOG.md) and [release notes draft](RELEASE_NOTES_1.1.0.md). Block 1 checks the tracked license, notices and catalogs. |
+| done | Check the source offer, disclaimer, privacy page and notices | Review [README](../README.md), [privacy](../src/app/privacy/page.tsx), [legal text](../src/lib/legal.ts), [changelog](../CHANGELOG.md) and [release notes draft](RELEASE_NOTES_1.1.0.md). Block 1 checks the tracked license, web inventory and catalogs. Block 2 checks the license texts in both outputs against installed dependencies and the traced server packages. |
 | done | Build the standalone host and rehearse packaging | Run block 2. The archive booted from a temporary directory with no VAPID configuration. Both bundled catalog APIs, static assets, service worker, PDF worker, legal files, version and privacy response passed. A mismatched version was rejected. |
 | done | Check local production startup and keyboard navigation | Run blocks 3 and 4. The focused tests cover desktop and 320px Chromium, skip navigation, the footer, the web source link and the AGPL text. |
 | done | Run axe on Home, Privacy, About and Settings | Block 4 found no violations in 16 page, theme and viewport combinations. Automated checks do not establish full accessibility conformance. |
@@ -28,8 +28,9 @@ npm --version
 export NEXT_TELEMETRY_DISABLED=1
 npm ci --no-audit --no-fund
 node -e 'const p=require("./package.json"), l=require("./package-lock.json"); if (![p.version,l.version,l.packages[""].version].every(v=>v==="1.1.0")) process.exit(1)'
-git diff --check origin/main...HEAD
-git diff --exit-code origin/main...HEAD -- LICENSE NOTICE.md data/
+git diff --check origin/test/web-privacy-xss-hardening...HEAD
+git diff --exit-code origin/test/web-privacy-xss-hardening...HEAD -- LICENSE data/
+git diff origin/test/web-privacy-xss-hardening...HEAD -- NOTICE.md notices/
 npm run typecheck
 npm run lint
 npm test -- --maxWorkers=2 --minWorkers=1

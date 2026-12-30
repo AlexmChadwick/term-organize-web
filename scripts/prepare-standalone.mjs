@@ -1,7 +1,8 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
-import { access, cp, mkdir, readdir, rm } from "node:fs/promises";
+import { access, cp, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { webLicenses } from "./web-notices.mjs";
 
 // Next traces the server. Its public assets and disk catalogs need to travel with it.
 const target = ".next/standalone";
@@ -17,3 +18,4 @@ if (!snapshots.length) throw new Error("No bundled catalogs in data/.");
 for (const file of [".next/static", "public", "LICENSE", "NOTICE.md", ...snapshots.map((name) => path.join("data", name))]) {
   await cp(file, path.join(target, file), { recursive: true });
 }
+await writeFile(path.join(target, "WEB-LICENSES.txt"), await webLicenses(target), "utf8");

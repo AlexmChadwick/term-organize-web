@@ -8,6 +8,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
+import { verifyWebNotices } from "./web-notices.mjs";
 
 const { version } = JSON.parse(await readFile("package.json", "utf8"));
 const name = `term-organize-web-${process.argv[2] || version}`;
@@ -29,8 +30,8 @@ try {
   for (const file of files) {
     assert.doesNotMatch(file, /(^|[/\\])(?:\.env(?:\..*)?|push-subscriptions\.json|data[/\\]built|.*\.(?:pem|key|p12|pfx|jks|keystore))$/i);
   }
-  for (const file of ["LICENSE", "NOTICE.md"]) {
-    assert.deepEqual(await readFile(path.join(cwd, file)), await readFile(file), file);
+  for (const directory of [".next/standalone", cwd]) {
+    await verifyWebNotices(directory);
   }
   server = spawn(process.execPath, ["server.js"], {
     cwd,
