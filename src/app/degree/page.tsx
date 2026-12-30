@@ -7,6 +7,7 @@ import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { PlanReview, SemesterFeedback } from "@/components/plan-review";
+import { isCoop } from "@/lib/degree/feasibility";
 import { usePlanReview } from "@/lib/degree/plan-review";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
@@ -687,7 +688,7 @@ function blockingCourses(
   const seen = new Set<string>();
   const keys: CourseKey[] = [];
   for (const course of term.courses) {
-    if (!course.key) continue;
+    if (!course.key || isCoop(course)) continue;
     const missing = lookupPrereq(course.key, termIndex, course.crn).kind === "missing";
     const unoffered = index != null && planTermMatches(term, index.catalog.term) && index.sectionsOf(course.key).length === 0;
     if (!missing && !unoffered) continue;

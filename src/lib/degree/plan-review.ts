@@ -9,7 +9,7 @@ import { termSortKey, type DegreePlan, type ProgramRequirements } from "../requi
 import { fetchOfferingHistory } from "../semester-moves";
 import { gatherCandidates } from "./alternatives";
 import { findMilestone } from "./audit";
-import { assessPlan, bannerCode, finishWarning, hasEnded, type Catalogs, type SectionTime } from "./feasibility";
+import { assessPlan, bannerCode, finishWarning, hasEnded, isCoop, type Catalogs, type SectionTime } from "./feasibility";
 import type { DegreeCourseAttributes } from "./nupath";
 import { OfferingHistory } from "./reordering";
 import type { ReorganizationInput } from "./reorganization";
@@ -102,7 +102,8 @@ export function usePlanReview(
 ) {
   const [now] = useState(Date.now);
   const { snapshots, waiting } = useSnapshots(plan, now);
-  const planned = plan.terms.filter((t) => !hasEnded(t, now)).flatMap((t) => t.courses.flatMap((r) => r.key ? [keyId(r.key)] : []));
+  const planned = plan.terms.filter((t) => !hasEnded(t, now))
+    .flatMap((t) => t.courses.flatMap((r) => r.key && !isCoop(r) ? [keyId(r.key)] : []));
   const signature = [...new Set(planned)].sort().join("|");
   const history = useHistory(signature);
   const catalogs = useMemo(() => compactCatalogs(snapshots, new Set(signature.split("|"))), [snapshots, signature]);

@@ -213,7 +213,9 @@ describe("DegreePlanReorganization", () => {
     // A loaded catalog without the co-op row must not block a move in another semester.
     const cataloged = input(terms(), offered);
     cataloged.catalogs.set("202730", new Map([["CS 4100", [{ crn: "1", weekly: [] }]]]));
-    expect(propose(cataloged).codes).toEqual([["COOP 3945", "CS 4100"], ["CS 3386"]]);
+    const proposal = propose(cataloged);
+    expect(proposal.codes).toEqual([["COOP 3945", "CS 4100"], ["CS 3386"]]);
+    expect(proposal.uncertain).not.toContain("COOP 3945");
     // Checked history without the co-op row is not a prediction either.
     expect(propose(input(terms(), offered)).codes).toEqual([["COOP 3945", "CS 4100"], ["CS 3386"]]);
   });

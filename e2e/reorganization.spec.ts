@@ -111,6 +111,26 @@ test("a stored semester overrides predictions without switching the term picker"
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).preferences.selectedTermCode, storage)).toBe("202730");
 });
 
+test("a co-op with no catalog section stays in place without an offering lookup or warning", async ({ page }) => {
+  const coop = semester("spring", 2027, ["COOP 3945"]);
+  coop.courses[0].credits = 0;
+  await setup(page, [coop, semester("fall", 2027, ["CS 1000", "CS 4100"])], { "CS 1000": spring, "CS 4100": fall });
+  const checked: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/banner/offerings")) checked.push(...request.postDataJSON().keys);
+  });
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "Reorganize plan" }).click();
+  const dialog = page.getByRole("dialog", { name: "Reorganize plan" });
+  await expect(dialog.getByRole("checkbox", { name: /Move CS 1000 .* to Spring 2027/ })).toBeChecked();
+  expect(checked).toContain("CS 1000");
+  expect(checked).not.toContain("COOP 3945");
+  await expect(dialog.getByText(/unknown for .*COOP 3945/)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Accept all" }).click();
+  await expect(page.getByText(/Updated your degree plan/)).toBeVisible();
+  expect((await savedTerms(page))[0].courses.map((row) => row.label)).toEqual(["COOP 3945", "CS 1000"]);
+});
+
 test("loading an audit allows a replacement and restores the finish estimate", async ({ page }) => {
   await setup(page, [semester("spring", 2031, ["CY 2550"])], { "CY 2550": fall, "CY 3740": spring });
   await page.route("**/api/catalog-site**", (route) => route.fulfill({ contentType: "text/html",

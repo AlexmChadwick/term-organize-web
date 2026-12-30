@@ -299,7 +299,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     for (const term of next.terms) {
       if (past.some((t) => t.id === term.id)) continue;
       for (const row of term.courses) {
-        if (!row.key) continue;
+        if (!row.key || isCoop(row)) continue;
         if (!requisites.has(label(row)) || (!catalogs.has(bannerCode(term)) && history.isLikelyOffered(row.key, term.season) == null)) {
           uncertain.add(label(row));
         }
