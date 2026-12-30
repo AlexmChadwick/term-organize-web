@@ -8,6 +8,9 @@ import manifest from "../package.json";
 
 test("privacy, license and web source are accessible from the footer", async ({ page }) => {
   await page.goto("/");
+  const summary = page.getByRole("listitem").filter({ hasText: "How privacy works" });
+  await expect(summary).toContainText("course codes from your plans for public catalog lookups");
+  await expect(summary).toContainText("If you enable closed-browser alerts, it also stores your push subscription and watched sections");
   const footer = page.getByRole("contentinfo");
   await expect(footer).toContainText("Term Organize is unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.");
   await expect(footer.getByRole("link", { name: "Source code" })).toHaveAttribute("href", "https://github.com/AlexmChadwick/term-organize-web");
@@ -16,7 +19,7 @@ test("privacy, license and web source are accessible from the footer", async ({ 
   const main = page.getByRole("main");
   await expect(main).toContainText("Course codes from your plans are sent to this server for public catalog lookups");
   await expect(main).toContainText("by course code, with no user identifier");
-  await expect(main).not.toContainText("No student personal data leaves the browser");
+  await expect(main).not.toContainText(/no student (personal )?data leaves the browser/i);
   await expect(main).toContainText("compares course titles and applies your declared equivalences locally");
   await expect(main).toContainText("push subscription");
   await footer.getByRole("link", { name: "About and license" }).click();

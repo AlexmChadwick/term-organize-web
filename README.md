@@ -126,7 +126,7 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 ## Student privacy
 
-Read **Privacy** in the footer or open [the local privacy page](http://127.0.0.1:43123/privacy). Your audit files, schedules and degree plans stay on this device. Course codes from your plans are sent to this server for public catalog lookups.
+Read **Privacy** in the footer or open [the local privacy page](http://127.0.0.1:43123/privacy). Your audit files, schedules and degree plans stay on this device. This server receives course codes from your plans for public catalog lookups. If you enable closed-browser alerts, it also stores your push subscription and watched sections.
 
 Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
 
@@ -138,9 +138,9 @@ Course codes, CRNs, subject links and built-in search shorthand can appear in li
 
 Opening or importing a plan can trigger catalog lookups. The browser sends course subjects and numbers for completed and planned courses, along with flags for attributes and prerequisite evidence. The server can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. Offering history and seat checks also use course codes. These requests omit plan names, titles, grades, notes and semester assignments.
 
-If you turn on closed-browser seat alerts, this server stores your browser’s push subscription, watched sections and check interval. It uses them only to check seats and send alerts.
-
 ## Web Push seat alerts
+
+For closed-browser alerts, the server also saves your check interval. It uses the subscription, watched sections and interval only to check seats and send alerts.
 
 Leave the VAPID variables unset for the default configuration. To enable this optional feature, generate a VAPID key pair privately and supply `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and a contact URI in `VAPID_SUBJECT` via the server environment. Keep the private key out of builds, logs and source control. The host must also allow outbound connections to the browser push service.
 

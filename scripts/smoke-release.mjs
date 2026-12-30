@@ -52,7 +52,7 @@ try {
   const html = await privacy.text();
   assert.match(html, /Course codes from your plans are sent to this server for public catalog lookups/);
   assert.match(html, /by course code, with no user identifier/);
-  assert.doesNotMatch(html, /No student (personal )?data leaves the browser/);
+  assert.doesNotMatch(html, /no student (personal )?data leaves the browser/i);
   assert.match(html, /Term Organize is unofficial.+Northeastern University or Sandbox/);
   const stylesheet = html.match(/href="(\/_next\/static\/css\/[^"]+\.css)"/)?.[1];
   assert.ok(stylesheet, "Missing stylesheet");
