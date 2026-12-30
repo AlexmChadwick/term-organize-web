@@ -14,6 +14,8 @@ function hasEmail(value: string): boolean {
 }
 
 function hasIdentifier(value: string): boolean {
+  // A reminder to bring an ID is ordinary planner text. A labeled number can be short.
+  if (/\b(?:student[ _-]*(?:id|number)|nu[ _-]*id)\s*[:#-]?\s*\p{Nd}/u.test(value)) return true;
   // Room and course lists also use spaces. Only accept those groups after an ID label.
   return /(?<!\p{Nd})\p{Nd}{9}(?!\p{Nd})/u.test(value)
     || /(?<!\p{Nd})\p{Nd}{3}([._\p{Pd}])(?:\p{Nd}{3}\1\p{Nd}{3}|\p{Nd}{2}\1\p{Nd}{4})(?!\p{Nd})/u.test(value)
@@ -23,10 +25,9 @@ function hasIdentifier(value: string): boolean {
 /** Drop the entire field before truncation or filename conversion can hide a match. */
 export function privateText(text: string, identities: readonly string[] = []): boolean {
   const value = normalized(text);
-  return /\b(?:student[ _-]*(?:name|id|number|email)\b|nu[ _-]*id\b|student\s*:|email\s*:)/.test(value)
+  return /\bstudent(?:[ _-]*name)?\s*:\s*\p{L}/u.test(value)
     || hasEmail(value)
     || hasIdentifier(value)
-    || /\(\p{Nd}{3}\)\s*\p{Nd}{3}-\p{Nd}{4}/u.test(value)
     || identities.some((identity) => identity.length >= 2 && value.includes(normalized(identity)));
 }
 
@@ -62,9 +63,9 @@ export function studentIdentities(raw: unknown): string[] {
 export function catalogKey(value: unknown): CourseKey | null {
   if (!value || typeof value !== "object") return null;
   const { subject, number } = value as Partial<CourseKey>;
-  if (typeof subject !== "string" || !/^[a-z]{2,5}$/i.test(subject) || privateText(subject)) return null;
+  if (typeof subject !== "string" || !/^[a-z]{2,5}$/i.test(subject)) return null;
   if (typeof number !== "string" || !/^\d{3,4}[a-z]?$/i.test(number)) return null;
-  return { subject, number };
+  return privateText(`${subject} ${number}`) ? null : { subject, number };
 }
 
 export function isCRN(value: unknown): boolean {
