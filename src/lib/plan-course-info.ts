@@ -11,7 +11,7 @@
 
 "use client";
 
-import { CourseEquivalences } from "@/lib/equivalences";
+import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
   decodeDismissed,
@@ -19,10 +19,11 @@ import {
   dismissPair,
   planCourseKeys,
   type DegreeEquivalencePrompts,
-  type EquivalenceSuggestion,
+  rankEquivalenceSuggestions,
+  type PrerequisiteEvidence,
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
-import { keyId, offeringTermLabel } from "@/lib/models";
+import { keyId, offeringTermLabel, parseCourseKey } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
@@ -44,6 +45,7 @@ export type CatalogCourseState = "unknown" | "loading" | "found" | "notFound" | 
 interface CourseAnswer {
   kind: "found" | "notFound" | "failed";
   info?: CatalogEntry;
+  evidence?: PrerequisiteEvidence | null;
 }
 
 interface AttributeAnswer {
@@ -56,16 +58,11 @@ export interface CourseFactsRequest {
   keys: readonly CourseKey[];
   attributes: boolean;
   suggest: boolean;
-  plan?: DegreePlan | null;
-  catalogTitles?: Readonly<Record<string, string>>;
-  alsoComparing?: readonly CourseKey[];
 }
 
 interface Memory {
   courses: Map<string, CourseAnswer>;
   attributes: Map<string, AttributeAnswer>;
-  suggestions: Map<string, EquivalenceSuggestion[]>;
-  suggestionSignature: Map<string, string>;
   equivalenceGroups: CourseKey[][];
   at: Map<string, number>;
 }
@@ -73,8 +70,6 @@ interface Memory {
 const memory: Memory = {
   courses: new Map(),
   attributes: new Map(),
-  suggestions: new Map(),
-  suggestionSignature: new Map(),
   equivalenceGroups: [],
   at: new Map(),
 };
@@ -96,20 +91,10 @@ function needsCourse(id: string, now: number): boolean {
 }
 
 export function factsSignature(request: CourseFactsRequest): string {
-  const titles: Record<string, string> = {};
-  if (request.plan) {
-    for (const course of [...request.plan.completed, ...request.plan.terms.flatMap((term) => term.courses)]) {
-      if (course.key && course.title.trim()) titles[keyId(course.key)] = course.title;
-    }
-  }
   return JSON.stringify({
     keys: request.keys.map((key) => keyId(key)).sort(),
     attributes: request.attributes,
     suggest: request.suggest,
-    equiv: request.plan?.courseEquivalences ?? [],
-    catalogTitles: request.catalogTitles ?? {},
-    also: (request.alsoComparing ?? []).map((key) => keyId(key)).sort(),
-    titles,
   });
 }
 
@@ -126,7 +111,7 @@ export interface CourseFactsSnapshot {
   retiredNote(key: CourseKey): string | null;
   attribute(key: CourseKey): AttributeAnswer | null;
   equivalences: CourseEquivalences;
-  suggestions(key: CourseKey): readonly EquivalenceSuggestion[];
+  evidence(key: CourseKey): PrerequisiteEvidence | null;
   dismissed: ReadonlySet<string>;
   dismiss(course: CourseKey, countsAs: CourseKey): void;
 }
@@ -172,8 +157,8 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
       return memory.attributes.get(keyId(key)) ?? null;
     },
     equivalences: new CourseEquivalences(memory.equivalenceGroups),
-    suggestions(key) {
-      return memory.suggestions.get(keyId(key)) ?? [];
+    evidence(key) {
+      return memory.courses.get(keyId(key))?.evidence ?? null;
     },
     dismissed: dismissedSet(),
     dismiss(course, countsAs) {
@@ -208,34 +193,24 @@ export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFact
   const running = inflight.get(signature);
   if (running) return running.job;
   const controller = new AbortController();
-  const job = loadCourseFactsOnce(request, signature, controller.signal).finally(() => {
+  const job = loadCourseFactsOnce(request, controller.signal).finally(() => {
     if (!controller.signal.aborted) inflight.delete(signature);
   });
   inflight.set(signature, { controller, job });
   return job;
 }
 
-// The lookup only compares course keys, titles and equivalences. Keep imported
-// identifiers, plan names, notes and file metadata in the browser on every try.
-function lookupPlan(plan: DegreePlan | null | undefined) {
-  if (!plan) return null;
-  const courses = (rows: DegreePlan["completed"]) => rows.flatMap(({ key, title }) =>
-    key ? [{ key: { subject: key.subject, number: key.number }, title }] : []);
-  return {
-    completed: courses(plan.completed),
-    terms: plan.terms.map((term) => ({ courses: courses(term.courses) })),
-    courseEquivalences: plan.courseEquivalences.map(({ course, countsAs }) => ({ course, countsAs })),
-  };
-}
-
-async function loadCourseFactsOnce(request: CourseFactsRequest, signature: string, signal: AbortSignal): Promise<CourseFactsSnapshot> {
+async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSignal): Promise<CourseFactsSnapshot> {
   const now = Date.now();
-  const missing = request.keys.filter((key) => needsCourse(keyId(key), now));
-  const suggestionsFresh = !request.suggest || request.keys.every((key) => memory.suggestionSignature.get(keyId(key)) === signature);
-  const attributesFresh = !request.attributes || request.keys.every((key) => memory.attributes.has(keyId(key)));
-  if (missing.length === 0 && suggestionsFresh && attributesFresh) return snapshotCourseFacts();
+  const missing = request.keys.filter((key) => {
+    const id = keyId(key);
+    return needsCourse(id, now)
+      || (request.suggest && memory.courses.get(id)?.evidence === undefined)
+      || (request.attributes && !memory.attributes.has(id));
+  });
+  if (!missing.length) return snapshotCourseFacts();
 
-  for (const key of request.keys) loadingIds.add(keyId(key));
+  for (const key of missing) loadingIds.add(keyId(key));
   notify();
   try {
     const res = await fetch("/api/banner/course-info", {
@@ -243,20 +218,16 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        keys: request.keys.map((key) => ({ subject: key.subject, number: key.number })),
+        keys: missing.map((key) => ({ subject: key.subject, number: key.number })),
         attributes: request.attributes,
         suggest: request.suggest,
-        plan: lookupPlan(request.plan),
-        catalogTitles: request.catalogTitles ?? {},
-        alsoComparing: (request.alsoComparing ?? []).map((key) => ({ subject: key.subject, number: key.number })),
       }),
     });
     if (!res.ok) throw new Error("Banner's course catalog did not answer.");
     const body = (await res.json()) as {
-      courses?: { id: string; kind: CourseAnswer["kind"]; info?: CatalogEntry }[];
+      courses?: (CourseAnswer & { id: string })[];
       attributes?: (AttributeAnswer & { id: string })[];
       equivalences?: CourseKey[][];
-      suggestions?: { id: string; suggestions: EquivalenceSuggestion[] }[];
     };
     if (signal.aborted) return snapshotCourseFacts();
     const stamp = Date.now();
@@ -264,7 +235,8 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
     for (const course of body.courses ?? []) {
       if (!["found", "notFound", "failed"].includes(course.kind) || (course.kind === "found" && !course.info)) continue;
       answered.add(course.id);
-      memory.courses.set(course.id, { kind: course.kind, info: course.info });
+      const evidence = request.suggest ? course.evidence ?? null : memory.courses.get(course.id)?.evidence;
+      memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
       memory.at.set(course.id, stamp);
     }
     for (const key of missing) {
@@ -277,14 +249,6 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
       for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
     }
     if (Array.isArray(body.equivalences)) memory.equivalenceGroups = body.equivalences;
-    if (request.suggest) {
-      const returned = new Map((body.suggestions ?? []).map((entry) => [entry.id, entry.suggestions]));
-      for (const key of request.keys) {
-        const id = keyId(key);
-        memory.suggestions.set(id, returned.get(id) ?? []);
-        memory.suggestionSignature.set(id, signature);
-      }
-    }
   } catch {
     if (signal.aborted) return snapshotCourseFacts();
     const stamp = Date.now();
@@ -295,7 +259,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signature: strin
     }
   } finally {
     if (!signal.aborted) {
-      for (const key of request.keys) loadingIds.delete(keyId(key));
+      for (const key of missing) loadingIds.delete(keyId(key));
     }
   }
   notify();
@@ -352,16 +316,32 @@ export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsS
 export function promptsForPlan(options: {
   plan: DegreePlan;
   listed: readonly CourseKey[];
-  suggestions: (key: CourseKey) => readonly EquivalenceSuggestion[];
-  dismissed: ReadonlySet<string>;
+  facts: CourseFactsSnapshot;
+  catalogTitles?: Readonly<Record<string, string>>;
 }): DegreeEquivalencePrompts {
-  const planKeys = planCourseKeys(options.plan);
-  const eligible = new Set([...planKeys, ...options.listed].map((key) => keyId(key)));
+  const { plan, facts, catalogTitles = {} } = options;
+  const planKeys = planCourseKeys(plan);
+  const eligible = new Set([...planKeys, ...options.listed].map(keyId));
+  const known = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
+  const titles = new Map<string, string>();
+  for (const row of [...plan.completed, ...plan.terms.flatMap((term) => term.courses)]) {
+    if (row.key && row.title.trim() && !titles.has(keyId(row.key))) titles.set(keyId(row.key), row.title);
+  }
+  const titleCandidates = [...planKeys, ...Object.keys(catalogTitles).flatMap((code) => parseCourseKey(code) ?? [])];
   return buildDegreeEquivalencePrompts({
     planKeys,
     listed: options.listed,
     eligible,
-    dismissed: options.dismissed,
-    suggestions: options.suggestions,
+    dismissed: facts.dismissed,
+    suggestions(retired) {
+      const evidence = facts.evidence(retired);
+      if (!evidence) return [];
+      return rankEquivalenceSuggestions(evidence, {
+        retired,
+        known,
+        titleCandidates,
+        title: (key) => catalogTitles[keyId(key)]?.trim() || facts.info(key)?.title.trim() || titles.get(keyId(key)),
+      });
+    },
   });
 }

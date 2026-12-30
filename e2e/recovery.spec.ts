@@ -212,6 +212,32 @@ test.describe("individual requests", () => {
     await expect(page.getByRole("status").filter({ hasText: "Checked." })).toBeVisible();
   });
 
+  test("a missing universitywide page still saves the program and displays its requirements", async ({ page }) => {
+    let minimumsRequested = false;
+    await page.route("**/api/catalog-site?*", (route) => {
+      const url = new URL(route.request().url()).searchParams.get("url")!;
+      if (url.includes("universitywide-requirements")) {
+        minimumsRequested = true;
+        return route.fulfill({ status: 404 });
+      }
+      const body = url.includes("azindex") ? '<a href="/undergraduate/example/">Example, BS</a>' : `
+        <a href="/undergraduate/universitywide-requirements/">Minimums</a>
+        <h2>Major Requirements</h2>
+        <table class="sc_courselist"><tbody><tr><td class="codecol">CS 1000</td>
+          <td>Example course</td><td class="hourscol">4</td></tr></tbody></table>`;
+      return route.fulfill({ contentType: "text/html", body });
+    });
+    await page.goto("/degree");
+    await page.getByRole("button", { name: "New plan" }).click();
+    await page.getByRole("button", { name: "Load programs" }).click();
+    await page.getByRole("button", { name: "Example, BS" }).click();
+    await expect(page.locator("li").filter({ hasText: "CS 1000" }).first()).toBeVisible();
+    expect(minimumsRequested).toBe(true);
+    await expect(page.getByRole("button", { name: "Retry academic catalog" })).toHaveCount(0);
+    const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+    expect(JSON.parse(stored!).degreePlans).toMatchObject([{ catalogProgramTitle: "Example, BS" }]);
+  });
+
   test("empty programs, a slow reply and a failed retry leave the draft editable", async ({ page }) => {
     let state = "empty";
     await page.clock.install();
