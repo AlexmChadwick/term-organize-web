@@ -157,27 +157,31 @@ export class ResolvedPlan {
     const claimed = new Set<string>();
     const entries: ResolvedEntry[] = [];
     for (const planCourse of plan.courses) {
+      const pin = planCourse.pinnedCRN?.trim();
       const all = index?.sectionsOf(planCourse.key) ?? [];
       const siblingPins = new Set(
-        plan.courses.flatMap((course) => (course !== planCourse && course.pinnedCRN && sameKey(course.key, planCourse.key) ? [course.pinnedCRN] : [])),
+        plan.courses.flatMap((course) => {
+          const sibling = course !== planCourse ? course.pinnedCRN?.trim() : undefined;
+          return sibling && sameKey(course.key, planCourse.key) ? [sibling] : [];
+        }),
       );
       const selected = plan.selectedCRNs.flatMap((crn) => {
         const section = bySection.get(crn);
         if (!section || !sameKey({ subject: section.subject, number: section.number }, planCourse.key)) return [];
-        if (planCourse.pinnedCRN) {
-          if (crn !== planCourse.pinnedCRN) return [];
+        if (pin) {
+          if (crn !== pin) return [];
         } else if (siblingPins.has(crn) || claimed.has(crn)) {
           return [];
-        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key))) {
+        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN?.trim() && sameKey(course.key, planCourse.key))) {
           return [];
         }
         claimed.add(crn);
         return [section];
       });
-      if (planCourse.pinnedCRN && !claimed.has(planCourse.pinnedCRN)) {
-        const section = bySection.get(planCourse.pinnedCRN);
+      if (pin && !claimed.has(pin)) {
+        const section = bySection.get(pin);
         if (section) {
-          claimed.add(planCourse.pinnedCRN);
+          claimed.add(pin);
           selected.push(section);
         }
       }

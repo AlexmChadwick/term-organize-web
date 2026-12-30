@@ -277,4 +277,41 @@ describe("resolved pins", () => {
     expect(resolved.entries.map((item) => item.selected.map((section) => section.crn))).toEqual([["111"], ["222"]]);
     expect(resolved.credits).toEqual({ min: 8, max: 8 });
   });
+
+  it("treats an untrimmed pin like its trimmed CRN in every resolved view", () => {
+    const plan = schedule([entry("CS", "5976", " 111 ")], ["111"]);
+    const index = CatalogIndex.build({
+      version: 1,
+      term: { code: "202710", bannerDescription: "Fall 2026" },
+      generatedAt: 0,
+      sectionsUpdatedAt: 0,
+      courses: [
+        {
+          subject: "CS",
+          number: "5976",
+          title: "Special Topics",
+          description: "",
+          minCredits: 4,
+          maxCredits: 4,
+          attributes: [],
+          prereqs: null,
+          coreqs: null,
+          postreqs: [],
+          specialTopics: true,
+          detailsLoaded: true,
+        },
+      ],
+      sections: [topics[0]!],
+      subjects: [],
+      attributes: [],
+      campuses: [],
+    });
+    const resolved = new ResolvedPlan(plan, index);
+    const row = resolved.entries[0]!;
+    expect(row.chosenSection?.crn).toBe("111");
+    expect(row.selected.map((section) => section.crn)).toEqual(["111"]);
+    expect(resolved.selectedSections.map((section) => section.crn)).toEqual(["111"]);
+    expect(row.countsTowardsCredits).toBe(true);
+    expect(resolved.credits).toEqual({ min: 4, max: 4 });
+  });
 });
