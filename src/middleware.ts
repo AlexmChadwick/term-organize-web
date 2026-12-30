@@ -30,5 +30,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: "/((?!api(?:/|$)|_next/static/|_next/image$|favicon\\.ico$|sw\\.js$|pdf\\.worker\\.min\\.mjs$|standard_fonts/).*)",
+  matcher: "/((?!api(?:/|$)|_next/static/chunks/|_next/image$|favicon\\.ico$|sw\\.js$|pdf\\.worker\\.min\\.mjs$).*)",
 };

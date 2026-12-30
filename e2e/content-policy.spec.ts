@@ -39,6 +39,17 @@ test("the planner hydrates with a fresh nonce and keeps typed preferences local"
   expect(unexpected).toEqual([]);
 });
 
+test("missing fonts and static assets get the page policy", async ({ request }) => {
+  for (const path of ["/standard_fonts/missing", "/_next/static/missing"]) {
+    const response = await request.get(path);
+    expect(response.status()).toBe(404);
+    const policy = response.headers()["content-security-policy"];
+    expect(policy).toContain("default-src 'none'");
+    expect(policy).toContain("'nonce-");
+    expect(policy).toContain("frame-ancestors 'none'");
+  }
+});
+
 test("worker scripts and API data have independent response policies", async ({ request }) => {
   for (const path of ["/sw.js", "/pdf.worker.min.mjs"]) {
     const response = await request.head(path);

@@ -170,7 +170,7 @@ export default function SettingsPage() {
             </div>
           </Modal>
         </div>
-        {notice ? <p className="text-sm">{notice}</p> : null}
+        <p role="status" className="text-sm empty:sr-only">{notice}</p>
       </section>
       <section className="card grid gap-2 p-5 text-sm">
         <h2 className="font-semibold">About</h2>

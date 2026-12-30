@@ -88,6 +88,8 @@ test("backup settings cannot turn automatic checks or push back on", async ({ pa
 test("an oversized backup is rejected before reading or replacing data", async ({ page }) => {
   await page.goto("/settings");
   await page.getByLabel("Show Saturday").check();
+  const notice = page.getByRole("status");
+  await expect(notice).toBeEmpty();
   const before = await stored(page);
   const input = page.locator('input[type="file"]');
   const read = await input.evaluate((element: HTMLInputElement) => {
@@ -100,7 +102,8 @@ test("an oversized backup is rejected before reading or replacing data", async (
     element.dispatchEvent(new Event("change", { bubbles: true }));
     return read;
   });
-  await expect(page.getByText(/16 MiB or less/)).toBeVisible();
+  await expect(notice).toHaveText(/16 MiB or less/);
+  await expect(notice).toBeVisible();
   expect(read).toBe(false);
   expect(await stored(page)).toEqual(before);
 });
