@@ -3,7 +3,10 @@ import { declareEquivalence, planCourseKeys } from "@/lib/degree/suggestions";
 import { course, emptyPlan } from "@/lib/degree/swift-fixtures";
 import { loadCourseFacts, promptsForPlan, retryCourseFacts } from "@/lib/plan-course-info";
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("sends only catalog keys and flags, then compares plan titles and declarations locally", async () => {
   const plan = emptyPlan("Private plan");
@@ -44,6 +47,47 @@ it("treats an omitted answer as a failure and retries without sending private pl
   for (const [, options] of fetch.mock.calls) {
     expect(JSON.parse(options.body)).toEqual({ keys: [key], attributes: false, suggest: false });
   }
+});
+
+it.each([
+  { subject: "CS", failure: "HTTP 502" },
+  { subject: "DS", failure: "network error" },
+])("keeps expired course facts and evidence when a batch refresh fails with $failure", async ({ subject, failure }) => {
+  const found = { subject, number: "9003" };
+  const absent = { subject, number: "9004" };
+  const request = { keys: [found, absent], attributes: false, suggest: true };
+  const start = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(start);
+  const info = {
+    key: found, title: "Example course", minCredits: 4, maxCredits: 4,
+    prerequisites: { s: subject, n: "1000" }, corequisites: null, equivalents: [],
+    sourceTerm: "202710", isRetired: true, fetchedAt: start,
+  };
+  const evidence = { suggestions: [], dependents: 2 };
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ courses: [
+    { id: `${subject} 9003`, kind: "found", info, evidence },
+    { id: `${subject} 9004`, kind: "notFound", evidence },
+  ] }));
+  if (failure === "HTTP 502") fetcher.mockResolvedValueOnce(new Response(null, { status: 502 }));
+  else fetcher.mockRejectedValueOnce(new TypeError("Network unavailable"));
+  vi.stubGlobal("fetch", fetcher);
+  const initial = await loadCourseFacts(request);
+  expect(initial.info(found)).toEqual(info);
+  expect(initial.state(absent)).toBe("notFound");
+
+  now.mockReturnValue(start + 5 * 60_000 + 1);
+  const stale = await loadCourseFacts(request);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(stale.info(found)).toEqual(info);
+  expect(stale.evidence(found)).toEqual(evidence);
+  expect(stale.state(absent)).toBe("notFound");
+  expect(stale.evidence(absent)).toEqual(evidence);
+
+  // The failed refresh did not renew the cache. A successful response can still omit a key.
+  fetcher.mockResolvedValueOnce(Response.json({ courses: [{ id: `${subject} 9003`, kind: "notFound" }] }));
+  const refreshed = await loadCourseFacts(request);
+  expect(refreshed.state(found)).toBe("notFound");
+  expect(refreshed.state(absent)).toBe("failed");
 });
 
 it("replaces a stalled lookup without letting a late reply overwrite the retry", async () => {

@@ -214,11 +214,16 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSig
   for (const key of missing) loadingIds.add(keyId(key));
   notify();
   const batches = [];
+  const failedBatchIds = new Set<string>();
   for (let start = 0; start < missing.length; start += COURSE_INFO_LIMIT) {
     const keys = missing.slice(start, start + COURSE_INFO_LIMIT);
     const body = await fetchCourseBatch({ ...request, keys }, signal).catch(() => null);
     if (signal.aborted) return snapshotCourseFacts();
-    if (body) batches.push(body);
+    if (body) {
+      batches.push(body);
+    } else {
+      for (const key of keys) failedBatchIds.add(keyId(key));
+    }
   }
 
   const answered = new Set<string>();
@@ -241,6 +246,9 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSig
     const id = keyId(key);
     loadingIds.delete(id);
     if (answered.has(id)) continue;
+    // Keep stale answers and their original timestamps only when the whole batch failed.
+    const cached = memory.courses.get(id);
+    if (failedBatchIds.has(id) && cached && cached.kind !== "failed") continue;
     memory.courses.set(id, { kind: "failed" });
     memory.at.set(id, stamp);
   }
