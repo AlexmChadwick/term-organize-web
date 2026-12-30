@@ -108,7 +108,7 @@ Keep personal details out of custom names, titles, labels and notes. The app fil
 
 When the filter changes planner text in a saved session or JSON backup, the app lists the affected fields before writing the cleaned data to this browser. Audit imports also list affected fields. If an edit looks personal, a warning stays visible until you correct or remove the text. The entire matching field is omitted or replaced with a default in saved data and exports. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
 
-Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
+Course codes, CRNs, subject links and built-in search shorthand can appear in links. Other search text stays in memory in the current tab so Back restores the latest query and results. Clearing the box, replacing the query, reloading the page or closing the tab discards that text. Only course codes, CRNs and shorthand are saved in search history. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
 
 Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 

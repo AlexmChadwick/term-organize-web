@@ -12,7 +12,7 @@ import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
 export default function HomePage() {
-  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready, setPendingSearch } = useApp();
+  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready, freeTextSearch } = useApp();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -37,7 +37,7 @@ export default function HomePage() {
         <form role="search" aria-label="Course catalog" className="mt-6 flex flex-col gap-2 sm:flex-row" action="/search" onSubmit={(event) => {
           event.preventDefault();
           const shared = catalogQuery(query, index?.courseCountBySubject);
-          setPendingSearch(shared ? "" : query);
+          freeTextSearch.current = shared ? "" : query;
           router.push(shared ? `/search?q=${encodeURIComponent(shared)}` : "/search");
         }}>
           <label className="sr-only" htmlFor="home-q">
