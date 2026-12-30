@@ -69,7 +69,7 @@ export interface SectionTime {
 export type Catalogs = Map<string, Map<string, SectionTime[]>>;
 
 export interface Problem {
-  kind: "catalog" | "prediction" | "clash" | "coop";
+  kind: "catalog" | "prediction" | "clash" | "coop" | "credits";
   text: string;
   move: string[];
 }
@@ -84,20 +84,25 @@ export interface SemesterReport {
   incomplete: boolean;
 }
 
+type SectionChoice = SectionTime & { term?: DegreePlanTerm };
+
 interface Group {
   id: string;
   label: string;
-  sections: SectionTime[];
+  sections: SectionChoice[];
 }
 
-function conflicts(a: SectionTime, b: SectionTime): boolean {
-  return a.crn === b.crn || a.weekly.some((x) => b.weekly.some((y) => meetingOverlaps(x, y)));
+function conflicts(a: SectionChoice, b: SectionChoice): boolean {
+  // CRNs identify sections only within a single Banner term.
+  if (a.term === b.term && a.crn === b.crn) return true;
+  if (a.term && b.term && !concurrentTerms(a.term, b.term)) return false;
+  return a.weekly.some((x) => b.weekly.some((y) => meetingOverlaps(x, y)));
 }
 
 // A timeout is inconclusive. Never infer a clash just because the search stopped.
-export function combinationFits(groups: SectionTime[][], budget = { remaining: 100_000 }): boolean | null {
+export function combinationFits(groups: SectionChoice[][], budget = { remaining: 100_000 }): boolean | null {
   const ordered = [...groups].sort((a, b) => a.length - b.length);
-  const chosen: SectionTime[] = [];
+  const chosen: SectionChoice[] = [];
   function visit(): boolean | null {
     if (chosen.length === ordered.length) return true;
     for (const section of ordered[chosen.length]!) {
@@ -144,20 +149,75 @@ function clashText(groups: Group[], blocking: Group[] | null): string {
   return `No conflict-free schedule for ${groups.map((g) => g.label).join(", ")}.`;
 }
 
-export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history: OfferingHistory): SemesterReport {
+// A full Summer section must work for both halves, even when the last
+// placement was in just one half. The two halves never block each other.
+function sessionsFor(term: DegreePlanTerm, terms: DegreePlanTerm[]) {
+  const together = terms.filter((t) => t.courses.length && concurrentTerms(term, t));
+  const full = together.find((t) => t.season === "summerFull");
+  return full ? terms.filter((t) => t.courses.length && concurrentTerms(full, t)) : together;
+}
+
+function sectionGroups(sessions: DegreePlanTerm[], catalogs: Catalogs): Group[] {
+  const groups: Group[] = [];
+  for (const term of sessions) {
+    const catalog = catalogs.get(bannerCode(term));
+    if (!catalog) continue;
+    for (const row of term.courses) {
+      if (!row.key || isCoop(row)) continue;
+      const label = keyId(row.key);
+      const listed = catalog.get(label);
+      if (listed?.length) {
+        const sections = sessions.length === 1 ? listed : listed.map((s) => ({ ...s, term }));
+        groups.push({ id: row.id, label, sections });
+      }
+    }
+  }
+  return groups;
+}
+
+function creditLoads(sessions: DegreePlanTerm[]) {
+  if (!sessions.some((t) => t.season === "summerA") || !sessions.some((t) => t.season === "summerB")) return [sessions];
+  return [sessions.filter((t) => t.season !== "summerB"), sessions.filter((t) => t.season !== "summerA")];
+}
+
+function creditProblem(load: DegreePlanTerm[]): Problem | null {
+  const rows = load.flatMap((t) => t.courses);
+  const coop = rows.some(isCoop);
+  const limit = coop ? COOP_CLASS_CREDITS : MAX_TERM_CREDITS;
+  let kept = 0;
+  let credits = 0;
+  const move: string[] = [];
+  for (const row of rows) {
+    if (isCoop(row)) continue;
+    credits += row.credits;
+    if (kept + row.credits <= limit) kept += row.credits;
+    else move.push(row.id);
+  }
+  if (!move.length) return null;
+  const name = load.map(semesterName).join(" and ");
+  return {
+    kind: coop && load.length === 1 ? "coop" : "credits", move,
+    text: `${name} ${load.length === 1 ? "has" : "have"} ${credits} credits of classes${coop ? " alongside a co-op" : ""}. The planner allows ${limit}.`,
+  };
+}
+
+export function sessionsFit(term: DegreePlanTerm, terms: DegreePlanTerm[], catalogs: Catalogs) {
+  const sessions = sessionsFor(term, terms);
+  if (creditLoads(sessions).some(creditProblem)) return false;
+  return combinationFits(sectionGroups(sessions, catalogs).map((g) => g.sections)) === true;
+}
+
+export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history: OfferingHistory, terms = [term]): SemesterReport {
   const catalog = catalogs.get(bannerCode(term));
   const name = semesterName(term);
   const problems: Problem[] = [];
-  const groups: Group[] = [];
   let source: SemesterReport["source"] = catalog ? "catalog" : "history";
   for (const row of term.courses) {
     // Co-op work experience has no sections in the catalogs; its offering is never checked.
     if (!row.key || isCoop(row)) continue;
     const label = keyId(row.key);
     if (catalog) {
-      const sections = catalog.get(label);
-      if (sections?.length) groups.push({ id: row.id, label, sections });
-      else problems.push({ kind: "catalog", text: `${label} isn't offered in ${name}.`, move: [row.id] });
+      if (!catalog.get(label)?.length) problems.push({ kind: "catalog", text: `${label} isn't offered in ${name}.`, move: [row.id] });
     } else {
       const likely = history.isLikelyOffered(row.key, term.season);
       if (likely == null) source = "unknown";
@@ -168,30 +228,25 @@ export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history
     }
   }
 
+  const sessions = sessionsFor(term, terms);
+  const groups = sectionGroups(sessions, catalogs);
+  const inTerm = new Set(term.courses.map((row) => row.id));
   let incomplete = false;
   if (groups.length > 1) {
     const fits = combinationFits(groups.map((g) => g.sections));
     incomplete = fits == null;
     if (fits === false) {
       const blocking = blockingSet(groups);
-      problems.push({ kind: "clash", text: clashText(groups, blocking), move: (blocking ?? groups).map((g) => g.id) });
+      const move = (blocking ?? groups).map((g) => g.id).filter((id) => inTerm.has(id));
+      if (move.length) problems.push({ kind: "clash", text: clashText(groups, blocking), move });
     }
   }
-  if (term.courses.some(isCoop)) {
-    let kept = 0;
-    let credits = 0;
-    const move: string[] = [];
-    for (const row of term.courses.filter((row) => !isCoop(row))) {
-      credits += row.credits;
-      if (kept + row.credits <= COOP_CLASS_CREDITS) kept += row.credits;
-      else move.push(row.id);
-    }
-    if (move.length) {
-      problems.push({
-        kind: "coop", move,
-        text: `${name} has ${credits} credits of classes alongside a co-op. The planner allows ${COOP_CLASS_CREDITS}.`,
-      });
-    }
+  for (const load of creditLoads(sessions)) {
+    if (!load.includes(term) || (load.length === 1 && !term.courses.some(isCoop))) continue;
+    const problem = creditProblem(load);
+    if (!problem) continue;
+    const move = problem.move.filter((id) => inTerm.has(id));
+    if (move.length) problems.push({ ...problem, move });
   }
   return {
     termID: term.id, name, sortKey: termSortKey(term), source, incomplete, problems,
@@ -202,7 +257,7 @@ export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history
 export function assessPlan(plan: DegreePlan, catalogs: Catalogs, history: OfferingHistory, now: number): SemesterReport[] {
   return plan.terms.filter((term) => term.courses.length && !hasEnded(term, now))
     .sort((a, b) => termSortKey(a) - termSortKey(b))
-    .map((term) => assessSemester(term, catalogs, history));
+    .map((term, _, terms) => assessSemester(term, catalogs, history, terms));
 }
 
 export function finishWarning(reports: SemesterReport[], plan: DegreePlan, milestone: DegreeMilestone | null): string | null {

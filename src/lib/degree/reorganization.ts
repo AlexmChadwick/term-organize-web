@@ -8,10 +8,10 @@
 import { coursesBefore, planCourseRows, planEquivalences, statusOf } from "../degree-logic";
 import { CourseEquivalences } from "../equivalences";
 import { keyId, referencedCourses, type CourseKey, type Requisite } from "../models";
-import { termCredits, termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements } from "../requirements";
+import { termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements } from "../requirements";
 import { alternatives, type Candidate, type Replacement } from "./alternatives";
 import { countedChecks, findMilestone, ruleResults, runDegreeAudit, statusIsSatisfied, type DegreeAudit, type DegreeMilestone } from "./audit";
-import { assessPlan, bannerCode, combinationFits, concurrentTerms, COOP_CLASS_CREDITS, hasEnded, hasStarted, isCoop, MAX_TERM_CREDITS, semesterName, type Catalogs, type SectionTime, type SemesterReport } from "./feasibility";
+import { assessPlan, bannerCode, concurrentTerms, hasEnded, hasStarted, isCoop, semesterName, sessionsFit, type Catalogs, type SemesterReport } from "./feasibility";
 import type { DegreeCourseAttributes } from "./nupath";
 import { OfferingHistory, stableTermID, type OfferingHistoryJSON } from "./reordering";
 
@@ -215,7 +215,8 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   const milestone = requirements && findMilestone(plan, requirements, equivalences, input.attributes);
   const originalFinish = finishTerm(plan, milestone);
   const choices = audit ? items.map((item) => alternatives(item.row, audit, candidates)) : [];
-  const first = active[0]!;
+  // A fixed session can still be followed by an unplanned, joinable session.
+  const first = upcoming[0]!;
   const last = active[active.length - 1]!;
   const { summers, later, gaps } = additionalTerms(first, last, now, codes);
 
@@ -224,30 +225,10 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     return catalog ? !!catalog.get(label(row))?.length : history.isLikelyOffered(row.key!, term.season) !== false;
   }
 
-  function fits(term: DegreePlanTerm, context: DegreePlanTerm[]) {
-    // Overlapping sessions share one credit load and one set of meeting times.
-    const group = context.filter((t) => t.id === term.id || concurrentTerms(term, t));
-    const courses = group.flatMap((t) => t.courses);
-    if (courses.some(isCoop)) {
-      if (courses.reduce((sum, r) => sum + (isCoop(r) ? 0 : r.credits), 0) > COOP_CLASS_CREDITS) return false;
-    } else if (group.reduce((sum, t) => sum + termCredits(t), 0) > MAX_TERM_CREDITS) return false;
-    const sections: SectionTime[][] = [];
-    for (const t of group) {
-      const catalog = catalogs.get(bannerCode(t));
-      if (!catalog) continue;
-      for (const r of t.courses) {
-        if (!r.key || isCoop(r)) continue;
-        const listed = catalog.get(label(r));
-        if (listed?.length) sections.push(listed);
-      }
-    }
-    return combinationFits(sections) === true;
-  }
-
   // Fixed rows cannot be repaired by adding more courses to their semester.
   for (const term of fixed) {
     if (term.courses.some((r) => r.key && !isCoop(r) && !offered(r, term))) return { kind: "unavailable" };
-    if (term.courses.some(isCoop) && !fits(term, [...started, ...fixed])) return { kind: "unavailable" };
+    if (term.courses.some(isCoop) && !sessionsFit(term, [...started, ...fixed], catalogs)) return { kind: "unavailable" };
   }
 
   function review(changes: Change[], limit: number): SearchResult | null {
@@ -325,7 +306,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
         if (cost > budget) continue;
         assigned.set(item.row.id, term);
         term.courses.push(row);
-        const found = fits(term, terms) && !missing(terms, pending).length ? visit(index + 1, budget - cost) : null;
+        const found = sessionsFit(term, terms, catalogs) && !missing(terms, pending).length ? visit(index + 1, budget - cost) : null;
         term.courses.pop();
         assigned.delete(item.row.id);
         if (found) return found;

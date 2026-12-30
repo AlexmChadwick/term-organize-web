@@ -254,12 +254,58 @@ describe("DegreePlanReorganization", () => {
     expect(found.delay).toBeNull();
   });
 
+  it("stops adding a summer session at the end of the two-week allowance", () => {
+    const ctx = input([semester("summerA", ["CS 3500"]), semester("fall", ["CS 4500"])],
+      { "CS 3500": summer, "CS 4500": summer }, null, Date.parse("2027-05-15T03:59:59Z"));
+    ctx.catalogs.set("202740", new Map([["CS 3500", [{ crn: "1", weekly: [] }]]]));
+    expect(propose(ctx).changes[0].to.season).toBe("summerFull");
+    ctx.now += 1000;
+    expect(propose(ctx).changes[0].to).toMatchObject({ season: "summerB", year: 2027 });
+  });
+
   it("allows corequisites in overlapping sessions in either plan order", () => {
     const ctx = input([semester("summerA", ["CS 3500"]), semester("summerFull", ["CS 3501"])],
       { "CS 3500": summer, "CS 3501": summer });
     ctx.requisites.set("CS 3500", { coreqs: reqCourse(key("CS 3501")) });
     ctx.requisites.set("CS 3501", { coreqs: reqCourse(key("CS 3500")) });
     expect(reorganize(ctx).kind).toBe("unchanged");
+  });
+
+  it("repairs a meeting clash already present across Summer A and full Summer", () => {
+    const ctx = input([semester("summerA", ["CS 3500"]), semester("summerFull", ["CS 4500"]), semester("fall", [])],
+      { "CS 3500": fall, "CS 4500": fall });
+    const weekly = [{ kind: "Class", days: dayMask([1]), start: 600, end: 660 }];
+    ctx.catalogs.set("202740", new Map([["CS 3500", [{ crn: "1", weekly }]]]));
+    ctx.catalogs.set("202750", new Map([["CS 4500", [{ crn: "2", weekly }]]]));
+    const found = propose(ctx);
+    expect(found.changes[0].to.season).toBe("fall");
+    expect(found.changes[0].reason).toContain("overlaps");
+  });
+
+  it("checks full Summer and Summer B together for both ordinary and co-op limits", () => {
+    const full = semester("summerFull", ["CS 3500"]);
+    const b = semester("summerB", ["CS 4500"]);
+    const ctx = input([full, b, semester("fall", [])], { "CS 3500": [...summer, ...fall], "CS 4500": [...summer, ...fall] });
+    full.courses[0].credits = 17;
+    expect(propose(ctx).changes[0].to.season).toBe("fall");
+    full.courses = [course("COOP 3945", 0), course("CS 3500", 1)];
+    expect(propose(ctx).changes[0].to.season).toBe("fall");
+    b.courses[0].credits = 3;
+    expect(reorganize(ctx).kind).toBe("unchanged");
+  });
+
+  it("lets A and B reuse time and credits but requires one full Summer section to fit both", () => {
+    const a = semester("summerA", ["CS 3500"]);
+    const b = semester("summerB", ["CS 4500"]);
+    a.courses[0].credits = b.courses[0].credits = 12;
+    const section = (day: number, crn = "1") => ({ crn, weekly: [{ kind: "Class", days: dayMask([day]), start: 600, end: 660 }] });
+    const ctx = input([semester("spring", ["CS 3000"]), a, b], { "CS 3000": [] });
+    ctx.catalogs.set("202740", new Map([["CS 3500", [section(1)]]]));
+    ctx.catalogs.set("202750", new Map([["CS 3000", [section(1, "2"), section(2)]]]));
+    ctx.catalogs.set("202760", new Map([["CS 4500", [section(1)]]]));
+    expect(propose(ctx).changes[0].to.season).toBe("summerFull");
+    ctx.catalogs.get("202760")!.set("CS 4500", [section(2)]);
+    expect(reorganize(ctx).kind).toBe("unavailable");
   });
 
   it("blames a delay on the real cause when the prerequisite is already met", () => {
@@ -297,6 +343,15 @@ describe("DegreePlanReorganization", () => {
     expect(found.delay).toBeNull();
     expect(found.codes).toEqual([[], ["CS 3500"], ["CS 4100"]]);
     expect(found.proposed.terms.map((t) => `${t.season} ${t.year}`)).toEqual(["fall 2027", "spring 2028", "fall 2028"]);
+  });
+
+  it("uses a missing fall between springs when the prerequisite is met", () => {
+    const ctx = input([semester("spring", ["CS 3500"]), semester("spring", ["CS 4500"], 2028)],
+      { "CS 3500": spring, "CS 4500": fall });
+    ctx.requisites.set("CS 4500", { prereqs: reqCourse(key("CS 3500")) });
+    const found = propose(ctx);
+    expect(found.changes[0].to).toMatchObject({ season: "fall", year: 2027 });
+    expect(found.delay).toBeNull();
   });
 
   it("prices a variable-credit replacement at Banner's default hours or the low end", () => {
