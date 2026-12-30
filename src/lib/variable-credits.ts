@@ -88,12 +88,26 @@ export function applyChosenCredits<T extends { credits?: number; creditLow?: num
   return { ...row, credits, creditLow: low, creditHigh: high };
 }
 
-/** Catalog refresh: clamp rows that are variable now or already had a range. Leave other credit edits alone. */
-export function refreshRowCredits<T extends { credits?: number; creditLow?: number | null; creditHigh?: number | null }>(
+export function importCreditWarning(row: DegreePlanCourse): string | null {
+  const { credits, creditLow, creditHigh } = row;
+  if (!row.creditsFromImport || creditLow == null || creditHigh == null) return null;
+  const { low, high } = orderedCreditBounds(creditLow, creditHigh);
+  if (credits === clampChosenCredits(credits, low, high)) return null;
+  const expected = low === high ? `${low} credits`
+    : Math.ceil(low) > Math.floor(high) ? `${low} or ${high} credits`
+    : `whole credits from ${low} to ${high}`;
+  return `Kept ${credits} imported credits. The catalog lists ${expected}. Review this row.`;
+}
+
+/** A refresh can update the range of a printed value, but only user choices are clamped. */
+export function refreshRowCredits<T extends { credits?: number; creditsFromImport?: boolean; creditLow?: number | null; creditHigh?: number | null }>(
   row: T,
   course: { minCredits: number; maxCredits: number; defaultCredits?: number | null } | null | undefined,
 ): T {
   if (!course) return row;
+  if (row.creditsFromImport) {
+    return { ...row, creditLow: course.minCredits, creditHigh: course.maxCredits };
+  }
   const variable = isVariableCredit(course.minCredits, course.maxCredits);
   if (!variable && !rowIsVariable(row)) return row;
   return applyChosenCredits(row, { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits }, { fillMissing: true });
@@ -155,6 +169,7 @@ export function pushCreditsToDegree(degreeCourses: DegreePlanCourse[], scheduleC
     next[to] = {
       ...next[to]!,
       credits: source.credits,
+      creditsFromImport: undefined,
       ...(source.creditLow != null && source.creditHigh != null ? { creditLow: source.creditLow, creditHigh: source.creditHigh } : {}),
     };
   }
@@ -163,7 +178,7 @@ export function pushCreditsToDegree(degreeCourses: DegreePlanCourse[], scheduleC
 
 export function migrateDegreeCourse(course: DegreePlanCourse): DegreePlanCourse {
   const credits = Number.isFinite(course.credits) ? course.credits : 4;
-  if (course.creditLow == null || course.creditHigh == null) return { ...course, credits };
+  if (course.creditsFromImport || course.creditLow == null || course.creditHigh == null) return { ...course, credits };
   return applyChosenCredits({ ...course, credits }, { low: course.creditLow, high: course.creditHigh });
 }
 

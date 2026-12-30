@@ -1,5 +1,58 @@
 import { expect, test } from "@playwright/test";
 
+test("View Plan preserves fractional planned hours after loading the catalog and reloading", async ({ page }) => {
+  await page.goto("/degree");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "hours.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Hours\nSpring 2027 (1.5 Hours)\nARTD 3000 (1.5 Hours) Studio"),
+  });
+  const total = page.getByText("0 completed · 1.5 planned · 1.5 total credits");
+  const warning = page.getByText(/Kept 1\.5 imported credits.*1 to 4/);
+  await expect(total).toBeVisible();
+  await expect(warning).toBeVisible();
+  await page.reload();
+  await expect(warning).toBeVisible();
+  await expect(total).toBeVisible();
+  const credits = page.getByRole("spinbutton", { name: "Credits: 1.5 (1 to 4) for ARTD 3000" });
+  await expect(credits).toHaveAccessibleDescription(/Kept 1\.5 imported credits.*1 to 4/);
+  await credits.fill("3");
+  await expect(warning).toHaveCount(0);
+  await expect(page.getByText("0 completed · 3 planned · 3 total credits")).toBeVisible();
+});
+
+test("repeated fixed-credit fields name the copy and describe only its own warning", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByLabel("Import PDF or text").setInputFiles({
+    name: "copies.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from([
+      "Plan Name: Credits", "Completed Courses:", "Elective (4 Hours) Studio",
+      "Spring 2027 (13 Hours)",
+      "CS 3000 (2 Hours) First title", "CS 3000 (3 Hours) Second title",
+      "Elective (4 Hours) Seminar", "Elective (4 Hours) Workshop",
+    ].join("\n")),
+  });
+  const field = (name: string) => page.getByRole("textbox", { name, exact: true });
+  await expect(field("Title for CS 3000")).toHaveValue("First title");
+  await expect(field("Title for CS 3000 (2)")).toHaveValue("Second title");
+  const first = field("Credits for CS 3000");
+  const second = field("Credits for CS 3000 (2)");
+  await expect(first).toHaveAccessibleDescription("Kept 2 imported credits. The catalog lists 4 credits. Review this row.");
+  await expect(second).toHaveAccessibleDescription("Kept 3 imported credits. The catalog lists 4 credits. Review this row.");
+  await second.fill("4");
+  await expect(second).toHaveAccessibleDescription("");
+  await expect(first).toHaveAccessibleDescription(/Kept 2 imported credits/);
+
+  await expect(field("Title for Elective")).toHaveValue("Studio");
+  await expect(field("Title for Elective (2)")).toHaveValue("Seminar");
+  await expect(field("Title for Elective (3)")).toHaveValue("Workshop");
+  await field("Credits for Elective (2)").fill("3");
+  await expect(field("Credits for Elective")).toHaveValue("4");
+  await expect(field("Credits for Elective (2)")).toHaveValue("3");
+  await expect(field("Credits for Elective (3)")).toHaveValue("4");
+});
+
 test("variable-credit rows keep a chosen value in light and dark", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop screenshots only");
   await page.addInitScript(() => {

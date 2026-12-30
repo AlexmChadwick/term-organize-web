@@ -8,7 +8,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { applyChosenCredits, bannerCreditBounds, clampChosenCredits, creditsCaption, defaultChosenCredits, migrateDegreeCourse, migratePlanCourse } from "@/lib/variable-credits";
+import { applyChosenCredits, bannerCreditBounds, clampChosenCredits, creditsCaption, defaultChosenCredits, importCreditWarning, migrateDegreeCourse, migratePlanCourse } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -24,6 +24,13 @@ describe("variable credits", () => {
     expect(clampChosenCredits(9, 1, 8)).toBe(8);
     expect(clampChosenCredits(Number.NaN, 2, 4)).toBe(2);
     expect(creditsCaption(4, 1, 8)).toBe("Credits: 4 (1 to 8)");
+  });
+
+  it("keeps imported hours and checks them against the available fractional endpoints", () => {
+    const imported = { ...course("CS 8982", 0.5, "Readings"), creditsFromImport: true, creditLow: 0.75, creditHigh: 0.25 };
+    expect(migrateDegreeCourse(imported).credits).toBe(0.5);
+    expect(importCreditWarning(imported)).toContain("0.25 or 0.75 credits");
+    expect(importCreditWarning({ ...imported, credits: 0.75 })).toBeNull();
   });
 
   it("counts each duplicate at its own chosen value", () => {
