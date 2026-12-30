@@ -37,6 +37,12 @@ export type ThemeChoice = "light" | "dark" | "system";
 
 export type { TermOption };
 
+declare global {
+  interface Window {
+    __termOrganizeQuery?: string;
+  }
+}
+
 interface AppContextValue {
   ready: boolean;
   user: UserData;
@@ -100,7 +106,7 @@ function applyTheme(theme: ThemeChoice) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   // Keep only the current free-text search across in-app navigation, outside UserData.
-  const freeTextSearch = useRef("");
+  const freeTextSearch = useRef(typeof window === "undefined" ? "" : window.__termOrganizeQuery ?? "");
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<UserData>(emptyUserData);
   const [removedFields, setRemovedFields] = useState("");
@@ -115,6 +121,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const termCode = initialTermCode(user.preferences.selectedTermCode);
 
   useEffect(() => {
+    delete window.__termOrganizeQuery;
     const removed = new Set<string>();
     const stored = loadUserData(removed);
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();

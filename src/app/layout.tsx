@@ -29,10 +29,18 @@ export const viewport: Viewport = {
 
 const themeBoot = `try{var t=localStorage.getItem("term-organize.theme");var d=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",!!d)}catch(e){}`;
 
+// Next copies the initial URL into history.state before React effects run.
+// Pass a pasted query to AppProvider once. Search republishes only catalog links.
+const searchBoot = `if (location.pathname === "/search" && location.search) {
+  window.__termOrganizeQuery = new URLSearchParams(location.search).get("q") ?? "";
+  history.replaceState(null, "", "/search");
+}`;
+
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: searchBoot }} />
         <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
       </head>
       <body className={`${geistSans.variable} ${geistMono.variable} antialiased`}>

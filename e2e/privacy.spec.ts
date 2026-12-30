@@ -58,13 +58,16 @@ test("Back from a course restores the free-text search and results in this tab o
   };
 
   await expect(input).toHaveValue("CS 3000");
+  await expect(page).toHaveURL(/\/search\?q=CS%203000$/);
   await input.fill(query);
   await expect(result).toBeVisible();
   const course = await result.getAttribute("href");
   await checkPrivacy();
   await result.click();
   await expect(page).toHaveURL(course!);
+  await expect(page.getByRole("heading", { level: 1, name: /linear algebra/i })).toBeVisible();
   await page.goBack();
+  await expect(page).toHaveURL(/\/search$/);
   await expect(input).toHaveValue(query);
   await expect(result).toHaveAttribute("href", course!);
   await checkPrivacy();

@@ -10,12 +10,11 @@ import { DAY_FULL, DAY_SHORT, NU_PATHS, creditsLabel, emptySearchFilters, instru
 import { courseCpsNote } from "@/lib/restrictions";
 import { catalogQuery, searchCatalog, type SearchResult } from "@/lib/search";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 function SearchScreen() {
   const params = useSearchParams();
-  const router = useRouter();
   const { index, catalogStatus, catalogDetail, catalogError, rememberSearch, freeTextSearch, user, updateUser, termCode } = useApp();
   const search = useRef<HTMLInputElement>(null);
   const urlQuery = params.get("q");
@@ -40,27 +39,22 @@ function SearchScreen() {
     }
     const shared = catalogQuery(text, index?.courseCountBySubject);
     freeTextSearch.current = shared ? "" : text;
-    if (!shared && !params.size) return;
-    if (!shared && catalogQuery(urlQuery, index?.courseCountBySubject)) {
+    if (!shared) {
       // Drop a stale catalog code even if a result is opened before the debounce.
-      published.current = null;
-      window.history.replaceState(null, "", "/search");
+      if (params.size) {
+        published.current = null;
+        window.history.replaceState(null, "", "/search");
+      }
       return;
     }
     const handle = window.setTimeout(() => {
-      if (!shared) {
-        // Replace the route too, since Next can retain a pasted q in history.state.
-        published.current = null;
-        router.replace("/search", { scroll: false });
-        return;
-      }
       rememberSearch(shared);
       if (shared === published.current && params.size === 1) return;
       published.current = shared;
       window.history.replaceState(null, "", `/search?q=${encodeURIComponent(shared)}`);
     }, 250);
     return () => window.clearTimeout(handle);
-  }, [text, index, params, urlQuery, freeTextSearch, rememberSearch, router]);
+  }, [text, index, params, urlQuery, freeTextSearch, rememberSearch]);
 
   const response = useMemo(() => {
     if (!index) return null;
