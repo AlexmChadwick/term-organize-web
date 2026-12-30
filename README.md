@@ -76,7 +76,7 @@ A variable-credit course, where Banner’s low and high differ, gets a whole-num
 
 ### Degree plan
 
-View Plan imports discard student headers and the source filename. If the importer cannot separate the headers, import text with each header on its own line. If the PDF font cannot display a character, use Export text.
+If the importer cannot separate the headers, import text with each header on its own line. If the PDF font cannot display a character, use Export text.
 
 View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
 
@@ -112,7 +112,7 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
 
-Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
+Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. It matches names of up to four letters as whole words, so a name like `Al` does not remove `Fall` or `Algebra`. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
 
 When the filter changes planner text in a saved session or JSON backup, the app lists the affected fields before writing the cleaned data to this browser. Audit imports also list affected fields. If an edit looks personal, a warning stays visible until you correct or remove the text. The entire matching field is omitted or replaced with a default in saved data and exports. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
 

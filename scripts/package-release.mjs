@@ -8,6 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { webLicenses } from "./web-notices.mjs";
 
 const root = process.cwd();
 const version = process.argv[2] ?? JSON.parse(await readFile(path.join(root, "package.json"), "utf8")).version;
@@ -24,7 +25,8 @@ const archive = path.join(releaseDir, `${folderName}.tar.gz`);
 
 await rm(stage, { recursive: true, force: true });
 await mkdir(releaseDir, { recursive: true });
-await cp(standalone, stage, { recursive: true });
+// Next can trace local caches and subscription storage. Only copy bundled data below.
+await cp(standalone, stage, { recursive: true, filter: (source) => source !== path.join(standalone, "data") });
 
 const serverJs = path.join(stage, "server.js");
 await readFile(serverJs);
@@ -44,6 +46,7 @@ for (const name of ["LICENSE", "NOTICE.md"]) {
   await cp(path.join(root, name), path.join(stage, name));
 }
 
+await writeFile(path.join(stage, "WEB-LICENSES.txt"), await webLicenses(standalone), "utf8");
 await writeFile(path.join(stage, "RUN.md"), runInstructions(version), "utf8");
 await rm(archive, { force: true });
 execFileSync("tar", ["-czf", archive, "-C", releaseDir, folderName], { stdio: "inherit" });
