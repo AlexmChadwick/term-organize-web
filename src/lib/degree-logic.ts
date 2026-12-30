@@ -251,11 +251,17 @@ function hasDuplicate(rows: DegreePlanCourse[]): boolean {
 export function planRowIndex(plan: DegreePlan) {
   const groups = new Map<string, DegreePlanCourse[]>();
   const labels = new Map<string, string>();
+  const unkeyedCounts = new Map<string, number>();
   const duplicates = new Set<string>();
   const locations = new Map<string, DegreePlanTerm | null>();
   const terms = new Map<string, Map<DegreePlanTerm | null, number>>();
   function add(row: DegreePlanCourse, term: DegreePlanTerm | null) {
-    if (!row.key) return;
+    if (!row.key) {
+      const count = (unkeyedCounts.get(row.label) ?? 0) + 1;
+      unkeyedCounts.set(row.label, count);
+      labels.set(row.id, count === 1 ? row.label : `${row.label} (${count})`);
+      return;
+    }
     const id = keyId(row.key);
     const rows = groups.get(id) ?? [];
     rows.push(row);
@@ -288,6 +294,7 @@ export function duplicateKeys(plan: DegreePlan): Set<string> {
   return planRowIndex(plan).duplicates;
 }
 
+/** Number repeated course codes and unkeyed labels in plan order, starting with the second copy. */
 export function courseCopyLabel(plan: DegreePlan, course: DegreePlanCourse): string {
   return planRowIndex(plan).labels.get(course.id) ?? (course.key ? keyId(course.key) : course.label);
 }
