@@ -149,6 +149,89 @@ it("keeps successful course facts and retries incomplete evidence before ranking
   }
 });
 
+it("withholds expired evidence and retries both batches after a failed refresh", async () => {
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const plan = emptyPlan();
+  plan.completed = Array.from({ length: 81 }, (_, i) => course(`RF ${1000 + i}`));
+  const keys = planCourseKeys(plan);
+  const request = { keys, attributes: true, suggest: true };
+  const first = keys.slice(0, 80);
+  const last = keys[80]!;
+  const firstBatch = () => Response.json({
+    courses: first.map((key) => ({ id: keyId(key), kind: "notFound", evidence: null })),
+    attributes: first.map((key) => ({ id: keyId(key), type: "notFound" })),
+  });
+  const lastBatch = (candidate: typeof last) => Response.json({
+    courses: [{
+      id: keyId(last), kind: "found", info: { title: "Software Development" },
+      evidence: { suggestions: [{ course: last, candidate, together: 2, total: 2 }], dependents: 2 },
+    }],
+    attributes: [{ id: keyId(last), type: "found", codes: ["EI"] }],
+    equivalences: [[last, keys[4]]],
+  });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(firstBatch())
+    .mockResolvedValueOnce(lastBatch(keys[0]!))
+    .mockResolvedValueOnce(firstBatch())
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(firstBatch())
+    .mockResolvedValueOnce(lastBatch(keys[1]!));
+  vi.stubGlobal("fetch", fetch);
+
+  const initial = await loadCourseFacts(request);
+  expect(promptsForPlan({ plan, facts: initial, listed: [] }).forPlanCourses).toMatchObject([
+    { course: last, countsAs: keys[0] },
+  ]);
+  clock.mockReturnValue(start + 5 * 60_000 + 1);
+  const partial = await loadCourseFacts(request);
+  expect(partial.info(last)?.title).toBe("Software Development");
+  expect(partial.attribute(last)?.codes).toEqual(["EI"]);
+  expect(partial.equivalences.areEquivalent(last, keys[4]!)).toBe(true);
+  expect(partial.evidence(last)).toBeNull();
+  expect(promptsForPlan({ plan, facts: partial, listed: [] }).forPlanCourses).toEqual([]);
+
+  const refreshed = await loadCourseFacts(request);
+  expect(fetch.mock.calls.slice(4).map(([, init]) => JSON.parse(String(init?.body)).keys)).toEqual([first, [last]]);
+  expect(promptsForPlan({ plan, facts: refreshed, listed: [] }).forPlanCourses).toMatchObject([
+    { course: last, countsAs: keys[1] },
+  ]);
+});
+
+it.each(["batch", "course"])("excludes stale titles and retries without suggestions after a %s failure", async (failure) => {
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const plan = emptyPlan();
+  const subject = failure === "batch" ? "RB" : "RC";
+  plan.completed = [course(`${subject} 2000`), course(`${subject} 2001`, 4, "Software Development")];
+  const [candidate, retired] = planCourseKeys(plan);
+  const request = { keys: [candidate], attributes: false, suggest: false };
+  const failed = failure === "batch"
+    ? new Response(null, { status: 502 })
+    : Response.json({ courses: [{ id: keyId(candidate), kind: "failed" }] });
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ courses: [
+      { id: keyId(candidate), kind: "found", info: { title: "Software Development" }, evidence: null },
+    ] }))
+    .mockResolvedValueOnce(Response.json({ courses: [
+      { id: keyId(retired), kind: "notFound", evidence: { suggestions: [], dependents: 0 } },
+    ] }))
+    .mockResolvedValueOnce(failed)
+    .mockResolvedValueOnce(Response.json({ courses: [{ id: keyId(candidate), kind: "notFound" }] }));
+  vi.stubGlobal("fetch", fetch);
+  await loadCourseFacts({ ...request, suggest: true });
+  clock.mockReturnValue(start + 60_000);
+  const initial = await loadCourseFacts({ ...request, keys: [retired], suggest: true });
+  expect(promptsForPlan({ plan, facts: initial, listed: [] }).forPlanCourses).toMatchObject([
+    { course: retired, countsAs: candidate },
+  ]);
+  clock.mockReturnValue(start + 5 * 60_000 + 1);
+  const partial = await loadCourseFacts(request);
+  expect(partial.state(candidate)).toBe("found");
+  expect(promptsForPlan({ plan, facts: partial, listed: [] }).forPlanCourses).toEqual([]);
+  expect((await loadCourseFacts(request)).state(candidate)).toBe("notFound");
+});
+
 it("deduplicates prerequisite-only keys and strips extra properties", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({}));
   vi.stubGlobal("fetch", fetch);

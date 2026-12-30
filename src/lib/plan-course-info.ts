@@ -115,6 +115,7 @@ export interface CourseFactsSnapshot {
   attribute(key: CourseKey): AttributeAnswer | null;
   equivalences: CourseEquivalences;
   evidence(key: CourseKey): PrerequisiteEvidence | null;
+  suggestionTitle(key: CourseKey): string | undefined;
   dismissed: ReadonlySet<string>;
   dismiss(course: CourseKey, countsAs: CourseKey): void;
 }
@@ -162,6 +163,11 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
     equivalences: memory.equivalences,
     evidence(key) {
       return memory.courses.get(keyId(key))?.evidence ?? null;
+    },
+    suggestionTitle(key) {
+      const answer = memory.courses.get(keyId(key));
+      // Null evidence is a complete answer. Undefined means the title may be stale.
+      return answer?.evidence === undefined ? undefined : answer.info?.title;
     },
     dismissed: dismissedSet(),
     dismiss(course, countsAs) {
@@ -234,20 +240,26 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
         batches.push(await fetchCourseBatch({ ...request, keys }));
       } catch {
         complete = false;
-        for (const key of keys) {
-          const id = keyId(key);
-          if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
-          memory.at.set(id, Date.now());
-        }
+        batches.push({
+          courses: keys.map((key) => ({ id: keyId(key), kind: "failed" })),
+          attributes: [],
+          equivalences: [],
+        });
       }
     }
 
     const stamp = Date.now();
     for (const body of batches) {
       for (const course of body.courses ?? []) {
+        const previous = memory.courses.get(course.id);
+        if (course.kind === "failed" && previous && previous.kind !== "failed") {
+          // Keep the last successful facts and timestamp, but retry suggestion evidence.
+          previous.evidence = undefined;
+          continue;
+        }
         // A missing title can change every ranking. Keep successful facts, but
         // leave evidence undefined so the next suggestion lookup retries.
-        let evidence = memory.courses.get(course.id)?.evidence;
+        let evidence = previous?.evidence;
         if (request.suggest) evidence = complete ? course.evidence ?? null : undefined;
         memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
         memory.at.set(course.id, stamp);
@@ -340,7 +352,7 @@ export function promptsForPlan(options: {
         retired,
         known,
         titleCandidates,
-        title: (key) => catalogTitles[keyId(key)]?.trim() || facts.info(key)?.title.trim() || titles.get(keyId(key)),
+        title: (key) => catalogTitles[keyId(key)]?.trim() || facts.suggestionTitle(key)?.trim() || titles.get(keyId(key)),
       });
     },
   });
