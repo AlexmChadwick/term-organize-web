@@ -337,20 +337,20 @@ const RESTRICTION_SECTION_CAP = 12;
 const RESTRICTION_FILL_BUDGET = 10_000;
 const fillBudgetUsed = new Map<string, number>();
 
-/** Restrictions read so far, by term and CRN, so live refreshes continue past the per-call cap. */
+/** Successful reads belong to a single section scrape, even when the next one reuses a CRN. */
 const restrictionMemo = new Map<string, SectionRestriction[]>();
 const RESTRICTION_MEMO_MAX = 20_000;
 
-function restrictionKey(term: string, section: CourseSection): string {
-  return term + "|" + keyId(section) + "|" + section.crn;
+function restrictionKey(term: string, sectionsUpdatedAt: number | undefined, section: CourseSection): string {
+  return `${term}|${sectionsUpdatedAt ?? "live"}|${keyId(section)}|${section.crn}`;
 }
 
-function rememberRestrictions(term: string, section: CourseSection, restrictions: SectionRestriction[]): void {
+function rememberRestrictions(key: string, restrictions: SectionRestriction[]): void {
   if (restrictionMemo.size >= RESTRICTION_MEMO_MAX) {
     const oldest = restrictionMemo.keys().next().value;
     if (oldest !== undefined) restrictionMemo.delete(oldest);
   }
-  restrictionMemo.set(restrictionKey(term, section), restrictions);
+  restrictionMemo.set(key, restrictions);
 }
 
 /**
@@ -360,7 +360,7 @@ function rememberRestrictions(term: string, section: CourseSection, restrictions
  * pass: that section and the rest stay unknown instead of multiplying Banner load while it
  * is rate limiting. `budget`, when given, is shared across a fill batch and stops it when spent.
  */
-async function loadSectionRestrictions(term: string, sections: CourseSection[], budget?: { left: number }): Promise<void> {
+async function loadSectionRestrictions(term: string, sections: CourseSection[], sectionsUpdatedAt: number | undefined, budget?: { left: number }): Promise<void> {
   let requested = 0;
   for (const section of sections) {
     if (!needsRestrictions(section)) continue;
@@ -376,7 +376,7 @@ async function loadSectionRestrictions(term: string, sections: CourseSection[], 
       if (parsed == null) break;
       section.restrictions = parsed;
       delete section.restrictionsPending;
-      rememberRestrictions(term, section, parsed);
+      rememberRestrictions(restrictionKey(term, sectionsUpdatedAt, section), parsed);
     } catch {
       break;
     }
@@ -465,7 +465,7 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
       if (!section.pendingDetails?.length || (section.crn === crn && needsPatch && !patch)) continue;
       await refreshSectionDetails(termCode, section, lookup, section.crn === crn ? patch : undefined);
     }
-    await loadSectionRestrictions(termCode, sections, budget);
+    await loadSectionRestrictions(termCode, sections, catalog.sectionsUpdatedAt, budget);
     if (patch || pendingSectionReads(sections) < before) {
       filled += 1;
       stalls.delete(keyId(course));
@@ -719,9 +719,14 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
     if (detail) Object.assign(patch, detail);
   }
   for (const section of sections) {
-    section.restrictions ??= restrictionMemo.get(restrictionKey(term, section));
+    if (!needsRestrictions(section)) continue;
+    const completed = restrictionMemo.get(restrictionKey(term, stored?.sectionsUpdatedAt, section));
+    if (completed != null) {
+      section.restrictions = completed;
+      delete section.restrictionsPending;
+    }
   }
-  await loadSectionRestrictions(term, sections);
+  await loadSectionRestrictions(term, sections, stored?.sectionsUpdatedAt);
   const value = { sections, coursePatch: patch };
   if (sections.length && patch.detailsLoaded) cache.set(key, { at: Date.now(), value });
   return value;

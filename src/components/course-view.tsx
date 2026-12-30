@@ -6,7 +6,7 @@ import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseInfoCreditsLabel } from "@/lib/degree-logic";
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
-import { courseKeyOf, creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
+import { courseKeyOf, creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, sameKey, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
 import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-course-info";
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
 import { sortedSections as sortSections, type CatalogIndex } from "@/lib/catalog-index";
@@ -44,7 +44,12 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   const entryState = facts.state(key);
 
   const course = catalogCourse ? { ...catalogCourse, ...live?.patch } : live?.patch;
-  const sections = sortSections(live?.sections ?? catalogSections);
+  // Detail passes can finish restriction reads after the live seats arrive.
+  const sections = sortSections(live?.sections.map((section) => {
+    const merged = indexMatches ? index.sectionByCRN(section.crn) : undefined;
+    if (!merged || !sameKey(merged, key) || merged.restrictions == null) return section;
+    return { ...section, restrictions: merged.restrictions, restrictionsPending: merged.restrictionsPending };
+  }) ?? catalogSections);
   const emptyRefresh = status === "empty" && sections.length > 0;
   const termLabel = terms.find((item) => item.code === term)?.name ?? term;
 
@@ -160,7 +165,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       </header>
       <div role="status" className="empty:sr-only">
         {emptyRefresh ? <p className="text-sm text-bad">Banner returned no sections. Showing the last known sections.</p> : null}
-        {error ? <p className="text-sm text-bad">{error} Showing the snapshot until Banner answers.</p> : null}
+        {error ? <p className="text-sm text-bad">{error} {live ? "Showing the last known sections." : "Showing the snapshot until Banner answers."}</p> : null}
         {status === "live" ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
       </div>
 

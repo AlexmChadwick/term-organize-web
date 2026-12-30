@@ -314,32 +314,51 @@ test("an empty course lookup shows a failed catalog build and lets the user retr
   await expect(alert).toHaveCount(0);
 });
 
-test("a delayed detail pass keeps live seats in the shared index", async ({ page }) => {
+test("a delayed detail pass updates CPS eligibility and keeps live seats on both pages", async ({ page }) => {
   const catalog = cpsCatalog();
   const section = catalog.sections[0]!;
   section.seatsRemaining = 0;
+  const updated = structuredClone(catalog);
+  updated.courses[0]!.description = "Description from the detail pass";
+  section.restrictions = [];
+  section.restrictionsPending = true;
   catalog.courses[0]!.detailsLoaded = false;
   await mockTermSwitch(page, catalog);
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   await page.route("**/api/catalog/202710/details", async (route) => {
     await gate;
-    const updated = structuredClone(catalog);
-    Object.assign(updated.courses[0]!, { description: "Description from the detail pass", detailsLoaded: true });
     await route.fulfill({ json: { catalog: updated, remaining: 0, filled: 1 } });
   });
+  const grid = page.getByRole("grid", { name: "Sections" });
+  let first = true;
   await page.route("**/api/banner/course?*", async (route) => {
-    await page.getByRole("grid", { name: "Sections" }).getByText("Full").waitFor();
-    await route.fulfill({ json: { sections: [{ ...section, seatsRemaining: 3 }], coursePatch: {} } });
+    if (first) await grid.getByText("Full").waitFor();
+    await route.fulfill({ json: { sections: [{ ...section, seatsRemaining: first ? 3 : 2 }], coursePatch: {} } });
   });
   await page.goto("/course/202710/ITC/1000");
-  await expect(page.getByText("3 of 20 open")).toBeVisible();
+  await expect(grid).toContainText("3 of 20 open");
+  await grid.getByText("Lecture 01").click();
+  await expect(page.getByText(CPS_NOTE)).toHaveCount(0);
   release();
   await expect(page.getByText("Description from the detail pass")).toBeVisible();
+  const header = page.getByRole("main").locator("header");
+  const details = page.getByRole("complementary", { name: "Section details" });
+  await expect(header).toContainText(CPS_NOTE);
+  await expect(grid).toContainText(CPS_NOTE);
+  await expect(details).toContainText(CPS_NOTE);
+  await expect(grid).toContainText("3 of 20 open");
+  await expect(details).toContainText("3 of 20 open");
   // The wide section table scrolls within its wrapper, including the
   // visually hidden watch header. It must not widen the mobile viewport.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  // Another seat response can still carry the list from before recovery.
+  first = false;
+  await page.getByRole("button", { name: "Refresh seats" }).click();
+  await expect(grid).toContainText("2 of 20 open");
+  await expect(grid).toContainText(CPS_NOTE);
   await page.getByRole("link", { name: "34087" }).click();
   await expect(page).toHaveURL(/\/section\/202710\/34087$/);
-  await expect(page.getByText("3 of 20 open")).toBeVisible();
+  await expect(header).toContainText(CPS_NOTE);
+  await expect(page.getByText("2 of 20 open")).toBeVisible();
 });

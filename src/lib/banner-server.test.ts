@@ -258,6 +258,38 @@ describe("refreshCourse restrictions", () => {
     expect(new Set(restrictionCrns()).size).toBe(20);
   });
 
+  it("reuses completed reads for pending lists through CRN 13 only within the same scrape", async () => {
+    const term = "209851";
+    const crns = Array.from({ length: 13 }, (_, i) => String(63001 + i));
+    const stored = crns.map((crn) => ({ ...fixtureSection(crn, "ITC", "6300", []), restrictionsPending: true }));
+    const catalog = fixtureCatalog(term, [fixtureCourse("ITC", "6300", true)], stored);
+    store.catalogs.set(term, catalog);
+    const rows = crns.map((crn) => bannerSection(crn, "ITC", "6300"));
+    vi.stubGlobal("fetch", mockBannerFetch({ "ITC 6300": rows }, Object.fromEntries(crns.map((crn) => [crn, CPS_HTML]))));
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    try {
+      const first = await refreshCourse(term, "ITC", "6300");
+      expect(restrictionCrns()).toEqual(crns.slice(0, 12));
+      expect(first.sections[12]).toMatchObject({ restrictions: [], restrictionsPending: true });
+      now.mockReturnValue(61_001);
+      const second = await refreshCourse(term, "ITC", "6300");
+      expect(restrictionCrns()).toEqual(crns);
+      expect(second.sections.every((s) => !s.restrictionsPending && sectionIsCpsOnly(s.restrictions))).toBe(true);
+      expect(stored.every((s) => s.restrictionsPending)).toBe(true);
+
+      catalog.sectionsUpdatedAt += 1;
+      now.mockReturnValue(121_002);
+      calls = [];
+      vi.stubGlobal("fetch", mockBannerFetch({ "ITC 6300": rows }, {}));
+      const rebuilt = await refreshCourse(term, "ITC", "6300");
+      expect(restrictionCrns()).toEqual(crns.slice(0, 12));
+      expect(rebuilt.sections[0]?.restrictions).toEqual([]);
+    } finally {
+      now.mockRestore();
+      store.catalogs.delete(term);
+    }
+  });
+
   it("seeds live sections from the stored catalog and does not request them", async () => {
     const stored: SectionRestriction[] = [{ kind: "must", category: "Levels", values: [UC] }];
     const crns = Array.from({ length: 14 }, (_, i) => `904${String(i).padStart(2, "0")}`);
