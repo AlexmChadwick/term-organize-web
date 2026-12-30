@@ -5,6 +5,8 @@ import { RequestNotice } from "@/components/request-notice";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
+import type { WatchItem } from "@/lib/user";
+import { watchlistDetail, watchlistStatus } from "@/lib/watchlist";
 import { disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -122,8 +124,7 @@ export default function WatchlistPage() {
                 {item.sectionLabel} · {item.courseTitle}
               </div>
               <div className="text-sm">
-                <SeatText remaining={item.lastSeatsRemaining} capacity={item.seatCapacity} />
-                {item.notifyOnWaitlist ? ` · waitlist spots last seen ${item.lastWaitlistRemaining}` : ""}
+                <WatchedSeats item={item} />
               </div>
               <Link className="text-sm underline" href={courseHref(item.termCode, item.courseKey)}>
                 Course page
@@ -137,5 +138,16 @@ export default function WatchlistPage() {
       </ul>
       {others.length ? <p className="text-sm text-muted">{others.length} watched sections belong to other terms. Switch the term in the header to see them.</p> : null}
     </div>
+  );
+}
+
+function WatchedSeats({ item }: { item: WatchItem }) {
+  const status = watchlistStatus(item, item.isMissing === true);
+  if (status === "missing") return watchlistDetail(status, item);
+  return (
+    <>
+      <SeatText remaining={item.lastSeatsRemaining} capacity={item.seatCapacity} />
+      {item.notifyOnWaitlist ? ` · waitlist spots last seen ${item.lastWaitlistRemaining}` : ""}
+    </>
   );
 }

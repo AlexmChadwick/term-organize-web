@@ -143,6 +143,11 @@ describe("ShellSupportTests", () => {
     expect(outcome.missingIDs).toEqual([watchId(item)]);
     expect(outcome.alerts).toEqual([]);
     expect(outcome.items[0]?.lastSeatsRemaining).toBe(1);
+    expect(outcome.items[0]?.isMissing).toBe(true);
+    const relisted = compareWatchlist(outcome.items, { "202710": { [keyId(cs3000)]: [section("99999", 2)] } }, now);
+    expect(relisted.missingIDs).toEqual([]);
+    expect(relisted.items[0]?.isMissing).toBe(false);
+    expect(relisted.items[0]?.lastSeatsRemaining).toBe(2);
   });
 
   it("termsThatWereNotCheckedStayUntouched", () => {

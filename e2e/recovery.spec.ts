@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { mergeCatalog } from "../src/lib/banner";
+import { newWatchItem } from "../src/lib/watchlist";
 
 const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
 const empty = mergeCatalog({ term, fresh: [] });
@@ -248,7 +249,7 @@ test.describe("individual requests", () => {
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   });
 
-  test("live course failures preserve sections and a seat refresh recovers", async ({ page }) => {
+  test("failed live checks preserve sections but an empty answer clears unconfirmed CRNs", async ({ page }) => {
     let state = "failed";
     await page.route("**/api/banner/course?*", (route) => {
       if (state === "failed") return route.fulfill({ status: 503 });
@@ -259,13 +260,29 @@ test.describe("individual requests", () => {
     const alert = page.getByRole("main").getByRole("alert");
     const refresh = page.getByRole("button", { name: "Refresh seats" });
     await expect(alert).toContainText("Showing the snapshot");
+    const crn = page.getByRole("link", { name: "12345" });
+    await expect(crn).toBeVisible();
     state = "empty";
     await refresh.click();
-    await expect(alert).toContainText("no live sections");
-    await expect(page.getByRole("link", { name: "12345" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Banner currently lists no sections" })).toContainText("unconfirmed");
+    await expect(alert).toHaveCount(0);
+    await expect(crn).toHaveCount(0);
+    await expect(page.getByRole("grid", { name: "Sections" })).toHaveCount(0);
     state = "ok";
     await refresh.click();
     await expect(page.getByRole("status").filter({ hasText: "Seats refreshed" })).toBeVisible();
+    await expect(crn).toBeVisible();
+  });
+
+  test("a course absent from the term can have no live sections without a seat error", async ({ page }) => {
+    await page.route("**/api/banner/course?*", (route) => route.fulfill({ json: { sections: [] } }));
+    await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: {
+      courses: [{ id: "CS 2000", kind: "found", info: { title: "Other course", isRetired: false } }],
+    } }));
+    await page.goto("/course/202730/CS/2000");
+    await expect(page.getByText("Not offered in Spring 2027")).toBeVisible();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Retry seats" })).toHaveCount(0);
   });
 
   test("seat checks recover from Banner errors without losing watches", async ({ page }) => {
@@ -282,6 +299,59 @@ test.describe("individual requests", () => {
     failing = false;
     await page.getByRole("button", { name: "Retry seat check" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Checked." })).toBeVisible();
+  });
+
+  test("a missing watch and a new opening in the next batch are both reported", async ({ page }) => {
+    const sections = Array.from({ length: 41 }, (_, i) => ({
+      ...catalog.sections[0], crn: String(10000 + i), number: String(1000 + i),
+    }));
+    const watches = sections.map((section) => newWatchItem(section, term.code, 1));
+    watches[40].lastSeatsRemaining = 0;
+    await page.addInitScript((watchlist) => {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({ watchlist }));
+    }, watches);
+    let missing = true;
+    const batches: number[] = [];
+    await page.route("**/api/banner/watch", (route) => {
+      const { courses } = route.request().postDataJSON() as { courses: { number: string }[] };
+      batches.push(courses.length);
+      const numbers = new Set(courses.slice(0, 40).map((key) => key.number));
+      const live = sections.filter((section, i) => numbers.has(section.number) && (!missing || i !== 0));
+      return route.fulfill({ json: { sections: live } });
+    });
+    await page.goto("/watchlist");
+    const check = page.getByRole("button", { name: "Check now" });
+    await check.click();
+    await expect(page.getByRole("status").filter({ hasText: "1 seat alert." })).toContainText("1 watched section is no longer listed");
+    expect(batches).toEqual([40, 1]);
+    const removed = page.getByRole("listitem").filter({ hasText: "CRN 10000" });
+    await expect(removed).toContainText("No longer listed");
+    await expect(removed).not.toContainText("4 of 20 open");
+    await expect(page.getByRole("listitem").filter({ hasText: "CRN 10040" })).toContainText("4 of 20 open");
+    await expect(page.getByRole("button", { name: "Retry seat check" })).toHaveCount(0);
+    missing = false;
+    await check.click();
+    await expect(page.getByRole("status").filter({ hasText: "No new openings" })).toBeVisible();
+    await expect(removed).toContainText("4 of 20 open");
+    await expect(removed).not.toContainText("No longer listed");
+  });
+
+  test("a browser notification failure keeps the seat alert count without retrying the check", async ({ page }) => {
+    const item = newWatchItem(catalog.sections[0], term.code, 1);
+    await page.addInitScript((watch) => {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({
+        preferences: { notificationsEnabled: true }, watchlist: [{ ...watch, lastSeatsRemaining: 0 }],
+      }));
+      Object.defineProperty(window, "Notification", { value: class {
+        static permission = "granted";
+        constructor() { throw new Error("Notifications unavailable"); }
+      } });
+    }, item);
+    await page.route("**/api/banner/watch", (route) => route.fulfill({ json: { sections: catalog.sections } }));
+    await page.goto("/watchlist");
+    await page.getByRole("button", { name: "Check now" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "1 seat alert." })).toContainText("couldn't show a notification");
+    await expect(page.getByRole("button", { name: "Retry seat check" })).toHaveCount(0);
   });
 
   test("a missing universitywide page still saves the program and displays its requirements", async ({ page }) => {

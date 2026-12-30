@@ -75,7 +75,7 @@ export function compareWatchlist(
     const section = (termSections[keyId(item.courseKey)] ?? []).find((s) => s.crn === item.crn);
     if (!section) {
       missingIDs.push(watchId(item));
-      updated[index] = { ...item, lastCheckedAt: now };
+      updated[index] = { ...item, isMissing: true, lastCheckedAt: now };
       return;
     }
     // Freed seats go to the waitlist first, so a waitlisted section has no open seats.
@@ -89,6 +89,7 @@ export function compareWatchlist(
       section.waitlistRemaining > 0;
     const next: WatchItem = {
       ...item,
+      isMissing: false,
       lastSeatsRemaining: seats,
       lastWaitlistRemaining: section.waitlistRemaining,
       seatCapacity: section.seatCapacity,

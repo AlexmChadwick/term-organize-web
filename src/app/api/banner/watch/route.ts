@@ -1,3 +1,4 @@
+import { WATCH_LIMIT } from "@/lib/banner-limits";
 import { NextResponse } from "next/server";
 import { refreshWatched } from "@/lib/banner-server";
 
@@ -6,7 +7,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   const body = (await request.json().catch(() => null)) as { term?: string; courses?: { subject: string; number: string }[] } | null;
   const term = body?.term ?? "";
-  const courses = (body?.courses ?? []).slice(0, 40);
+  const courses = (body?.courses ?? []).slice(0, WATCH_LIMIT);
   if (!/^\d{6}$/.test(term) || !courses.length) return NextResponse.json({ error: "Nothing to check." }, { status: 400 });
   try {
     const sections = await refreshWatched(term, courses);

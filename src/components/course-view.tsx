@@ -56,11 +56,6 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       const body = await res.json() as { sections?: CourseSection[]; coursePatch?: Partial<Course> };
       if (signal.aborted) return;
       if (!res.ok || !Array.isArray(body.sections)) throw new Error("Course unavailable");
-      if (!body.sections.length) {
-        setError("Banner returned no live sections for this course.");
-        setStatus("error");
-        return;
-      }
       setLiveSections(body.sections);
       setLiveCourse(body.coursePatch ?? {});
       if (indexMatches) applyLive(key, body.coursePatch ?? {}, body.sections);
@@ -151,11 +146,11 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       </header>
       <div role="status" className="empty:sr-only">
         {status === "loading" ? <p className="text-sm">Refreshing seats from Banner...</p> : null}
-        {status === "live" ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
+        {status === "live" && hasLiveSections ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
       </div>
 
       {status === "loading" ? <RequestNotice pending background message="Waiting for Banner to refresh seats." label="Retry seats" retry={refresh} /> : null}
-      {error ? <p role="alert" className="text-sm text-bad">{error} Showing the snapshot until Banner answers. Use Refresh seats to retry.</p> : null}
+      {error ? <p role="alert" className="text-sm text-bad">{error} {liveSections === null ? "Showing the snapshot." : "Showing the last Banner result."} Use Refresh seats to retry.</p> : null}
 
       <section className="card p-5">
         <h2 className="font-semibold">Description</h2>
@@ -210,7 +205,11 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
 
       <section>
         <h2 className="mb-2 font-semibold">Sections</h2>
-        {sections.length === 0 ? <p className="text-muted">No sections for this term.</p> : null}
+        {liveSections?.length === 0 ? (
+          <p role="status" className="text-muted">
+            Banner currently lists no sections for this course. Snapshot sections are unconfirmed.
+          </p>
+        ) : !sections.length ? <p className="text-muted">No sections for this term.</p> : null}
         {sections.length ? (
           <SectionsGrid
             term={term}
