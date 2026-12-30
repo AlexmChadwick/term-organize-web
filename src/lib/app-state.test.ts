@@ -80,6 +80,24 @@ describe("missingDetails", () => {
 });
 
 describe("detail snapshots after a live refresh", () => {
+  it("keeps completed live restrictions until the snapshot has refreshed its saved list", () => {
+    const saved = section([{ kind: "must", category: "Levels", values: ["CPS - Undergraduate Semester (UC)"] }]);
+    const pending = catalog([course(true)], [{ ...saved, restrictionsPending: true }]);
+    const refreshed = section([{ kind: "must", category: "Levels", values: ["Undergraduate"] }]);
+
+    for (const current of [refreshed, section([])]) {
+      const live = CatalogIndex.build(pending).withLiveCourse(current, {}, [current]);
+      const merged = live.withSnapshot(pending);
+      expect(merged.sectionByCRN(saved.crn)?.restrictions).toEqual(current.restrictions);
+      expect(merged.sectionByCRN(saved.crn)?.restrictionsPending).toBeUndefined();
+      expect(missingDetails(merged.catalog)).toBe(false);
+
+      const completed = merged.withSnapshot(catalog([course(true)], [saved]));
+      expect(completed.sectionByCRN(saved.crn)?.restrictions).toEqual(saved.restrictions);
+    }
+    expect(missingDetails(pending)).toBe(true);
+  });
+
   it("keeps refreshed rows, stats and credits across stalled passes and updates to another course", () => {
     const other = { ...course(false), number: "2000" };
     const first = { ...section(null), seatsRemaining: 0 };

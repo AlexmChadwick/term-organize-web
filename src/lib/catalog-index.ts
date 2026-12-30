@@ -16,6 +16,7 @@ import {
   keyId,
   mapRequisiteCourses,
   meetingIsOnline,
+  needsRestrictions,
   nupathsFromAttributes,
   numericValue,
   referencedCourses,
@@ -371,13 +372,15 @@ export class CatalogIndex {
       for (const live of this.sectionsByCourse.get(id) ?? []) {
         const row = details.get(live.crn);
         if (row && !sameKey(row, live)) continue;
+        // A rebuild can carry the old list until this section's own detail pass.
+        const keepLiveRestrictions = row?.restrictionsPending && !needsRestrictions(live);
         sections.push(row ? {
           ...live,
           description: row.description ?? live.description,
           prereqs: row.prereqs,
           coreqs: row.coreqs,
-          restrictions: row.restrictions ?? live.restrictions,
-          restrictionsPending: row.restrictionsPending,
+          restrictions: keepLiveRestrictions ? live.restrictions : (row.restrictions ?? live.restrictions),
+          restrictionsPending: keepLiveRestrictions ? live.restrictionsPending : row.restrictionsPending,
           pendingDetails: row.pendingDetails,
         } : live);
       }
