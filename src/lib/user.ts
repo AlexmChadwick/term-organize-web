@@ -12,6 +12,7 @@ import type { CourseKey, LevelBand } from "./models";
 import { COURSE_PALETTE, keyId, sameKey } from "./models";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 import type { SchedulePreferences } from "./preferences";
+import { decodeWatchItem } from "./watch-data";
 import type { DegreePlan } from "./requirements";
 
 export interface SavedCourse {
@@ -217,7 +218,7 @@ export function mergeUserData(raw: unknown): UserData {
   base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
     plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
   );
-  base.watchlist = arrayOf(o.watchlist);
+  base.watchlist = arrayOf(o.watchlist).flatMap((item) => decodeWatchItem(item) ?? []);
   base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
   base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan);

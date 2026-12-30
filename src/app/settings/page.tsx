@@ -8,6 +8,7 @@ import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, mergeUserData, type UserData } from "@/lib/user";
+import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -31,10 +32,11 @@ export default function SettingsPage() {
   }
 
   function importData(data: UserData, useBackupWatches: boolean) {
+    const watchlist = useBackupWatches ? data.watchlist : user.watchlist;
     // Alert permissions, polling and push enrollment belong to this browser.
     replaceUser({
       ...data,
-      watchlist: useBackupWatches ? data.watchlist : user.watchlist,
+      watchlist,
       preferences: {
         ...data.preferences,
         autoRefreshSeats: prefs.autoRefreshSeats,
@@ -44,7 +46,7 @@ export default function SettingsPage() {
       },
     });
     setBackup(null);
-    setNotice("Imported your data.");
+    setNotice(["Imported your data.", pushWarning(watchlist, "your watchlist")].filter(Boolean).join(" "));
   }
 
   return (
@@ -97,7 +99,7 @@ export default function SettingsPage() {
       </section>
       <section className="card grid gap-3 p-5">
         <h2 className="font-semibold">Your data</h2>
-        <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and the sections you watch. iCloud sync is part of the iOS and Mac apps.</p>
+        <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and alert data for up to {PUSH_WATCH_LIMIT} watched sections. iCloud sync is part of the iOS and Mac apps.</p>
         <p id="backup-privacy" className="text-sm text-warn">
           Export JSON creates a full backup, including any student names and IDs saved with your plans.
           The View Plan export checkbox does not apply. Keep this file private.
@@ -139,8 +141,10 @@ export default function SettingsPage() {
               </p>
               <p className="mt-2 text-sm text-muted">
                 Automatic seat checks send course codes to this server. If closed-browser alerts are on,
-                this server also receives your chosen watchlist.
+                this server also receives alert data for the first {PUSH_WATCH_LIMIT} sections on your chosen list, across all terms.
               </p>
+              <p className="mt-2 text-sm text-warn empty:hidden">{pushWarning(user.watchlist, "the current watchlist")}</p>
+              <p className="mt-2 text-sm text-warn empty:hidden">{pushWarning(backup.watchlist, "the backup watchlist")}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button type="button" onClick={() => importData(backup, false)}>Keep current watchlist</Button>
                 <Button type="button" variant="ghost" onClick={() => importData(backup, true)}>Use backup watchlist</Button>
@@ -187,6 +191,12 @@ export default function SettingsPage() {
       </section>
     </div>
   );
+}
+
+function pushWarning(watchlist: UserData["watchlist"], label: string) {
+  const first = watchlist[PUSH_WATCH_LIMIT];
+  if (!first) return null;
+  return `Closed-browser alerts cover only the first ${PUSH_WATCH_LIMIT} sections on ${label}. Sections starting with CRN ${first.crn} (term ${first.termCode}) stay on the list without push coverage.`;
 }
 
 function clampHour(value: string, min: number, max: number): number {

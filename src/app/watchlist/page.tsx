@@ -5,6 +5,7 @@ import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
 import { disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
+import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
@@ -21,6 +22,7 @@ export default function WatchlistPage() {
       .then((subscription) => setSubscribed(!!subscription))
       .catch(() => setSubscribed(false));
   }, []);
+  const covered = new Set(user.watchlist.slice(0, PUSH_WATCH_LIMIT));
   const items = user.watchlist.filter((item) => item.termCode === termCode);
   const others = user.watchlist.filter((item) => item.termCode !== termCode);
 
@@ -30,7 +32,7 @@ export default function WatchlistPage() {
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Seat alerts</h1>
           <p className="max-w-xl text-muted">
-            While this tab is open, watched sections refresh on a timer. With Web Push configured, the same alert can arrive after you close the browser.
+            With automatic checks on, watched sections refresh on a timer while this tab is open. Web Push can cover the first {PUSH_WATCH_LIMIT} sections across all terms after you close the browser. New watches go first.
           </p>
         </div>
         <Button
@@ -83,12 +85,17 @@ export default function WatchlistPage() {
               }
               setSubscribed(true);
               updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
-              setStatus("This browser will get a seat alert even when it is closed.");
+              setStatus("Closed-browser alerts are on.");
             });
           }}
         />
         Also alert when this browser is closed
       </label>
+      {user.watchlist.length > PUSH_WATCH_LIMIT ? (
+        <p className="text-sm text-warn" role="status">
+          Closed-browser alerts cover only the first {PUSH_WATCH_LIMIT} of your {user.watchlist.length} watched sections across all terms.
+        </p>
+      ) : null}
       {!pushReady ? (
         <p className="text-sm text-muted">
           Closed-browser alerts need VAPID keys on the server. Generate a pair with <code>npx web-push generate-vapid-keys</code> and set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT. See the README.
@@ -102,6 +109,7 @@ export default function WatchlistPage() {
               <Link className="font-semibold underline" href={sectionHref(item.termCode, item.crn)}>
                 {keyId(item.courseKey)} · CRN {item.crn}
               </Link>
+              {!covered.has(item) ? <p className="text-sm text-warn">Outside the closed-browser alert limit</p> : null}
               <div className="text-sm text-muted">
                 {item.sectionLabel} · {item.courseTitle}
               </div>

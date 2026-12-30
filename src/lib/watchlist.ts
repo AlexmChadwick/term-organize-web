@@ -13,6 +13,7 @@
 
 import type { CourseKey, CourseSection } from "./models";
 import { keyId, openSeats } from "./models";
+import type { PushWatch } from "./watch-data";
 import type { WatchItem } from "./user";
 import { watchId } from "./user";
 
@@ -48,8 +49,8 @@ export interface WatchAlert {
   url: string;
 }
 
-export interface WatchOutcome {
-  items: WatchItem[];
+export interface WatchOutcome<T = WatchItem> {
+  items: T[];
   alerts: WatchAlert[];
   missingIDs: string[];
   /** Terms for which fresh data was available. */
@@ -61,11 +62,11 @@ export function sectionName(section: CourseSection): string {
   return number ? `${section.classType} ${number}` : section.classType;
 }
 
-export function compareWatchlist(
-  items: WatchItem[],
+export function compareWatchlist<T extends PushWatch & Partial<WatchItem>>(
+  items: T[],
   live: Record<string, Record<string, CourseSection[]>>,
   now = Date.now(),
-): WatchOutcome {
+): WatchOutcome<T> {
   const updated = items.map((item) => ({ ...item }));
   const alerts: WatchAlert[] = [];
   const missingIDs: string[] = [];
@@ -87,7 +88,7 @@ export function compareWatchlist(
       seats <= 0 &&
       item.lastWaitlistRemaining <= 0 &&
       section.waitlistRemaining > 0;
-    const next: WatchItem = {
+    const next = {
       ...item,
       lastSeatsRemaining: seats,
       lastWaitlistRemaining: section.waitlistRemaining,
@@ -104,7 +105,7 @@ export function compareWatchlist(
         termCode: item.termCode,
         crn: item.crn,
         courseKey: item.courseKey,
-        courseTitle: item.courseTitle,
+        courseTitle: item.courseTitle ?? section.title,
         sectionName: name,
         seatsRemaining: section.seatsRemaining,
         seatCapacity: section.seatCapacity,
