@@ -319,7 +319,7 @@ export default function DegreePage() {
           </div>
         </section>
       ) : null}
-      <p role="status" className="text-sm text-muted empty:sr-only">{notice}</p>
+      <p role="status" aria-label="Degree plan updates" className="text-sm text-muted empty:sr-only">{notice}</p>
       {factsFailed || factsLoading ? (
         <RequestNotice
           pending={!factsFailed}

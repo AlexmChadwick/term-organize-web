@@ -103,7 +103,7 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
 
   await page.locator('input[type="file"]').setInputFiles(pdfPath!);
   await page.getByRole("button", { name: "Import as new plan" }).click();
-  await expect(page.getByRole("status")).toHaveText("Imported Audit plan 2.");
+  await expect(page.getByRole("status", { name: "Degree plan updates" })).toHaveText("Imported Audit plan 2.");
   await expect(page.getByLabel("Plan name")).toHaveValue("Audit plan 2");
   await expect(page.getByRole("link", { name: "CS 3000" }).first()).toBeVisible();
 
@@ -192,7 +192,7 @@ test("keyboard import focuses the choices and announces the saved name, cancella
   });
   await page.goto("/degree");
   const file = page.getByLabel("Import PDF or text");
-  const status = page.getByRole("status");
+  const status = page.getByRole("status", { name: "Degree plan updates" });
   const choices = page.getByRole("group", { name: "Import options" });
   const chooseSample = async () => {
     await expect(file).toBeFocused();
@@ -267,7 +267,7 @@ for (const { label, gap } of [
     const file = page.getByLabel("Import PDF or text");
     await expect(page.getByLabel("Save student name and ID")).not.toBeChecked();
     await file.setInputFiles(await columnPDF(label, gap));
-    await expect(page.getByRole("status")).toHaveText("Imported Sample.");
+    await expect(page.getByRole("status", { name: "Degree plan updates" })).toHaveText("Imported Sample.");
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
     const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
     expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample", program: "CS" }]);
@@ -278,7 +278,7 @@ for (const { label, gap } of [
     await file.setInputFiles(gap === 0 ? await columnPDF(label, 4) : {
       name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(`Plan Name: Other ${label}: ID-FIXTURE`),
     });
-    await expect(page.getByRole("status")).toHaveText(/each header on its own line/);
+    await expect(page.getByRole("status", { name: "Degree plan updates" })).toHaveText(/each header on its own line/);
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
     expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(stored);
   });
@@ -355,7 +355,7 @@ test("an unsupported student glyph explains the text option and consumes export 
   const include = page.getByLabel("Include student name and ID");
   await include.check();
   await page.getByRole("button", { name: "Export PDF" }).click();
-  const status = page.getByRole("status");
+  const status = page.getByRole("status", { name: "Degree plan updates" });
   await expect(status).toHaveText(/PDF font.*Export text.*check the box again/);
   await expect(status).not.toContainText(/TEST ONLY|ID-FIXTURE|\u738b/);
   await expect(include).not.toBeChecked();

@@ -30,6 +30,21 @@ async function mockServices(page: Page) {
   });
 }
 
+// Painting results can precede the asynchronous IndexedDB commit.
+async function waitForCachedTerm(page: Page) {
+  await page.waitForFunction((code) => new Promise<boolean>((resolve, reject) => {
+    const open = indexedDB.open("term-organize");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction("catalogs").objectStore("catalogs").getKey(code);
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => resolve(read.result === code);
+      db.close();
+    };
+  }), term.code);
+}
+
 const pages = [
   ["/", "Build the term before Banner does it for you."],
   ["/search?q=CS", "Course search"],
@@ -123,6 +138,7 @@ test.describe("individual requests", () => {
     const row = page.getByRole("row", { name: /CS 1000/ });
     await page.goto("/search?q=CS");
     await expect(row).toBeVisible();
+    await waitForCachedTerm(page);
     let response = "abort";
     const pending = Promise.withResolvers<Route>();
     await page.route("**/api/catalog/202730", (route) => {
@@ -193,7 +209,7 @@ test.describe("individual requests", () => {
     const row = page.getByRole("row", { name: /CS 1000/ });
     await page.goto("/search?q=CS");
     await expect(row).toBeVisible();
-    await page.waitForLoadState("networkidle");
+    await waitForCachedTerm(page);
     const calls: string[] = [];
     const older = { ...catalog, sectionsUpdatedAt: 1, courses: [{ ...catalog.courses[0], title: "Older title" }] };
     for (const source of ["missing", "older", "older details"]) {
