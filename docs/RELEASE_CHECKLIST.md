@@ -11,12 +11,12 @@ Run these commands in Bash from the repository root. **done** records local veri
 | Status | Step | How to check |
 | --- | --- | --- |
 | done | Inspect open work and the release baseline | `gh pr list --state open --limit 100` and `git log --oneline v1.1.0-rc.1..HEAD` |
-| done | Check version, dependencies, types, lint and unit tests | Run block 1. All 709 Vitest cases passed in 51 files. |
+| done | Check version, dependencies, types, lint and unit tests | Run block 1. All 765 Vitest tests passed in 54 files at `706eeb8`. |
 | done | Check the source offer, disclaimer, privacy page and notices | Review [README](../README.md), [privacy](../src/app/privacy/page.tsx), [legal text](../src/lib/legal.ts), [changelog](../CHANGELOG.md) and [release notes draft](RELEASE_NOTES_1.1.0.md). Block 1 checks the tracked license, notices and catalogs. |
 | done | Build the standalone host and rehearse packaging | Run block 2. The archive booted from a temporary directory with no VAPID configuration. Both bundled catalog APIs, static assets, service worker, PDF worker, legal files, version and privacy response passed. A mismatched version was rejected. |
 | done | Check local production startup and keyboard navigation | Run blocks 3 and 4. The focused tests cover desktop and 320px Chromium, skip navigation, the footer, the web source link and the AGPL text. |
 | done | Run axe on Home, Privacy, About and Settings | Block 4 found no violations in 16 page, theme and viewport combinations. Automated checks do not establish full accessibility conformance. |
-| done | Run all Playwright cases | All 57 enabled cases passed across the run and retry. Five desktop screenshot cases skip mobile. The mobile Rooms, Settings and License case timed out during navigation to `/legal` and passed on the unchanged archive. Block 4 includes the retry command. |
+| done | Run all Playwright cases | At `706eeb8`, all 91 enabled cases passed across the run and retry (48 desktop, 43 mobile). Playwright skipped five desktop-only screenshot cases on mobile. The mobile Settings accessibility check timed out waiting for the catalog count, then passed twice on the same archive. |
 | done | Run mobile Lighthouse | Run block 5. See the recorded scores below. Privacy made no API requests on direct entry. |
 | done | Watch draft CI | Both checks passed for the application changes. Run block 6 to confirm the exact commit under review. CI installs dependencies and runs typecheck, lint, Vitest, build, package and archive smoke. |
 
@@ -74,10 +74,9 @@ unset VAPID_PUBLIC_KEY VAPID_PRIVATE_KEY VAPID_SUBJECT
 HOSTNAME=127.0.0.1 PORT=43182 node "$verify_app/term-organize-web-1.1.0/server.js"
 ```
 
-In the browser test terminal, use the archive URL for the mobile navigation case and the full suite.
+In the browser test terminal, run the full suite against the archive.
 
 ```bash
-PLAYWRIGHT_BASE_URL=http://127.0.0.1:43182 npm run e2e -- --workers=1 --project=mobile e2e/main.spec.ts:36
 PLAYWRIGHT_BASE_URL=http://127.0.0.1:43182 npm run e2e -- --workers=1
 ```
 
