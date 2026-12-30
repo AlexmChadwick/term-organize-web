@@ -65,7 +65,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </header>
       <main className="main">
         <div className="grid gap-3 empty:hidden mb-4">
-          <CatalogNotices />
+          <CatalogNotices showDetails={["/", "/search", "/settings"].includes(pathname)} />
         </div>
         {children}
       </main>
@@ -96,8 +96,8 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function CatalogNotices() {
-  const { catalogStatus, catalogError, index, offline, retryCatalog, retryTerms, termsStatus } = useApp();
+function CatalogNotices({ showDetails }: { showDetails: boolean }) {
+  const { catalogStatus, catalogError, details, index, offline, retryCatalog, retryTerms, termsStatus } = useApp();
   const snapshot = index ? " Showing the last available snapshot. Seats may be out of date." : "";
   if (offline) {
     return (
@@ -115,17 +115,18 @@ function CatalogNotices() {
     error: catalogError,
     loading: index ? "Checking for catalog updates..." : "Loading the course catalog...",
     building: "Downloading this term's sections from Banner...",
-    details: "Loading course descriptions and restrictions from Banner...",
+    details: "Loading course descriptions and restrictions from Banner..."
+      + (details?.remaining == null ? "" : ` ${details.remaining.toLocaleString()} left.`),
     ready: "",
   }[catalogStatus];
 
   return (
     <>
-      {message ? (
+      {message && (showDetails || !details) ? (
         <RequestNotice
           message={message + (failed ? snapshot : "")}
           pending={!failed}
-          background={!!index && catalogStatus !== "building"}
+          background={!!index && catalogStatus === "loading"}
           label="Retry catalog"
           retry={retryCatalog}
         />

@@ -44,6 +44,7 @@ export function useCatalog(ready: boolean, termCode: string) {
   const [snapshot, setIndex] = useState<CatalogIndex | null>(null);
   const index = snapshot?.catalog.term.code === termCode ? snapshot : null;
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>("loading");
+  const [details, setDetails] = useState<{ remaining?: number } | null>(null);
   const [catalogError, setCatalogError] = useState("");
   const [terms, setTerms] = useState(bundledTermOptions);
   const [termsStatus, setTermsStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -79,6 +80,7 @@ export function useCatalog(ready: boolean, termCode: string) {
     current.current = controller;
     const { signal } = controller;
     rebuild.current = forceBuild;
+    setDetails(null);
     setCatalogStatus(forceBuild ? "building" : "loading");
     let failure = "Could not load the course catalog. Check your connection and retry.";
 
@@ -98,8 +100,14 @@ export function useCatalog(ready: boolean, termCode: string) {
       }
       const remote = forceBuild ? null : await fetchCatalog(termCode, signal);
       if (signal.aborted) return;
+      if (remote) checkCatalog(remote, termCode);
+      // Details are built on the server snapshot. Keep a better local copy
+      // until the server catches up or the user explicitly rebuilds the term.
+      if (!forceBuild && shown && (!remote || catalogIsNewer(shown, remote))) {
+        setCatalogStatus("ready");
+        return;
+      }
       if (remote) {
-        checkCatalog(remote, termCode);
         if (!shown || catalogIsNewer(remote, shown)) {
           install(remote);
           shown = remote;
@@ -122,6 +130,7 @@ export function useCatalog(ready: boolean, termCode: string) {
       }
       rebuild.current = false;
       if (shown && missingDetails(shown)) {
+        setDetails({});
         setCatalogStatus("details");
         failure = "Banner couldn't finish loading course descriptions and restrictions.";
         let previous = Infinity;
@@ -132,13 +141,16 @@ export function useCatalog(ready: boolean, termCode: string) {
           if (signal.aborted) return;
           const updated = normalizeBundledCatalog(body.catalog);
           checkCatalog(updated, termCode);
-          if (catalogIsNewer(shown, updated)) throw new Error("Older snapshot");
+          if (catalogIsNewer(shown, updated)) break;
+          shown = updated;
           install(updated);
           if (body.remaining === 0) break;
           if (!(body.remaining < previous) || batch === 399) throw new Error("Details stalled");
           previous = body.remaining;
+          setDetails({ remaining: body.remaining });
         }
       }
+      setDetails(null);
       setCatalogStatus("ready");
     } catch (error) {
       if (signal.aborted) return;
@@ -171,7 +183,7 @@ export function useCatalog(ready: boolean, termCode: string) {
   }
 
   return {
-    index, setIndex, catalogStatus, catalogError, retryCatalog,
+    index, setIndex, catalogStatus, catalogError, details, retryCatalog,
     rebuildTerm: () => load(index, true),
     terms, termsStatus, retryTerms, offline,
   };

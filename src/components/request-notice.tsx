@@ -26,18 +26,23 @@ export function RequestNotice({
     };
   }, [pending, message, attempt]);
 
-  if (pending && background && !slow) return null;
+  // Keep the focused retry button in place until the request resolves.
+  const waiting = pending && !slow;
+  if (waiting && background && !attempt) return null;
 
   return (
     <div className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
       <p className="min-w-0 flex-1 basis-60" role={pending ? "status" : "alert"} aria-atomic="true">
         {message}{pending && slow ? " This is taking longer than usual. You can wait or retry." : null}
       </p>
-      {!pending || slow ? (
+      {!waiting || attempt > 0 ? (
         <button
           className="btn"
           type="button"
+          aria-disabled={waiting}
           onClick={() => {
+            if (waiting) return;
+            setSlow(false);
             setAttempt((value) => value + 1);
             retry();
           }}

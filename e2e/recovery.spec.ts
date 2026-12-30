@@ -77,6 +77,7 @@ test.describe("page recovery", () => {
       state = "empty";
       await retry.press("Enter");
       await expect(main.getByRole("alert")).toContainText("catalog is empty");
+      await expect(retry).toBeFocused();
       state = "outage";
       await retry.click();
       await expect(main.getByRole("alert")).toContainText("Banner");
@@ -122,24 +123,95 @@ test.describe("individual requests", () => {
     await page.goto("/search?q=CS");
     await expect(row).toBeVisible();
     let response = "abort";
+    const pending = Promise.withResolvers<Route>();
     await page.route("**/api/catalog/202730", (route) => {
       if (response === "abort") return route.abort("internetdisconnected");
-      if (response === "empty") return route.fulfill({ json: empty });
+      if (response === "pending") return pending.resolve(route);
       return route.fallback();
     });
     await page.reload();
     const warning = page.getByRole("alert").filter({ hasText: /last available snapshot/ });
     await expect(warning).toContainText("Could not load");
     await expect(row).toBeVisible();
-    response = "empty";
-    await page.getByRole("button", { name: "Retry catalog" }).click();
+    response = "pending";
+    const retry = page.getByRole("button", { name: "Retry catalog" });
+    await retry.press("Enter");
+    const request = await pending.promise;
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeDisabled();
+    await request.fulfill({ json: empty });
     await expect(warning).toContainText("empty");
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeEnabled();
     await expect(row).toBeVisible();
     response = "ok";
     await page.getByRole("button", { name: "Retry catalog" }).click();
     await expect(warning).toHaveCount(0);
     await expect(row).toBeVisible();
     await expect(page).toHaveURL(/q=CS$/);
+  });
+
+  test("details show progress and only warn when one batch stalls", async ({ page }) => {
+    await page.clock.install();
+    const batches: Route[] = [];
+    await page.route("**/api/catalog/202730/details", (route) => { batches.push(route); });
+    await page.goto("/search?q=CS");
+    const progress = page.getByRole("status").filter({ hasText: "descriptions and restrictions" });
+    await expect(progress).toBeVisible();
+    for (const [index, remaining] of [2, 1].entries()) {
+      await expect.poll(() => batches.length).toBe(index + 1);
+      await page.clock.fastForward(2500);
+      await expect(progress).not.toContainText("taking longer");
+      await batches[index].fulfill({ json: { catalog, remaining } });
+      await expect(progress).toContainText(`${remaining} left`);
+    }
+    await expect.poll(() => batches.length).toBe(3);
+    await page.clock.fastForward(4500);
+    await expect(progress).toContainText("taking longer");
+    await expect(page.getByRole("button", { name: "Retry catalog" })).toBeVisible();
+    await batches[2].fulfill({ json: { catalog, remaining: 0 } });
+    await expect(progress).toHaveCount(0);
+    await expect(page.getByRole("row", { name: /CS 1000/ })).toBeVisible();
+  });
+
+  test("background details stay off the legal and license pages", async ({ page }) => {
+    await page.clock.install();
+    for (const path of ["/legal", "/license"]) {
+      const batch = Promise.withResolvers<Route>();
+      await page.route("**/api/catalog/202730/details", (route) => batch.resolve(route), { times: 1 });
+      await page.goto(path);
+      const pending = await batch.promise;
+      await page.clock.fastForward(4500);
+      await expect(page.getByText(/Loading course descriptions and restrictions/)).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Retry catalog" })).toHaveCount(0);
+      await pending.fulfill({ json: { catalog, remaining: 0 } });
+    }
+  });
+
+  test("a cached term needs no build or details requests when the server has no matching snapshot", async ({ page }) => {
+    const row = page.getByRole("row", { name: /CS 1000/ });
+    await page.goto("/search?q=CS");
+    await expect(row).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const calls: string[] = [];
+    const older = { ...catalog, sectionsUpdatedAt: 1, courses: [{ ...catalog.courses[0], title: "Older title" }] };
+    for (const source of ["missing", "older", "older details"]) {
+      calls.length = 0;
+      await page.route("**/api/catalog/**", (route) => {
+        const details = route.request().url().endsWith("/details");
+        calls.push(details ? "details" : route.request().method());
+        if (details) return route.fulfill({ json: { catalog: older, remaining: 1 } });
+        if (source === "missing") return route.fulfill({ status: 404 });
+        return route.fulfill({ json: source === "older" ? older : catalog });
+      });
+      await page.reload();
+      await expect(row).toBeVisible();
+      await page.waitForLoadState("networkidle");
+      expect(calls).toEqual(source === "older details" ? ["GET", "details"] : ["GET"]);
+      await expect(row).toContainText("Example course");
+      await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+      await expect(page.getByText(/Loading course descriptions and restrictions/)).toHaveCount(0);
+    }
   });
 
   test("an HTTP 200 term-list outage and failed details can be retried independently", async ({ page }) => {
