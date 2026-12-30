@@ -24,7 +24,7 @@ import {
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
 export function missingDetails(catalog: TermCatalog): boolean {
@@ -51,6 +51,7 @@ interface AppContextValue {
   catalogStatus: "loading" | "building" | "ready" | "missing" | "error";
   catalogDetail: string | null;
   catalogError: string | null;
+  retryCatalog: () => void;
   rebuildTerm: () => Promise<void>;
   plan: SchedulePlan | null;
   ensurePlan: () => SchedulePlan;
@@ -110,6 +111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
   const [catalogDetail, setCatalogDetail] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [catalogAttempt, retryCatalog] = useReducer((attempt: number) => attempt + 1, 0);
   const [terms, setTerms] = useState<TermOption[]>(bundledTermOptions());
 
   const termCode = initialTermCode(user.preferences.selectedTermCode);
@@ -224,7 +226,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [termCode, ready]);
+  }, [termCode, ready, catalogAttempt]);
 
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
@@ -484,6 +486,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     catalogStatus,
     catalogDetail,
     catalogError,
+    retryCatalog,
     rebuildTerm,
     plan,
     ensurePlan,

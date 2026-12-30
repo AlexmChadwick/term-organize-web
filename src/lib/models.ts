@@ -710,19 +710,19 @@ export function offeringTermLabel(code: string): string {
   return `${SEASON_LABEL[termSeason(code)]} ${termCalendarYear(code)}`;
 }
 
-/** UTC milliseconds for a wall-clock time in America/New_York. */
-export function newYorkEpochMs(year: number, month: number, day: number, hour = 0, minute = 0, second = 0): number {
-  const guess = Date.UTC(year, month - 1, day, hour, minute, second);
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/New_York",
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(new Date(guess));
+const newYorkClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/New_York",
+  hourCycle: "h23",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
+function newYorkOffsetMs(epochMs: number): number {
+  const parts = newYorkClock.formatToParts(epochMs);
   const pick = (type: string) => Number(parts.find((part) => part.type === type)?.value);
   let y = pick("year");
   let m = pick("month");
@@ -738,7 +738,18 @@ export function newYorkEpochMs(year: number, month: number, day: number, hour = 
     d = next.getUTCDate();
   }
   const asUtc = Date.UTC(y, m - 1, d, h, min, sec);
-  return guess - (asUtc - guess);
+  return asUtc - epochMs;
+}
+
+/** UTC milliseconds for a wall-clock time in America/New_York. */
+export function newYorkEpochMs(year: number, month: number, day: number, hour = 0, minute = 0, second = 0): number {
+  const wall = Date.UTC(year, month - 1, day, hour, minute, second);
+  const guess = wall - newYorkOffsetMs(wall);
+  // The initial offset may precede a clock change. Check it at the actual meeting time.
+  const corrected = wall - newYorkOffsetMs(guess);
+  if (corrected === guess || corrected + newYorkOffsetMs(corrected) === wall) return corrected;
+  // The skipped spring hour has no exact match. Move forward by the gap.
+  return guess;
 }
 
 /**

@@ -30,18 +30,26 @@ This site ports the user-facing behavior of Term Organize that a browser can do.
 | Seat watch | `/watchlist`, `src/lib/watchlist.ts`, `src/lib/push-sender.ts` | Ported. The tab polls Banner on a timer. With `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and `VAPID_SUBJECT` set, a service worker and an in-process sender deliver the same alert after the browser is closed. Without those keys, closed-browser alerts stay off. |
 | Free rooms | `/rooms` | Ported from the snapshot’s meetings, in campus time. |
 | Professors and teaching calendars | `/professors`, `/professor/[name]` | Ported from section instructors in the snapshot. |
-| Home, recents, saved courses, up next | `/` | Ported. Saving a course from its page lists it on the home page. Up next is the web stand-in for the widget. |
+| Home, recents, saved courses, up next | `/` | Ported. Saved courses, recents and Your schedule follow the term picker. Class agenda follows the active primary schedule. |
 | Settings, onboarding, calendar hours, weekends, dark mode | `/settings` and the header | Ported |
 | Legal text, AGPL, SearchNEU attribution | `/legal`, `/license`, `NOTICE.md` | Ported |
 | Persistence | `localStorage` (`term-organize.user.v1`), IndexedDB catalog cache, JSON export/import | Web substitute for on-device storage. |
 | Deep links (`AppLink`) | `/course/202710/CS/3000`, `/section/202710/<crn>`, `/schedule`, `/search?q=` | Ported as URLs. |
 | `DesignSystem` (accent, course colors, radius, dark mode) | `src/app/globals.css`, `courseColorIndex` | Ported. Northeastern red `#C8102E` / `#F24555`, 22 px cards, and the same 64-bit djb2 course-color hash as `CourseColor.forCode`. |
 | iCloud / CloudKit (`Services/CloudSync`) | JSON export/import | Omitted. There is no account and no cross-device sync. |
-| Widgets (`NEUClassSearchWidgets`) | Up next on the home page | Omitted as home-screen widgets. |
+| Class Agenda and Up Next (`NEUClassSearchWidgets`, `ActiveSchedule`) | `/`, `src/components/class-agenda.tsx`, `src/lib/widget-schedule.ts`, `src/lib/upcoming.ts` | Ported inside the site. Full day includes finished classes until the last one ends, then advances to the next class day. Up next shows three in-progress or upcoming meetings. Both views refresh at class boundaries, at midnight and when the tab becomes visible. Native Home and Lock Screen placement stays on iOS. |
 | Live Activities | Up next while the tab is open | Omitted. |
 | Siri / App Intents / Spotlight | Site search and URLs | Omitted. |
 | Mac-only windows, menus, and multi-window course UI | Responsive pages | Omitted. The same tasks are pages. |
 | Catalog snapshot tool (`Tools/CatalogSnapshot`) | `data/term-202710.json.gz`, `data/term-202730.json.gz`, `POST /api/catalog/[term]`, `POST /api/catalog/[term]/details` | Fall 2026 and Spring 2027 ship with descriptions. Another term’s sections are downloaded on demand, then each course’s description, requisites, and catalog title are read from that term’s Banner pages (a batch at a time) and stored. Catalog archives are JSON, not LZFSE. |
+
+## Class agenda
+
+Home uses primary plans with selected sections. The current term wins, with more selected sections breaking ties. Between terms, the next term wins. With no future plan, a term that ended within the last 14 days can still show as complete.
+
+When the picker shows another term, the agenda displays the active term's cached catalog while it checks the server. It saves a newer snapshot in IndexedDB and keeps the cached copy if the request fails. Opening the active schedule or a section switches the picker to that term.
+
+The agenda uses New York time, keeps distinct date windows and skips duplicate weekly records, finals and untimed meetings. It searches 14 days ahead. Before classes start, it previews the first class day as in Swift's `UpNextClass`. If all meetings lack a start or end date, the approximate term window supplies that bound. Full day lists every meeting for the day without the native widget's row limit.
 
 ## Tests
 
@@ -49,9 +57,11 @@ The full Vitest suite covers core models, Banner parsers, search, catalog and sh
 
 Playwright (`e2e/main.spec.ts`) covers home, search, a course, a section, a schedule, rooms, settings, legal text, professors, the watchlist, and a degree-plan PDF import/export plus an audit.
 
+Vitest covers active plan selection, meeting date windows, agenda rollover and daylight saving changes. Playwright (`e2e/class-agenda.spec.ts`) advances the clock through classes and midnight while browsing a different term. It checks the day announced in Up next, navigation, cached room updates, catalog recovery and the CPS term label.
+
 ## Still not the iOS app
 
-- No iCloud, widgets, Siri, Spotlight, or Live Activities.
+- No iCloud, native Home or Lock Screen widgets, Siri, Spotlight, or Live Activities.
 - Natural-language preferences are a deterministic reader, not Apple Intelligence.
 - Web Push seat alerts run only when the server has VAPID keys. The sender is an in-process timer, so the Next.js server has to be running.
 - Catalog archives are JSON, not LZFSE.

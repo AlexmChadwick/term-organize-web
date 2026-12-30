@@ -1,27 +1,19 @@
 "use client";
 
 import { courseHref } from "@/components/bits";
-import { useApp } from "@/lib/app-state";
+import { ClassAgenda } from "@/components/class-agenda";
+import { termLabel, useApp } from "@/lib/app-state";
 import { UNOFFICIAL_NOTICE } from "@/lib/legal";
-import { keyId, timeLabel } from "@/lib/models";
+import { keyId } from "@/lib/models";
 import { popularSubjects } from "@/lib/catalog-index";
-import { upcomingClasses } from "@/lib/upcoming";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 export default function HomePage() {
-  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready } = useApp();
+  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, terms, termCode, ready } = useApp();
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const subjects = index ? popularSubjects(index, 8) : [];
-  const sections = useMemo(() => {
-    if (!index || !plan) return [];
-    return plan.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, plan]);
-  const upcoming = upcomingClasses(sections, new Date(), 3);
 
   return (
     <div className="grid gap-4 md:gap-6">
@@ -65,31 +57,12 @@ export default function HomePage() {
         <p role="status" className="state text-muted">{catalogStatus === "building" ? (catalogDetail ?? "Downloading every section of this term from Banner…") : "Loading the catalog…"}</p>
       ) : null}
 
-      {index ? (
-      <div className="grid gap-4 md:grid-cols-3">
-        <section className="card p-5">
-          <h2 className="font-semibold">Up next</h2>
-          {upcoming.length === 0 ? (
-            <p className="mt-2 text-sm text-muted">Pick sections on a schedule and the next meeting shows up here. Widgets and Live Activities stay on the iOS app.</p>
-          ) : (
-            <ul className="mt-3 grid gap-3">
-              {upcoming.map((item) => (
-                <li key={`${item.crn}-${item.dayOffset}-${item.start}`}>
-                  <Link href={`/section/${termCode}/${item.crn}`} className="block">
-                    <div className="font-semibold">
-                      {item.code} {item.happening ? "· now" : item.dayOffset === 0 ? "· today" : item.dayOffset === 1 ? "· tomorrow" : ""}
-                    </div>
-                    <div className="text-sm text-muted">
-                      {timeLabel(item.start)} to {timeLabel(item.end)} · {item.location}
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section className="card p-5">
+      {ready && (
+      <div className="grid items-start gap-4 md:grid-cols-3">
+        <ClassAgenda />
+        <section className="card p-5 [overflow-wrap:anywhere]">
           <h2 className="font-semibold">Your schedule</h2>
+          <p className="mt-1 text-sm text-muted">{termLabel(terms, termCode)}</p>
           {plan && plan.courses.length ? (
             <div className="mt-2 text-sm">
               <p className="font-semibold">{plan.name}</p>
@@ -140,7 +113,7 @@ export default function HomePage() {
           )}
         </section>
       </div>
-      ) : null}
+      )}
 
       {subjects.length ? (
         <section>
