@@ -201,10 +201,10 @@ function creditProblem(load: DegreePlanTerm[]): Problem | null {
   };
 }
 
-export function sessionsFit(term: DegreePlanTerm, terms: DegreePlanTerm[], catalogs: Catalogs) {
+export function sessionsFit(term: DegreePlanTerm, terms: DegreePlanTerm[], catalogs: Catalogs): boolean | null {
   const sessions = sessionsFor(term, terms);
   if (creditLoads(sessions).some(creditProblem)) return false;
-  return combinationFits(sectionGroups(sessions, catalogs).map((g) => g.sections)) === true;
+  return combinationFits(sectionGroups(sessions, catalogs).map((g) => g.sections));
 }
 
 export function assessSemester(term: DegreePlanTerm, catalogs: Catalogs, history: OfferingHistory, terms = [term]): SemesterReport {

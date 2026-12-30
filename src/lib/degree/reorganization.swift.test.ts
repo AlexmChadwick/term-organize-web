@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { dayMask, reqAnd, reqCourse } from "../models";
 import type { DegreePlanTerm, PlanSeason, ProgramRequirements, RequirementRule } from "../requirements";
 import { gatherCandidates } from "./alternatives";
-import type { SectionTime } from "./feasibility";
+import { sessionsFit, type SectionTime } from "./feasibility";
 import { courseAttributes, EMPTY_ATTRIBUTES } from "./nupath";
 import { applyChanges, reorganize, type ReorganizationInput } from "./reorganization";
 import { course, emptyPlan, key, program, term, year } from "./swift-fixtures";
@@ -45,6 +45,21 @@ function propose(ctx: ReorganizationInput) {
   const proposed = applyChanges(ctx.plan, proposal.changes);
   expect(ctx.plan).toEqual(original);
   return { ...proposal, proposed, codes: proposed.terms.map((t) => t.courses.map((r) => r.label)) };
+}
+
+// The first Monday choice conflicts with every CS 4000 section. Trying the
+// 50 * 50 * 50 combinations exceeds the budget before reaching Tuesday.
+function largeCatalog() {
+  const meeting = (day: number, start = 600, end = 660) => [{ kind: "Class", days: dayMask([day]), start, end }];
+  const many = (prefix: string, weekly: SectionTime["weekly"] = []) =>
+    Array.from({ length: 50 }, (_, i) => ({ crn: prefix + i, weekly }));
+  return new Map<string, SectionTime[]>([
+    ["CS 1000", [{ crn: "1", weekly: meeting(1) }, { crn: "2", weekly: meeting(2) }]],
+    ["CS 2000", many("a")],
+    ["CS 3000", many("b")],
+    ["CS 4000", many("c", meeting(1, 630))],
+    ["CS 5000", [{ crn: "3", weekly: meeting(1, 600, 630) }]],
+  ]);
 }
 
 describe("DegreePlanReorganization", () => {
@@ -201,6 +216,29 @@ describe("DegreePlanReorganization", () => {
     expect(reorganize(ctx).kind).toBe("unavailable");
     ctx.plan.terms.push(semester("fall", []));
     expect(reorganize(ctx).kind).toBe("invalid");
+  });
+
+  it("preserves an inconclusive section check for overlapping sessions", () => {
+    const full = semester("summerFull", ["CS 1000", "CS 2000", "CS 3000"]);
+    const b = semester("summerB", ["CS 4000"]);
+    const catalogs = new Map([["202750", largeCatalog()], ["202760", largeCatalog()]]);
+    expect(sessionsFit(b, [full, b], catalogs)).toBeNull();
+  });
+
+  it("stops at the section limit instead of skipping a possible placement for a later term", () => {
+    const ctx = input([semester("spring", ["CS 4000"]), semester("fall", ["CS 1000", "CS 2000", "CS 3000"])],
+      { "CS 4000": fall });
+    ctx.catalogs.set("202810", largeCatalog());
+    expect(reorganize(ctx).kind).toBe("limit");
+  });
+
+  it("reports the section limit when rechecking fixed classes alongside a co-op", () => {
+    // CS 5000 forces Tuesday in the initial check, then the credit cap moves it out.
+    const rows = ["CS 1000", "CS 2000", "CS 3000", "CS 4000", "CS 5000"].map((code) => course(code, 1));
+    const coop = term("coop", "spring", 2027, [course("COOP 3945", 0), ...rows]);
+    const ctx = input([coop, semester("fall", [])], { "CS 5000": fall });
+    ctx.catalogs.set("202730", largeCatalog());
+    expect(reorganize(ctx).kind).toBe("limit");
   });
 
   it("never treats a co-op row as missing from a catalog or its offering history", () => {

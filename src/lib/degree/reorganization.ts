@@ -228,7 +228,11 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   // Fixed rows cannot be repaired by adding more courses to their semester.
   for (const term of fixed) {
     if (term.courses.some((r) => r.key && !isCoop(r) && !offered(r, term))) return { kind: "unavailable" };
-    if (term.courses.some(isCoop) && !sessionsFit(term, [...started, ...fixed], catalogs)) return { kind: "unavailable" };
+    if (term.courses.some(isCoop)) {
+      const fits = sessionsFit(term, [...started, ...fixed], catalogs);
+      if (fits === null) return { kind: "limit" };
+      if (!fits) return { kind: "unavailable" };
+    }
   }
 
   function review(changes: Change[], limit: number): SearchResult | null {
@@ -306,9 +310,11 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
         if (cost > budget) continue;
         assigned.set(item.row.id, term);
         term.courses.push(row);
-        const found = sessionsFit(term, terms, catalogs) && !missing(terms, pending).length ? visit(index + 1, budget - cost) : null;
+        const fits = sessionsFit(term, terms, catalogs);
+        const found = fits && !missing(terms, pending).length ? visit(index + 1, budget - cost) : null;
         term.courses.pop();
         assigned.delete(item.row.id);
+        if (fits === null) return { kind: "limit" };
         if (found) return found;
       }
       return null;
