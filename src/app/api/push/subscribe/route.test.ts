@@ -24,7 +24,8 @@ beforeEach(() => vi.clearAllMocks());
 it("persists just the first 40 section keys and seat states even for older clients", async () => {
   const watches = Array.from({ length: 41 }, (_, i) => ({ ...item, crn: String(20000 + i) }));
   const response = await subscribe(watches.map((watch) => ({
-    ...watch, studentID: "SYNTHETIC", courseTitle: "Local title", lastCheckedAt: 1,
+    ...watch, studentID: "SYNTHETIC", courseTitle: "/Users/ExampleStudent/Downloads/title.txt",
+    sectionLabel: "/Users/ExampleStudent/Documents/audit.pdf", lastCheckedAt: 1,
     courseKey: { ...watch.courseKey, studentID: "NESTED" },
   })));
   expect(response.status).toBe(200);
@@ -38,6 +39,7 @@ it.each([
   null, {}, [null], [{ termCode: "202730" }],
   [{ ...item, termCode: 202730 }], [{ ...item, termCode: "20273" }],
   [{ ...item, crn: "12345.txt" }], [{ ...item, crn: 12345 }],
+  [{ ...item, courseKey: { subject: "NUID", number: "1234" } }],
   [{ ...item, courseKey: { subject: "CS!", number: "3000" } }],
   [{ ...item, courseKey: { subject: "CS", number: "local.txt" } }],
   [{ ...item, lastSeatsRemaining: 0.5 }], [{ ...item, lastSeatsRemaining: 123456789 }],

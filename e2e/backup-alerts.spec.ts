@@ -59,6 +59,7 @@ async function openWithPush(page: Page, current: UserData) {
 
   const uploads: unknown[] = [];
   await page.route("**/api/push/subscribe", (route) => {
+    expect(route.request().method()).toBe("POST");
     uploads.push(route.request().postDataJSON());
     return route.fulfill({ json: { ok: true } });
   });
@@ -82,12 +83,18 @@ test("only chosen watch IDs and seat state reach an existing push subscription",
   await expect(page.getByLabel("Show Saturday")).toBeChecked();
   expect((await stored(page)).watchlist).toEqual(before.watchlist);
 
-  await selectBackup(page);
+  const incoming = backupData();
+  const display = {
+    sectionLabel: "/Users/ExampleStudent/Documents/audit.pdf",
+    courseTitle: "/Users/ExampleStudent/Downloads/title.txt",
+  };
+  Object.assign(incoming.watchlist[0], display);
+  await selectBackup(page, incoming);
   for (const body of uploads) expect(body).toEqual(expectedUpload(["12345"]));
   await page.getByRole("button", { name: "Use backup watchlist" }).click();
   await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(["23456"]));
-  expect(JSON.stringify(uploads)).not.toContain("studentID");
-  expect((await stored(page)).watchlist).toEqual([watch("23456")]);
+  expect(JSON.stringify(uploads)).not.toMatch(/studentID|ExampleStudent|courseTitle|sectionLabel/);
+  expect((await stored(page)).watchlist).toEqual([{ ...watch("23456"), ...display }]);
   expect((await stored(page)).preferences).toEqual({ ...before.preferences, showWeekends: true });
 });
 
@@ -142,7 +149,7 @@ for (const hasWatches of [false, true]) {
     const malformed = { ...backupFile({}), buffer: Buffer.from('{"plans":[') };
     const badWatch = { ...watch("23456"), courseKey: { subject: "TEST", number: "file.txt" } };
     for (const file of [
-      backupFile({}), malformed, backupFile({ ...emptyUserData(), plans: {} }),
+      backupFile({}), backupFile({ unrelated: true }), backupFile([]), malformed, backupFile({ ...emptyUserData(), plans: {} }),
       backupFile({ ...emptyUserData(), degreePlans: [{ ...current.degreePlans[0], terms: [null] }] }),
       backupFile({ ...emptyUserData(), watchlist: [badWatch] }),
     ]) {
@@ -160,6 +167,19 @@ for (const hasWatches of [false, true]) {
     for (const body of uploads) expect(body).toEqual(expectedUpload(hasWatches ? ["12345"] : []));
   });
 }
+
+test("a complete empty backup replaces populated plans and survives a reload", async ({ page }) => {
+  const current = withPlans("Original");
+  await openWithPush(page, current);
+  expect((await stored(page)).plans).toHaveLength(1);
+  expect((await stored(page)).degreePlans).toHaveLength(1);
+  await page.getByLabel("Import JSON").setInputFiles(backupFile(emptyUserData()));
+  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await expect.poll(() => stored(page)).toMatchObject({ plans: [], degreePlans: [] });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
+  expect(await stored(page)).toMatchObject({ plans: [], degreePlans: [] });
+});
 
 test("Keep current watchlist replaces plans only after a valid backup and a choice", async ({ page }) => {
   const current = withPlans("Original");

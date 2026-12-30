@@ -121,6 +121,12 @@ test("schedule exports use catalog data and keep private plan labels out of file
   await page.getByLabel("Add a course").fill("CS 3000");
   await page.getByRole("button", { name: /^CS 3000 ·/ }).click();
   await page.getByRole("combobox", { name: "Section", exact: true }).selectOption("31308");
+  const blockLabel = "PrivateBlockFixture";
+  await page.getByRole("button", { name: "Add blocked time" }).click();
+  const block = page.getByLabel("Blocked time name");
+  await block.fill(blockLabel);
+  await block.locator("..").getByRole("button", { name: "Mon", exact: true }).click();
+  await expect(page.getByLabel("Use this blocked time")).toBeChecked();
   await page.getByLabel("Plan name").fill("privacyfixture@example.invalid");
   const warning = page.getByRole("alert").filter({ hasText: "excluded from saves" });
   await expect(warning).toContainText("plan name");
@@ -128,9 +134,25 @@ test("schedule exports use catalog data and keep private plan labels out of file
   expect(calendar).toContain("BEGIN:VEVENT\r\n");
   expect(calendar).toContain("SUMMARY:CS 3000");
   expect(calendar).not.toMatch(sensitive);
+  const drawn = await page.evaluateHandle(() => {
+    const labels: string[] = [];
+    const original = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+      labels.push(text);
+      original.call(this, text, ...args);
+    };
+    return labels;
+  });
   const image = page.waitForEvent("download");
   await page.getByRole("button", { name: "Share image" }).click();
-  expect((await image).suggestedFilename()).not.toMatch(sensitive);
+  const filename = (await image).suggestedFilename();
+  expect(filename).not.toMatch(sensitive);
+  expect(filename).not.toContain(blockLabel);
+  const labels = await drawn.jsonValue();
+  expect(labels).toContain("Spring 2027");
+  expect(labels).toContain("Blocked");
+  expect(labels.join("\n")).not.toMatch(sensitive);
+  expect(labels.join("\n")).not.toContain(blockLabel);
   await page.getByLabel("Plan name").fill("Fall @ Oakland");
   await expect(warning).toHaveCount(0);
   await page.reload();
