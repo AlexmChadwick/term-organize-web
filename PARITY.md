@@ -57,7 +57,7 @@ The full Vitest suite covers core models, Banner parsers, search, catalog and sh
 
 Playwright (`e2e/main.spec.ts`) covers home, search, a course, a section, a schedule, rooms, settings, legal text, professors, the watchlist, and a degree-plan PDF import/export plus an audit.
 
-Vitest covers active plan selection, meeting date windows, agenda rollover and daylight saving changes. Playwright (`e2e/class-agenda.spec.ts`) advances the clock through classes and midnight while browsing a different term and checks navigation and missing catalog recovery.
+Vitest covers active plan selection, meeting date windows, agenda rollover and daylight saving changes. Playwright (`e2e/class-agenda.spec.ts`) advances the clock through classes and midnight while browsing a different term. It checks the day announced in Up next, navigation, cached room updates, catalog recovery and the CPS term label.
 
 ## Still not the iOS app
 

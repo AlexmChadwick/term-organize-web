@@ -80,7 +80,7 @@ function AgendaRow({ item, term, now, next, showDay }: {
 }
 
 export function ClassAgenda() {
-  const { user, setTermCode } = useApp();
+  const { user, terms, termCode, setTermCode, retryCatalog } = useApp();
   const router = useRouter();
   const [now, setNow] = useState(() => new Date());
   const [upNext, setUpNext] = useState(false);
@@ -104,7 +104,10 @@ export function ClassAgenda() {
   }, [now, refreshAt]);
 
   const next = agenda?.upcoming[0];
-  const term = data?.termName || (plan && offeringTermLabel(plan.termCode));
+  const day = next && agendaDayLabel(next.start, now);
+  const term = data?.termName || terms.find((option) => option.code === plan?.termCode)?.name
+    || (plan && offeringTermLabel(plan.termCode));
+  const selectedTermFailed = plan?.termCode === termCode && catalog === null;
   return (
     <section aria-labelledby="agenda-heading" className="card p-5 [overflow-wrap:anywhere]">
       <h2 className="font-semibold" id="agenda-heading">Class agenda</h2>
@@ -122,9 +125,9 @@ export function ClassAgenda() {
                 <button type="button" className={`btn tiny ${upNext ? "" : "ghost"}`} aria-pressed={upNext} onClick={() => setUpNext(true)}>Up next</button>
               </div>
               <p role="status" className="mt-3 text-sm font-medium">
-                {!upNext && `${agendaDayLabel(next.start, now)} · `}Eastern time
+                {!upNext && `${day} · `}Eastern time
                 <span className="sr-only">
-                  . {next.meeting.courseCode} · {next.start <= now ? `In class until ${timeLabel(next.meeting.end)}` : `Up next at ${timeLabel(next.meeting.start)}`} · {next.meeting.location}
+                  . {upNext && `${day} · `}{next.meeting.courseCode} · {next.start <= now ? `In class until ${timeLabel(next.meeting.end)}` : `Up next at ${timeLabel(next.meeting.start)}`} · {next.meeting.location}
                 </span>
               </p>
               <ul className="mt-2 grid gap-3">
@@ -137,16 +140,17 @@ export function ClassAgenda() {
           ) : (
             <p role="status" className="mt-2 text-sm text-muted">
               {catalog === undefined ? "Loading class agenda…"
+                : selectedTermFailed ? "Could not load this term."
                 : !data ? "Could not load this term. Open the schedule to load its catalog."
                 : !data.meetings.length ? "No classes with fixed times."
                 : agenda?.ended ? "Term complete." : "No classes coming up."}
             </p>
           )}
-          <button type="button" className="mt-3 cursor-pointer text-sm underline" onClick={() => {
+          <button type="button" className="mt-3 cursor-pointer text-sm underline" onClick={selectedTermFailed ? retryCatalog : () => {
             setTermCode(plan.termCode);
             router.push("/schedule");
           }}>
-            Open {term} schedule
+            {selectedTermFailed ? "Retry catalog" : `Open ${term} schedule`}
           </button>
         </>
       )}

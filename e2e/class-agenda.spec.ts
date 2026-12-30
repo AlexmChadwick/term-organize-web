@@ -15,18 +15,18 @@ function plan(termCode: string, name: string, choices: [string, string][]): Sche
   };
 }
 
-async function startOnMonday(page: Page) {
+async function startOnMonday(page: Page, { selectedTerm = "202730", fall = { code: "202710", name: "Fall 2026" } } = {}) {
   const user = emptyUserData();
-  user.preferences.selectedTermCode = "202730";
+  user.preferences.selectedTermCode = selectedTerm;
   user.preferences.hasCompletedOnboarding = true;
   user.plans = [
     plan("202730", "Spring week", [["3000", "31308"]]),
-    plan("202710", "Fall week", [["3200", "13193"], ["3000", "12726"]]),
+    plan(fall.code, "Fall week", [["3200", "13193"], ["3000", "12726"]]),
   ];
   await page.addInitScript((saved) => {
     if (!localStorage.getItem("term-organize.user.v1")) localStorage.setItem("term-organize.user.v1", saved);
   }, JSON.stringify(user));
-  await page.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [] } }));
+  await page.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [fall] } }));
   await page.route("**/api/catalog/*/details", (route) => route.fulfill({ json: {} }));
   await page.clock.install({ time: new Date("2026-09-14T14:18:00Z") });
   await page.clock.pauseAt(new Date("2026-09-14T14:19:00Z"));
@@ -63,6 +63,9 @@ test("the active agenda follows class boundaries and campus midnight while brows
   await page.clock.fastForward(100 * 60_000);
   await expect(agenda.getByRole("status")).toContainText("Wednesday, Sep 16");
   await expect(links).toHaveCount(1);
+  await upcoming.click();
+  await expect(agenda.getByRole("status").locator(".sr-only")).toContainText("Wednesday, Sep 16 · CS 3000 · Up next at 9:15 AM");
+  await agenda.getByRole("button", { name: "Full day" }).click();
   await page.clock.fastForward((10 * 60 + 35) * 60_000);
   await expect(agenda.getByRole("status")).toContainText("Tomorrow");
   await expect(term).toHaveValue("202730");
@@ -111,7 +114,7 @@ test("a cached background room appears before refresh and the newer room survive
 test("a missing background catalog offers the active schedule without changing the picker on its own", async ({ page }) => {
   await page.route("**/api/catalog/202710", (route) => route.fulfill({ status: 404, json: {} }), { times: 1 });
   const agenda = await startOnMonday(page);
-  await expect(agenda.getByRole("status")).toContainText("Could not load this term");
+  await expect(agenda.getByRole("status")).toHaveText("Could not load this term. Open the schedule to load its catalog.");
   await expect(agenda.getByRole("link")).toHaveCount(0);
   const term = page.getByRole("combobox", { name: "Term", exact: true });
   await expect(term).toHaveValue("202730");
@@ -120,4 +123,29 @@ test("a missing background catalog offers the active schedule without changing t
   await expect(page).toHaveURL(/\/schedule$/);
   await expect(term).toHaveValue("202710");
   await expect(page.getByRole("combobox", { name: "Section" }).first()).toHaveValue("13193");
+});
+
+test("the selected term can retry a failed catalog request on Home", async ({ page }) => {
+  const url = "**/api/catalog/202710";
+  await page.route(url, (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  const agenda = await startOnMonday(page, { selectedTerm: "202710" });
+  const alert = page.getByRole("main").getByRole("alert");
+  await expect(alert).toContainText("The catalog did not load");
+  await expect(agenda.getByRole("status")).toHaveText("Could not load this term.");
+  const retry = page.waitForRequest(url);
+  await agenda.getByRole("button", { name: "Retry catalog" }).click();
+  expect((await retry).method()).toBe("GET");
+  await expect(agenda.getByRole("link").first()).toContainText("CG 097");
+  await expect(alert).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Term", exact: true })).toHaveValue("202710");
+  await expect(page).toHaveURL("/");
+});
+
+test("a missing CPS catalog keeps the term name from the picker", async ({ page }) => {
+  const fall = { code: "202714", name: "Fall 2026 · CPS Semester" };
+  await page.route("**/api/catalog/202714", (route) => route.fulfill({ status: 404, json: {} }));
+  const agenda = await startOnMonday(page, { fall });
+  await expect(agenda.getByRole("status")).toContainText("Open the schedule");
+  await expect(agenda).toContainText(`Fall week · ${fall.name}`);
+  await expect(agenda.getByRole("button", { name: `Open ${fall.name} schedule` })).toBeVisible();
 });
