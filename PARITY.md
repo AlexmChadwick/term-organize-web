@@ -45,7 +45,9 @@ This site ports the user-facing behavior of Term Organize that a browser can do.
 
 ## Class agenda
 
-Home uses primary plans with selected sections. The current term wins, with more selected sections breaking ties. Between terms, the next term wins. With no future plan, a term that ended within the last 14 days can still show as complete. The agenda reads the active term's browser cache or an existing server snapshot without changing the term picker. Opening its schedule or a section switches terms.
+Home uses primary plans with selected sections. The current term wins, with more selected sections breaking ties. Between terms, the next term wins. With no future plan, a term that ended within the last 14 days can still show as complete.
+
+When the picker shows another term, the agenda displays the active term's cached catalog while it checks the server. It saves a newer snapshot in IndexedDB and keeps the cached copy if the request fails. Opening the active schedule or a section switches the picker to that term.
 
 The agenda uses New York time, keeps distinct date windows and skips duplicate weekly records, finals and untimed meetings. It searches 14 days ahead. Before classes start, it previews the first class day as in Swift's `UpNextClass`. If all meetings lack a start or end date, the approximate term window supplies that bound. Full day lists every meeting for the day without the native widget's row limit.
 

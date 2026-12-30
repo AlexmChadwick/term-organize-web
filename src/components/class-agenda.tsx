@@ -7,8 +7,8 @@
 
 import { sectionHref } from "@/components/bits";
 import { fetchCatalog, useApp } from "@/lib/app-state";
-import { idbGetCatalog } from "@/lib/idb";
-import { courseColorAt, offeringTermLabel, timeLabel, type TermCatalog } from "@/lib/models";
+import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
+import { catalogIsNewer, courseColorAt, offeringTermLabel, timeLabel, type TermCatalog } from "@/lib/models";
 import { agendaDayLabel, classAgenda, nextAgendaRefresh } from "@/lib/upcoming";
 import { activePrimaryPlan, buildWidgetSchedule, type WidgetOccurrence } from "@/lib/widget-schedule";
 import Link from "next/link";
@@ -28,10 +28,19 @@ function useAgendaCatalog(code?: string): TermCatalog | null | undefined {
     }
     let cancelled = false;
     async function load(term: string) {
-      const cached = await idbGetCatalog(term);
+      const stored = await idbGetCatalog(term);
       if (cancelled) return;
-      const catalog = cached?.term?.code === term ? cached : await fetchCatalog(term).catch(() => null);
-      if (!cancelled) setOther({ code: term, catalog: catalog?.term?.code === term ? catalog : null });
+      const cached = stored?.term?.code === term ? stored : null;
+      if (cached) setOther({ code: term, catalog: cached });
+
+      const remote = await fetchCatalog(term).catch(() => null);
+      if (cancelled) return;
+      if (remote?.term?.code === term && (!cached || catalogIsNewer(remote, cached))) {
+        setOther({ code: term, catalog: remote });
+        void idbSetCatalog(term, remote);
+      } else if (!cached) {
+        setOther({ code: term, catalog: null });
+      }
     }
     void load(otherTerm);
     return () => { cancelled = true; };

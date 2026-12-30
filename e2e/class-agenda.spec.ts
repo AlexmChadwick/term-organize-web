@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { TermCatalog } from "../src/lib/models";
+import { section } from "../src/lib/schedule/swift-fixtures";
 import { emptyPlanFilters, emptyUserData, type SchedulePlan } from "../src/lib/user";
 
 // Use the weekly times and section links in the two shipped snapshots.
@@ -69,6 +71,41 @@ test("the active agenda follows class boundaries and campus midnight while brows
   await expect(page).toHaveURL(/\/section\/202710\/12726$/);
   await expect(page.getByRole("heading", { name: /CS 3000/ })).toBeVisible();
   await expect(term).toHaveValue("202710");
+});
+
+test("a cached background room appears before refresh and the newer room survives a failed request", async ({ page }) => {
+  function snapshot(room: string, sectionsUpdatedAt: number): TermCatalog {
+    const lecture = section("12726", "CS", "3000", [1], 10, 11);
+    lecture.meetings[0].room = room;
+    return {
+      version: 1, term: { code: "202710", bannerDescription: "Fall 2026 Semester" },
+      generatedAt: sectionsUpdatedAt, sectionsUpdatedAt, sections: [lecture],
+      courses: [], subjects: [], attributes: [], campuses: [],
+    };
+  }
+
+  const url = "**/api/catalog/202710";
+  await page.route(url, (route) => route.fulfill({ json: snapshot("210", 1) }), { times: 1 });
+  const agenda = await startOnMonday(page);
+  const lecture = agenda.getByRole("link");
+  await expect(lecture).toContainText("WVH 210");
+
+  const refresh = Promise.withResolvers<void>();
+  await page.route(url, async (route) => {
+    await refresh.promise;
+    await route.fulfill({ json: snapshot("312", 2) });
+  }, { times: 1 });
+  await page.reload();
+  await expect(lecture).toContainText("WVH 210");
+  refresh.resolve();
+  await expect(lecture).toContainText("WVH 312");
+
+  await page.route(url, (route) => route.fulfill({ status: 503, json: {} }));
+  const failed = page.waitForResponse(url);
+  await page.reload();
+  expect((await failed).status()).toBe(503);
+  await expect(lecture).toContainText("WVH 312");
+  await expect(page.getByRole("combobox", { name: "Term", exact: true })).toHaveValue("202730");
 });
 
 test("a missing background catalog offers the active schedule without changing the picker on its own", async ({ page }) => {
