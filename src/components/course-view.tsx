@@ -14,7 +14,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 export function CourseView({ term, subject, number }: { term: string; subject: string; number: string }) {
-  const { index, ready, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
+  const {
+    index, catalogStatus, catalogError, ready, terms, setTermCode, addCourseToPlan,
+    toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive,
+  } = useApp();
   const key = useMemo(() => ({ subject, number }), [subject, number]);
   const indexMatches = index?.catalog.term.code === term;
   const catalogCourse = indexMatches ? index.course(key) : null;
@@ -106,11 +109,12 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     );
   }
   if (!course && status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
-  if (!course && status === "error") {
+  const catalogFailed = status === "empty" && !index && catalogStatus === "error";
+  if (!course && (status === "error" || catalogFailed)) {
     return (
       <div className="card p-5">
         <h1 className="text-2xl font-semibold">{subject} {number}</h1>
-        <p role="alert" className="mt-2 text-bad">{error}</p>
+        <p role="alert" className="mt-2 text-bad">{catalogFailed ? (catalogError ?? "The catalog did not load.") : error}</p>
         <Button className="mt-3" type="button" onClick={() => void refresh()}>Try again</Button>
       </div>
     );

@@ -258,6 +258,36 @@ for (const first of ["empty refresh", "IndexedDB"]) {
   });
 }
 
+test("an empty course lookup shows a failed catalog build and lets the user retry", async ({ page }) => {
+  const catalog = cpsCatalog();
+  await mockTermSwitch(page, catalog);
+  const failure = "Could not download sections for this term.";
+  let failBuild!: () => void;
+  const building = new Promise<void>((resolve) => { failBuild = resolve; });
+  await page.route("**/api/catalog/202710", async (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ status: 404, json: {} });
+    await building;
+    await route.fulfill({ status: 502, json: { error: failure } });
+  });
+  let retry = false;
+  await page.route("**/api/banner/course?*", (route) => route.fulfill({
+    json: retry ? { sections: catalog.sections, coursePatch: catalog.courses[0] } : { sections: [] },
+  }));
+
+  const build = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/api/catalog/202710"));
+  const lookup = page.waitForResponse("**/api/banner/course?*");
+  await page.goto("/course/202710/ITC/1000");
+  await Promise.all([build, lookup]);
+  await expect(page.getByText("Looking up ITC 1000…")).toBeVisible();
+  failBuild();
+  const alert = page.getByRole("main").getByRole("alert");
+  await expect(alert).toHaveText(failure);
+  retry = true;
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("grid", { name: "Sections" })).toContainText("34087");
+  await expect(alert).toHaveCount(0);
+});
+
 test("a delayed detail pass keeps live seats in the shared index", async ({ page }) => {
   const catalog = cpsCatalog();
   const section = catalog.sections[0]!;
