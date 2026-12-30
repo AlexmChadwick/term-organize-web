@@ -123,7 +123,7 @@ There are no accounts or analytics. The browser reads imported PDFs and text fil
 - `POST /api/banner/course-info` sends up to 80 distinct course codes per request and two flags for attributes and prerequisite evidence. Codes can include courses from your plan, degree requirements, and courses you marked as equivalent. The browser compares titles and applies your equivalences locally.
 - `POST /api/banner/offerings` sends course codes to check when courses are usually offered. The server can query Banner for public course information.
 
-These lookups exclude the imported file and filename, student name and ID, plan name, semester assignments, credits, and notes.
+These lookups exclude the imported file and filename, student name and ID, plan name, course titles, semester assignments, credits, and notes.
 
 View Plan imports discard student name and ID headers unless you opt in for that import. Saved details stay in this browser and are never uploaded. Updating a plan without opting in removes any previously saved student headers. Each PDF or text export requires a separate opt-in to include those details. **Export JSON** in Settings creates a full backup that includes any saved student names and IDs regardless of the View Plan export checkbox. Keep the backup private.
 
