@@ -8,6 +8,7 @@ import {
   bodyLines,
   courseLine,
   degreePlanText,
+  hoursLabel,
   parseDegreePlanText,
   termHeader,
 } from "@/lib/degree-format";
@@ -23,6 +24,7 @@ import {
 import { renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { textFromPDF } from "@/lib/pdf-text";
 import {
+  creditNumber,
   creditsLabel,
   keyId,
   reqAnd,
@@ -217,6 +219,21 @@ describe("DegreePlanTests", () => {
     expect(creditsLabel(0.25, 0.75)).toBe("0.25 to 0.75 credits");
     expect(creditsLabel(0.125, 0.125)).toBe("0.125 credits");
     expect(creditsLabel(1, 1)).toBe("1 credit");
+  });
+
+  it("formats non-dyadic decimal sums without IEEE 754 noise", () => {
+    expect(creditNumber(0.1 + 0.2)).toBe("0.3");
+    expect(creditNumber(0.1 + 0.7)).toBe("0.8");
+    expect(creditNumber(1.1 + 2.2)).toBe("3.3");
+    expect(creditNumber(-0)).toBe("0");
+    expect(creditNumber(0)).toBe("0");
+    // Exact binary fractions and small decimals keep their plain notation.
+    expect(creditNumber(0.25)).toBe("0.25");
+    expect(creditNumber(0.75)).toBe("0.75");
+    expect(creditNumber(0.125)).toBe("0.125");
+    expect(creditNumber(0.0000001)).toBe("0.0000001");
+    expect(hoursLabel(0.1 + 0.2)).toBe("(0.3 Hours)");
+    expect(hoursLabel(4)).toBe("(4.0 Hours)");
   });
 
   it("pdfRoundTrip", async () => {

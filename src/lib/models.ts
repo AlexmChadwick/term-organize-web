@@ -228,10 +228,11 @@ export function hourAxisLabel(hour: number): string {
 }
 
 // Use plain decimal digits even for small fractions. The plan reader accepts no exponents.
-const creditFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
+// Twelve significant digits keep exact binary fractions while hiding IEEE 754 sum noise.
+const creditFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 12 });
 
 export function creditNumber(value: number): string {
-  return creditFormat.format(value);
+  return creditFormat.format(value === 0 ? 0 : value);
 }
 
 export function creditsLabel(min: number | null, max: number | null): string {
