@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey, LevelBand } from "./models";
-import { COURSE_PALETTE, keyId, sameKey } from "./models";
+import { COURSE_PALETTE, keyId, normalizedCRN, sameKey } from "./models";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan } from "./requirements";
@@ -33,6 +33,8 @@ export interface PlanCourse {
   colorIndex: number;
   /** Manual section choice. Identity is this CRN in the plan's term. */
   pinnedCRN?: string;
+  /** Applied week on an open row. This does not constrain the next search. */
+  generatedCRN?: string;
   /** Chosen credits for a variable-credit course. Each row has its own value. */
   credits?: number;
   creditLow?: number | null;
@@ -214,9 +216,20 @@ export function mergeUserData(raw: unknown): UserData {
   }
   base.saved = arrayOf(o.saved);
   base.recents = arrayOf(o.recents);
-  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
-    plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
-  );
+  base.plans = arrayOf<SchedulePlan>(o.plans).flatMap((plan) => {
+    if (!plan || !Array.isArray(plan.courses)) return [];
+    const selected = arrayOf<unknown>(plan.selectedCRNs).flatMap((crn) => normalizedCRN(crn) ?? []);
+    const courses = plan.courses.map((course) => {
+      const pin = normalizedCRN(course.pinnedCRN);
+      const generated = normalizedCRN(course.generatedCRN);
+      return migratePlanCourse({
+        ...course,
+        pinnedCRN: pin,
+        generatedCRN: !pin && generated && selected.includes(generated) ? generated : undefined,
+      });
+    });
+    return [{ ...plan, courses, selectedCRNs: [...new Set(selected)] }];
+  });
   base.watchlist = arrayOf(o.watchlist);
   base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
   base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {

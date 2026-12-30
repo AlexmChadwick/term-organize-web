@@ -22,6 +22,11 @@ export function courseKey(subject: string, number: string): CourseKey {
   return { subject, number };
 }
 
+/** Saved section identifiers can have surrounding whitespace or an empty field. */
+export function normalizedCRN(value: unknown): string | undefined {
+  return typeof value === "string" ? value.trim() || undefined : undefined;
+}
+
 export function keyId(key: CourseKey): string {
   return `${key.subject} ${key.number}`;
 }

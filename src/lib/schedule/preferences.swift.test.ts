@@ -1,9 +1,11 @@
+import { presetApplied, togglePreset } from "@/lib/schedule/presets";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { planTermMatches } from "@/lib/degree-logic";
-import { OfferingHistory, applyReorderSuggestion, reorderSuggestions, type ReorderSuggestion } from "@/lib/degree/reordering";
-import type { CourseKey, CourseSection, ScheduleFilters, Term } from "@/lib/models";
+import { OfferingHistory, applyReorderSuggestion, reorderSuggestions } from "@/lib/degree/reordering";
+import { previewScheduleMove, reorderOption } from "@/lib/semester-moves";
+import type { CourseSection, ScheduleFilters, Term } from "@/lib/models";
 import { Day, dayMask, emptyScheduleFilters, keyId, parseCourseKey, weeklyMeetings } from "@/lib/models";
 import {
   applyDraft,
@@ -54,11 +56,9 @@ import {
   expectSets,
   generate,
   limit,
-  presetApplied,
   section,
   summary,
   summaryParts,
-  togglePreset,
 } from "@/lib/schedule/swift-fixtures";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, loadUserData, newId, saveUserData, type SchedulePlan } from "@/lib/user";
@@ -178,25 +178,6 @@ function history(): OfferingHistory {
     ],
     checkedKeys: null,
   });
-}
-
-function reorderOption(suggestion: ReorderSuggestion, originId: string) {
-  const movedAway = suggestion.moves.filter((move) => move.from === originId).map((move) => move.course);
-  const movedIn = suggestion.moves.filter((move) => move.to === originId).map((move) => move.course);
-  const names = (keys: CourseKey[]) => (keys.length <= 1 ? keys.map((key) => keyId(key)).join("") : `${keys.slice(0, -1).map((key) => keyId(key)).join(", ")} and ${keyId(keys[keys.length - 1]!)}`);
-  const parts: string[] = [];
-  if (movedAway.length) parts.push(`${names(movedAway)} ${movedAway.length === 1 ? "comes" : "come"} out of this schedule.`);
-  if (movedIn.length) parts.push(`${names(movedIn)} will be added to it if ${movedIn.length === 1 ? "it\u2019s" : "they\u2019re"} offered this term.`);
-  return {
-    title: suggestion.title,
-    reasons: suggestion.reasons,
-    addsSemester: suggestion.addsSemester != null,
-    movedAway,
-    movedIn,
-    appliedText: suggestion.title.startsWith("Move ") ? `Moved ${suggestion.title.slice("Move ".length)}` : "Updated your degree plan",
-    scheduleEffect: parts.join(" "),
-    suggestion,
-  };
 }
 
 describe("SchedulePreferencesTests", () => {
@@ -345,6 +326,27 @@ describe("SchedulePreferencesModelTests", () => {
     expect(p.gaps).toBe("compact");
     p = togglePreset("compactDays", p);
     expect(isDefaultPreferences(p)).toBe(true);
+  });
+
+  it.each(["longWeekends", "compactDays"] as const)("clearing %s preserves the other layout preset", (first) => {
+    const base = { ...emptyPreferences(), daysOff: Day.monday, daysOffStrength: "required" as const };
+    const both = togglePreset("compactDays", togglePreset("longWeekends", base));
+    const remaining = first === "longWeekends" ? "compactDays" : "longWeekends";
+    const next = togglePreset(first, both);
+    expect(next).toEqual(togglePreset(remaining, base));
+    expect(togglePreset(remaining, next)).toEqual(base);
+    expect(both.daysOff).toBe(Day.monday | Day.friday);
+  });
+
+  it("replaces custom bands and scores the new preset without an extra comfort penalty", () => {
+    const morning = togglePreset("morningPerson", emptyPreferences());
+    const custom = setBandPreference(morning, "midday", "prefer");
+    expect(presetApplied("morningPerson", custom)).toBe(false);
+    expect(togglePreset("morningPerson", custom)).toEqual(morning);
+    const classes = [course("A", "1", [section("1", "A", "1", [1], 8, 9), section("2", "A", "1", [1], 19, 20)])];
+    const ranked = (p: SchedulePreferences) => generate(classes, p).schedules.map((s) => [s.id, s.score]);
+    expect(ranked(morning)).toEqual([["1", 95], ["2", 86]]);
+    expect(ranked(togglePreset("nightOwl", custom))).toEqual([["2", 95], ["1", 86]]);
   });
 
   it("normalizingDropsWhatCantBeApplied", () => {
@@ -1370,6 +1372,40 @@ describe("SchedulePreferencesContextTests", () => {
 });
 
 describe("ScheduleReorderBridgeTests", () => {
+  function moveCatalog(...sections: CourseSection[]) {
+    return CatalogIndex.build({
+      version: 1, term: { code: "202710", bannerDescription: "Fall 2026" },
+      generatedAt: 0, sectionsUpdatedAt: 0, courses: [], sections, subjects: [], attributes: [], campuses: [],
+    });
+  }
+
+  function scheduleWith(...rows: [string, string?][]) {
+    const schedule = makePlan("Plan", "202710");
+    schedule.courses = rows.map(([code, pinnedCRN], colorIndex) => ({
+      key: parseCourseKey(code)!, pinnedCRN, colorIndex, isRequired: true, excludedCRNs: [],
+    }));
+    schedule.selectedCRNs = rows.flatMap(([, pin]) => pin ? [pin] : []);
+    return schedule;
+  }
+
+  it("flags a different schedule pin before a degree-only move, even for a single degree row", () => {
+    const plan = degreePlan([
+      { id: "fall", season: "fall", year: 2026, courses: [{ ...planned("CS 3386"), crn: "111" }] },
+      { id: "spring", season: "spring", year: 2027, courses: [] },
+    ]);
+    const [suggestion] = reorderSuggestions({ plan, termID: "fall", blocking: [parseCourseKey("CS 3386")!], history: history(), prerequisites: () => null });
+    const option = reorderOption(suggestion!, "fall");
+    const schedule = scheduleWith(["CS 3386", "222"], ["CS 3800", "111"]);
+    schedule.favoriteCombinations = [["222", "111"]];
+    const preview = previewScheduleMove(schedule, option, moveCatalog());
+    expect(preview.next).toBe(schedule);
+    expect(preview.warnings).toEqual(["CS 3386 (CRN 111) has no matching pin on this schedule. The schedule keeps CRN 222."]);
+    expect(preview.effect).toBe("This schedule stays unchanged.");
+    expect(plan.terms[0]?.courses[0]?.crn).toBe("111");
+    applyReorderSuggestion(suggestion!, plan);
+    expect(plan.terms[1]?.courses[0]?.crn).toBe("111");
+  });
+
   it("aSuggestionBecomesAnOptionThatMovesTheCourseOutOfTheSchedule", () => {
     const plan = degreePlan([
       { id: "fall", season: "fall", year: 2026, courses: [planned("CS 3386"), planned("CS 3800")] },
@@ -1383,7 +1419,9 @@ describe("ScheduleReorderBridgeTests", () => {
     expect(option.appliedText).toBe("Moved CS 3386 to Spring 2027");
     expect(option.movedAway.map((key) => keyId(key))).toEqual(["CS 3386"]);
     expect(option.movedIn).toEqual([]);
-    expect(option.scheduleEffect).toBe("CS 3386 comes out of this schedule.");
+    const preview = previewScheduleMove(scheduleWith(["CS 3386"], ["CS 3800"]), option, moveCatalog());
+    expect(preview.effect).toBe("CS 3386 comes out of this schedule.");
+    expect(preview.next.courses.map((row) => keyId(row.key))).toEqual(["CS 3800"]);
     expect(option.reasons[0]).toBe("Offered every spring");
     expect(option.addsSemester).toBe(false);
     const changed = structuredClone(plan);
@@ -1404,7 +1442,11 @@ describe("ScheduleReorderBridgeTests", () => {
     const option = reorderOption(swap!, "fall");
     expect(option.movedAway.map((key) => keyId(key))).toEqual(["CS 3386"]);
     expect(option.movedIn.map((key) => keyId(key))).toEqual(["CS 4100"]);
-    expect(option.scheduleEffect).toBe("CS 3386 comes out of this schedule. CS 4100 will be added to it if it\u2019s offered this term.");
+    const schedule = scheduleWith(["CS 3386"]);
+    const offered = previewScheduleMove(schedule, option, moveCatalog(section("123", "CS", "4100", [1], 9, 10)));
+    expect(offered.effect).toBe("CS 3386 comes out of this schedule. CS 4100 will be added to this schedule.");
+    expect(offered.next.courses.map((row) => keyId(row.key))).toEqual(["CS 4100"]);
+    expect(previewScheduleMove(schedule, option, moveCatalog()).effect).toBe("CS 3386 comes out of this schedule.");
   });
 
   it("aNewSemesterIsFlagged", () => {
@@ -1436,10 +1478,33 @@ describe("ScheduleReorderBridgeTests", () => {
     expect(summerOptions).toEqual([]);
   });
 
+  it("describes only moves touching this term and keeps pins aligned with departing courses", () => {
+    const option = reorderOption({
+      id: "swap", title: "Swap courses", reasons: ["Offering history unknown"], addsSemester: null,
+      moves: [
+        { course: parseCourseKey("AA 1000")!, from: "fall", to: "spring", crn: "111" },
+        { course: parseCourseKey("BB 1000")!, from: "spring", to: "fall" },
+        { course: parseCourseKey("CC 1000")!, from: "fall", to: "spring" },
+        { course: parseCourseKey("DD 1000")!, from: "spring", to: "fall" },
+        { course: parseCourseKey("EE 1000")!, from: "spring", to: "summer" },
+      ],
+    }, "fall");
+    expect(option.movedAwayCRNs).toEqual(["111", null]);
+    expect(option.reasons).toEqual(["Offering history unknown"]);
+    const schedule = scheduleWith(["AA 1000", "111"], ["CC 1000"]);
+    const catalog = moveCatalog(...["AA", "BB", "CC", "DD"].map((subject) =>
+      section(subject === "AA" ? "111" : subject, subject, "1000", [1], 9, 10),
+    ));
+    const preview = previewScheduleMove(schedule, option, catalog);
+    expect(preview.effect).toBe("AA 1000 (CRN 111) and CC 1000 come out of this schedule. BB 1000 and DD 1000 will be added to this schedule.");
+    expect(preview.next.selectedCRNs).toEqual([]);
+    expect(preview.warnings).toEqual([]);
+  });
+
   it("titlesThatAreNotMovesStillReadSensibly", () => {
     const option = reorderOption({ id: "x", title: "Something else", reasons: [], addsSemester: null, moves: [] }, "fall");
     expect(option.appliedText).toBe("Updated your degree plan");
-    expect(option.scheduleEffect).toBe("");
+    expect(previewScheduleMove(scheduleWith(), option, moveCatalog()).effect).toBe("This schedule stays unchanged.");
   });
 });
 

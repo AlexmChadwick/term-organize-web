@@ -294,20 +294,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.plans, termCode],
   );
 
-  const ensurePlan = useCallback(() => {
-    let created: SchedulePlan | null = null;
-    setUser((prev) => {
-      const existing = prev.plans.find((item) => item.termCode === termCode && item.isPrimary) ?? prev.plans.find((item) => item.termCode === termCode);
-      if (existing) {
-        created = existing;
-        return prev;
-      }
+  // Several edits can arrive before React runs the queued updater. Give them
+  // the same plan ID immediately, including on the first edit of an empty term.
+  const ensurePlan = useMemo(() => {
+    let target = plan;
+    return () => {
+      if (target) return target;
       const fresh = makePlan(termCode);
-      created = fresh;
-      return { ...prev, plans: keepOnePrimaryPlan([...prev.plans, fresh], termCode, fresh.id) };
-    });
-    return created ?? makePlan(termCode);
-  }, [termCode]);
+      target = fresh;
+      setUser((prev) => ({
+        ...prev,
+        plans: keepOnePrimaryPlan([...prev.plans, fresh], termCode, fresh.id),
+      }));
+      return fresh;
+    };
+  }, [plan, termCode, setUser]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
     setUser((prev) => ({

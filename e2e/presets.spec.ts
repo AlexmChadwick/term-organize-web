@@ -1,0 +1,22 @@
+import { test, expect } from "@playwright/test";
+test("select, combine and persist schedule presets", async ({ page }) => {
+  await page.goto("/schedule");
+  const presets = page.getByRole("group", { name: "Schedule presets" });
+  const preset = (name: string) => presets.getByRole("button", { name, exact: true });
+  await expect(preset("Morning person")).toHaveAccessibleDescription("Prefer classes before noon and avoid evenings.");
+  await expect(preset("Night owl")).toHaveAccessibleDescription("Avoid mornings and prefer afternoons and evenings.");
+  await expect(preset("Long weekends")).toHaveAccessibleDescription("Prefer Fridays off and as few days on campus as possible.");
+  await expect(preset("Compact days")).toHaveAccessibleDescription("Prefer few days on campus and short gaps between classes.");
+  await preset("Morning person").click();
+  await expect(preset("Morning person")).toHaveAttribute("aria-pressed", "true");
+  await preset("Night owl").click();
+  await expect(preset("Morning person")).toHaveAttribute("aria-pressed", "false");
+  await preset("Compact days").click();
+  await preset("Long weekends").click();
+  await preset("Compact days").click();
+  await expect(preset("Long weekends")).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(preset("Night owl")).toHaveAttribute("aria-pressed", "true");
+  await expect(preset("Long weekends")).toHaveAttribute("aria-pressed", "true");
+  await expect(preset("Compact days")).toHaveAttribute("aria-pressed", "false");
+});

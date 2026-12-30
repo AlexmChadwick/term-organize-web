@@ -8,37 +8,80 @@ import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/var
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
+import type { CatalogIndex } from "@/lib/catalog-index";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
+import { SCHEDULE_PRESETS, presetApplied, togglePreset } from "@/lib/schedule/presets";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
-import { generateOffThread } from "@/lib/schedule/generate-client";
-import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
-import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
+import { generateOffThread, type GenerateOutcome } from "@/lib/schedule/generate-client";
+import { courseInputsFor, isRepeatedOpenRow, makeCoursesOptional, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleRowKey, type ScheduleSortOption } from "@/lib/schedule";
+import { applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
-import { newId } from "@/lib/user";
+import type { DegreePlan } from "@/lib/requirements";
+import { newId, type SchedulePlan } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useId, useMemo, useState } from "react";
+
+interface Generation {
+  key: string;
+  index: CatalogIndex;
+  outcome: GenerateOutcome | null;
+}
+
+interface PendingConfirmation {
+  schedule: SchedulePlan;
+  degree?: DegreePlan;
+  text: string;
+}
+
+/** The applied week, plan name and favorites do not change the search. */
+function generationKey(plan: SchedulePlan, sort: ScheduleSortOption) {
+  const rows = plan.courses.map(({ key, pinnedCRN, isRequired, excludedCRNs, credits }) =>
+    [keyId(key), pinnedCRN, isRequired, excludedCRNs, credits],
+  );
+  return JSON.stringify([plan.id, plan.termCode, rows, plan.filters, plan.preferences, sort]);
+}
 
 export default function SchedulePage() {
   const app = useApp();
   const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode, catalogStatus, catalogDetail, catalogError } = app;
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
-  const [message, setMessage] = useState<string | null>(null);
-  const [emptyHelp, setEmptyHelp] = useState<ScheduleNoResults | null>(null);
+  const [feedback, setFeedback] = useState<{ planId: string; text: string } | null>(null);
+  const [confirmations, setConfirmations] = useState<PendingConfirmation[]>([]);
   const [wish, setWish] = useState("");
-  const [results, setResults] = useState<ScheduleGenerationResult | null>(null);
+  const [generation, setGeneration] = useState<Generation | null>(null);
   const [picked, setPicked] = useState(0);
-  const [generating, setGenerating] = useState(false);
-  const generation = useRef(0);
   const active = plan;
+  // Discard the request before rendering another plan or changed inputs. Even
+  // switching straight back must not bring back a pending or completed search.
+  if (generation && (!active || generation.index !== index || generation.key !== generationKey(active, sort))) {
+    setGeneration(null);
+  }
+  if (feedback && feedback.planId !== active?.id) setFeedback(null);
+  // A batch can contain competing suggestions. Confirm only the exact objects
+  // that survived the guarded user update, including degree-only moves.
+  if (confirmations.length) {
+    const applied = confirmations.find(({ schedule, degree }) =>
+      schedule === active && (!degree || user.degreePlans.includes(degree)),
+    );
+    setConfirmations([]);
+    if (applied) {
+      setGeneration(null);
+      setFeedback({ planId: applied.schedule.id, text: applied.text });
+    }
+  }
+  const generating = generation?.outcome === null;
+  const results = generation?.outcome?.result;
+  const emptyHelp = generation?.outcome?.empty;
+  const message = generating ? "Generating schedules…" : generation?.outcome?.message ?? feedback?.text;
 
   const suggestions = useMemo(() => {
     if (!index) return [];
@@ -57,17 +100,10 @@ export default function SchedulePage() {
     return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
   }, [index, query]);
 
-  const selected = useMemo(() => {
-    if (!index || !active) return [] as CourseSection[];
-    return active.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, active]);
-
-  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
-
   const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
+  const selected = resolved?.selectedSections ?? [];
+
+  const canExport = useMemo(() => !!resolved && exportableEventCount(resolved.selectedSections) > 0, [resolved]);
 
   const notices = useMemo(() => {
     if (!resolved) return [];
@@ -85,10 +121,7 @@ export default function SchedulePage() {
   }
 
   function colorFor(section: CourseSection) {
-    const course =
-      active?.courses.find((item) => item.pinnedCRN === section.crn) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number);
+    const course = resolved?.entries.find((entry) => entry.selected.includes(section))?.planCourse;
     return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
   }
 
@@ -108,7 +141,7 @@ export default function SchedulePage() {
   }
 
   function run() {
-    if (!index || generating) return;
+    if (!index || index.catalog.term.code !== termCode || generating) return;
     const target = ensureManualPins(current(), (crn) => index.sectionByCRN(crn));
     if (target !== current()) updatePlan(target.id, () => target);
     const inputs = courseInputsFor(target.courses, {
@@ -116,10 +149,10 @@ export default function SchedulePage() {
       sectionsFor: (key) => index.sectionsOf(key),
       sectionByCrn: (crn) => index.sectionByCRN(crn),
     });
-    const id = ++generation.current;
-    setGenerating(true);
-    setMessage("Generating schedules…");
-    setEmptyHelp(null);
+    const pending: Generation = { key: generationKey(target, sort), index, outcome: null };
+    setGeneration(pending);
+    setPicked(0);
+    setFeedback(null);
     void generateOffThread({
       courses: inputs,
       filters: target.filters,
@@ -127,16 +160,11 @@ export default function SchedulePage() {
       sort,
       termLabel: termName(index.catalog.term),
     }).then((outcome) => {
-      if (id !== generation.current) return;
-      setResults(outcome.result);
-      setPicked(0);
-      setEmptyHelp(outcome.empty);
-      setMessage(outcome.message);
-      setGenerating(false);
+      setGeneration((request) => request === pending ? { ...pending, outcome } : request);
     });
   }
 
-  if (!index) {
+  if (!index || index.catalog.term.code !== termCode) {
     return (
       <p className="text-muted">
         {catalogStatus === "building"
@@ -153,33 +181,52 @@ export default function SchedulePage() {
   const degreePlan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
   const matchingSemester = degreePlan?.terms.find((term) => planTermMatches(term, index.catalog.term)) ?? null;
 
-  function makeOptional(keys: CourseKey[]) {
-    const ids = new Set(keys.map((key) => keyId(key)));
-    updatePlan(current().id, (item) => ({
-      ...item,
-      courses: item.courses.map((course) => (ids.has(keyId(course.key)) ? { ...course, isRequired: false } : course)),
-    }));
+  // Recheck the plan inside the queued update, including a switch or edit
+  // batched with the click. Never retarget a result to the newly active plan.
+  function applyResult(next: SchedulePlan, text?: string, updatedDegree?: DegreePlan) {
+    if (!generation?.outcome || generation.index !== index || !active) return;
+    if (next === active && !updatedDegree) return;
+    const updatedAt = Date.now();
+    const schedule = next === active ? active : { ...next, updatedAt };
+    const degree = updatedDegree && { ...updatedDegree, updatedAt };
+    updateUser((prev) => {
+      if (prev.preferences.selectedTermCode !== user.preferences.selectedTermCode) return prev;
+      const target = prev.plans.find((item) => item.termCode === termCode && item.isPrimary)
+        ?? prev.plans.find((item) => item.termCode === termCode);
+      if (target !== active || generationKey(target, sort) !== generation.key) return prev;
+      if (degree && (!degreePlan || !prev.degreePlans.includes(degreePlan))) return prev;
+      return {
+        ...prev,
+        plans: prev.plans.map((item) => item === target ? schedule : item),
+        degreePlans: degree
+          ? prev.degreePlans.map((item) => item === degreePlan ? degree : item)
+          : prev.degreePlans,
+      };
+    });
+    if (text) setConfirmations((pending) => [...pending, { schedule, degree, text }]);
   }
 
-  function applyScheduleMove(option: MoveOption) {
-    if (!degreePlan) return;
+  function applyWeek(week: ScheduleGenerationResult["schedules"][number]) {
+    if (!index || !active || !week.rowIndices) return;
+    applyResult(applyGeneratedCRNs(active, week.crns, (crn) => index.sectionByCRN(crn), week.rowIndices));
+  }
+
+  function makeOptional(rows: ScheduleRowKey[]) {
+    if (!active) return;
+    const courses = active.courses.map((course) => ({ ...course }));
+    makeCoursesOptional(rows, courses);
+    applyResult({ ...active, courses }, "Updated required courses. Generate schedules to see the new options.");
+  }
+
+  function applyScheduleMove(option: MoveOption, nextSchedule?: SchedulePlan) {
+    if (!degreePlan || !active || !nextSchedule) return;
     const next = applyMoveToPlan(option.suggestion, degreePlan);
     if (JSON.stringify(next.terms) === JSON.stringify(degreePlan.terms)) {
-      setMessage("Your degree plan changed. Check the updated suggestions.");
+      setGeneration(null);
+      setFeedback({ planId: active.id, text: "Your degree plan changed. Check the updated suggestions." });
       return;
     }
-    updateUser((prev) => ({
-      ...prev,
-      degreePlans: prev.degreePlans.map((item) => (item.id === degreePlan.id ? { ...next, updatedAt: Date.now() } : item)),
-    }));
-    const catalog = index;
-    if (!catalog) return;
-    updatePlan(current().id, (item) =>
-      applyCourseMoves(item, option.movedAway, option.movedIn, (key) => catalog.sectionsOf(key), option.movedAwayCRNs),
-    );
-    setMessage(option.scheduleEffect ? `${option.appliedText} ${option.scheduleEffect}` : option.appliedText);
-    setEmptyHelp(null);
-    setResults(null);
+    applyResult(nextSchedule, option.appliedText, next);
   }
 
   return (
@@ -283,10 +330,10 @@ export default function SchedulePage() {
             <h2 className="font-semibold">Courses</h2>
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
-              {(active?.courses ?? []).map((course, courseIndex) => {
+              {(active?.courses ?? []).map((course, courseIndex, rows) => {
                 const listed = index.course(course.key);
                 const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+                const chosen = resolved?.entries[courseIndex]?.selected[0];
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
@@ -294,8 +341,9 @@ export default function SchedulePage() {
                       <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
                         {keyId(course.key)}
                         {course.pinnedCRN ? <span className="text-muted"> · CRN {course.pinnedCRN}</span> : null}
+                        {isRepeatedOpenRow(rows, courseIndex) ? <span className="text-muted"> (row {courseIndex + 1})</span> : null}
                       </Link>
-                      <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections))}>
+                      <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, index))}>
                         Remove
                       </button>
                     </div>
@@ -321,13 +369,16 @@ export default function SchedulePage() {
                       Section
                       <select
                         className="select"
-                        value={chosen?.crn ?? ""}
+                        value={course.pinnedCRN ?? chosen?.crn ?? ""}
                         onChange={(event) => {
                           const crn = event.target.value;
-                          updatePlan(active!.id, (item) => selectSectionOnPlan(item, courseIndex, crn, sections));
+                          updatePlan(active!.id, (item) => selectSectionOnPlan(item, courseIndex, crn, index));
                         }}
                       >
                         <option value="">Not chosen</option>
+                        {course.pinnedCRN && !sections.some((section) => section.crn === course.pinnedCRN) ? (
+                          <option value={course.pinnedCRN} disabled>CRN {course.pinnedCRN} unavailable</option>
+                        ) : null}
                         {sections.map((section) => (
                           <option key={section.crn} value={section.crn}>
                             {sectionChoice(section)}
@@ -335,6 +386,7 @@ export default function SchedulePage() {
                         ))}
                       </select>
                     </label>
+                    {course.pinnedCRN && !chosen ? <p className="text-sm text-muted">Pinned for future searches. Omitted from this week.</p> : null}
                   </li>
                 );
               })}
@@ -444,11 +496,31 @@ export default function SchedulePage() {
                 const target = current();
                 const read = interpretPreferences(wish, target.preferences ?? emptyPreferences());
                 updatePlan(target.id, (item) => ({ ...item, preferences: read.preferences }));
-                setMessage(read.summary.join(" · "));
+                setGeneration(null);
+                setFeedback({ planId: target.id, text: read.summary.join(" · ") });
               }}
             >
               Read that into preferences
             </Button>
+            <div role="group" aria-label="Schedule presets" className="flex flex-wrap gap-1">
+              {SCHEDULE_PRESETS.map(({ id, label, detail }) => (
+                <Fragment key={id}>
+                  <button
+                    className="chip"
+                    type="button"
+                    aria-pressed={presetApplied(id, prefs)}
+                    aria-describedby={`preset-${id}-detail`}
+                    onClick={() => updatePlan(current().id, (item) => ({
+                      ...item,
+                      preferences: togglePreset(id, item.preferences ?? emptyPreferences()),
+                    }))}
+                  >
+                    {label}
+                  </button>
+                  <span id={`preset-${id}-detail`} hidden>{detail}</span>
+                </Fragment>
+              ))}
+            </div>
             <div className="flex flex-wrap gap-1">
               {TIME_BANDS.map((band) => (
                 <button key={band} className="chip" type="button" onClick={() => cycleBand(current().id, band)}>
@@ -532,7 +604,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Prefer these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.preferredInstructors}
               onChange={(preferredInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -543,7 +615,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Avoid these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.avoidedInstructors}
               onChange={(avoidedInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -586,7 +658,7 @@ export default function SchedulePage() {
             </Button>
             {message ? <p className="text-sm text-muted">{message}</p> : null}
             {emptyHelp && results && results.schedules.length === 0 ? (
-              <EmptyGeneration help={emptyHelp} termLabel={termName(index.catalog.term)} onOptional={makeOptional} degree={degreePlan} semesterID={matchingSemester?.id ?? null} index={index} onMove={applyScheduleMove} />
+              <EmptyGeneration help={emptyHelp} termLabel={termName(index.catalog.term)} onOptional={makeOptional} degree={degreePlan} schedule={active} semesterID={matchingSemester?.id ?? null} index={index} onMove={applyScheduleMove} />
             ) : null}
             {results && results.schedules.length ? (
               <ScheduleOption
@@ -594,7 +666,7 @@ export default function SchedulePage() {
                 rank={Math.min(picked, results.schedules.length - 1)}
                 total={results.schedules.length}
                 onPick={setPicked}
-                onUse={(crns) => updatePlan(current().id, (item) => applyGeneratedCRNs(item, crns, (crn) => index.sectionByCRN(crn)))}
+                onUse={applyWeek}
               />
             ) : null}
           </section>
@@ -642,7 +714,7 @@ function ScheduleOption({
   rank: number;
   total: number;
   onPick: (index: number) => void;
-  onUse: (crns: string[]) => void;
+  onUse: (schedule: ScheduleGenerationResult["schedules"][number]) => void;
 }) {
   return (
     <div className="rounded-2xl border border-line p-3">
@@ -669,7 +741,7 @@ function ScheduleOption({
         <Button className="tiny" type="button" onClick={() => onPick(Math.min(total - 1, rank + 1))} disabled={rank >= total - 1}>
           Next
         </Button>
-        <Button className="tiny" type="button" onClick={() => onUse(schedule.crns)}>
+        <Button className="tiny" type="button" onClick={() => onUse(schedule)}>
           Use this week
         </Button>
         <Button className="tiny" variant="ghost" type="button" onClick={() => copyCrns(schedule.sections)}>
@@ -685,32 +757,46 @@ function EmptyGeneration({
   termLabel,
   onOptional,
   degree,
+  schedule,
   semesterID,
   index,
   onMove,
 }: {
   help: ScheduleNoResults;
   termLabel: string;
-  onOptional: (keys: CourseKey[]) => void;
-  degree: import("@/lib/requirements").DegreePlan | null;
+  onOptional: (rows: ScheduleRowKey[]) => void;
+  degree: DegreePlan | null;
+  schedule: SchedulePlan | null;
   semesterID: string | null;
-  index: import("@/lib/catalog-index").CatalogIndex;
-  onMove: (option: MoveOption) => void;
+  index: CatalogIndex;
+  onMove: (option: MoveOption, nextSchedule?: SchedulePlan) => void;
 }) {
+  const helpId = useId();
   const blocking = help.blockers.allBlockingCourses.slice(0, 4);
   return (
     <div className="grid gap-3">
-      {help.blockers.options.slice(0, 4).map((option) => (
-        <div key={option.id} className="rounded-2xl border border-line p-3">
-          <strong className="text-sm">Works without {ScheduleNoResultsText.list(option.courses)}</strong>
-          <p className="mt-1 text-sm text-muted">{ScheduleNoResultsText.detail(option, help.blockers, termLabel)}</p>
-          <Button className="tiny mt-2" type="button" onClick={() => onOptional(option.courses)}>
-            {option.courses.length === 1 ? "Make optional" : "Make all optional"}
-          </Button>
-        </div>
-      ))}
+      {help.blockers.options.slice(0, 4).map((option, position) => {
+        const detailId = `${helpId}-detail-${position}`;
+        const rows = ScheduleNoResultsText.list(option.courses);
+        const action = option.courses.length === 1 ? "Make optional" : "Make all optional";
+        return (
+          <div key={option.id} className="rounded-2xl border border-line p-3">
+            <strong className="text-sm">Works without {rows}</strong>
+            <p id={detailId} className="mt-1 text-sm text-muted">{ScheduleNoResultsText.detail(option, help.blockers, termLabel)}</p>
+            <Button
+              className="tiny mt-2"
+              type="button"
+              aria-label={`${action}, ${rows}`}
+              aria-describedby={detailId}
+              onClick={() => onOptional(option.courses)}
+            >
+              {action}
+            </Button>
+          </div>
+        );
+      })}
       {!degree && blocking.length ? <p className="text-sm text-muted">Import a degree plan to get suggestions for moving a course to another semester.</p> : null}
-      {degree && semesterID && blocking.length ? <SemesterMoves plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
+      {degree && schedule && semesterID && blocking.length ? <SemesterMoves schedule={schedule} plan={degree} termID={semesterID} blocking={blocking} index={index} onApply={onMove} /> : null}
     </div>
   );
 }

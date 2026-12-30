@@ -9,9 +9,9 @@
  */
 
 import { bannerCodeForSeason } from "@/lib/degree-format";
-import { creditNumber, keyId, termApproximateWindow, type CourseKey } from "@/lib/models";
+import { creditNumber, normalizedCRN, termApproximateWindow, type CourseKey } from "@/lib/models";
 import { PLAN_SEASON_EXPORT, termCredits, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm } from "@/lib/requirements";
-import { pushCreditsToSchedule } from "@/lib/variable-credits";
+import { creditMark, pushCreditsToSchedule } from "@/lib/variable-credits";
 import { emptyPlanFilters, newId, nextColorIndex, type SchedulePlan } from "@/lib/user";
 
 /** Appends a course to a semester. No-op when that semester is gone. */
@@ -81,10 +81,10 @@ export function scheduleForDegreePlan(plans: SchedulePlan[], semester: DegreePla
   const entries: { key: CourseKey; crn: string | null; credits: number; creditLow?: number | null; creditHigh?: number | null }[] = [];
   for (const course of semester.courses) {
     if (!course.key) continue;
-    entries.push({ key: course.key, crn: course.crn ?? null, credits: course.credits, creditLow: course.creditLow, creditHigh: course.creditHigh });
+    entries.push({ key: course.key, crn: normalizedCRN(course.crn) ?? null, credits: course.credits, creditLow: course.creditLow, creditHigh: course.creditHigh });
   }
   if (entries.length === 0) return null;
-  const wanted = entries.map((entry) => (entry.crn ? `${keyId(entry.key)}#${entry.crn}` : keyId(entry.key))).sort();
+  const wanted = entries.map((entry) => creditMark(entry.key, entry.crn)).sort();
   const existing = plansInTerm(plans, termCode).find((plan) => sameCourseMultiset(plan, wanted));
   if (existing) {
     existing.courses = pushCreditsToSchedule(semester.courses, existing.courses);
@@ -102,7 +102,7 @@ function plansInTerm(plans: readonly SchedulePlan[], termCode: string): Schedule
 }
 
 function sameCourseMultiset(plan: SchedulePlan, wanted: readonly string[]): boolean {
-  const have = plan.courses.map((course) => (course.pinnedCRN ? `${keyId(course.key)}#${course.pinnedCRN}` : keyId(course.key))).sort();
+  const have = plan.courses.map((course) => creditMark(course.key, course.pinnedCRN)).sort();
   if (have.length !== wanted.length) return false;
   return have.every((id, index) => id === wanted[index]);
 }

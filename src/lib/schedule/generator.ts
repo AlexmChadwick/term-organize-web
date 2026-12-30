@@ -265,14 +265,12 @@ export function courseInputsFor(
   return planCourses.map((planCourse) => {
     const course = index.course(planCourse.key);
     const all = index.sectionsFor(planCourse.key);
-    const pin = planCourse.pinnedCRN ?? null;
-    const lookedUp = pin ? index.sectionByCrn?.(pin) : null;
+    const pin = planCourse.pinnedCRN?.trim() || null;
     const pinned = pin
-      ? (all.find((section) => section.crn === pin) ??
-        (lookedUp && sameKey({ subject: lookedUp.subject, number: lookedUp.number }, planCourse.key) ? lookedUp : null))
+      ? (index.sectionByCrn ? index.sectionByCrn(pin) : all.find((section) => section.crn === pin))
       : null;
     const chosen = typeof planCourse.credits === "number" ? roundCreditsUp(planCourse.credits) : null;
-    const input = courseInput(planCourse.key, pin ? (pinned ? [pinned] : []) : all, {
+    const input = courseInput(planCourse.key, pin ? (pinned && sameKey(pinned, planCourse.key) ? [pinned] : []) : all, {
       isRequired: planCourse.isRequired,
       excludedCRNs: planCourse.excludedCRNs,
       minCredits: chosen ?? roundCreditsUp(course?.minCredits ?? 0),
@@ -285,6 +283,8 @@ export function courseInputsFor(
 
 export class GeneratedSchedule {
   crns: string[];
+  /** Original plan positions, parallel to crns. Absent for arbitrary measured sections. */
+  rowIndices?: number[];
   sections: CourseSection[];
   daysOnCampus: number;
   classDays: number;
@@ -301,6 +301,7 @@ export class GeneratedSchedule {
 
   constructor(fields: {
     crns: string[];
+    rowIndices?: number[];
     sections: CourseSection[];
     daysOnCampus: number;
     classDays: number;
@@ -314,6 +315,7 @@ export class GeneratedSchedule {
     reasons?: ScheduleReason[];
   }) {
     this.crns = fields.crns;
+    this.rowIndices = fields.rowIndices;
     this.sections = fields.sections;
     this.daysOnCampus = fields.daysOnCampus;
     this.classDays = fields.classDays;
@@ -416,15 +418,17 @@ export interface CourseReport {
   remainingSections: number;
   rejections: Partial<Record<ScheduleFilterReason, number>>;
   isBlocked: boolean;
-  /** Set when a pinned CRN is not in this term's catalog. The row stays locked to it. */
+  /** Set when the CRN is unavailable for this course in this term. */
   unavailableCRN?: string;
+  /** Set only when other rows' pins reserve every offered section. */
+  reservedCRNs?: string[];
 }
 
-export type ConflictReason = "overlap" | "travelTime";
+export type ConflictReason = "overlap" | "travelTime" | "noDistinctSections";
 
 export interface ConflictPair {
-  first: CourseKey;
-  second: CourseKey;
+  first: ScheduleRowKey;
+  second: ScheduleRowKey;
   reason: ConflictReason;
 }
 
@@ -601,6 +605,35 @@ export function applyPreferenceRelaxation(p: SchedulePreferences, r: PreferenceR
   }
 }
 
+/** A generator input keeps the position of its plan row, including repeated topics. */
+export interface ScheduleRowKey extends CourseKey {
+  rowIndex: number;
+  pinnedCRN: string | null;
+  repeatedOpen?: boolean;
+}
+
+export function isRepeatedOpenRow(
+  rows: readonly { key: CourseKey; pinnedCRN?: string | null }[],
+  rowIndex: number,
+): boolean {
+  const row = rows[rowIndex]!;
+  return !row.pinnedCRN?.trim() && rows.some((other, index) =>
+    index !== rowIndex && !other.pinnedCRN?.trim() && sameKey(row.key, other.key),
+  );
+}
+
+function rowKey(courses: readonly ScheduleCourseInput[], rowIndex: number): ScheduleRowKey {
+  const course = courses[rowIndex]!;
+  return {
+    ...course.key, rowIndex, pinnedCRN: course.pinnedCRN?.trim() || null,
+    ...(isRepeatedOpenRow(courses, rowIndex) ? { repeatedOpen: true } : {}),
+  };
+}
+
+function rowId(key: CourseKey | ScheduleRowKey): string {
+  return "rowIndex" in key ? `${keyId(key)}#${key.rowIndex}` : keyId(key);
+}
+
 export type ScheduleRelaxation =
   | { kind: "clearEarliestStart" }
   | { kind: "clearLatestEnd" }
@@ -610,7 +643,7 @@ export type ScheduleRelaxation =
   | { kind: "allowFullSections" }
   | { kind: "clearCampus" }
   | { kind: "clearCourseCount" }
-  | { kind: "makeOptional"; key: CourseKey }
+  | { kind: "makeOptional"; key: CourseKey | ScheduleRowKey }
   | { kind: "preference"; relaxation: PreferenceRelaxation };
 
 function preferenceRelaxationKey(r: PreferenceRelaxation): string {
@@ -618,7 +651,7 @@ function preferenceRelaxationKey(r: PreferenceRelaxation): string {
 }
 
 export function relaxationId(r: ScheduleRelaxation): string {
-  if (r.kind === "makeOptional") return `optional-${keyId(r.key)}`;
+  if (r.kind === "makeOptional") return `optional-${rowId(r.key)}`;
   if (r.kind === "preference") return `preference-${preferenceRelaxationKey(r.relaxation)}`;
   return r.kind;
 }
@@ -710,7 +743,7 @@ export function applyRelaxationToPreferences(preferences: SchedulePreferences, r
 }
 
 export interface RelaxablePlan {
-  courses: { key: CourseKey; isRequired: boolean }[];
+  courses: { key: CourseKey; isRequired: boolean; pinnedCRN?: string | null }[];
   filters: ScheduleFilters;
   preferences?: SchedulePreferences | null;
 }
@@ -732,8 +765,7 @@ function clonePreferences(p: SchedulePreferences): SchedulePreferences {
 /** Applies one "no schedules fit" suggestion to a plan-shaped object. */
 export function applyRelaxation(relaxation: ScheduleRelaxation, plan: RelaxablePlan): void {
   if (relaxation.kind === "makeOptional") {
-    const course = plan.courses.find((entry) => sameKey(entry.key, relaxation.key));
-    if (course) course.isRequired = false;
+    makeCoursesOptional([relaxation.key], plan.courses);
     return;
   }
   if (relaxation.kind === "preference") {
@@ -746,10 +778,15 @@ export function applyRelaxation(relaxation: ScheduleRelaxation, plan: RelaxableP
 }
 
 export function makeCoursesOptional(
-  keys: readonly CourseKey[],
-  courses: { key: CourseKey; isRequired: boolean }[],
+  keys: readonly (CourseKey | ScheduleRowKey)[],
+  courses: RelaxablePlan["courses"],
 ): void {
   for (const key of keys) {
+    if ("rowIndex" in key) {
+      const row = courses[key.rowIndex];
+      if (row && sameKey(row.key, key) && (row.pinnedCRN?.trim() || null) === key.pinnedCRN) row.isRequired = false;
+      continue;
+    }
     const course = courses.find((entry) => sameKey(entry.key, key));
     if (course) course.isRequired = false;
   }
@@ -849,27 +886,26 @@ function run(
 
   const kept: CourseSection[][] = [];
   const reports: CourseReport[] = [];
-  const pinnedElsewhere = new Set(courses.flatMap((course) => (course.pinnedCRN ? [course.pinnedCRN] : [])));
+  const pinsByCourse = new Map<string, Set<string>>();
   for (const course of courses) {
-    if (course.pinnedCRN) {
-      const pinned = course.sections.find((section) => section.crn === course.pinnedCRN) ?? null;
-      kept.push(pinned ? [pinned] : []);
-      reports.push({
-        key: course.key,
-        isRequired: course.isRequired,
-        totalSections: pinned ? course.sections.length : 0,
-        remainingSections: pinned ? 1 : 0,
-        rejections: {},
-        isBlocked: pinned == null,
-        ...(pinned ? {} : { unavailableCRN: course.pinnedCRN }),
-      });
-      continue;
-    }
+    const pin = course.pinnedCRN?.trim();
+    if (!pin) continue;
+    const id = keyId(course.key);
+    const pins = pinsByCourse.get(id) ?? new Set<string>();
+    pins.add(pin);
+    pinsByCourse.set(id, pins);
+  }
+  for (const course of courses) {
+    // A pin narrows the candidates before the same hard rules apply to every row.
+    const pin = course.pinnedCRN?.trim();
+    const reserved = pinsByCourse.get(keyId(course.key));
+    const candidates = pin
+      ? course.sections.filter((section) => section.crn === pin && sameKey(section, course.key))
+      : reserved ? course.sections.filter((section) => !reserved.has(section.crn)) : course.sections;
     const remaining: CourseSection[] = [];
     const rejections: Partial<Record<ScheduleFilterReason, number>> = {};
     const excluded = course.excludedCRNs ?? EMPTY_EXCLUSIONS;
-    for (const section of course.sections) {
-      if (pinnedElsewhere.has(section.crn)) continue;
+    for (const section of candidates) {
       const reasons = rejectionReasons(section, filters, preferences, excluded);
       if (reasons === 0) {
         remaining.push(section);
@@ -883,7 +919,10 @@ function run(
     reports.push({
       key: course.key,
       isRequired: course.isRequired,
-      totalSections: course.sections.length,
+      totalSections: candidates.length,
+      ...(pin && !candidates.length ? { unavailableCRN: pin } : {}),
+      ...(!pin && !candidates.length && course.sections.length
+        ? { reservedCRNs: course.sections.map((section) => section.crn) } : {}),
       remainingSections: remaining.length,
       rejections,
       isBlocked: remaining.length === 0,
@@ -1068,6 +1107,7 @@ function run(
     schedules.push(
       new GeneratedSchedule({
         crns: chosen.map((section) => section.crn),
+        rowIndices: picked.map((item) => item.course),
         sections: chosen,
         daysOnCampus: m.campusDays,
         classDays: m.classDays,
@@ -1131,11 +1171,14 @@ function conflictingPairs(
     if (!slots[a]!.isRequired) continue;
     for (let b = a + 1; b < slots.length; b++) {
       if (!slots[b]!.isRequired) continue;
-      if (search.hasCompatiblePair(a, b)) continue;
+      const reason = search.pairConflict(a, b);
+      if (!reason) continue;
+      const first = slots[a]!.courseIndex;
+      const second = slots[b]!.courseIndex;
       pairs.push({
-        first: courses[slots[a]!.courseIndex]!.key,
-        second: courses[slots[b]!.courseIndex]!.key,
-        reason: search.hasOverlapFreePair(a, b) ? "travelTime" : "overlap",
+        first: rowKey(courses, first),
+        second: rowKey(courses, second),
+        reason,
       });
     }
   }
@@ -1180,7 +1223,7 @@ export function suggestRelaxations(
       if (!course.isRequired || courses.length <= 1) return;
       const relaxedCourses = courses.map((entry, i) => (i === index ? { ...entry, isRequired: false } : entry));
       candidates.push({
-        relaxation: { kind: "makeOptional", key: course.key },
+        relaxation: { kind: "makeOptional", key: rowKey(courses, index) },
         filters,
         preferences,
         courses: relaxedCourses,
@@ -1214,7 +1257,7 @@ export function suggestRelaxations(
 // MARK: - Blockers
 
 export interface ScheduleBlockerOption {
-  courses: CourseKey[];
+  courses: ScheduleRowKey[];
   scheduleCount: number;
   isLowerBound: boolean;
   id: string;
@@ -1222,16 +1265,17 @@ export interface ScheduleBlockerOption {
 
 export class ScheduleBlockerAnalysis {
   requiredCount = 0;
-  notOffered: CourseKey[] = [];
-  filteredOut: CourseKey[] = [];
-  /** Pinned CRNs that are no longer in the catalog. The row stays locked. */
-  unavailable: { key: CourseKey; crn: string }[] = [];
+  notOffered: ScheduleRowKey[] = [];
+  filteredOut: ScheduleRowKey[] = [];
+  reserved: (ScheduleRowKey & { reservedCRNs: string[] })[] = [];
+  /** Pinned CRNs unavailable for their course. The row stays locked. */
+  unavailable: ScheduleRowKey[] = [];
   options: ScheduleBlockerOption[] = [];
   conflictingPairs: ConflictPair[] = [];
   isIncomplete = false;
 
-  get unschedulable(): CourseKey[] {
-    return [...this.notOffered, ...this.filteredOut];
+  get unschedulable(): ScheduleRowKey[] {
+    return [...this.notOffered, ...this.unavailable, ...this.reserved, ...this.filteredOut];
   }
 
   get blockingCourses(): CourseKey[] {
@@ -1252,11 +1296,13 @@ export class ScheduleBlockerAnalysis {
     return out;
   }
 
-  clashes(key: CourseKey): CourseKey[] {
-    const out: CourseKey[] = [];
+  clashes(key: CourseKey | ScheduleRowKey, reason?: ConflictReason): ScheduleRowKey[] {
+    const matches = (row: ScheduleRowKey) => sameKey(row, key) && (!("rowIndex" in key) || row.rowIndex === key.rowIndex);
+    const out: ScheduleRowKey[] = [];
     for (const pair of this.conflictingPairs) {
-      if (sameKey(pair.first, key)) out.push(pair.second);
-      else if (sameKey(pair.second, key)) out.push(pair.first);
+      if (reason && reason !== pair.reason) continue;
+      if (matches(pair.first)) out.push(pair.second);
+      else if (matches(pair.second)) out.push(pair.first);
     }
     return out;
   }
@@ -1272,6 +1318,7 @@ export function reviveBlockerAnalysis(raw: ScheduleBlockerAnalysis): ScheduleBlo
   analysis.requiredCount = raw.requiredCount ?? 0;
   analysis.notOffered = raw.notOffered ?? [];
   analysis.filteredOut = raw.filteredOut ?? [];
+  analysis.reserved = raw.reserved ?? [];
   analysis.unavailable = raw.unavailable ?? [];
   analysis.options = raw.options ?? [];
   analysis.conflictingPairs = raw.conflictingPairs ?? [];
@@ -1308,9 +1355,11 @@ export function analyzeBlockers(
     const report = base.courses[index]!;
     if (!report.isBlocked) continue;
     dead.push(index);
-    if (report.unavailableCRN) analysis.unavailable.push({ key: courses[index]!.key, crn: report.unavailableCRN });
-    else if (report.totalSections === 0) analysis.notOffered.push(courses[index]!.key);
-    else analysis.filteredOut.push(courses[index]!.key);
+    const key = rowKey(courses, index);
+    if (report.unavailableCRN) analysis.unavailable.push(key);
+    else if (report.reservedCRNs) analysis.reserved.push({ ...key, reservedCRNs: report.reservedCRNs });
+    else if (report.totalSections === 0) analysis.notOffered.push(key);
+    else analysis.filteredOut.push(key);
   }
   const deadSet = new Set(dead);
   const others = required.filter((index) => !deadSet.has(index));
@@ -1325,12 +1374,12 @@ export function analyzeBlockers(
     const relaxed = courses.map((course, index) => (dropSet.has(index) ? { ...course, isRequired: false } : course));
     const found = generateSchedules(relaxed, filters, preferences, "best", BLOCKER_PROBE_LIMITS, isCancelled);
     if (found.totalFound <= 0) return null;
-    const keys = [...drop].sort((a, b) => a - b).map((index) => courses[index]!.key);
+    const keys = [...drop].sort((a, b) => a - b).map((index) => rowKey(courses, index));
     return {
       courses: keys,
       scheduleCount: found.totalFound,
       isLowerBound: !found.isExhaustive,
-      id: keys.map((key) => keyId(key)).join("+"),
+      id: keys.map(rowId).join("+"),
     };
   };
 
@@ -1693,7 +1742,7 @@ class ScheduleSearch {
     private readonly slots: readonly SearchSlot[],
     private readonly masks: readonly ScheduleSlotMask[],
     private readonly weekly: readonly Meeting[][],
-    sections: readonly CourseSection[],
+    private readonly sections: readonly CourseSection[],
     private readonly target: number | null,
     private readonly rules: SearchRules,
     private readonly limits: GeneratorLimits,
@@ -1753,7 +1802,7 @@ class ScheduleSearch {
     this.domains = new Uint32Array((this.slotCount + 1) * this.domainTotal);
   }
 
-  hasCompatiblePair(slotA: number, slotB: number): boolean {
+  private hasCompatiblePair(slotA: number, slotB: number): boolean {
     const words = this.slotWords[slotB]!;
     const slot = this.slots[slotA]!;
     for (let j = 0; j < slot.size; j++) {
@@ -1764,18 +1813,23 @@ class ScheduleSearch {
     return false;
   }
 
-  hasOverlapFreePair(slotA: number, slotB: number): boolean {
-    if (this.rules.travelMinutes <= 0) return this.hasCompatiblePair(slotA, slotB);
+  pairConflict(slotA: number, slotB: number): ConflictReason | null {
+    if (this.hasCompatiblePair(slotA, slotB)) return null;
     const a = this.slots[slotA]!;
     const b = this.slots[slotB]!;
+    let distinct = false;
     for (let i = 0; i < a.size; i++) {
       for (let j = 0; j < b.size; j++) {
         const g = a.start + i;
         const h = b.start + j;
-        if (!(this.masks[g]!.conflicts(this.masks[h]!) && meetingsConflict(this.weekly[g]!, this.weekly[h]!))) return true;
+        // Reusing a CRN is impossible even if it has no meetings.
+        if (this.sections[g]!.crn === this.sections[h]!.crn) continue;
+        distinct = true;
+        if (this.rules.travelMinutes <= 0) return "overlap";
+        if (!this.masks[g]!.conflicts(this.masks[h]!) || !meetingsConflict(this.weekly[g]!, this.weekly[h]!)) return "travelTime";
       }
     }
-    return false;
+    return distinct ? "overlap" : "noDistinctSections";
   }
 
   private reset(maxLeaves: number, timeBudget: number): void {

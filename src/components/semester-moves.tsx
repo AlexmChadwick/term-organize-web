@@ -4,28 +4,32 @@ import { Button } from "@/components/ui";
 import { planCourseKeys, uniquePlanKeys } from "@/lib/degree/suggestions";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { loadCourseFacts, snapshotCourseFacts, withTimeout } from "@/lib/plan-course-info";
-import { loadSemesterMoves, type MoveOption } from "@/lib/semester-moves";
+import { loadSemesterMoves, previewScheduleMove, type MoveOption } from "@/lib/semester-moves";
 import type { CourseKey } from "@/lib/models";
 import { keyId } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
-import { useEffect, useState } from "react";
+import type { SchedulePlan } from "@/lib/user";
+import { useEffect, useId, useState } from "react";
 
 export function SemesterMoves({
   plan,
   termID,
   blocking,
   index,
+  schedule,
   onApply,
 }: {
   plan: DegreePlan;
   termID: string;
   blocking: readonly CourseKey[];
   index: CatalogIndex | null;
-  onApply: (option: MoveOption) => void;
+  schedule?: SchedulePlan;
+  onApply: (option: MoveOption, nextSchedule?: SchedulePlan) => void;
 }) {
   const [phase, setPhase] = useState<"loading" | "ready">("loading");
   const [options, setOptions] = useState<MoveOption[]>([]);
   const [historyKnown, setHistoryKnown] = useState(true);
+  const movesId = useId();
   const blockingKey = blocking.map((key) => keyId(key)).join("|");
 
   useEffect(() => {
@@ -64,20 +68,37 @@ export function SemesterMoves({
     <section className="mt-3 grid gap-2 rounded-2xl border border-line bg-surface-2/40 p-3" aria-label="Rearrange your degree plan">
       <h3 className="text-sm font-semibold">Rearrange your degree plan</h3>
       {phase === "loading" ? <p className="text-sm text-muted">Checking when these courses are usually offered…</p> : null}
-      {options.map((option) => (
-        <article key={option.id} className="grid gap-1">
-          <strong className="text-sm">{option.title}</strong>
-          <ul className="text-sm text-muted">
-            {option.reasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-            {option.addsSemester ? <li className="text-warn">Adds a semester to your degree plan</li> : null}
-          </ul>
-          <Button className="tiny justify-self-start" type="button" onClick={() => onApply(option)}>
-            Apply to degree plan
-          </Button>
-        </article>
-      ))}
+      {phase === "ready" && options.map((option, position) => {
+        const preview = schedule && index ? previewScheduleMove(schedule, option, index) : null;
+        const id = `${movesId}-move-${position}`;
+        const action = preview && preview.next === schedule ? "Apply to degree plan only" : "Apply to degree plan";
+        return (
+          <article key={`${option.id}-${position}`} className="grid gap-1">
+            <strong id={`${id}-title`} className="text-sm">{option.title}</strong>
+            <ul id={`${id}-reasons`} className="text-sm text-muted">
+              {option.reasons.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+              {option.addsSemester ? <li className="text-warn">Adds a semester to your degree plan</li> : null}
+            </ul>
+            {preview ? (
+              <div id={`${id}-effect`} className="text-sm">
+                {preview.warnings.map((warning) => <p className="text-warn" key={warning}>{warning}</p>)}
+                <p>{preview.effect}</p>
+              </div>
+            ) : null}
+            <Button
+              className="tiny justify-self-start"
+              type="button"
+              aria-label={`${action}, option ${position + 1}`}
+              aria-describedby={`${id}-title ${id}-reasons${preview ? ` ${id}-effect` : ""}`}
+              onClick={() => onApply(option, preview?.next)}
+            >
+              {action}
+            </Button>
+          </article>
+        );
+      })}
       {phase === "ready" ? (
         <p className="text-xs text-muted">
           {historyKnown

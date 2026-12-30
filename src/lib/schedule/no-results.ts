@@ -20,6 +20,7 @@ import {
   type ScheduleCourseInput,
   type ScheduleDiagnostics,
   type ScheduleGenerationResult,
+  type ScheduleRowKey,
   type ScheduleSuggestion,
 } from "@/lib/schedule/generator";
 import { formatTitle, type ScheduleFilterReason } from "@/lib/schedule/preference-rules";
@@ -70,6 +71,12 @@ function containsFold(text: string, needle: string): boolean {
   return text.toLocaleLowerCase().includes(needle.toLocaleLowerCase());
 }
 
+function reservationText(key: CourseKey, crns: readonly string[]): string {
+  return crns.length === 1
+    ? `The only ${keyId(key)} section (CRN ${crns[0]}) is pinned to another row`
+    : `All ${crns.length} ${keyId(key)} sections are pinned to other rows`;
+}
+
 /** The words of the "no schedules fit" help, shared by every screen that shows it. */
 export const ScheduleNoResultsText = {
   requiredCount(diagnostics: ScheduleDiagnostics): number {
@@ -98,8 +105,12 @@ export const ScheduleNoResultsText = {
   },
 
   /** `CS 3386`, `CS 3386 and MATH 2331`, `CS 3386, MATH 2331 and PHYS 1151`. */
-  list(keys: readonly CourseKey[]): string {
-    const names = keys.map((key) => keyId(key));
+  list(keys: readonly (CourseKey & Partial<ScheduleRowKey>)[]): string {
+    const names = keys.map((key) => {
+      if (key.pinnedCRN) return `${keyId(key)} (CRN ${key.pinnedCRN})`;
+      if (key.repeatedOpen && key.rowIndex != null) return `${keyId(key)} (row ${key.rowIndex + 1})`;
+      return keyId(key);
+    });
     if (names.length === 0) return "";
     if (names.length === 1) return names[0]!;
     return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -112,19 +123,26 @@ export const ScheduleNoResultsText = {
     const noun = option.scheduleCount === 1 && !option.isLowerBound ? "schedule" : "schedules";
     parts.push(option.isLowerBound ? `${count}+ ${noun}` : `${count} ${noun}`);
     for (const key of option.courses) {
-      const missing = blockers.unavailable.find((item) => sameKey(item.key, key));
-      if (missing) {
-        parts.push(`CRN ${missing.crn} is unavailable`);
-      } else if (blockers.notOffered.some((offered) => sameKey(offered, key))) {
+      const matches = (row: ScheduleRowKey) => row.rowIndex === key.rowIndex && sameKey(row, key);
+      const reserved = blockers.reserved.find(matches);
+      if (blockers.unavailable.some(matches)) {
+        parts.push(`${keyId(key)}'s chosen section is unavailable`);
+      } else if (reserved) {
+        parts.push(reservationText(key, reserved.reservedCRNs));
+      } else if (blockers.notOffered.some(matches)) {
         parts.push(`${keyId(key)} isn${APOSTROPHE}t offered in ${termName}`);
-      } else if (blockers.filteredOut.some((filtered) => sameKey(filtered, key))) {
-        parts.push(`your rules rule out every ${keyId(key)} section`);
+      } else if (blockers.filteredOut.some(matches)) {
+        parts.push(key.pinnedCRN ? `your rules exclude CRN ${key.pinnedCRN}` : `your rules rule out every ${keyId(key)} section`);
       }
-    }
-    const only = option.courses[0];
-    if (option.courses.length === 1 && only) {
-      const clashes = blockers.clashes(only);
-      if (clashes.length > 0) parts.push(`overlaps ${ScheduleNoResultsText.list(clashes)}`);
+      const name = ScheduleNoResultsText.list([key]);
+      if (blockers.clashes(key, "noDistinctSections").length) {
+        const shortage = `these ${keyId(key)} rows need different sections`;
+        if (!parts.includes(shortage)) parts.push(shortage);
+      }
+      const overlaps = blockers.clashes(key, "overlap");
+      const walks = blockers.clashes(key, "travelTime");
+      if (overlaps.length) parts.push(`${name} overlaps ${ScheduleNoResultsText.list(overlaps)}`);
+      if (walks.length) parts.push(`not enough travel time between ${name} and ${ScheduleNoResultsText.list(walks)}`);
     }
     return parts.join(" · ");
   },
@@ -146,17 +164,20 @@ export const ScheduleNoResultsText = {
     const result: NoResultsReason[] = [];
 
     for (const report of diagnostics.courses) {
-      if (!report.isBlocked || !report.unavailableCRN) continue;
-      result.push({
-        symbol: "exclamationmark.triangle",
-        title: `CRN ${report.unavailableCRN} is unavailable`,
-        detail: `${keyId(report.key)} stays locked to that section.`,
-      });
-    }
-
-    for (const report of diagnostics.courses) {
-      if (!report.isBlocked || !report.isRequired || report.unavailableCRN) continue;
-      if (report.totalSections === 0) {
+      if (!report.isBlocked || !report.isRequired) continue;
+      if (report.unavailableCRN) {
+        result.push({
+          symbol: "lock",
+          title: `${keyId(report.key)} is unavailable`,
+          detail: `CRN ${report.unavailableCRN} is unavailable for ${keyId(report.key)} in ${termName}. Another section was not substituted.`,
+        });
+      } else if (report.reservedCRNs) {
+        result.push({
+          symbol: "lock",
+          title: reservationText(report.key, report.reservedCRNs),
+          detail: "Make the open row optional or remove it.",
+        });
+      } else if (report.totalSections === 0) {
         result.push({
           symbol: "questionmark.folder",
           title: `${keyId(report.key)} isn${APOSTROPHE}t offered in ${termName}`,
@@ -197,8 +218,18 @@ export const ScheduleNoResultsText = {
 };
 
 function pairReason(pair: ConflictPair, diagnostics: ScheduleDiagnostics): NoResultsReason {
-  const first = keyId(pair.first);
-  const second = keyId(pair.second);
+  if (pair.reason === "noDistinctSections") {
+    const moreThanTwo = diagnostics.courses.filter((course) => sameKey(course.key, pair.first)).length > 2;
+    const rows = moreThanTwo ? ScheduleNoResultsText.list([pair.first, pair.second]) : `These ${keyId(pair.first)} rows`;
+    return {
+      symbol: "number.circle",
+      title: `${rows} need different sections`,
+      detail: "Both rows can only use the same CRN. Make one optional or allow another section.",
+    };
+  }
+  const repeated = sameKey(pair.first, pair.second);
+  const first = repeated ? ScheduleNoResultsText.list([pair.first]) : keyId(pair.first);
+  const second = repeated ? ScheduleNoResultsText.list([pair.second]) : keyId(pair.second);
   if (pair.reason === "travelTime") {
     const minutes = diagnostics.preferences.minimumBreakMinutes;
     return {
@@ -294,9 +325,12 @@ export function rejectionText(report: CourseReport, diagnostics: ScheduleDiagnos
     }
   };
 
+  if (total === 1) {
+    const reasons = ordered.map(([reason]) => phrase(reason, false));
+    return `Its only section ${new Intl.ListFormat("en-US").format(reasons)}.`;
+  }
   const only = ordered[0]!;
   if (ordered.length === 1 && only[1] === total) {
-    if (total === 1) return `Its only section ${phrase(only[0], false)}.`;
     return `All ${total} sections ${phrase(only[0], true)}.`;
   }
   const parts = ordered.map(([reason, count]) => `${count} ${phrase(reason, count !== 1)}`);
