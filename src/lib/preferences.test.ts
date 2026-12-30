@@ -3,7 +3,7 @@ import { DAILY_CLASS_LIMIT, DAILY_MINUTE_LIMIT, emptyPreferences, normalizePrefe
 
 describe("workload edit hardening", () => {
   it("rejects blur text that is not a finite number", () => {
-    for (const pending of ["", "abc", "NaN", "Infinity", "-Infinity", "1e999"]) {
+    for (const pending of ["", "   ", "abc", "NaN", "Infinity", "-Infinity", "1e999"]) {
       expect(workloadEditValue(pending, DAILY_CLASS_LIMIT.min, DAILY_CLASS_LIMIT.max), pending).toBeNull();
     }
   });
@@ -12,6 +12,7 @@ describe("workload edit hardening", () => {
     expect(workloadEditValue("999", DAILY_CLASS_LIMIT.min, DAILY_CLASS_LIMIT.max)).toBe(DAILY_CLASS_LIMIT.max);
     expect(workloadEditValue("0", DAILY_CLASS_LIMIT.min, DAILY_CLASS_LIMIT.max)).toBe(DAILY_CLASS_LIMIT.min);
     expect(workloadEditValue("3.6", DAILY_CLASS_LIMIT.min, DAILY_CLASS_LIMIT.max)).toBe(4);
+    expect(workloadEditValue(" 3 ", DAILY_CLASS_LIMIT.min, DAILY_CLASS_LIMIT.max)).toBe(3);
     expect(workloadEditValue("136", DAILY_MINUTE_LIMIT.min, DAILY_MINUTE_LIMIT.max)).toBe(136);
   });
 

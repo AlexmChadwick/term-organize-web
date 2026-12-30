@@ -211,10 +211,11 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(Math.max(n, lo), hi);
 }
 
-/** The value a workload edit commits on blur, or null when the text is not a finite number. */
+/** The value a workload edit commits on blur, or null for blank or non-finite input. */
 export function workloadEditValue(pending: string, min: number, max: number): number | null {
-  const parsed = Number(pending);
-  if (!pending || !Number.isFinite(parsed)) return null;
+  const trimmed = pending.trim();
+  const parsed = Number(trimmed);
+  if (!trimmed || !Number.isFinite(parsed)) return null;
   return Math.min(max, Math.max(min, Math.round(parsed)));
 }
 
