@@ -11,7 +11,7 @@ import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, type UserData } from "@/lib/user";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 const MAX_BACKUP_MIB = 16;
 
@@ -19,6 +19,7 @@ export default function SettingsPage() {
   const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [backup, setBackup] = useState<UserData | null>(null);
   const prefs = user.preferences;
 
@@ -30,6 +31,11 @@ export default function SettingsPage() {
     link.download = "term-organize-data.json";
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function cancelImport() {
+    setBackup(null);
+    setNotice("Import canceled. Your data is unchanged.");
   }
 
   function importData(data: UserData, useBackupWatches: boolean) {
@@ -109,15 +115,18 @@ export default function SettingsPage() {
           <Button type="button" onClick={download} aria-describedby="backup-privacy">
             Export JSON
           </Button>
-          <label className="btn ghost cursor-pointer">
+          <label className="btn ghost cursor-pointer focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-2">
             Import JSON
             <input
-              className="hidden"
+              ref={fileInput}
+              className="sr-only"
               type="file"
               accept="application/json,.json"
+              onClick={(event) => event.currentTarget.focus()}
               onChange={async (event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
+                fileInput.current?.focus();
                 if (!file) return;
                 setNotice(null);
                 if (file.size > MAX_BACKUP_MIB * 1024 * 1024) {
@@ -136,7 +145,15 @@ export default function SettingsPage() {
             />
           </label>
           {backup ? (
-            <Modal open onOpenChange={(open) => { if (!open) setBackup(null); }} title="Which watchlist should you keep?">
+            <Modal
+              open
+              title="Which watchlist should you keep?"
+              onOpenChange={(open) => { if (!open) cancelImport(); }}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                fileInput.current?.focus();
+              }}
+            >
               <p className="text-sm text-muted">
                 Watched sections in this browser ({user.watchlist.length}) and the backup ({backup.watchlist.length}) may differ.
                 Both choices replace the other data and keep this browser’s alert settings.
@@ -150,7 +167,7 @@ export default function SettingsPage() {
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button type="button" onClick={() => importData(backup, false)}>Keep current watchlist</Button>
                 <Button type="button" variant="ghost" onClick={() => importData(backup, true)}>Use backup watchlist</Button>
-                <Button type="button" variant="ghost" onClick={() => setBackup(null)}>Cancel import</Button>
+                <Button type="button" variant="ghost" onClick={cancelImport}>Cancel import</Button>
               </div>
             </Modal>
           ) : null}

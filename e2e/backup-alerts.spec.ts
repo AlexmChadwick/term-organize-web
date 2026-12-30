@@ -180,6 +180,55 @@ test("Keep current watchlist replaces plans only after a valid backup and a choi
   for (const body of uploads) expect(body).toEqual(expectedUpload(["12345"]));
 });
 
+test("Tab reaches Import JSON and keyboard dismissal returns focus to the picker", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByLabel("Show Saturday").check();
+  const before = await stored(page);
+  const input = page.getByLabel("Import JSON");
+  const dialog = page.getByRole("dialog", { name: "Which watchlist should you keep?" });
+  const status = page.getByRole("status");
+  await page.getByRole("button", { name: "Export JSON" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(input).toBeFocused();
+  await expect(page.locator("label").filter({ has: input })).toHaveCSS("outline-style", "solid");
+
+  // Keep interception active when reopening the native picker from the keyboard.
+  let opened = 0;
+  page.on("filechooser", async (picker) => {
+    await picker.setFiles(opened === 0 ? [] : backupFile(backupData()));
+    opened++;
+  });
+  await page.keyboard.press("Enter");
+  await expect.poll(() => opened).toBe(1);
+  await expect(input).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  expect(await stored(page)).toEqual(before);
+
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(input).toBeFocused();
+  await expect(status).toContainText("Import canceled.");
+  expect(await stored(page)).toEqual(before);
+
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(dialog.getByRole("button", { name: "Cancel import" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(input).toBeFocused();
+  await expect(status).toContainText("Import canceled.");
+  expect(await stored(page)).toEqual(before);
+
+  await page.keyboard.press("Enter");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Keep current watchlist" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveText("Imported your data.");
+  await expect(input).toBeFocused();
+});
+
 test("backup settings cannot turn automatic checks or push back on", async ({ page }) => {
   const current = emptyUserData();
   current.preferences.autoRefreshSeats = false;
