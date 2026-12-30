@@ -202,6 +202,7 @@ test("an old search URL is removed from history and omitted from subsequent refe
   page.on("request", (request) => referrers.push(request.headers().referer ?? ""));
   const response = await page.goto("/search?q=privacyfixture%40example.invalid");
   expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
+  expect(await response!.text()).not.toMatch(sensitive);
   await expect(page).toHaveURL(/\/search$/);
   await expect(page.getByPlaceholder("fundies, orgo, CS 3000, 12345")).toHaveValue("privacyfixture@example.invalid");
   expect(await page.evaluate(() => JSON.stringify([history.state, localStorage, sessionStorage]))).not.toMatch(sensitive);
