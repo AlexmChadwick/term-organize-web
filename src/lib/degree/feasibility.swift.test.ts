@@ -108,6 +108,16 @@ describe("DegreePlanFeasibility", () => {
     expect(hasEnded(spring, Date.parse("2027-05-01T04:00:00Z"))).toBe(true);
   });
 
+  it("counts full Summer credits in each half without combining the two halves", () => {
+    const a = term("a", "summerA", 2027, [course("CS 3000", 8)]);
+    const full = term("full", "summerFull", 2027, [course("CS 3500", 12)]);
+    const b = term("b", "summerB", 2027, [course("CS 4500", 8)]);
+    const check = () => assessPlan({ ...plan, terms: [a, full, b] }, new Map(), OfferingHistory.empty(), now);
+    expect(check().flatMap((r) => r.problems)).toEqual([]);
+    b.courses[0].credits = 9;
+    expect(check().flatMap((r) => r.problems)).toMatchObject([{ kind: "credits", move: [b.courses[0].id] }]);
+  });
+
   it("never checks a co-op row against the catalog or the offering history", () => {
     const rows = [course("COOP 3945", 0), course("CS 4100")];
     const sections = new Map([["CS 4100", [section("1")]], ["CS 3386", [section("2", 2)]]]);

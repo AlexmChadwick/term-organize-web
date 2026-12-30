@@ -7,7 +7,7 @@
 
 import { bannerCodeForSeason } from "../degree-format";
 import { keyId, meetingOverlaps, termApproximateWindow, type Meeting } from "../models";
-import { isCoopCourse as isCoop, PLAN_SEASON_SHORT, termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm } from "../requirements";
+import { isCoopCourse as isCoop, PLAN_SEASON_SHORT, termSortKey, type DegreePlan, type DegreePlanTerm } from "../requirements";
 import type { DegreeMilestone } from "./audit";
 import type { OfferingHistory } from "./reordering";
 

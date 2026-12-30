@@ -106,7 +106,8 @@ export function usePlanReview(
     .flatMap((t) => t.courses.flatMap((r) => r.key && !isCoop(r) ? [keyId(r.key)] : []));
   const signature = [...new Set(planned)].sort().join("|");
   const history = useHistory(signature);
-  const catalogs = useMemo(() => compactCatalogs(snapshots, new Set(signature.split("|"))), [snapshots, signature]);
+  const plannedCodes = useMemo(() => new Set(signature ? signature.split("|") : []), [signature]);
+  const catalogs = useMemo(() => compactCatalogs(snapshots, plannedCodes), [snapshots, plannedCodes]);
   // Give a term's own snapshot a chance to load before displaying a prediction.
   const reports = useMemo(() => assessPlan(plan, catalogs, !waiting && history ? history : OfferingHistory.empty(), now),
     [plan, catalogs, history, waiting, now]);
@@ -127,7 +128,7 @@ export function usePlanReview(
       }
     }
     const candidates = gatherCandidates(plan, requirements, attributes, courses);
-    const codes = new Set([...signature.split("|"), ...candidates.keys()]);
+    const codes = new Set([...plannedCodes, ...candidates.keys()]);
     const keys = [...codes].map(parseCourseKey).filter((k): k is CourseKey => !!k);
     const requisites: ReorganizationInput["requisites"] = new Map();
     for (const key of keys) {
@@ -146,7 +147,7 @@ export function usePlanReview(
       catalogs: candidates.size ? compactCatalogs(snapshots, codes) : catalogs,
       equivalences: facts.equivalences.groups,
     };
-  }, [plan, now, snapshots, requirements, attributes, signature, facts, history, catalogs]);
+  }, [plan, now, snapshots, requirements, attributes, plannedCodes, facts, history, catalogs]);
 
   return { reports, pending, warning, milestone, search, hasRequirements: !!requirements };
 }
