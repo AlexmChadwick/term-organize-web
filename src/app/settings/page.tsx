@@ -6,8 +6,9 @@
 
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
+import { decodeBackup } from "@/lib/backup";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
-import { emptyUserData, mergeUserData, type UserData } from "@/lib/user";
+import { emptyUserData, type UserData } from "@/lib/user";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
 import { useState } from "react";
@@ -124,11 +125,12 @@ export default function SettingsPage() {
                   return;
                 }
                 try {
-                  const parsed = mergeUserData(JSON.parse(await file.text()));
+                  const parsed = decodeBackup(JSON.parse(await file.text()));
+                  if (!parsed) throw new Error("Invalid backup");
                   if (parsed.watchlist.length || user.watchlist.length) setBackup(parsed);
                   else importData(parsed, false);
                 } catch {
-                  setNotice("That file is not a Term Organize export.");
+                  setNotice("That file is not a valid Term Organize backup. Your data is unchanged.");
                 }
               }}
             />

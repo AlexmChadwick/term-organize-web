@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { emptyUserData, type UserData, type WatchItem } from "../src/lib/user";
+import { emptyPlanFilters, emptyUserData, type UserData, type WatchItem } from "../src/lib/user";
 
 const storageKey = "term-organize.user.v1";
 
@@ -52,9 +52,9 @@ async function openWithPush(page: Page, current: UserData) {
   current.preferences.autoRefreshSeats = false;
   await page.addInitScript(({ key, data, subscription }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
-    Object.defineProperty(PushManager.prototype, "getSubscription", {
-      value: async () => ({ toJSON: () => subscription }),
-    });
+    // Start with an enrolled browser, independent of when the dev server installs sw.js.
+    const pushManager = { getSubscription: async () => ({ toJSON: () => subscription }) };
+    Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager }) });
   }, { key: storageKey, data: current, subscription });
 
   const uploads: unknown[] = [];
@@ -112,6 +112,72 @@ test("import keeps 41 watches locally and warns which section misses push covera
   await expect(page.getByRole("status")).toContainText("first 40 of your 41");
   await expect(page.getByRole("listitem").filter({ hasText: "Outside the closed-browser alert limit" })).toHaveCount(1);
   await expect(page.getByRole("listitem").filter({ hasText: "CRN 10040" })).toContainText("Outside the closed-browser alert limit");
+});
+
+function withPlans(name: string) {
+  const data = emptyUserData();
+  const key = { subject: "TEST", number: "1000" };
+  const plan = { id: name, name, isPrimary: true, createdAt: 1, updatedAt: 2 };
+  data.plans = [{
+    ...plan, termCode: "202730", filters: emptyPlanFilters(), favoriteCombinations: [],
+    courses: [{ key, colorIndex: 0, excludedCRNs: [], isRequired: true }], selectedCRNs: ["12345"],
+  }];
+  data.degreePlans = [{
+    ...plan, terms: [], substitutions: [], courseEquivalences: [],
+    completed: [{ id: "row", key, label: "TEST 1000", title: "Example", credits: 4 }],
+  }];
+  return data;
+}
+
+for (const hasWatches of [false, true]) {
+  test(`invalid backups preserve schedules and degree plans ${hasWatches ? "with" : "without"} watches`, async ({ page }) => {
+    const current = withPlans("Original");
+    if (hasWatches) current.watchlist = [watch("12345")];
+    const uploads = await openWithPush(page, current);
+    const before = await stored(page);
+    expect(before.plans).toEqual(current.plans);
+    expect(before.degreePlans).toEqual(current.degreePlans);
+    const count = uploads.length;
+    const input = page.getByLabel("Import JSON");
+    const malformed = { ...backupFile({}), buffer: Buffer.from('{"plans":[') };
+    const badWatch = { ...watch("23456"), courseKey: { subject: "TEST", number: "file.txt" } };
+    for (const file of [
+      backupFile({}), malformed, backupFile({ ...emptyUserData(), plans: {} }),
+      backupFile({ ...emptyUserData(), degreePlans: [{ ...current.degreePlans[0], terms: [null] }] }),
+      backupFile({ ...emptyUserData(), watchlist: [badWatch] }),
+    ]) {
+      await input.setInputFiles(file);
+      await expect(page.getByRole("status")).toHaveText(/not a valid Term Organize backup.*unchanged/);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Keep current watchlist" })).toHaveCount(0);
+      expect(await stored(page)).toEqual(before);
+    }
+    expect(uploads).toHaveLength(count);
+    await page.reload();
+    // App startup syncs the existing subscription again, independently of file selection.
+    await expect.poll(() => uploads.length).toBeGreaterThan(count);
+    expect(await stored(page)).toEqual(before);
+    for (const body of uploads) expect(body).toEqual(expectedUpload(hasWatches ? ["12345"] : []));
+  });
+}
+
+test("Keep current watchlist replaces plans only after a valid backup and a choice", async ({ page }) => {
+  const current = withPlans("Original");
+  current.watchlist = [watch("12345")];
+  const uploads = await openWithPush(page, current);
+  const before = await stored(page);
+  const incoming = withPlans("New");
+  incoming.watchlist = [watch("23456")];
+  await selectBackup(page, incoming);
+  expect(await stored(page)).toEqual(before);
+  await page.getByRole("button", { name: "Keep current watchlist" }).click();
+  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await page.reload();
+  await expect(page.getByLabel("Refresh the watchlist")).not.toBeChecked();
+  expect(await stored(page)).toMatchObject({
+    plans: incoming.plans, degreePlans: incoming.degreePlans, watchlist: current.watchlist,
+  });
+  for (const body of uploads) expect(body).toEqual(expectedUpload(["12345"]));
 });
 
 test("backup settings cannot turn automatic checks or push back on", async ({ page }) => {
