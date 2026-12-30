@@ -2,6 +2,9 @@
 
 import type { CourseKey } from "./models";
 
+// PDF columns and View Plan lines must recognize the same identity labels.
+export const identityLabel = /(?:student(?:\s*(?:name|id|number|e-?mail))?|nu\s*id|e-?mail)/i;
+
 function normalized(text: string): string {
   return text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 }
@@ -16,6 +19,8 @@ function hasEmail(value: string): boolean {
 function hasIdentifier(value: string): boolean {
   // A reminder to bring an ID is ordinary planner text. A labeled number can be short.
   if (/\b(?:student[ _-]*(?:id|number)|nu[ _-]*id)\s*[:#-]?\s*\p{Nd}/u.test(value)) return true;
+  // Older imports can have a short labeled ID joined directly to a plan name.
+  if (/(?:student[ _-]*(?:id|number)|nu[ _-]*id)\s*:\s*\p{Nd}/u.test(value)) return true;
   // Room and course lists also use spaces. Only accept those groups after an ID label.
   return /(?<!\p{Nd})\p{Nd}{9}(?!\p{Nd})/u.test(value)
     || /(?<!\p{Nd})\p{Nd}{3}([._\p{Pd}])(?:\p{Nd}{3}\1\p{Nd}{3}|\p{Nd}{2}\1\p{Nd}{4})(?!\p{Nd})/u.test(value)

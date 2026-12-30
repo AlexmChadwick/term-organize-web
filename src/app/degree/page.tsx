@@ -767,7 +767,7 @@ function CourseList({
             {creditWarning ? <p id={warningID} className="basis-full text-xs text-warn">{creditWarning}</p> : null}
             {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
             {note ? <p className="basis-full text-xs text-warn">{note}</p> : null}
-            <button type="button" className="text-muted" onClick={() => onRemoveRow(course.id)}>
+            <button type="button" className="text-muted" aria-label={`Remove ${copy}`} onClick={() => onRemoveRow(course.id)}>
               Remove
             </button>
           </li>
@@ -787,18 +787,14 @@ function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (p
           const { change } = item;
           const copies = change.type === "countCourse" ? rows.filter((row) => sameKey(row.key, change.course)) : [];
           const name = change.type === "countCourse" ? "Count a course" : change.type === "waive" ? "Waiver" : "Petition";
+          const target = change.type !== "countCourse" ? "" : change.rowID
+            ? copies.find((row) => row.id === change.rowID)?.label ?? `${keyId(change.course)} (row missing)`
+            : `${keyId(change.course)} (course-wide${copies.length ? "" : ", not in plan"})`;
+          const description = [name, item.ruleTitle, target].filter(Boolean).join(" · ");
           return (
             <li key={item.id} className="flex flex-wrap items-start justify-between gap-2">
               <div className="grid min-w-0 gap-1">
-                <span>
-                  {name} · {item.ruleTitle}
-                  {change.type === "countCourse" && (
-                    <> · {change.rowID
-                      ? copies.find((row) => row.id === change.rowID)?.label ?? `${keyId(change.course)} (row missing)`
-                      : `${keyId(change.course)} (course-wide${copies.length ? "" : ", not in plan"})`}</>
-                  )}
-                  {item.note ? ` · ${item.note}` : ""}
-                </span>
+                <span>{description}{item.note ? ` · ${item.note}` : ""}</span>
                 {change.type === "countCourse" && !change.rowID && copies.length > 0 ? (
                   <label className="label">
                     Choose a copy or let the audit use the first available one.
@@ -821,7 +817,7 @@ function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (p
                   </label>
                 ) : null}
               </div>
-              <button type="button" className="text-muted" onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
+              <button type="button" className="text-muted" aria-label={`Remove ${description}`} onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
                 Remove
               </button>
             </li>

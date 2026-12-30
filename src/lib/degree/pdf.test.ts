@@ -32,7 +32,7 @@ describe("View Plan privacy", () => {
     },
   );
 
-  it.each(["StudentID", "Student ID"])("keeps separate PDF columns for %s and Student", async (label) => {
+  it.each(["StudentID", "Student ID", "NUID", "NU ID", "Email", "E-mail"])("keeps separate PDF columns for %s and Student", async (label) => {
     const doc = await PDFDocument.create();
     const page = doc.addPage();
     page.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
@@ -67,6 +67,10 @@ describe("View Plan privacy", () => {
   });
 
   it.each([
+    "Plan Name: SampleNUID: 1234",
+    "Plan Name: SampleNU ID: 1234",
+    "Program: SampleE-mail: TEST ONLY",
+    "Student: TEST ONLYEmail: TEST ONLY",
     "Plan Name: SampleStudentID: ID-FIXTURE",
     "Plan Name: Sample Stu dentID: ID-FIXTURE",
     "Program: CS S t u d e n t: TEST ONLY",
@@ -77,6 +81,15 @@ describe("View Plan privacy", () => {
     "Student: TEST ONLY StudentID: ID-FIXTURE",
   ])("rejects ambiguous combined headers in %s", (line) => {
     expect(() => parseDegreePlanText("Plan Name: Sample\n" + line)).toThrow(/each header on its own line/);
+  });
+
+  it.each(["NUID", "NU ID"])("rejects a joined %s in a PDF without quoting the value", async (label) => {
+    const doc = await PDFDocument.create();
+    doc.addPage().drawText(`Plan Name: Sample${label}: 1234`);
+    const text = await textFromPDF(await doc.save());
+    expect(() => parseDegreePlanText(text)).toThrow(
+      "Could not separate student details. Import text with each header on its own line.",
+    );
   });
 
   it("checks only selected PDF fields for unsupported characters and keeps the error private", async () => {

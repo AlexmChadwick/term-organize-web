@@ -288,6 +288,32 @@ for (const { label, gap } of [
   });
 }
 
+for (const label of ["NUID", "NU ID"]) {
+  for (const format of ["text", "PDF"]) {
+    test(`joined ${label} in ${format} leaves the saved plan unchanged`, async ({ page }) => {
+      await page.goto("/degree");
+      const file = page.getByLabel("Import PDF or text");
+      await expect(file).toBeEnabled();
+      await file.setInputFiles({ name: "original.txt", mimeType: "text/plain", buffer: Buffer.from("Plan Name: Original") });
+      const status = page.getByRole("status");
+      await expect(status).toHaveText("Imported Original.");
+      const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+      expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Original" }]);
+      const line = `Plan Name: Sample${label}: 1234`;
+      if (format === "PDF") {
+        const doc = await PDFDocument.create();
+        doc.addPage().drawText(line);
+        await file.setInputFiles({ name: "combined.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) });
+      } else {
+        await file.setInputFiles({ name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(line) });
+      }
+      await expect(status).toHaveText("Could not separate student details. Import text with each header on its own line.");
+      await expect(page.getByLabel("Plan name")).toHaveValue("Original");
+      expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(stored);
+    });
+  }
+}
+
 test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {
   const requests: unknown[] = [];
   await page.route("**/api/banner/course-info", async (route) => {
@@ -478,6 +504,7 @@ test("a typed course-wide substitution can be bound to an imported copy", async 
   await expect(rule).toContainText("CS 4973 (2)");
   await page.reload();
   await expect(saved).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Count a course · CS 4500 · " + copy, exact: true })).toBeVisible();
 });
 
 test("a missing substitution row stays visible after reimport and reload without a catalog", async ({ page }) => {
@@ -555,10 +582,10 @@ test("waivers and course substitutions update only the selected audit requiremen
   await expect(algorithms).toContainText("complete");
   const waiver = page.getByRole("listitem").filter({ hasText: "Waiver example" });
   const substitution = page.getByRole("listitem").filter({ hasText: "Substitution example" });
-  await waiver.getByRole("button", { name: "Remove" }).click();
+  await waiver.getByRole("button", { name: "Remove Waiver · CS 4500", exact: true }).click();
   await expect(software).toContainText("missing");
   await expect(algorithms).toContainText("complete");
-  await substitution.getByRole("button", { name: "Remove" }).click();
+  await substitution.getByRole("button", { name: "Remove Count a course · CS 3000 · CS 3200 · completed · 4 credits", exact: true }).click();
   await expect(algorithms).toContainText("missing");
   await expect(algorithms).not.toContainText("CS 3200");
   await expect(page.getByRole("link", { name: "CS 3200" })).toBeVisible();

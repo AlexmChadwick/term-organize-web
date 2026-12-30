@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey } from "./models";
-import { plannerLabel, publicLabel, studentIdentities } from "./privacy";
+import { identityLabel, plannerLabel, publicLabel, studentIdentities } from "./privacy";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
@@ -29,6 +29,9 @@ export interface ParseResult {
   removedFields: string[];
 }
 
+const studentHeader = new RegExp(`^${identityLabel.source}\\s*:\\s*(.*)$`, "i");
+const embeddedHeader = new RegExp(`${identityLabel.source}:`, "i");
+
 export function parseDegreePlanText(text: string): ParseResult {
   const now = Date.now();
   const plan: DegreePlan = {
@@ -45,7 +48,6 @@ export function parseDegreePlanText(text: string): ParseResult {
   let skippedLineCount = 0;
   // Split all View Plan newline forms before normalization can join two headers.
   const lines = text.split(/[\r\n\v\f\u0085\u2028\u2029]+/u).map(normalizePlanLine);
-  const studentHeader = /^(?:student(?:\s*(?:name|id|number|email))?|nu\s*id|e-?mail)\s*:\s*(.*)$/i;
   const identities = lines.flatMap((line) => line.match(studentHeader)?.[1] || []);
   const privacy = { identities, removed: new Set<string>() };
   let sawStructure = false;
@@ -58,8 +60,8 @@ export function parseDegreePlanText(text: string): ParseResult {
     // in another field, reject the import before any of its values are saved.
     const student = studentHeader.exec(line);
     const value = student?.[1] ?? line;
-    const compact = value.replaceAll(" ", "");
-    if (/student(?:id|name|number|email)?:/i.test(compact) || (student && /(?:printed|planname|program):/i.test(compact))) {
+    const compact = value.normalize("NFKC").replaceAll(" ", "");
+    if (embeddedHeader.test(compact) || (student && /(?:printed|planname|program):/i.test(compact))) {
       throw new DegreeImportError("unreadable", "Could not separate student details. Import text with each header on its own line.");
     }
     if (student) continue;

@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { identityLabel } from "./privacy";
+
+const headerColumn = new RegExp(`^\\s*(?:${identityLabel.source}|printed|(?:degree audit )?plan name|program)\\s*(?::|$)`, "i");
+
 interface PdfTextItem {
   str: string;
   transform?: number[];
@@ -78,7 +82,7 @@ function pageText(items: unknown[]): string {
     // inside padded course rows, which must stay on a single line.
     let line = "";
     for (const column of columns) {
-      if (line && /^\s*(?:student\s*(?:id|name|number|email)?|nu\s*id|e-?mail|printed|(?:degree audit )?plan name|program)\s*(?::|$)/i.test(column)) {
+      if (line && headerColumn.test(column)) {
         lines.push(line);
         line = "";
       }

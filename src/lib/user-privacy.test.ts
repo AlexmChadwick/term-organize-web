@@ -186,6 +186,7 @@ describe("text and search privacy", () => {
     "sample (at) example.invalid", "sample%2540example.invalid", "000_000_000",
     "sample+alias@sub.example.invalid", "Sample [at] example.invalid", "sample@example dot invalid",
     "Student Name: Sample Person", "Student: Sample Person", "Student ID: 001234567",
+    "SampleNUID: 1234", "SampleNU ID: 1234",
     "Student ID: 1234", "Student Number #1234", "NUID 1234", "NUID1234", "ID 000 000 000", "ID: 000 00 0000",
     "000.000.000", "000-000-000", "000-00-0000", "000000000",
     "０００００００００", "000\u200b000000"])("drops identifying text %s", (value) => {
