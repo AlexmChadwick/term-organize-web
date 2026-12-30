@@ -6,27 +6,48 @@
 
 import { catalogKey, isCRN, isPlanId, isTermCode, plannerLabel, studentIdentities, type PlannerPrivacy } from "./privacy";
 import type { SchedulePreferences } from "./preferences";
-import type { DegreePlan, DegreePlanCourse } from "./requirements";
+import { PLAN_SEASON_EXPORT, type DegreePlan, type DegreePlanCourse } from "./requirements";
 import type { AppPreferences, SchedulePlan, WatchItem } from "./user";
 
 interface Fields { [key: string]: Rule }
-type Rule = "number" | "boolean" | "text" | "id" | "key" | "crn" | "term" | Fields | [Rule];
+type TokenCheck = (value: unknown) => boolean;
+type Rule = TokenCheck | "number" | "boolean" | "text" | "id" | "key" | "crn" | "term" | Fields | [Rule];
+
+// Fixed choices have the same allowed values in saved sessions and complete backups.
+// They are never prose, even when a legacy student header happens to match one.
+const oneOf = (...values: string[]): TokenCheck => (value) => typeof value === "string" && values.includes(value);
+export const tokens = {
+  season: oneOf(...Object.keys(PLAN_SEASON_EXPORT)),
+  change: oneOf("waive", "countCourse", "replace"),
+  courseNumbers: oneOf("anyNumber", "sameAsRequirement", "atLeast"),
+  searchLevel: oneOf("all", "undergrad", "grad"),
+  strength: oneOf("preferred", "required"),
+  time: oneOf("avoid", "okay", "prefer"),
+  dayLayout: oneOf("noPreference", "fewerDays", "spreadOut"),
+  gaps: oneOf("compact", "noPreference", "fine"),
+  breaks: oneOf("fine", "avoidBackToBack", "atLeast"),
+  format: oneOf("noPreference", "inPerson", "hybrid", "online"),
+  seats: oneOf("any", "waitlistOK", "openOnly"),
+};
 
 const preferences = {
   selectedTermCode: "term", preferredCampus: "text", hasCompletedOnboarding: "boolean",
   showWeekends: "boolean", autoRefreshSeats: "boolean", backgroundRefreshEnabled: "boolean",
   calendarStartHour: "number", calendarEndHour: "number", watchlistIntervalMinutes: "number",
-  notificationsEnabled: "boolean", searchLevel: "text",
+  notificationsEnabled: "boolean", searchLevel: tokens.searchLevel,
 } satisfies Record<keyof AppPreferences, Rule>;
 
-const limit = { minutes: "number", strength: "text" } satisfies Fields;
+const limit = { minutes: "number", strength: tokens.strength } satisfies Fields;
 const schedulePreferences = {
-  timeOfDay: { earlyMorning: "text", morning: "text", midday: "text", afternoon: "text", evening: "text", night: "text" },
-  earliestStart: limit, latestEnd: limit, daysOff: "number", daysOffStrength: "text", dayLayout: "text",
-  maxClassesPerDay: "number", maxMinutesPerDay: "number", gaps: "text", breaks: "text",
-  minimumBreakMinutes: "number", minimumBreakStrength: "text", lunch: { start: "number", end: "number", minutes: "number" },
-  blockedTimes: [{ id: "id", label: "text", days: "number", start: "number", end: "number", strength: "text", isEnabled: "boolean" }],
-  format: "text", formatStrength: "text", campus: "text", campusStrength: "text", seats: "text",
+  timeOfDay: {
+    earlyMorning: tokens.time, morning: tokens.time, midday: tokens.time,
+    afternoon: tokens.time, evening: tokens.time, night: tokens.time,
+  },
+  earliestStart: limit, latestEnd: limit, daysOff: "number", daysOffStrength: tokens.strength, dayLayout: tokens.dayLayout,
+  maxClassesPerDay: "number", maxMinutesPerDay: "number", gaps: tokens.gaps, breaks: tokens.breaks,
+  minimumBreakMinutes: "number", minimumBreakStrength: tokens.strength, lunch: { start: "number", end: "number", minutes: "number" },
+  blockedTimes: [{ id: "id", label: "text", days: "number", start: "number", end: "number", strength: tokens.strength, isEnabled: "boolean" }],
+  format: tokens.format, formatStrength: tokens.strength, campus: "text", campusStrength: tokens.strength, seats: tokens.seats,
   preferredInstructors: ["text"], avoidedInstructors: ["text"], creditTarget: { lower: "number", upper: "number" },
 } satisfies Record<keyof SchedulePreferences, Rule>;
 
@@ -50,16 +71,16 @@ const row = {
 
 const degree = {
   ...plan, program: "text", printedAt: "number", completed: [row],
-  terms: [{ id: "id", season: "text", year: "number", courses: [row] }],
+  terms: [{ id: "id", season: tokens.season, year: "number", courses: [row] }],
   catalogYear: "number", catalogProgramPath: "text", catalogProgramTitle: "text", concentrationID: "text",
   courseEquivalences: [{ id: "id", course: "key", countsAs: "key", note: "text" }],
   substitutions: [{
     id: "id", ruleID: "text", ruleTitle: "text", note: "text", approvedOn: "number", createdAt: "number",
     change: {
-      type: "text", course: "key", rowID: "id",
+      type: tokens.change, course: "key", rowID: "id",
       replacement: {
         count: "number", hours: "number", likeRuleID: "text", likeRuleTitle: "text",
-        courses: ["key"], courseNumbers: { type: "text", minimum: "number" },
+        courses: ["key"], courseNumbers: { type: tokens.courseNumbers, minimum: "number" },
       },
     },
   }],
@@ -78,6 +99,7 @@ export const stored = {
 } satisfies Record<string, Fields>;
 
 function select(value: unknown, rule: Rule, privacy: PlannerPrivacy, field = ""): unknown {
+  if (typeof rule === "function") return rule(value) ? value : undefined;
   if (value == null) return value;
   switch (rule) {
     case "number": return Number.isFinite(value) ? value : undefined;

@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
+import { COURSE_INFO_BATCH_SIZE } from "@/lib/course-info-api";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
 import { keyId, parseCourseKey, type CourseKey } from "@/lib/models";
 import { catalogKey } from "@/lib/privacy";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-const KEY_LIMIT = 80;
 
 function courseKey(value: unknown): CourseKey | null {
   return catalogKey(typeof value === "string" ? parseCourseKey(value) : value);
@@ -35,7 +34,7 @@ export async function POST(request: Request) {
   } catch {
     return NextResponse.json({ error: "Expected a list of courses." }, { status: 400 });
   }
-  const keys = courseKeys(body.keys, KEY_LIMIT);
+  const keys = courseKeys(body.keys, COURSE_INFO_BATCH_SIZE);
   if (!keys.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
 
   try {

@@ -62,6 +62,12 @@ npm run e2e -- --workers=1
 
 Playwright uses desktop and phone-sized Chromium. It starts a development server if nothing is listening on port 43123. To test a particular production build, set `PLAYWRIGHT_BASE_URL` to its full local URL. This skips server startup. The suite includes axe and keyboard checks and runs separately from CI.
 
+### Serving the planner
+
+Next.js renders each page with a [fresh script nonce](https://nextjs.org/docs/15/app/guides/content-security-policy). If you use a reverse proxy, preserve the Content-Security-Policy header and avoid sharing cached HTML between requests. Static assets can still be cached.
+
+Pages and [workers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#csp_in_workers) restrict network connections to this server. Inline styles support the calendar and dialogs. Only the development bundler needs script evaluation. The academic catalog proxy requests paths on the catalog site and returns markup as plain text for the degree parser.
+
 ## What it does
 
 Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. For other terms, the server downloads sections from Banner on demand and stores them on disk. Course details load in batches when you open a planner page. The browser caches the catalog in IndexedDB.
@@ -112,6 +118,8 @@ Watch a section from its course page. While a tab is open, the watchlist refresh
 
 Settings lets you change appearance and export or import schedules, plans, and saved courses as JSON. The browser saves these settings and records in `localStorage` and caches the catalog snapshot in IndexedDB.
 
+Settings accepts complete version 1 JSON backups up to 16 MiB. It checks the backup before replacing any data. Imports keep this browser’s seat check interval, automatic checks and notification settings. If either watchlist has entries, choose which list to keep. Automatic checks send course codes to this server. An active Web Push subscription syncs only the first 40 sections on the chosen watchlist across all terms. New watches go first. Import preserves list order. Additional sections stay on your local list without closed-browser alerts.
+
 Deep links include `/search?q=CS%203000`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/privacy`, `/legal` and `/license`.
 
 Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute. Catalog HTML is cached for a week.
@@ -130,7 +138,7 @@ Read **Privacy** in the footer or open [the local privacy page](http://127.0.0.1
 
 Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
 
-Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
+Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, student identifiers and repeated student header values. It matches names of up to four letters as whole words, so a name like `Al` does not remove `Fall` or `Algebra`. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
 
 When the filter changes planner text in a saved session or JSON backup, the app lists the affected fields before writing the cleaned data to this browser. Audit imports also list affected fields. If an edit looks personal, a warning stays visible until you correct or remove the text. The entire matching field is omitted or replaced with a default in saved data and exports. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
 
@@ -140,7 +148,7 @@ Opening or importing a plan can trigger catalog lookups. The browser sends cours
 
 ## Web Push seat alerts
 
-For closed-browser alerts, the server also saves your check interval. It uses the subscription, watched sections and interval only to check seats and send alerts.
+If you turn on closed-browser seat alerts, this server stores the push subscription, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
 
 Leave the VAPID variables unset for the default configuration. To enable this optional feature, generate a VAPID key pair privately and supply `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and a contact URI in `VAPID_SUBJECT` via the server environment. Keep the private key out of builds, logs and source control. The host must also allow outbound connections to the browser push service.
 

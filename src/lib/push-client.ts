@@ -1,6 +1,7 @@
 "use client";
 
-import { cleanWatchlist, type WatchItem } from "@/lib/user";
+import { pushWatchlist } from "@/lib/watch-data";
+import type { WatchItem } from "@/lib/user";
 
 export async function pushConfigured(): Promise<boolean> {
   const res = await fetch("/api/push/vapid");
@@ -62,10 +63,12 @@ export async function disableClosedAlerts(): Promise<void> {
 }
 
 async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+  const covered = pushWatchlist(watchlist);
+  if (!covered) return "Could not sync an invalid watched section.";
   const res = await fetch("/api/push/subscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist: cleanWatchlist(watchlist), intervalMinutes }),
+    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist: covered, intervalMinutes }),
   });
   if (!res.ok) return "Could not save the push subscription.";
   return null;

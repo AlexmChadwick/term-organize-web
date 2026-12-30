@@ -7,14 +7,21 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { PushSubscriptionRecord } from "./push-logic";
+import { normalizeSubscription, type PushSubscriptionRecord } from "./push-logic";
 
 const filePath = path.join(process.cwd(), "data", "built", "push-subscriptions.json");
+
+/** Strip metadata from legacy records and from the shared seat comparison before persisting. */
+function normalizedRecords(records: PushSubscriptionRecord[]): PushSubscriptionRecord[] {
+  return records.flatMap((item) =>
+    normalizeSubscription(item, item?.watchlist, item?.intervalMinutes, item?.lastRunAt) ?? [],
+  );
+}
 
 export async function loadPushSubscriptions(): Promise<PushSubscriptionRecord[]> {
   try {
     const parsed = JSON.parse(await readFile(filePath, "utf8")) as { subscriptions?: PushSubscriptionRecord[] };
-    return Array.isArray(parsed.subscriptions) ? parsed.subscriptions : [];
+    return Array.isArray(parsed.subscriptions) ? normalizedRecords(parsed.subscriptions) : [];
   } catch {
     return [];
   }
@@ -22,7 +29,7 @@ export async function loadPushSubscriptions(): Promise<PushSubscriptionRecord[]>
 
 export async function savePushSubscriptions(subscriptions: PushSubscriptionRecord[]): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true });
-  await writeFile(filePath, JSON.stringify({ subscriptions }));
+  await writeFile(filePath, JSON.stringify({ subscriptions: normalizedRecords(subscriptions) }));
 }
 
 export async function upsertPushSubscription(record: PushSubscriptionRecord): Promise<void> {

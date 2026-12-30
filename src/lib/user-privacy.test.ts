@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makePlan } from "./app-state";
 import { decodeDismissed, dismissPair } from "./degree/suggestions";
-import { samplePlan } from "./degree/swift-fixtures";
+import { decodeBackup } from "./backup";
+import { course, emptyPlan, samplePlan, substitution, term } from "./degree/swift-fixtures";
 import { emptyPreferences } from "./preferences";
 import { catalogKey, privateText } from "./privacy";
 import { normalizeSubscription } from "./push-logic";
@@ -78,6 +79,46 @@ describe("user storage and backups", () => {
     expect(serializeUserData(original, 2)).not.toMatch(marker);
     expect(original.degreePlans[0]?.studentID).toBe(id);
     expect(store.get("unrelated")).toBe("untouched");
+  });
+
+  it("preserves both fall terms on the first write and JSON round trip for a short legacy name", () => {
+    const first = emptyPlan("Fall");
+    const second = emptyPlan("Alternate");
+    first.terms = [term("fall-1", "fall", 2026, [course("CS 3000", 4, "Algorithms"), course("CS 3000", 0)])];
+    second.terms = [term("fall-2", "fall", 2027, [course("MATH 2331", 4, "Linear Algebra")])];
+    second.substitutions = [substitution("core", "Core", { type: "waive" }, "Discuss with Al, then ask AL.")];
+    const original = { ...emptyUserData(), degreePlans: [{ ...first, studentName: "Al" }, second] };
+    const write = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(original), setItem: write });
+    const removed = new Set<string>();
+    const loaded = loadUserData(removed);
+    expect(write).not.toHaveBeenCalled();
+    saveUserData(loaded);
+
+    const firstWrite = JSON.parse(write.mock.calls[0][1]);
+    const exported = JSON.parse(serializeUserData(loaded, 2));
+    const expected = [first, { ...second, substitutions: [{ ...second.substitutions[0], note: "" }] }];
+    expect(firstWrite.degreePlans).toEqual(expected);
+    expect(decodeBackup(exported)?.data.degreePlans).toEqual(expected);
+    expect(decodeBackup(original)?.data.degreePlans).toEqual(expected);
+    expect(removed).toEqual(new Set(["note"]));
+  });
+
+  it("validates fixed tokens independently of matching legacy headers", () => {
+    const plan = emptyPlan();
+    plan.terms = [term("t", "fall", 2026)];
+    plan.substitutions = [substitution("core", "Core", {
+      type: "replace", replacement: { courses: [key], courseNumbers: { type: "atLeast", minimum: 2000 } },
+    })];
+    const schedule = makePlan("202730");
+    schedule.preferences = { ...emptyPreferences(), timeOfDay: { morning: "prefer" }, daysOffStrength: "required" };
+    const original = { ...emptyUserData(), plans: [schedule], degreePlans: [plan] };
+    for (const studentName of ["fall", "replace", "atLeast", "prefer", "required"]) {
+      expect(mergeUserData({ ...original, studentName })).toEqual(original);
+    }
+    const invalid = { ...original, degreePlans: [{ ...plan, terms: [{ ...plan.terms[0], season: "other" }] }] };
+    expect(mergeUserData(invalid).degreePlans[0].terms).toEqual([]);
+    expect(decodeBackup(invalid)).toBeNull();
   });
 
   it("keeps only course pairs when reading and updating dismissed suggestions", () => {
