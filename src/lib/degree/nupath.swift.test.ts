@@ -241,6 +241,14 @@ describe("DegreeNUpathTests", () => {
     expect(item(nupathCheck(audit), "EX")?.courses).toEqual(["CS 4535"]);
   });
 
+  it("does not count the COOP 0601 seminar as completed work experience", () => {
+    const plan = emptyPlan();
+    plan.completed.push(course("COOP 0601", 0, "Professional Communication: Writing, Speaking, and Collaboration"));
+    const audit = runDegreeAudit(plan, requirements(), undefined, attributes({ "COOP 0601": [] }));
+    expect(audit.noteChecks.find((check) => check.kind.type === "coop")?.status).toBe("missing");
+    expect(item(nupathCheck(audit), "EX")?.courses).toEqual([]);
+  });
+
   it("matchingIsOptimal", () => {
     const gen = new SeededGenerator(2016);
     const areas = NUPATH_REQUIREMENTS.filter((requirement) => requirement.isLimited).map((requirement) => requirement.path);

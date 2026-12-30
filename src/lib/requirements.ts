@@ -363,6 +363,12 @@ export interface DegreePlanCourse {
   crn?: string | null;
 }
 
+/** Work placements can have no title in an imported plan. COOP also offers classroom seminars. */
+export function isCoopCourse({ key, title }: Pick<DegreePlanCourse, "key" | "title">): boolean {
+  if (key?.subject === "COOP" && (key.number === "3945" || key.number === "3946")) return true;
+  return /^\s*(?:co-?op\s+(?:work\s+)?experience\b|cooperative\s+education\s*$)/i.test(title);
+}
+
 export interface DegreePlanTerm {
   id: string;
   season: PlanSeason;

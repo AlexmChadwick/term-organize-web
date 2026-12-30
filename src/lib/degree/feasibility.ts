@@ -7,7 +7,7 @@
 
 import { bannerCodeForSeason } from "../degree-format";
 import { keyId, meetingOverlaps, termApproximateWindow, type Meeting } from "../models";
-import { PLAN_SEASON_SHORT, termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm } from "../requirements";
+import { isCoopCourse as isCoop, PLAN_SEASON_SHORT, termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm } from "../requirements";
 import type { DegreeMilestone } from "./audit";
 import type { OfferingHistory } from "./reordering";
 
@@ -55,9 +55,7 @@ export function hasStarted(term: DegreePlanTerm, now: number): boolean {
   return (termWindow(term)?.start ?? -Infinity) + ADD_PERIOD_MS <= now;
 }
 
-export function isCoop(row: DegreePlanCourse): boolean {
-  return row.key?.subject === "COOP" || /co-?op\s+(?:work\s+)?experience|cooperative\s+education/i.test(row.title);
-}
+export { isCoop };
 
 export interface SectionTime {
   crn: string;
@@ -226,7 +224,7 @@ export function assessSemester(
   const problems: Problem[] = [];
   let source: SemesterReport["source"] = catalog ? "catalog" : "history";
   for (const row of term.courses) {
-    // Co-op work experience has no sections in the catalogs; its offering is never checked.
+    // The planner keeps co-op work experience fixed regardless of catalog availability.
     if (!row.key || isCoop(row)) continue;
     const label = keyId(row.key);
     if (catalog) {

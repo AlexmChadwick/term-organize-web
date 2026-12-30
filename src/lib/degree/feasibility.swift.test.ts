@@ -127,4 +127,37 @@ describe("DegreePlanFeasibility", () => {
     const [predicted] = assessPlan({ ...plan, terms: [{ ...spring, courses: rows }] }, new Map(), coopHistory, now);
     expect(predicted.problems).toEqual([]);
   });
+
+  it("checks both COOP 0601 seminar times without imposing the co-op credit cap", () => {
+    const seminar = course("COOP 0601", 0, "Professional Communication: Writing, Speaking, and Collaboration");
+    const rows = [seminar, course("CS 3500"), course("CS 4500")];
+    const terms = [term("f", "fall", 2026, rows)];
+    const wednesday = (start: number, end: number) => [{ kind: "Class", days: dayMask([3]), start, end }];
+    const midday = wednesday(705, 805);
+    const evening = wednesday(1080, 1140);
+    const sections = new Map<string, SectionTime[]>([
+      ["COOP 0601", [{ crn: "25050", weekly: midday }, { crn: "25052", weekly: evening }]],
+      ["CS 3500", [{ crn: "1", weekly: midday }]],
+      ["CS 4500", [{ crn: "2", weekly: evening }]],
+    ]);
+    const check = () => assessPlan({ ...plan, terms }, new Map([["202710", sections]]), history, now)[0];
+    expect(check().problems).toMatchObject([{ kind: "clash", move: [seminar.id] }]);
+    sections.set("CS 4500", [section("2")]);
+    expect(check().problems).toEqual([]);
+  });
+
+  it.each([
+    ["COOP 0601", 0, ""],
+    ["ENCP 6100", 1, "Introduction to Cooperative Education"],
+  ] as const)("checks the catalog and offering history for the classroom course %s", (code, credits, title) => {
+    const row = course(code, credits, title);
+    const degree = { ...plan, terms: [term("s", "spring", 2027, [row])] };
+    const offerings = OfferingHistory.fromJSON({
+      checkedTerms: ["202710", "202630"], checkedKeys: [code], offered: { [code]: ["202710"] },
+    });
+    const [catalog] = assessPlan(degree, new Map([["202730", new Map()]]), offerings, now);
+    expect(catalog.problems).toMatchObject([{ kind: "catalog", move: [row.id] }]);
+    const [predicted] = assessPlan(degree, new Map(), offerings, now);
+    expect(predicted.problems).toMatchObject([{ kind: "prediction", move: [row.id] }]);
+  });
 });

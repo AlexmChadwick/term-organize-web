@@ -258,6 +258,12 @@ describe("DegreePlanReorganization", () => {
     expect(propose(input(terms(), offered)).codes).toEqual([["COOP 3945", "CS 4100"], ["CS 3386"]]);
   });
 
+  it("moves an unavailable COOP 0601 seminar while keeping work experience fixed", () => {
+    const rows = [course("COOP 3945", 0), course("COOP 0601", 0)];
+    const ctx = input([term("s", "spring", 2027, rows), semester("fall", [])], { "COOP 0601": fall });
+    expect(propose(ctx).codes).toEqual([["COOP 3945"], ["COOP 0601"]]);
+  });
+
   it("does not sequence prerequisites across overlapping summer sessions", () => {
     // History says nothing is offered anywhere; the catalogs pin the summer 2027 sessions.
     const checked = ["202730", "202740", "202750", "202760", "202810", "202830", "202840", "202850", "202860"];
