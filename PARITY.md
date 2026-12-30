@@ -1,7 +1,5 @@
 # Feature parity
 
-This table maps Swift features to the unofficial web app. “Ported” means the web implementation covers the feature. Browser-specific behavior and omissions are listed below.
-
 **Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.**
 
 The code is [AGPL-3.0-only](LICENSE). See [NOTICE.md](NOTICE.md) for SearchNEU attribution and the exclusion of Northeastern’s course and catalog content.
