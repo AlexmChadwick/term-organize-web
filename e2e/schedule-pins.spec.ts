@@ -66,6 +66,22 @@ test("preview moves, relax just the rejected pin and apply the generated week", 
   await expect(page.locator('a[href="/section/202730/33214"]')).toHaveCount(0);
 });
 
+test("batched moves confirm only the move saved to the degree plan", async ({ page }) => {
+  await page.getByRole("button", { name: "Generate schedules" }).click();
+  const first = page.getByRole("button", { name: "Apply to degree plan only, option 1" });
+  const second = page.getByRole("button", { name: "Apply to degree plan, option 2" });
+  await expect(second).toBeVisible();
+  // The first move changes only the degree plan, invalidating the second preview.
+  await first.or(second).evaluateAll(([degreeOnly, matched]) => {
+    (degreeOnly as HTMLButtonElement).click();
+    (matched as HTMLButtonElement).click();
+  });
+  await expect(page.getByText(/Moved CS 3000/)).toHaveText("Moved CS 3000 (CRN 31897) to Fall 2027");
+  await expect(page.getByRole("link", { name: "CS 3000 · CRN 33214" })).toBeVisible();
+  const data = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+  expect(data.degreePlans[0].terms[1].courses).toMatchObject([{ crn: "31897" }]);
+});
+
 for (const matched of [false, true]) {
   test(`apply a ${matched ? "matching" : "degree-only"} move and reload both plans`, async ({ page }) => {
     await page.getByRole("button", { name: "Generate schedules" }).click();

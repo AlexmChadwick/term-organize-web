@@ -35,6 +35,12 @@ interface Generation {
   outcome: GenerateOutcome | null;
 }
 
+interface PendingConfirmation {
+  schedule: SchedulePlan;
+  degree?: DegreePlan;
+  text: string;
+}
+
 /** The applied week, plan name and favorites do not change the search. */
 function generationKey(plan: SchedulePlan, sort: ScheduleSortOption) {
   const rows = plan.courses.map(({ key, pinnedCRN, isRequired, excludedCRNs, credits }) =>
@@ -49,6 +55,7 @@ export default function SchedulePage() {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
   const [feedback, setFeedback] = useState<{ planId: string; text: string } | null>(null);
+  const [confirmations, setConfirmations] = useState<PendingConfirmation[]>([]);
   const [wish, setWish] = useState("");
   const [generation, setGeneration] = useState<Generation | null>(null);
   const [picked, setPicked] = useState(0);
@@ -59,6 +66,18 @@ export default function SchedulePage() {
     setGeneration(null);
   }
   if (feedback && feedback.planId !== active?.id) setFeedback(null);
+  // A batch can contain competing suggestions. Confirm only the exact objects
+  // that survived the guarded user update, including degree-only moves.
+  if (confirmations.length) {
+    const applied = confirmations.find(({ schedule, degree }) =>
+      schedule === active && (!degree || user.degreePlans.includes(degree)),
+    );
+    setConfirmations([]);
+    if (applied) {
+      setGeneration(null);
+      setFeedback({ planId: applied.schedule.id, text: applied.text });
+    }
+  }
   const generating = generation?.outcome === null;
   const results = generation?.outcome?.result;
   const emptyHelp = generation?.outcome?.empty;
@@ -164,41 +183,39 @@ export default function SchedulePage() {
 
   // Recheck the plan inside the queued update, including a switch or edit
   // batched with the click. Never retarget a result to the newly active plan.
-  function applyResult(change: (target: SchedulePlan) => SchedulePlan, updatedDegree?: DegreePlan) {
+  function applyResult(next: SchedulePlan, text?: string, updatedDegree?: DegreePlan) {
     if (!generation?.outcome || generation.index !== index || !active) return;
+    if (next === active && !updatedDegree) return;
+    const updatedAt = Date.now();
+    const schedule = next === active ? active : { ...next, updatedAt };
+    const degree = updatedDegree && { ...updatedDegree, updatedAt };
     updateUser((prev) => {
       if (prev.preferences.selectedTermCode !== user.preferences.selectedTermCode) return prev;
       const target = prev.plans.find((item) => item.termCode === termCode && item.isPrimary)
         ?? prev.plans.find((item) => item.termCode === termCode);
       if (target !== active || generationKey(target, sort) !== generation.key) return prev;
-      if (updatedDegree && (!degreePlan || !prev.degreePlans.includes(degreePlan))) return prev;
-      const next = change(target);
-      if (next === target && !updatedDegree) return prev;
-      const updatedAt = Date.now();
+      if (degree && (!degreePlan || !prev.degreePlans.includes(degreePlan))) return prev;
       return {
         ...prev,
-        plans: prev.plans.map((item) => item === target && next !== target ? { ...next, updatedAt } : item),
-        degreePlans: updatedDegree
-          ? prev.degreePlans.map((item) => item === degreePlan ? { ...updatedDegree, updatedAt } : item)
+        plans: prev.plans.map((item) => item === target ? schedule : item),
+        degreePlans: degree
+          ? prev.degreePlans.map((item) => item === degreePlan ? degree : item)
           : prev.degreePlans,
       };
     });
+    if (text) setConfirmations((pending) => [...pending, { schedule, degree, text }]);
   }
 
   function applyWeek(week: ScheduleGenerationResult["schedules"][number]) {
-    if (!index || !week.rowIndices) return;
-    applyResult((target) => applyGeneratedCRNs(target, week.crns, (crn) => index.sectionByCRN(crn), week.rowIndices));
+    if (!index || !active || !week.rowIndices) return;
+    applyResult(applyGeneratedCRNs(active, week.crns, (crn) => index.sectionByCRN(crn), week.rowIndices));
   }
 
   function makeOptional(rows: ScheduleRowKey[]) {
     if (!active) return;
-    applyResult((target) => {
-      const courses = target.courses.map((course) => ({ ...course }));
-      makeCoursesOptional(rows, courses);
-      return { ...target, courses };
-    });
-    setGeneration(null);
-    setFeedback({ planId: active.id, text: "Updated required courses. Generate schedules to see the new options." });
+    const courses = active.courses.map((course) => ({ ...course }));
+    makeCoursesOptional(rows, courses);
+    applyResult({ ...active, courses }, "Updated required courses. Generate schedules to see the new options.");
   }
 
   function applyScheduleMove(option: MoveOption, nextSchedule?: SchedulePlan) {
@@ -209,9 +226,7 @@ export default function SchedulePage() {
       setFeedback({ planId: active.id, text: "Your degree plan changed. Check the updated suggestions." });
       return;
     }
-    applyResult(() => nextSchedule, next);
-    setGeneration(null);
-    setFeedback({ planId: active.id, text: option.appliedText });
+    applyResult(nextSchedule, option.appliedText, next);
   }
 
   return (

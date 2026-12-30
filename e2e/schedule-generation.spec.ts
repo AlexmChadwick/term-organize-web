@@ -149,6 +149,26 @@ test("a repeated course keeps its section on the required row through the worker
   await expect(sections.nth(1)).toHaveValue(crn);
 });
 
+test("a batched plan edit keeps valid suggestions without confirming a skipped optional change", async ({ page }) => {
+  await page.goto("/schedule");
+  const plan = page.getByRole("button", { name: "Conflict", exact: true });
+  await plan.click();
+  await page.getByRole("button", { name: "Generate schedules" }).click();
+  const action = page.getByRole("button", { name: "Make optional, CS 3200 (CRN 32621)" });
+  await expect(action).toBeVisible();
+  // Re-selecting the same plan replaces its object without changing the generation key.
+  await plan.or(action).evaluateAll(([current, optional]) => {
+    (current as HTMLButtonElement).click();
+    (optional as HTMLButtonElement).click();
+  });
+  await expect(page.getByRole("checkbox", { name: "Required", exact: true, checked: true })).toHaveCount(2);
+  await expect(page.getByText(/Updated required courses/)).toHaveCount(0);
+  await expect(action).toBeVisible();
+  await action.click();
+  await expect(page.getByText(/Updated required courses/)).toBeVisible();
+  await expect(action).toHaveCount(0);
+});
+
 for (const chosen of [2, 3]) {
   test(`make only practicum row ${chosen} optional by its accessible name`, async ({ page }) => {
     await page.goto("/schedule");
