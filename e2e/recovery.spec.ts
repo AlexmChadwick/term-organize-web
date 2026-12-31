@@ -432,10 +432,10 @@ test.describe("individual requests", () => {
     expect(response.request().postDataJSON().courses).toEqual(watched.map(({ subject, number }) => ({ subject, number })));
     await page.getByRole("listitem").filter({ hasText: "11111" }).getByRole("button", { name: "Remove" }).click();
     await page.getByRole("navigation").getByRole("link", { name: "Search" }).click();
-    await page.getByRole("textbox", { name: "Search" }).fill("CS 1000");
-    await expect(page).toHaveURL(/q=CS%201000$/);
-    await page.getByRole("link", { name: /CS 1000/ }).first().click();
-    await page.getByRole("button", { name: "Watch seats for CRN 12345" }).click();
+    await page.getByRole("textbox", { name: "Search" }).fill("12345");
+    await expect(page).toHaveURL(/q=12345$/);
+    await page.getByRole("link", { name: /CRN match.*12345/ }).click();
+    await page.getByRole("button", { name: "Watch seats" }).click();
     const watches = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist);
     const [added] = await watches();
     expect(added.crn).toBe("12345");
