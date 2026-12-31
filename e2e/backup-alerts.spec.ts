@@ -48,13 +48,24 @@ function expectedUpload(crns: string[]) {
   };
 }
 
-async function openWithPush(page: Page, current: UserData) {
+async function openWithPush(page: Page, current: UserData, path = "/settings") {
   current.preferences.autoRefreshSeats = false;
   await page.addInitScript(({ key, data, subscription }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
     // Start with an enrolled browser, independent of when the dev server installs sw.js.
-    const pushManager = { getSubscription: async () => ({ toJSON: () => subscription }) };
-    Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager }) });
+    const pushManager = {
+      getSubscription: async () => sessionStorage.getItem("unsubscribed") ? null : {
+        endpoint: subscription.endpoint,
+        toJSON: () => subscription,
+        unsubscribe: async () => {
+          sessionStorage.setItem("unsubscribed", "yes");
+          return true;
+        },
+      },
+    };
+    const showNotification = async (title: string) => sessionStorage.setItem("seatAlert", title);
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+    Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager, showNotification }) });
   }, { key: storageKey, data: current, subscription });
 
   const uploads: unknown[] = [];
@@ -62,7 +73,7 @@ async function openWithPush(page: Page, current: UserData) {
     uploads.push(route.request().postDataJSON());
     return route.fulfill({ json: { ok: true } });
   });
-  await page.goto("/settings");
+  await page.goto(path);
   await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(current.watchlist.slice(0, 40).map((watch) => watch.crn)));
   return uploads;
 }
@@ -270,4 +281,231 @@ test("an oversized backup is rejected before reading or replacing data", async (
   await expect(notice).toBeVisible();
   expect(read).toBe(false);
   expect(await stored(page)).toEqual(before);
+});
+
+function liveSection(item: WatchItem, seatsRemaining: number) {
+  return {
+    ...item.courseKey, crn: item.crn, seatsRemaining, waitlistRemaining: 0, waitlistCount: 0,
+    seatCapacity: 20, title: "Example", classType: "Lecture", sectionNumber: "01",
+  };
+}
+
+for (const trigger of ["Check now", "timer"]) {
+  test(`${trigger} finds an opening on distinct course 41 and leaves missing sections unchecked`, async ({ page }) => {
+    const data = emptyUserData();
+    data.preferences.selectedTermCode = "202730";
+    data.preferences.watchlistIntervalMinutes = 1;
+    data.watchlist = Array.from({ length: 41 }, (_, i) => ({
+      ...watch(String(10000 + i)), courseKey: { subject: "TEST", number: String(1000 + i) },
+    }));
+    const keys = data.watchlist.map((item) => item.courseKey);
+    data.watchlist.push({ ...watch("20000"), lastCheckedAt: 123 });
+    await page.clock.install();
+    await page.addInitScript(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key: storageKey, data });
+    const requests: unknown[] = [];
+    await page.route("**/api/banner/watch", (route) => {
+      const request = route.request().postDataJSON();
+      requests.push(request);
+      const sections = request.courses.slice(0, 40).map(({ number }: { number: string }) =>
+        liveSection(data.watchlist[Number(number) - 1000], number === "1040" ? 3 : 0));
+      return route.fulfill({ json: { sections } });
+    });
+    await page.goto("/watchlist");
+    await expect(page.getByText(/CRN 20000/)).toBeVisible();
+    if (trigger === "timer") await page.clock.fastForward(61_000);
+    else {
+      await page.getByRole("button", { name: "Check now" }).click();
+      await expect(page.getByText(/1 seat alert.*could not be checked/)).toBeVisible();
+    }
+    await expect.poll(async () => (await stored(page)).watchlist[40].lastSeatsRemaining).toBe(3);
+    expect(requests).toEqual([
+      { term: "202730", courses: keys.slice(0, 40) }, { term: "202730", courses: keys.slice(40) },
+    ]);
+    const { watchlist } = await stored(page);
+    expect(watchlist[40].lastNotifiedAt).toBeGreaterThan(0);
+    expect(watchlist.slice(0, 41).every((item) => item.lastCheckedAt)).toBe(true);
+    expect(watchlist[41]).toEqual(data.watchlist[41]);
+  });
+}
+
+for (const action of ["erase", "replace", "remove"]) {
+  test(`a pending seat check cannot undo ${action} or sync the old watch again`, async ({ page }) => {
+    const data = emptyUserData();
+    data.preferences.notificationsEnabled = true;
+    data.preferences.selectedTermCode = "202730";
+    data.watchlist = [watch("12345")];
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    await page.route("**/api/banner/watch", async (route) => {
+      started.resolve();
+      await pending.promise;
+      await route.fulfill({ json: { sections: [liveSection(data.watchlist[0], 3)] } });
+    });
+    const uploads = await openWithPush(page, data, "/watchlist");
+    await page.getByRole("button", { name: "Check now" }).click();
+    await started.promise;
+    if (action === "remove") {
+      await page.getByRole("button", { name: "Remove" }).click();
+    } else {
+      await page.getByRole("navigation").getByRole("link", { name: /^(Settings|More)$/ }).click();
+      if (action === "erase") {
+        await page.getByRole("button", { name: "Erase local data" }).click();
+        await page.getByRole("button", { name: "Erase", exact: true }).click();
+      } else {
+        await selectBackup(page);
+        await page.getByRole("button", { name: "Use backup watchlist" }).click();
+      }
+    }
+    const expected = action === "replace" ? ["23456"] : [];
+    const crns = async () => (await stored(page)).watchlist.map((item) => item.crn);
+    await expect.poll(crns).toEqual(expected);
+    await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(expected));
+    const count = uploads.length;
+    const finished = page.waitForEvent("requestfinished", (req) => req.url().endsWith("/api/banner/watch"));
+    pending.resolve();
+    await finished;
+    // Wait for the response handler and React's save and push effects before checking the next startup.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(await crns()).toEqual(expected);
+    expect(await page.evaluate(() => sessionStorage.getItem("seatAlert"))).toBeNull();
+    await page.reload();
+    await expect.poll(() => uploads.length).toBeGreaterThan(count);
+    expect(await crns()).toEqual(expected);
+    for (const body of uploads.slice(count)) expect(body).toEqual(expectedUpload(expected));
+  });
+}
+
+test("closed-browser alerts stay checked until the server confirms removal on retry", async ({ page }) => {
+  const current = emptyUserData();
+  current.watchlist = [watch("12345")];
+  const requests: unknown[] = [];
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true } }));
+  await page.route("**/api/push/unsubscribe", async (route) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await pending.promise;
+      return route.fulfill({ status: 503, json: { ok: false } });
+    }
+    return route.fulfill({ json: { ok: true } });
+  });
+  const uploads = await openWithPush(page, current, "/watchlist");
+  const toggle = page.getByRole("checkbox", { name: "Also alert when this browser is closed" });
+  const off = page.getByText("Closed-browser alerts are off.");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).toBeChecked();
+  await expect(off).toHaveCount(0);
+  await expect.poll(() => requests).toEqual([{ endpoint: subscription.endpoint }]);
+  expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBeNull();
+  pending.resolve();
+  const error = page.getByRole("alert").filter({ hasText: "server did not confirm removal" });
+  await expect(error).toBeVisible();
+  await expect(toggle).toBeChecked();
+  await expect(off).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBeNull();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+  const count = uploads.length;
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect.poll(async () => (await stored(page)).watchlist).toEqual([]);
+  await error.getByRole("button", { name: "Retry removal" }).click();
+  await expect(off).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  await expect(error).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBe("yes");
+  expect(requests).toEqual([{ endpoint: subscription.endpoint }, { endpoint: subscription.endpoint }]);
+  expect(uploads).toHaveLength(count);
+});
+
+test("a completed check respects a notification opt-out during the request", async ({ page }) => {
+  const data = emptyUserData();
+  data.preferences.notificationsEnabled = true;
+  data.watchlist = [watch("12345")];
+  await openWithPush(page, data, "/watchlist");
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route("**/api/banner/watch", async (route) => {
+    started.resolve();
+    await pending.promise;
+    await route.fulfill({ json: { sections: [liveSection(data.watchlist[0], 3)] } });
+  });
+  await page.getByRole("button", { name: "Check now" }).click();
+  await started.promise;
+  await page.getByLabel("Browser notifications").uncheck();
+  pending.resolve();
+  await expect(page.getByText("1 seat alert.", { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("seatAlert"))).toBeNull();
+  expect((await stored(page)).preferences.notificationsEnabled).toBe(false);
+});
+
+test("an older seat response cannot roll back a newer check", async ({ page }) => {
+  const data = emptyUserData();
+  data.watchlist = [watch("12345")];
+  await openWithPush(page, data, "/watchlist");
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  await page.route("**/api/banner/watch", async (route) => {
+    const seats = ++calls === 1 ? 0 : 3;
+    if (!seats) {
+      started.resolve();
+      await pending.promise;
+    }
+    await route.fulfill({ json: { sections: [liveSection(data.watchlist[0], seats)] } });
+  });
+  const check = page.getByRole("button", { name: "Check now" });
+  await check.click();
+  await started.promise;
+  await check.click();
+  await expect(page.getByText("1 seat alert.", { exact: true })).toBeVisible();
+  const finished = page.waitForEvent("requestfinished", (req) => req.url().endsWith("/api/banner/watch"));
+  pending.resolve();
+  await finished;
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect((await stored(page)).watchlist[0].lastSeatsRemaining).toBe(3);
+});
+
+test("a failed batch leaves its old timestamps but later courses are still checked", async ({ page }) => {
+  const data = emptyUserData();
+  data.preferences.selectedTermCode = "202730";
+  data.watchlist = Array.from({ length: 41 }, (_, i) => ({
+    ...watch(String(10000 + i)), courseKey: { subject: "TEST", number: String(1000 + i) }, lastCheckedAt: 123,
+  }));
+  await page.addInitScript(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key: storageKey, data });
+  await page.route("**/api/banner/watch", (route) => route.request().postDataJSON().courses.length > 1
+    ? route.fulfill({ status: 502, json: { error: "Offline" } })
+    : route.fulfill({ json: { sections: [liveSection(data.watchlist[40], 3)] } }));
+  await page.goto("/watchlist");
+  await expect(page.getByText(/CRN 10040/)).toBeVisible();
+  await page.getByRole("button", { name: "Check now" }).click();
+  await expect(page.getByText(/1 seat alert.*could not be checked/)).toBeVisible();
+  const { watchlist } = await stored(page);
+  expect(watchlist.slice(0, 40)).toEqual(data.watchlist.slice(0, 40));
+  expect(watchlist[40].lastSeatsRemaining).toBe(3);
+});
+
+test("turning off the timer discards an automatic check in progress", async ({ page }) => {
+  const data = emptyUserData();
+  data.preferences.watchlistIntervalMinutes = 1;
+  data.watchlist = [watch("12345")];
+  await page.clock.install();
+  await page.addInitScript(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key: storageKey, data });
+  const pending = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  await page.route("**/api/banner/watch", async (route) => {
+    started.resolve();
+    await pending.promise;
+    await route.fulfill({ json: { sections: [liveSection(data.watchlist[0], 3)] } });
+  });
+  await page.goto("/settings");
+  await expect(page.getByLabel("Minutes between seat checks")).toHaveValue("1");
+  await page.clock.fastForward(61_000);
+  await started.promise;
+  await page.getByLabel("Refresh the watchlist").uncheck();
+  const finished = page.waitForEvent("requestfinished", (req) => req.url().endsWith("/api/banner/watch"));
+  pending.resolve();
+  await finished;
+  await page.clock.runFor(100);
+  expect((await stored(page)).watchlist).toEqual(data.watchlist);
 });

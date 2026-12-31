@@ -160,7 +160,7 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
   return `${item.termCode}|${keyId(item.key)}`;
 }
 
-const STORAGE_KEY = "term-organize.user.v1";
+export const STORAGE_KEY = "term-organize.user.v1";
 
 export function loadUserData(): UserData {
   if (typeof localStorage === "undefined") return emptyUserData();
