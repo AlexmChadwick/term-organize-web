@@ -41,6 +41,15 @@ it("checks the subject of a course query against the loaded catalog", () => {
   expect(catalogQuery("smith 1234", index)).toBe("");
 });
 
+it("only shares and records five digits when they identify a section in the loaded term", () => {
+  const { crn } = index.catalog.sections[0];
+  for (const target of ["link", "history"] as const) {
+    expect.soft(catalogQuery(crn, index, target)).toBe(crn);
+    expect.soft(catalogQuery(crn, null, target)).toBe("");
+    expect.soft(catalogQuery("00123", index, target)).toBe("");
+  }
+});
+
 describe("SearchEngineTests", () => {
   it("bundledCatalogIsComplete", () => {
     expect.soft(index.courses.length > 2_500).toBe(true);

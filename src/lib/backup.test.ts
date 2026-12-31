@@ -148,6 +148,15 @@ describe("backup replacement", () => {
   });
 });
 
+it.each(["Petition file: approved by advisor", "File: ask the registrar"])("keeps ordinary notes containing file: (%s)", (note) => {
+  const data = populatedBackup();
+  data.degreePlans[0].substitutions = [{
+    id: "petition", ruleID: "core", ruleTitle: "Core", note, createdAt: 1, change: { type: "waive" },
+  }];
+  const restored = stage(JSON.parse(serializeUserData(data)));
+  expect(restored?.data.degreePlans[0].substitutions[0].note).toBe(note);
+});
+
 it.each([
   "Audit (/Users/PathFixture/Downloads/plan.pdf)",
   "See: C:\\Users\\PathFixture\\plan.pdf",
@@ -157,6 +166,12 @@ it.each([
   "Notes [\\\\server\\PathFixture\\plan.pdf]",
   "Saved in /root/PathFixture/plan.pdf",
   "file:///private/tmp/PathFixture/plan.pdf",
+  "file:/PathFixture/plan.pdf",
+  "file:\\PathFixture\\plan.pdf",
+  "file:C:/PathFixture/plan.pdf",
+  "/run/media/PathFixture/USB/plan.pdf",
+  "/c/Users/PathFixture/plan.pdf",
+  "/cygdrive/c/Users/PathFixture/plan.pdf",
 ])("removes local paths embedded in planner prose but preserves the catalog path (%s)", (label) => {
   const data = populatedBackup();
   const path = "undergraduate/computer-information-science/computer-science/bscs/";
