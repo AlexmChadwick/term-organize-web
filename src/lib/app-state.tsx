@@ -17,6 +17,7 @@ import {
   mergeUserData,
   newId,
   nextColorIndex,
+  rememberCatalogSubjects,
   saveUserData,
   STORAGE_KEY,
   type SchedulePlan,
@@ -49,7 +50,7 @@ interface AppContextValue {
   ready: boolean;
   user: UserData;
   currentUser: () => UserData;
-  updateUser: (fn: (user: UserData) => UserData) => void;
+  updateUser: (fn: (user: UserData) => UserData) => string[];
   replaceUser: (data: UserData, removed?: Set<string>) => boolean;
   removedFields: string;
   dismissRemoval: () => void;
@@ -66,7 +67,7 @@ interface AppContextValue {
   rebuildTerm: () => Promise<void>;
   plan: SchedulePlan | null;
   ensurePlan: () => SchedulePlan;
-  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => void;
+  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => string[];
   addCourseToPlan: (key: CourseKey, planId?: string) => void;
   toggleSaved: (key: CourseKey) => void;
   isSaved: (key: CourseKey) => boolean;
@@ -120,7 +121,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const currentUser = useCallback(() => userRef.current, []);
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
-    if (next === userRef.current) return;
+    if (next === userRef.current) return [];
     const removed = new Set<string>();
     const saved = readyRef.current ? saveUserData(next, removed) : mergeUserData(next, removed);
     setUnsavedFields([...removed].join(", "));
@@ -130,6 +131,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     userRef.current = saved;
     setUserState(saved);
+    return [...removed];
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -276,6 +278,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
+    rememberCatalogSubjects(index.courseCountBySubject.keys());
     setUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
@@ -295,10 +298,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, []);
-
-  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
-    setUser((prev) => fn(prev));
-  }, [setUser]);
 
   const replaceUser = useCallback((data: UserData, removed = new Set<string>()) => {
     if (!readyRef.current) return false;
@@ -367,7 +366,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [termCode, setUser]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
-    setUser((prev) => ({
+    return setUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
@@ -538,7 +537,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ready,
     user,
     currentUser,
-    updateUser,
+    updateUser: setUser,
     replaceUser,
     removedFields,
     dismissRemoval: () => setRemovedFields(""),

@@ -2,6 +2,7 @@
 
 import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
+import { PlannerTextInput } from "@/components/planner-text-input";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
@@ -121,7 +122,7 @@ export default function DegreePage() {
   }
 
   function save(next: DegreePlan) {
-    updateUser((prev) => ({
+    return updateUser((prev) => ({
       ...prev,
       degreePlans: prev.degreePlans.some((item) => item.id === next.id)
         ? prev.degreePlans.map((item) => (item.id === next.id ? { ...next, updatedAt: Date.now() } : item))
@@ -524,7 +525,7 @@ function PlanEditor({
   plan: DegreePlan;
   duplicates: Set<string>;
   termCode: string;
-  onChange: (plan: DegreePlan) => void;
+  onChange: (plan: DegreePlan) => string[];
   onDelete: () => void;
   onExportText: () => void;
   onExportPDF: () => void;
@@ -565,14 +566,8 @@ function PlanEditor({
   return (
     <section className="card grid gap-4 p-5">
       <div className="grid gap-3 md:grid-cols-2">
-        <label className="label">
-          Plan name
-          <TextInput value={plan.name} onChange={(event) => onChange({ ...plan, name: event.target.value })} />
-        </label>
-        <label className="label">
-          Program code
-          <TextInput value={plan.program ?? ""} onChange={(event) => onChange({ ...plan, program: event.target.value })} placeholder="CS-B-CSCI-BSCS" />
-        </label>
+        <PlannerTextInput label="Plan name" value={plan.name} onSave={(name) => onChange({ ...plan, name })} />
+        <PlannerTextInput label="Program code" value={plan.program ?? ""} onSave={(program) => onChange({ ...plan, program })} placeholder="CS-B-CSCI-BSCS" />
       </div>
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
@@ -713,7 +708,7 @@ function CourseList({
   courses: DegreePlanCourse[];
   duplicates: Set<string>;
   termName?: string;
-  onChange: (courses: DegreePlanCourse[]) => void;
+  onChange: (courses: DegreePlanCourse[]) => string[];
   onRemoveRow: (courseId: string) => void;
   onCredits: (courseId: string, credits: number) => void;
   termCode: string;
@@ -738,11 +733,12 @@ function CourseList({
               <span className="font-semibold">{copy}</span>
             )}
             {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
-            <TextInput
+            <PlannerTextInput
               className="max-w-[220px] py-1"
-              aria-label={`Title for ${copy}`}
+              label={`Title for ${copy}`}
+              hideLabel
               value={course.title}
-              onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))}
+              onSave={(title) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title } : item)))}
             />
             {rowIsVariable(course) ? (
               <CreditStepper

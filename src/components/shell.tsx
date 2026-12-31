@@ -70,7 +70,7 @@ export function Shell({ children }: { children: ReactNode }) {
         ) : null}
         {unsavedFields ? (
           <p className="card sticky top-18 z-20 mb-4 p-3 text-sm" role="alert">
-            Text that looks personal is excluded from saves and exports. Edit these fields to keep your changes ({unsavedFields}).
+            Text that looked personal was excluded from saves and exports ({unsavedFields}).
           </p>
         ) : null}
         {children}

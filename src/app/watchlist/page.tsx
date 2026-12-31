@@ -122,9 +122,12 @@ export default function WatchlistPage() {
         Also alert when this browser is closed
       </label>
       {pushStatus ? <p role="status" className="text-sm text-muted">{pushStatus}</p> : null}
-      {pushError || (syncPaused && !pushBusy) ? (
-        <div role="alert" className="text-sm text-warn">
-          <p>{pushError?.message ?? "This browser still has a subscription."}{syncPaused && " Watchlist sync is paused."}</p>
+      {pushError || syncPaused ? (
+        <div className="text-sm text-warn">
+          <p role="alert">
+            {!pushBusy && (pushError?.message ?? "This browser still has a subscription.")}
+            {!pushBusy && syncPaused && " Watchlist sync is paused."}
+          </p>
           <Button type="button" variant="ghost" disabled={pushBusy} onClick={() => void changeClosedAlerts(pushError?.retryEnable ?? false)}>
             {pushError?.retryEnable ? "Retry enabling" : "Retry removal"}
           </Button>
