@@ -612,3 +612,65 @@ test("Degree keeps a free-form backup row local and requests only the real cours
   expect(requests).toEqual([{ keys: [real], attributes: true, suggest: true }]);
   expect((await stored(page)).degreePlans[0].completed[1]).toMatchObject({ label: "Local placeholder", key: null });
 });
+
+for (const action of ["seat opening", "last removal"]) {
+  test(`push sync retries the current list after a ${action} without checking seats again`, async ({ page }) => {
+    const data = emptyUserData();
+    data.preferences.selectedTermCode = "202730";
+    data.watchlist = [watch("12345")];
+    let checks = 0;
+    await page.route("**/api/banner/watch", (route) => {
+      checks++;
+      return route.fulfill({ json: { sections: [liveSection(data.watchlist[0], 3)] } });
+    });
+    await openWithPush(page, data, "/watchlist");
+    const attempts: unknown[] = [];
+    await page.route("**/api/push/subscribe", (route) => {
+      attempts.push(route.request().postDataJSON());
+      return attempts.length === 1 ? route.fulfill({ status: 502 }) : route.fulfill({ json: { ok: true } });
+    });
+    const opening = action === "seat opening";
+    await page.getByRole("button", { name: opening ? "Check now" : "Remove" }).click();
+    const expected = expectedUpload(opening ? ["12345"] : []);
+    if (opening) expected.watchlist[0].lastSeatsRemaining = 3;
+    await expect.poll(() => attempts).toEqual([expected]);
+    const retry = page.getByRole("button", { name: "Retry alert sync" });
+    const count = page.getByText("1 seat alert.", { exact: true });
+    await expect(retry).toBeVisible();
+    if (opening) await expect(count).toBeVisible();
+    else await expect(page.getByRole("button", { name: "Check now" })).toBeDisabled();
+    await retry.click();
+    await expect.poll(() => attempts).toEqual([expected, expected]);
+    await expect(retry).toHaveCount(0);
+    if (opening) await expect(count).toBeVisible();
+    expect(checks).toBe(opening ? 1 : 0);
+  });
+}
+
+test("a slow automatic seat check survives a timer tick and the next interval still runs", async ({ page }) => {
+  const data = emptyUserData();
+  data.preferences.selectedTermCode = "202730";
+  data.preferences.watchlistIntervalMinutes = 1;
+  data.watchlist = [watch("12345")];
+  await page.clock.install();
+  await page.addInitScript(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key: storageKey, data });
+  const first = Promise.withResolvers<void>();
+  let checks = 0;
+  await page.route("**/api/banner/watch", async (route) => {
+    const call = ++checks;
+    if (call === 1) await first.promise;
+    await route.fulfill({ json: { sections: [liveSection(data.watchlist[0], call === 1 ? 3 : 2)] } });
+  });
+  await page.goto("/watchlist");
+  await expect(page.getByText(/CRN 12345/)).toBeVisible();
+  await page.clock.fastForward(61_000);
+  await expect.poll(() => checks).toBe(1);
+  await page.clock.fastForward(61_000);
+  first.resolve();
+  const seats = async () => (await stored(page)).watchlist[0].lastSeatsRemaining;
+  await expect.poll(seats).toBe(3);
+  expect(checks).toBe(1);
+  await page.clock.fastForward(61_000);
+  await expect.poll(seats).toBe(2);
+  expect(checks).toBe(2);
+});

@@ -58,6 +58,8 @@ interface AppContextValue extends Omit<ReturnType<typeof useCatalog>, "setIndex"
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
   refreshWatchlist: () => Promise<void>;
+  alertSync: "error" | "retrying" | null;
+  retryAlertSync: () => void;
   watchCheck: { state: "loading" | "error" | "done"; message: string } | null;
 }
 
@@ -286,69 +288,85 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const checkRequest = useRef<AbortController | null>(null);
   const refreshWatchlist = useCallback(async (automatic = false) => {
     const watches = userRef.current.watchlist;
-    if (!watches.length) return;
+    if (!watches.length || (automatic && checkRequest.current)) return;
     checkRequest.current?.abort();
     const controller = new AbortController();
     checkRequest.current = controller;
     const { signal } = controller;
-    setWatchCheck({ state: "loading", message: "Checking watched seats with Banner..." });
-    // A watchlist is immutable. Its identity changes on every edit, import or successful check.
-    const stale = () => signal.aborted || !readyRef.current || userRef.current.watchlist !== watches ||
+    const cancelled = () => signal.aborted || !readyRef.current ||
       (automatic && !userRef.current.preferences.autoRefreshSeats);
-    const cancelled = () => {
-      if (!signal.aborted && readyRef.current) setWatchCheck(null);
-    };
-    const live: Record<string, Record<string, CourseSection[]>> = {};
-    let failed = false;
-    for (const batch of watchBatches(watches)) {
-      if (stale()) return cancelled();
-      try {
-        const res = await fetch("/api/banner/watch", {
-          signal,
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(batch),
-        });
-        if (!res.ok) throw new Error("Seat check failed.");
-        const { sections } = (await res.json()) as { sections: CourseSection[] };
-        if (!Array.isArray(sections)) throw new Error("Invalid seat response.");
-        const byCourse = live[batch.term] ??= {};
-        for (const key of batch.courses) byCourse[keyId(key)] = [];
-        for (const section of sections) {
-          (byCourse[keyId(courseKeyOf(section))] ??= []).push(section);
+    setWatchCheck({ state: "loading", message: "Checking watched seats with Banner..." });
+    try {
+      const live: Record<string, Record<string, CourseSection[]>> = {};
+      // Edits retain unchanged watch objects. An import or a remove and re-add creates new ones.
+      const dispatched = new Set(watches);
+      for (const batch of watchBatches(watches)) {
+        if (cancelled()) break;
+        const remaining = new Set(userRef.current.watchlist
+          .filter((item) => dispatched.has(item) && item.termCode === batch.term)
+          .map((item) => keyId(item.courseKey)));
+        const courses = batch.courses.filter((key) => remaining.has(keyId(key)));
+        if (!courses.length) continue;
+        try {
+          const res = await fetch("/api/banner/watch", {
+            signal,
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ term: batch.term, courses }),
+          });
+          if (!res.ok) continue;
+          const { sections } = (await res.json()) as { sections: CourseSection[] };
+          if (!Array.isArray(sections)) continue;
+          const checked = Object.fromEntries(courses.map((key) => [keyId(key), [] as CourseSection[]]));
+          for (const section of sections) checked[keyId(courseKeyOf(section))]?.push(section);
+          Object.assign(live[batch.term] ??= {}, checked);
+        } catch {
+          // Leave this batch unchecked and continue with the other courses.
         }
-      } catch {
-        failed = true;
       }
-    }
-    if (stale()) return cancelled();
-    if (!Object.keys(live).length) {
-      setWatchCheck({ state: "error", message: "Banner couldn't check seats. Showing the last known counts." });
-      return;
-    }
-    const outcome = compareWatchlist(watches, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    const changed = () => signal.aborted || !readyRef.current || userRef.current.watchlist !== outcome.items;
-    const count = outcome.alerts.length;
-    const missing = outcome.items.filter((item) => item.isMissing).length;
-    const summary = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "Checked. No new openings.";
-    const unavailable = missing ? ` ${missing} watched section${missing === 1 ? " is" : "s are"} no longer listed.` : "";
-    const message = summary + unavailable + (failed ? " Some sections could not be checked." : "");
-    const state = failed ? "error" : "done";
-    setWatchCheck({ state, message });
-    if (count && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      try {
-        const registration = await navigator.serviceWorker?.getRegistration();
-        for (const alert of outcome.alerts) {
-          if (changed() || !userRef.current.preferences.notificationsEnabled || Notification.permission !== "granted") break;
-          if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
-          else new Notification(alert.title, { body: alert.body });
+      if (signal.aborted || !readyRef.current) return;
+      const current = userRef.current.watchlist;
+      const surviving = current.filter((item) => dispatched.has(item));
+      if (cancelled() || !surviving.length) {
+        setWatchCheck(null);
+        return;
+      }
+      const checked = surviving.filter((item) => live[item.termCode]?.[keyId(item.courseKey)]);
+      if (!checked.length) {
+        setWatchCheck({ state: "error", message: "Banner couldn't check seats. Showing the last known counts." });
+        return;
+      }
+      const outcome = compareWatchlist(checked, live);
+      const updates = new Map(checked.map((item, i) => [item, outcome.items[i]]));
+      const watchlist = current.map((item) => updates.get(item) ?? item);
+      setUser((prev) => ({ ...prev, watchlist }));
+      const changed = () => signal.aborted || !readyRef.current || userRef.current.watchlist !== watchlist;
+      const count = outcome.alerts.length;
+      const missing = outcome.missingIDs.length;
+      const failed = checked.length < surviving.length;
+      const summary = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "Checked. No new openings.";
+      const unavailable = missing ? ` ${missing} watched section${missing === 1 ? " is" : "s are"} no longer listed.` : "";
+      const message = summary + unavailable + (failed ? " Some sections could not be checked." : "");
+      const state = failed ? "error" : "done";
+      setWatchCheck({ state, message });
+      if (count && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        try {
+          const registration = await navigator.serviceWorker?.getRegistration();
+          for (const alert of outcome.alerts) {
+            if (changed() || !userRef.current.preferences.notificationsEnabled || Notification.permission !== "granted") break;
+            if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
+            else new Notification(alert.title, { body: alert.body });
+          }
+        } catch {
+          if (!changed()) setWatchCheck({ state, message: `${message} The browser couldn't show a notification.` });
         }
-      } catch {
-        if (!changed()) setWatchCheck({ state, message: `${message} The browser couldn't show a notification.` });
       }
+    } finally {
+      if (checkRequest.current === controller) checkRequest.current = null;
     }
   }, []);
+
+  useEffect(() => () => checkRequest.current?.abort(), []);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
@@ -359,18 +377,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
+  const [alertSync, setAlertSync] = useState<AppContextValue["alertSync"]>(null);
+  const [syncAttempt, setSyncAttempt] = useState(0);
   useEffect(() => {
-    if (!ready || !user.preferences.backgroundRefreshEnabled) return;
+    if (!ready || !user.preferences.backgroundRefreshEnabled) {
+      setAlertSync(null);
+      return;
+    }
+    let active = true;
     const { watchlistIntervalMinutes } = user.preferences;
     const currentList = () => {
       const current = currentUser();
-      return readyRef.current && current.preferences.backgroundRefreshEnabled &&
+      return active && readyRef.current && current.preferences.backgroundRefreshEnabled &&
         current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes && current.watchlist === user.watchlist;
     };
-    void syncClosedAlerts(user.watchlist, watchlistIntervalMinutes, currentList).catch(() => {
-      if (currentList()) setWatchCheck({ state: "error", message: "Could not update closed-browser alerts. Check seats again to retry." });
-    });
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+    setAlertSync((previous) => previous && "retrying");
+    void syncClosedAlerts(user.watchlist, watchlistIntervalMinutes, currentList).then(
+      () => { if (currentList()) setAlertSync(null); },
+      () => { if (currentList()) setAlertSync("error"); },
+    );
+    return () => { active = false; };
+  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist, syncAttempt]);
 
   const value: AppContextValue = {
     ready,
@@ -398,6 +425,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     applyLive,
     refreshWatchlist,
     watchCheck,
+    alertSync,
+    retryAlertSync: () => setSyncAttempt((value) => value + 1),
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

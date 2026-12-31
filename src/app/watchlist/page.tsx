@@ -13,7 +13,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 export default function WatchlistPage() {
-  const { user, currentUser, updateUser, unwatch, refreshWatchlist, watchCheck, termCode } = useApp();
+  const { user, currentUser, updateUser, unwatch, refreshWatchlist, watchCheck, alertSync, retryAlertSync, termCode } = useApp();
   const [pushReady, setPushReady] = useState<boolean | "loading" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
   const [subscribed, setSubscribed] = useState(false);
@@ -123,6 +123,14 @@ export default function WatchlistPage() {
         />
         Also alert when this browser is closed
       </label>
+      {alertSync ? (
+        <RequestNotice
+          pending={alertSync === "retrying"}
+          message={alertSync === "retrying" ? "Updating closed-browser alerts..." : "Could not update closed-browser alerts. You may still get alerts for removed sections."}
+          label="Retry alert sync"
+          retry={retryAlertSync}
+        />
+      ) : null}
       {pushStatus ? <p role="status" className="text-sm text-muted">{pushStatus}</p> : null}
       {removalError || (subscribed && !pushBusy && !user.preferences.backgroundRefreshEnabled) ? (
         <div role="alert" className="text-sm text-warn">

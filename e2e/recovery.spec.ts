@@ -395,6 +395,32 @@ test.describe("individual requests", () => {
     await expect(page.getByRole("button", { name: "Retry seat check" })).toHaveCount(0);
   });
 
+  test("a seat check updates only surviving watches from dispatch after client navigation", async ({ page }) => {
+    const watched = ["11111", "22222"].map((crn, i) => ({
+      ...catalog.sections[0], crn, number: String(2000 + i), seatsRemaining: 0,
+    }));
+    await page.addInitScript((watchlist) => {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({ watchlist }));
+    }, watched.map((section) => newWatchItem(section, term.code, 1)));
+    const pending = Promise.withResolvers<Route>();
+    await page.route("**/api/banner/watch", (route) => pending.resolve(route));
+    await page.goto("/watchlist");
+    await page.getByRole("button", { name: "Check now" }).click();
+    const response = await pending.promise;
+    expect(response.request().postDataJSON().courses).toEqual(watched.map(({ subject, number }) => ({ subject, number })));
+    await page.getByRole("listitem").filter({ hasText: "11111" }).getByRole("button", { name: "Remove" }).click();
+    await page.getByRole("navigation").getByRole("link", { name: "Search" }).click();
+    await page.getByRole("textbox", { name: "Search" }).fill("CS 1000");
+    await expect(page).toHaveURL(/q=CS%201000$/);
+    await page.getByRole("link", { name: /CS 1000/ }).first().click();
+    await page.getByRole("button", { name: "Watch seats for CRN 12345" }).click();
+    const watches = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist);
+    const [added] = await watches();
+    expect(added.crn).toBe("12345");
+    await response.fulfill({ json: { sections: watched.map((section) => ({ ...section, seatsRemaining: 3 })) } });
+    await expect.poll(watches).toEqual([added, expect.objectContaining({ crn: "22222", lastSeatsRemaining: 3 })]);
+  });
+
   test("a missing universitywide page still saves the program and displays its requirements", async ({ page }) => {
     let minimumsRequested = false;
     await page.route("**/api/catalog-site?*", (route) => {
