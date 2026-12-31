@@ -15,6 +15,10 @@ function stored(page: Page): Promise<UserData> {
   return page.evaluate((key) => JSON.parse(localStorage.getItem(key)!), storageKey);
 }
 
+function backupNotice(page: Page) {
+  return page.locator("section").filter({ has: page.getByRole("heading", { name: "Your data" }) }).getByRole("status");
+}
+
 function backupFile(data: unknown) {
   return { name: "backup.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(data)) };
 }
@@ -110,7 +114,7 @@ test("import keeps 41 watches locally and warns which section misses push covera
   await selectBackup(page, data);
   await expect(page.getByRole("dialog")).toContainText(/first 40 sections on the backup watchlist.*CRN 10040/);
   await page.getByRole("button", { name: "Use backup watchlist" }).click();
-  await expect(page.getByRole("status")).toContainText(/first 40 sections on your watchlist.*CRN 10040/);
+  await expect(backupNotice(page)).toContainText(/first 40 sections on your watchlist.*CRN 10040/);
   await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(crns.slice(0, 40)));
   expect(JSON.stringify(uploads)).not.toContain("10040");
   expect((await stored(page)).watchlist).toEqual(data.watchlist);
@@ -118,9 +122,9 @@ test("import keeps 41 watches locally and warns which section misses push covera
   await selectBackup(page);
   await expect(page.getByRole("dialog")).toContainText(/first 40 sections on the current watchlist.*CRN 10040/);
   await page.getByRole("button", { name: "Keep current watchlist" }).click();
-  await expect(page.getByRole("status")).toContainText(/first 40 sections on your watchlist.*CRN 10040/);
+  await expect(backupNotice(page)).toContainText(/first 40 sections on your watchlist.*CRN 10040/);
   await page.goto("/watchlist");
-  await expect(page.getByRole("status")).toContainText("first 40 of your 41");
+  await expect(page.getByRole("status").filter({ hasText: "Closed-browser alerts cover" })).toContainText("first 40 of your 41");
   await expect(page.getByRole("listitem").filter({ hasText: "Outside the closed-browser alert limit" })).toHaveCount(1);
   await expect(page.getByRole("listitem").filter({ hasText: "CRN 10040" })).toContainText("Outside the closed-browser alert limit");
 });
@@ -158,7 +162,7 @@ for (const hasWatches of [false, true]) {
       backupFile({ ...emptyUserData(), watchlist: [badWatch] }),
     ]) {
       await input.setInputFiles(file);
-      await expect(page.getByRole("status")).toHaveText(/not a valid Term Organize backup.*unchanged/);
+      await expect(backupNotice(page)).toHaveText(/not a valid Term Organize backup.*unchanged/);
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Keep current watchlist" })).toHaveCount(0);
       expect(await stored(page)).toEqual(before);
@@ -182,7 +186,7 @@ test("Keep current watchlist replaces plans only after a valid backup and a choi
   await selectBackup(page, incoming);
   expect(await stored(page)).toEqual(before);
   await page.getByRole("button", { name: "Keep current watchlist" }).click();
-  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await expect(backupNotice(page)).toHaveText("Imported your data.");
   await page.reload();
   await expect(page.getByLabel("Refresh the watchlist")).not.toBeChecked();
   expect(await stored(page)).toMatchObject({
@@ -203,7 +207,7 @@ test("Tab reaches Import JSON and keyboard dismissal returns focus to the picker
   const before = await stored(page);
   const input = page.getByLabel("Import JSON");
   const dialog = page.getByRole("dialog", { name: "Which watchlist should you keep?" });
-  const status = page.getByRole("status");
+  const status = backupNotice(page);
   await page.getByRole("button", { name: "Export JSON" }).focus();
   await page.keyboard.press("Tab");
   await expect(input).toBeFocused();
@@ -263,7 +267,7 @@ test("backup settings cannot turn automatic checks or push back on", async ({ pa
 test("an oversized backup is rejected before reading or replacing data", async ({ page }) => {
   await page.goto("/settings");
   await page.getByLabel("Show Saturday").check();
-  const notice = page.getByRole("status");
+  const notice = backupNotice(page);
   await expect(notice).toBeEmpty();
   const before = await stored(page);
   const input = page.locator('input[type="file"]');
@@ -536,7 +540,7 @@ test("a delayed backup keeps the browser alert choices made during the read", as
   await automatic.uncheck();
   await page.getByLabel("Minutes between seat checks").fill("7");
   await finish.evaluate((resolve) => resolve());
-  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await expect(backupNotice(page)).toHaveText("Imported your data.");
   await page.reload();
   await expect(automatic).not.toBeChecked();
   expect((await stored(page)).preferences.watchlistIntervalMinutes).toBe(7);
@@ -606,7 +610,7 @@ test("Degree keeps a free-form backup row local and requests only the real cours
   });
   await openWithPush(page, emptyUserData());
   await page.getByLabel("Import JSON").setInputFiles(backupFile(data));
-  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await expect(backupNotice(page)).toHaveText("Imported your data.");
   await page.goto("/degree");
   await expect.poll(() => requests.length).toBeGreaterThan(0);
   expect(requests).toEqual([{ keys: [real], attributes: true, suggest: true }]);

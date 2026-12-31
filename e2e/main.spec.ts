@@ -333,7 +333,7 @@ test("student details stay out of repeated imports, updates and exports", async 
   await checkPlanDownload(page, "text", "Privacy");
   await file.setInputFiles(pdf);
   await page.getByRole("button", { name: "Update existing plan" }).click();
-  await expect(page.getByRole("status")).toHaveText("Imported Privacy.");
+  await expect(page.getByRole("status", { name: "Degree plan updates" })).toHaveText("Imported Privacy.");
   await checkPlanDownload(page, "PDF", "Privacy");
   await checkPlanDownload(page, "text", "Privacy");
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/TEST ONLY|ID-FIXTURE/);
