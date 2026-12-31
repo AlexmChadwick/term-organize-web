@@ -22,6 +22,8 @@ export function CreditStepper({
   const label = courseLabel ? `${caption} for ${courseLabel}` : caption;
   const min = Math.ceil(low);
   const max = Math.floor(high);
+  // A matching schedule section can supply a fractional value to the degree row.
+  const whole = Number.isInteger(credits);
   return (
     <label className="inline-flex items-center gap-2 text-sm text-muted">
       <span>{caption}</span>
@@ -41,9 +43,9 @@ export function CreditStepper({
           className="field w-20 py-1"
           type="number"
           inputMode="numeric"
-          min={min}
-          max={max}
-          step={1}
+          min={whole ? min : low}
+          max={whole ? max : high}
+          step={whole ? 1 : "any"}
           value={credits}
           aria-label={label}
           aria-describedby={describedBy}

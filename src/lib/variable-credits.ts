@@ -77,6 +77,11 @@ export function rowIsVariable(row: { creditLow?: number | null; creditHigh?: num
   return row.creditLow != null && row.creditHigh != null && isVariableCredit(row.creditLow, row.creditHigh);
 }
 
+/** A section can offer fractional credits even when the catalog range includes whole numbers. */
+function clampSavedCredits(value: number, low: number, high: number): number {
+  return Math.min(high, Math.max(low, value));
+}
+
 /**
  * Keeps a chosen value and moves it into a new range.
  * A missing value takes the default. A fixed range drops the stepper fields.
@@ -86,14 +91,12 @@ export function applyChosenCredits<T extends { credits?: number; creditLow?: num
   bounds: CreditBounds,
   options?: { fillMissing?: boolean },
 ): T {
-  const variable = isVariableCredit(bounds.low, bounds.high);
-  const had = typeof row.credits === "number" && Number.isFinite(row.credits);
-  if (!variable) {
-    const fixed = clampChosenCredits(bounds.low, bounds.low, bounds.high);
-    const credits = had ? clampChosenCredits(row.credits as number, bounds.low, bounds.high) : options?.fillMissing ? fixed : row.credits;
+  const credits = typeof row.credits === "number" && Number.isFinite(row.credits)
+    ? clampSavedCredits(row.credits, bounds.low, bounds.high)
+    : options?.fillMissing ? defaultChosenCredits(bounds) : row.credits;
+  if (!isVariableCredit(bounds.low, bounds.high)) {
     return { ...row, credits, creditLow: undefined, creditHigh: undefined };
   }
-  const credits = had ? clampChosenCredits(row.credits as number, bounds.low, bounds.high) : options?.fillMissing ? defaultChosenCredits(bounds) : row.credits;
   return { ...row, credits, creditLow: bounds.low, creditHigh: bounds.high };
 }
 
@@ -185,13 +188,13 @@ export function pushCreditsToDegree(degreeCourses: DegreePlanCourse[], scheduleC
 export function migrateDegreeCourse(course: DegreePlanCourse): DegreePlanCourse {
   const credits = Number.isFinite(course.credits) ? course.credits : 4;
   if (course.creditsFromImport || course.creditLow == null || course.creditHigh == null) return { ...course, credits };
-  return { ...course, credits: clampChosenCredits(credits, course.creditLow, course.creditHigh) };
+  return { ...course, credits: clampSavedCredits(credits, course.creditLow, course.creditHigh) };
 }
 
 export function migratePlanCourse(course: PlanCourse): PlanCourse {
   if (course.creditLow == null || course.creditHigh == null) return course;
   if (typeof course.credits === "number" && Number.isFinite(course.credits)) {
-    return { ...course, credits: clampChosenCredits(course.credits, course.creditLow, course.creditHigh) };
+    return { ...course, credits: clampSavedCredits(course.credits, course.creditLow, course.creditHigh) };
   }
   return { ...course, credits: defaultChosenCredits({ low: course.creditLow, high: course.creditHigh, creditHours: null }) };
 }

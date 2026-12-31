@@ -241,29 +241,37 @@ export function ensureManualPins(
   return { ...plan, courses, manualPinsMigrated: true };
 }
 
-/** Keeps every pin. Generated CRNs fill only entries that have no pin. */
+/** Keep manual pins and use generated CRNs for unpinned rows. */
 export function applyGeneratedCRNs(
   plan: SchedulePlan,
   generated: readonly string[],
-  sectionByCrn: (crn: string) => Pick<CourseSection, "subject" | "number"> | null | undefined,
+  sectionByCrn: (crn: string) => CourseSection | null | undefined,
 ): SchedulePlan {
   const locks = plan.courses.flatMap((course) => (course.pinnedCRN ? [course.pinnedCRN] : []));
-  const lockSet = new Set(locks);
   const unlocked = plan.courses.filter((course) => !course.pinnedCRN);
-  const selected = [...locks];
+  const selected = new Set(locks);
   const taken = new Map<string, number>();
   for (const crn of generated) {
-    if (lockSet.has(crn)) continue;
+    if (selected.has(crn)) continue;
     const section = sectionByCrn(crn);
     if (!section) continue;
     const id = keyId({ subject: section.subject, number: section.number });
     const slots = unlocked.filter((course) => keyId(course.key) === id).length;
     const used = taken.get(id) ?? 0;
     if (used >= slots) continue;
-    selected.push(crn);
+    selected.add(crn);
     taken.set(id, used + 1);
   }
-  return { ...plan, selectedCRNs: selected, manualPinsMigrated: true };
+  // Resolve new choices first so only other components of included rows carry over.
+  const { rows } = resolvePlanSections(
+    { courses: plan.courses, selectedCRNs: [...selected, ...plan.selectedCRNs] },
+    { sectionByCRN: (crn) => sectionByCrn(crn) ?? undefined, course: () => undefined },
+  );
+  for (const row of rows) {
+    if (!row.selected.some((section) => selected.has(section.crn))) continue;
+    for (const section of row.selected) selected.add(section.crn);
+  }
+  return { ...plan, selectedCRNs: [...selected], manualPinsMigrated: true };
 }
 
 /**

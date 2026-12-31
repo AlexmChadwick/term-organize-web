@@ -79,11 +79,8 @@ describe("CRN pins", () => {
 
   it("regeneration keeps pins and only fills entries that have none", () => {
     const plan = schedule([entry("CS", "5976", "111"), entry("MATH", "2331")], ["111"]);
-    const next = applyGeneratedCRNs(plan, ["333", "B2"], (crn) => {
-      if (crn === "333") return { subject: "CS", number: "5976" };
-      if (crn === "B2") return { subject: "MATH", number: "2331" };
-      return null;
-    });
+    const sections = [...topics, section("B2", "MATH", "2331", [2], 9, 10)];
+    const next = applyGeneratedCRNs(plan, ["333", "B2"], (crn) => sections.find((item) => item.crn === crn));
     expect(next.courses[0]!.pinnedCRN).toBe("111");
     expect(next.selectedCRNs).toEqual(["111", "B2"]);
   });
