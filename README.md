@@ -98,7 +98,7 @@ Settings accepts complete version 1 JSON backups up to 16 MiB. It rejects duplic
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
-Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute. Catalog HTML is cached for a week.
+Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute.
 
 See [PARITY.md](PARITY.md) for how this site lines up with the Swift app.
 
@@ -114,11 +114,15 @@ Term Organize has no accounts or analytics. It reads degree-audit files in the b
 
 Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, local file paths, student identifiers and repeated student header values. It matches names of up to four letters as whole words, so a name like `Al` does not remove `Fall` or `Algebra`. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
 
-When the filter changes planner text in a saved session, the app lists the affected fields before its first write. Successful JSON and audit imports also list affected fields. If an edit looks personal, a warning stays visible until you correct or remove the text. The entire matching field is omitted or replaced with a default in saved data and exports. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
+When the filter changes planner text in a saved session, the app lists the affected fields before its first write. Successful JSON and audit imports also list affected fields. If an edit looks personal, the app warns you and clears the matching field or replaces it with a default in the editor, saved data and exports. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
 
-The app checks the exact course code or subject against the loaded term before putting it in a search link. CRNs and built-in shorthand can also appear in links. Other search text stays in memory in the current tab so Back restores the latest query and results. Clearing the box, replacing the query, reloading the page or closing the tab discards that text. Search history saves verified course codes in catalog form (for example, `CS 3000`), CRNs and shorthand. Older entries such as `cs3000` without a space are discarded because they can be usernames. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
+The app checks course codes, subjects and five-digit CRNs against the loaded term before putting them in search links. Built-in shorthand can also appear in links. Other search text stays in memory in the current tab so Back restores the latest query and results. Clearing the box, replacing the query, reloading the page or closing the tab discards that text. New history entries include verified course codes in catalog form (for example, `CS 3000`), verified CRNs and shorthand. Previously saved CRNs can come from other terms and are kept without rechecking them. Older entries such as `cs3000` without a space are discarded because they can be usernames. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
 
-Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores the push subscription, revision, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
+Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally.
+
+Choosing a program sends its catalog page URL to this server. The URL includes the program path and, for an archived edition, the catalog year. Loading catalog years, the program index and university-wide requirements also sends the corresponding page URLs. The server fetches public catalog pages from Northeastern and keeps them in memory by URL. It reuses each page for up to one week.
+
+If you turn on closed-browser seat alerts, this server stores the push subscription, revision, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
 
 ## Web Push seat alerts
 
@@ -135,6 +139,8 @@ VAPID_SUBJECT=mailto:you@example.com
 ```
 
 Restart the server, reopen the site, open Seat alerts, and turn on “Also alert when this browser is closed.” After each server restart, reopen the site so the sender starts, and leave the server running. With VAPID configured, the sender starts on a request to `/api/banner/terms`, `/api/push/subscribe`, or `/api/push/vapid`. It wakes about once a minute and checks Banner for subscriptions whose interval has elapsed (the watchlist setting, from 1 to 120 minutes). Subscriptions are stored in `data/built/push-subscriptions.json`. Run one server process per subscription file. The sender and subscription routes serialize changes within that process.
+
+To stop closed-browser alerts, turn off **Also alert when this browser is closed** while online. The browser saves a pause on watchlist sync before requesting removal. It unsubscribes locally after the server confirms deletion. If saving the pause fails, sync can continue. Check browser storage and choose **Retry removal**. Erasing local plans keeps any push subscription and the current sync setting, including a pause while removal is pending.
 
 ## License
 

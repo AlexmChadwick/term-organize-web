@@ -188,7 +188,7 @@ export default function SettingsPage() {
             Erase local data
           </Button>
           <Modal open={eraseOpen} onOpenChange={setEraseOpen} title="Erase local data?">
-            <p className="text-sm text-muted">This removes schedules, degree plans, saved courses, and seat alerts stored in this browser. An export file on your computer is left as it is.</p>
+            <p className="text-sm text-muted">This clears schedules, degree plans, saved courses and watched sections from this browser. It keeps your push subscription and sync setting. To stop closed-browser alerts, turn them off in Seat alerts. Exported files are unchanged.</p>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <Button variant="ghost" type="button" onClick={() => setEraseOpen(false)}>
                 Cancel
@@ -197,7 +197,10 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => {
                   fileRead.current++;
-                  setNotice(replaceUser(emptyUserData()) ? "Cleared local data." : "Could not erase local data. Your data is unchanged.");
+                  const cleared = emptyUserData();
+                  // A pending or failed unsubscribe must keep uploads paused.
+                  cleared.preferences.backgroundRefreshEnabled = currentUser().preferences.backgroundRefreshEnabled;
+                  setNotice(replaceUser(cleared) ? "Cleared local data." : "Could not erase local data. Your data is unchanged.");
                   setEraseOpen(false);
                 }}
               >

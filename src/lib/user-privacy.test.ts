@@ -6,6 +6,7 @@ import { course, emptyPlan, samplePlan, substitution, term } from "./degree/swif
 import { emptyPreferences } from "./preferences";
 import { catalogKey, privateText } from "./privacy";
 import { normalizeSubscription } from "./push-logic";
+import { section } from "./schedule/swift-fixtures";
 import { catalogQuery } from "./search";
 import { emptyUserData, loadUserData, mergeUserData, saveUserData, serializeUserData } from "./user";
 
@@ -227,7 +228,11 @@ describe("text and search privacy", () => {
   });
 
   it("keeps arbitrary searches local while retaining recognized catalog queries", () => {
-    const index = { courseCountBySubject: new Map([["CS", 12]]), coursesByKey: new Map([["CS 3000", key]]) };
+    const index = {
+      courseCountBySubject: new Map([["CS", 12]]),
+      coursesByKey: new Map([["CS 3000", key]]),
+      sectionByCRN: (crn: string) => crn === "12345" ? section(crn, "CS", "3000", [], 540, 600) : undefined,
+    };
     expect(catalogQuery("cs3000", index, "history")).toBe("CS 3000");
     expect(catalogQuery("CS", index, "history")).toBe("");
     for (const value of ["CS 3000", "cs", "fundies", "CS3000", "CS-3000", "12345"]) {
