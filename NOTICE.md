@@ -101,10 +101,74 @@ are drawn with Apple's UIKit). Imported plans stay on the device.
 
 ## Third-party software
 
-No third-party libraries or assets are used; the only third-party code is the
-SearchNEU-derived code listed above. The app uses only Apple system frameworks (such as
+### Apple app
+
+The Apple app uses system frameworks (such as
 SwiftUI, WidgetKit, EventKit, UserNotifications, BackgroundTasks, AppIntents, CoreSpotlight,
 CloudKit, FoundationModels, NaturalLanguage, PDFKit, UniformTypeIdentifiers and Foundation).
 Apple Intelligence (FoundationModels) runs on the device; nothing typed into the schedule
 description is sent anywhere. SF Symbols are used in the interface under Apple's terms; the
 app icon is an original vector drawing and does not use SF Symbols.
+
+### Website
+
+The website uses `pdf-lib` to write degree plans and `pdfjs-dist` to read them.
+The [Foxit](public/standard_fonts/LICENSE_FOXIT) and
+[Liberation](public/standard_fonts/LICENSE_LIBERATION) font licenses ship
+alongside the PDF reader's standard fonts.
+
+The website uses `bidi-js` to order bidirectional text in exported PDFs.
+Both `bidi-js` and its dependency `require-from-string` use the MIT License.
+
+#### bidi-js 1.1.0
+
+```text
+Copyright (c) 2021 Jason Johnston
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+#### require-from-string 2.0.2
+
+```text
+The MIT License (MIT)
+
+Copyright (c) Vsevolod Strukchinsky <floatdrop@gmail.com> (github.com/floatdrop)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
