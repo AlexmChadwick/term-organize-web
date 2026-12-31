@@ -314,6 +314,7 @@ test("course lookups send only catalog keys and flags after opt-in, reload and u
     await route.fulfill({ json: {} });
   });
   await page.goto("/degree");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBeTruthy();
   const upload = async (number: string) => {
     await page.getByLabel("Save student name and ID").check();
     await page.getByLabel("Import PDF or text").setInputFiles({
@@ -504,11 +505,15 @@ test("a typed course-wide substitution can be bound to an imported copy", async 
   await expect(page.getByText(/CS 4973 \(course-wide\)/)).toBeVisible();
   await expect(binding).toHaveValue("");
   const copy = "CS 4973 (2) · completed · 1.25 credits";
-  await binding.selectOption({ label: copy });
+  const [rowID] = await binding.selectOption({ label: copy });
   const saved = page.getByText("Count a course · CS 4500 · " + copy);
   await expect(saved).toBeVisible();
   const rule = page.getByRole("listitem").filter({ has: page.getByText("CS 4500", { exact: true }) });
   await expect(rule).toContainText("CS 4973 (2)");
+  await expect.poll(() => page.evaluate(() => {
+    const profile = JSON.parse(localStorage.getItem("term-organize.user.v1")!);
+    return profile.degreePlans[0]?.substitutions[0]?.change.rowID;
+  })).toBe(rowID);
   await page.reload();
   await expect(saved).toBeVisible();
 });

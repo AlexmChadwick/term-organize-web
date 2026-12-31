@@ -246,6 +246,7 @@ for (const format of ["text", "PDF"]) {
       file = { name: "plan.pdf", mimeType: "application/pdf", buffer: Buffer.from(await pdf.save()) };
     }
     await page.goto("/degree");
+    await expect.poll(() => stored(page)).toBeTruthy();
     await page.getByLabel("Import PDF or text").setInputFiles(file);
     await expect(page.getByRole("status")).toHaveText("Imported Transfer. Skipped 2 lines.");
     await page.getByLabel("Plan name").fill("Updated");
