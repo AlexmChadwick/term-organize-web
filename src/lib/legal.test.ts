@@ -72,6 +72,7 @@ describe("privacy notice", () => {
   it("names what stays on the device and what the server receives", () => {
     expect(PRIVACY_NOTICE).toContain("stay on this device");
     expect(PRIVACY_NOTICE).toContain("Course codes from your plans are sent to this server");
+    expect(PRIVACY_NOTICE).toContain("catalog page URL, including the program path and any archived edition");
     expect(PRIVACY_NOTICE).toContain("push subscription");
   });
 

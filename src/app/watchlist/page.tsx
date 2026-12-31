@@ -51,7 +51,16 @@ export default function WatchlistPage() {
         setPushStatus("Closed-browser alerts are on.");
       }
     } else {
-      updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+      if (currentUser().preferences.backgroundRefreshEnabled) {
+        try {
+          updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+        } catch {
+          setPushStatus("");
+          setRemovalError("Could not pause watchlist sync. Check browser storage and try again. Alerts may still arrive.");
+          setPushBusy(false);
+          return;
+        }
+      }
       setPushStatus("Turning off closed-browser alerts…");
       const error = await disableClosedAlerts().catch(() => "Could not confirm removal.");
       if (error) {
@@ -118,7 +127,10 @@ export default function WatchlistPage() {
       {pushStatus ? <p role="status" className="text-sm text-muted">{pushStatus}</p> : null}
       {removalError || (subscribed && !pushBusy && !user.preferences.backgroundRefreshEnabled) ? (
         <div role="alert" className="text-sm text-warn">
-          <p>{removalError || "This browser still has a subscription."} Watchlist sync is paused.</p>
+          <p>
+            {removalError || "This browser still has a subscription."}
+            {!user.preferences.backgroundRefreshEnabled && " Watchlist sync is paused."}
+          </p>
           <Button type="button" variant="ghost" onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
         </div>
       ) : null}

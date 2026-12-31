@@ -63,13 +63,14 @@ export default function PrivacyPage() {
       </p>
       <p>
         Turn off “Also alert when this browser is closed” in{" "}
-        <Link className="underline" href="/watchlist">Seat alerts</Link> while online. Watchlist sync pauses while the server
-        removes the subscription. The browser then unsubscribes. If either step fails, choose “Retry removal”
+        <Link className="underline" href="/watchlist">Seat alerts</Link> while online. Your browser saves your choice to pause
+        watchlist sync, waits for the server to confirm removal and then unsubscribes. If any step fails, choose “Retry removal”
         before clearing browser data.
       </p>
       <p>
         Use <Link className="underline" href="/settings">Settings</Link> to export a JSON backup or choose
-        “Erase local data” to clear saved plans and watches. Clear site data in your browser to remove cached
+        “Erase local data” to clear saved plans and watches. Erasing plans leaves any push subscription in place.
+        If sync was paused, it stays paused. Clear site data in your browser to remove cached
         catalogs as well. Delete downloaded files separately.
       </p>
     </article>

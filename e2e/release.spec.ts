@@ -3,9 +3,16 @@
 import { readFile } from "node:fs/promises";
 import { gunzipSync } from "node:zlib";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { emptyPlanFilters, emptyUserData } from "../src/lib/user";
 import manifest from "../package.json";
+
+async function expectSingleDisclaimer(page: Page) {
+  await expect(page.getByRole("contentinfo")).toContainText("Term Organize is unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.");
+  // Count occurrences, including two copies rendered inside a single element.
+  expect((await page.locator("body").innerText()).match(/\bunofficial\b/gi)).toHaveLength(1);
+  await expect(page.locator('meta[content*="Term Organize is unofficial" i]')).toHaveCount(0);
+}
 
 test("privacy, license and web source are accessible from the footer", async ({ page }) => {
   await page.goto("/");
@@ -13,7 +20,6 @@ test("privacy, license and web source are accessible from the footer", async ({ 
   await expect(summary).toContainText("course codes from your plans for public catalog lookups");
   await expect(summary).toContainText("If you enable closed-browser alerts, it also stores your push subscription and watched sections");
   const footer = page.getByRole("contentinfo");
-  await expect(footer).toContainText("Term Organize is unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.");
   await expect(footer.getByRole("link", { name: "Source code" })).toHaveAttribute("href", "https://github.com/AlexmChadwick/term-organize-web");
   await footer.getByRole("link", { name: "Privacy" }).click();
   await expect(page).toHaveURL(/\/privacy$/);
@@ -30,6 +36,7 @@ test("privacy, license and web source are accessible from the footer", async ({ 
   await expect(main).toContainText(`Web version ${manifest.version}`);
   await main.getByRole("link", { name: "GNU Affero General Public License v3.0" }).click();
   await expect(main.locator("pre")).toContainText("GNU AFFERO GENERAL PUBLIC LICENSE");
+  await expectSingleDisclaimer(page);
 });
 
 for (const path of ["/", "/privacy", "/legal", "/settings"]) {
@@ -39,8 +46,7 @@ for (const path of ["/", "/privacy", "/legal", "/settings"]) {
     if (path === "/" || path === "/settings") {
       await expect(page.getByRole("contentinfo")).toContainText("courses in this snapshot");
     }
-    await expect(page.getByRole("contentinfo")).toContainText("Term Organize is unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.");
-    await expect(page.getByText(/Term Organize is unofficial\./)).toHaveCount(1);
+    await expectSingleDisclaimer(page);
     if (path === "/") await expect(page.getByText(/It cannot enroll you/)).toBeVisible();
     for (const theme of ["light", "dark"]) {
       if (theme === "dark") {

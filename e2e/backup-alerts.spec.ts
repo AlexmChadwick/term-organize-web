@@ -463,6 +463,69 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   expect(uploads).toHaveLength(count);
 });
 
+test("a failed save of the sync pause allows removal to be retried", async ({ page }) => {
+  const data = emptyUserData();
+  data.watchlist = [watch("12345")];
+  let requests = 0;
+  await page.route("**/api/push/unsubscribe", (route) => {
+    requests++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await openWithPush(page, data, "/watchlist");
+  await page.evaluate((key) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key && !JSON.parse(value).preferences.backgroundRefreshEnabled) {
+        Storage.prototype.setItem = write;
+        throw new DOMException("Storage full", "QuotaExceededError");
+      }
+      write.call(this, name, value);
+    };
+  }, storageKey);
+  const toggle = page.getByLabel("Also alert when this browser is closed");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  const error = page.getByRole("main").getByRole("alert");
+  await expect(error).toContainText("Could not pause watchlist sync");
+  await expect(error).not.toContainText("sync is paused");
+  await expect(toggle).toBeChecked();
+  expect(requests).toBe(0);
+  await error.getByRole("button", { name: "Retry removal" }).click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  expect(requests).toBe(1);
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+});
+
+test("erasing plans after a failed unsubscribe keeps sync paused through import and reload", async ({ page }) => {
+  const current = emptyUserData();
+  current.watchlist = [watch("12345")];
+  let attempts = 0;
+  await page.route("**/api/push/unsubscribe", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ endpoint: subscription.endpoint });
+    const ok = ++attempts === 2;
+    return route.fulfill({ status: ok ? 200 : 503, json: { ok } });
+  });
+  const uploads = await openWithPush(page, current, "/watchlist");
+  await expect(page.getByLabel("Also alert when this browser is closed")).toBeChecked();
+  await page.getByLabel("Also alert when this browser is closed").click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("server did not confirm removal");
+  const count = uploads.length;
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Erase local data" }).click();
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Cleared local data.");
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+  await selectBackup(page);
+  await page.getByRole("button", { name: "Use backup watchlist" }).click();
+  await expect(page.getByRole("status")).toContainText("Imported your data.");
+  await page.goto("/watchlist");
+  await expect(page.getByText(/CRN 23456/)).toBeVisible();
+  await page.getByRole("button", { name: "Retry removal" }).click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  expect(attempts).toBe(2);
+  expect(uploads).toHaveLength(count);
+});
+
 test("a completed check respects a notification opt-out during the request", async ({ page }) => {
   const data = emptyUserData();
   data.preferences.notificationsEnabled = true;
