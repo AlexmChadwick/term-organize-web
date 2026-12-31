@@ -147,47 +147,26 @@ export class ResolvedPlan {
   constructor(plan: SchedulePlan, index: CatalogIndex | null) {
     this.plan = plan;
     this.hasCatalog = index != null;
-    const bySection = new Map<string, CourseSection>();
-    if (index) {
-      for (const crn of plan.selectedCRNs) {
-        const section = index.sectionByCRN(crn);
-        if (section) bySection.set(crn, section);
-      }
-    }
+    const sectionOf = (crn: string) => index?.sectionByCRN(crn.trim());
     const claimed = new Set<string>();
     const entries: ResolvedEntry[] = [];
     for (const planCourse of plan.courses) {
       const pin = planCourse.pinnedCRN?.trim();
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const siblingPins = new Set(
-        plan.courses.flatMap((course) => {
-          const sibling = course !== planCourse ? course.pinnedCRN?.trim() : undefined;
-          return sibling && sameKey(course.key, planCourse.key) ? [sibling] : [];
-        }),
-      );
-      const selected = plan.selectedCRNs.flatMap((crn) => {
-        const section = bySection.get(crn);
-        if (!section || !sameKey({ subject: section.subject, number: section.number }, planCourse.key)) return [];
-        if (pin) {
-          if (crn !== pin) return [];
-        } else if (siblingPins.has(crn) || claimed.has(crn)) {
-          return [];
-        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN?.trim() && sameKey(course.key, planCourse.key))) {
-          return [];
-        }
-        claimed.add(crn);
+      const course = index?.course(planCourse.key) ?? null;
+      const { crn } = scheduleSelection(planCourse, plan, sectionOf);
+      const chosenSection = crn ? all.find((section) => section.crn === crn) : undefined;
+      const siblingPins = plan.courses
+        .filter((other) => other !== planCourse && sameKey(other.key, planCourse.key))
+        .map((other) => other.pinnedCRN?.trim());
+      // A manual pin stays selected even if the generated week omits it.
+      const selected = (pin ? [pin] : plan.selectedCRNs).flatMap((id) => {
+        const section = sectionOf(id);
+        if (!section || !sameKey(section, planCourse.key) || claimed.has(section.crn)) return [];
+        if (!pin && siblingPins.some((sibling) => !sibling || sibling === section.crn)) return [];
+        claimed.add(section.crn);
         return [section];
       });
-      if (pin && !claimed.has(pin)) {
-        const section = bySection.get(pin);
-        if (section) {
-          claimed.add(pin);
-          selected.push(section);
-        }
-      }
-      const course = index?.course(planCourse.key) ?? null;
-      const { crn } = scheduleSelection(planCourse, plan, (id) => index?.sectionByCRN(id));
-      const chosenSection = crn ? all.find((section) => section.crn === crn) : undefined;
       const catalogAvailable = index != null;
       entries.push({
         planCourse,
@@ -206,9 +185,9 @@ export class ResolvedPlan {
       });
     }
     this.entries = entries;
-    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn));
-    this.unlistedCRNs = unclaimed.filter((crn) => !bySection.has(crn));
-    this.orphanedCRNs = unclaimed.filter((crn) => bySection.has(crn));
+    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn.trim()));
+    this.unlistedCRNs = unclaimed.filter((crn) => !sectionOf(crn));
+    this.orphanedCRNs = unclaimed.filter((crn) => sectionOf(crn));
     const sections = entries.flatMap((entry) => entry.selected);
     this.selectedSections = sections;
     this.conflicts = conflictsAmong(sections);
