@@ -9,6 +9,8 @@ import type { WatchAlert } from "./watchlist";
 import type { WatchItem } from "./user";
 import { isWatchItem } from "./watch-validation";
 
+export const foregroundClaimMs = 30_000;
+
 export interface PushSubscriptionKeys {
   p256dh: string;
   auth: string;

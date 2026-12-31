@@ -27,6 +27,7 @@ import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins"
 import {
   disableClosedAlerts, nextRevision, pendingRemoval, readPushState, removalKey, retryUntilConfirmed, syncClosedAlerts,
 } from "@/lib/push-client";
+import { foregroundClaimMs } from "@/lib/push-logic";
 import { compareCurrentWatches, fetchWatchlist, sameWatchBaseline } from "@/lib/watch-refresh";
 import { newWatchItem, withWatchCheck } from "@/lib/watchlist";
 import { deliverOpenings, type ForegroundAlert } from "./watch-foreground";
@@ -453,7 +454,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [watchCheckStatus, setWatchCheckStatus] = useState("");
   const [checkingWatches, setCheckingWatches] = useState(false);
-  const [retryCheck, setRetryCheck] = useState(false);
+  const [retryCheck, setRetryCheck] = useState<"server" | "delivery" | null>(null);
   const pendingCheck = useRef<Promise<boolean> | null>(null);
   const refreshWatchlist = useCallback(() => {
     if (pendingCheck.current) return pendingCheck.current;
@@ -461,7 +462,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const check = async () => {
       const defer = () => {
         setWatchCheckStatus("Could not confirm seat checks with the server. This tab will retry automatically.");
-        setRetryCheck(true);
+        setRetryCheck("server");
         return false;
       };
       const push = start.length && (preferences.backgroundRefreshEnabled || pendingRemoval()) ? await readPushState() : null;
@@ -509,6 +510,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // Another tab can save our accepted snapshot before our response arrives.
       // Ownership follows the token and confirmed creation, independently of who wrote storage.
       const current = new Map(loadUserData().watchlist.map(item => [watchId(item), item]));
+      // Another tab may own the claim, or our winning response may have been lost.
+      const awaitingDelivery = submitted.some(item => {
+        const id = watchId(item);
+        const check = confirmed.get(id);
+        return check?.pendingDelivery && !check.missing && !saved?.tokens?.[id] && sameWatchBaseline(current.get(id), check);
+      });
       const openings: ForegroundAlert[] = [];
       for (const alert of outcome.alerts) {
         const id = watchId(alert);
@@ -521,6 +528,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const announce = (count: number) => {
         const messages = [];
         if (count) messages.push(`${count} seat alert${count === 1 ? "" : "s"}.`);
+        if (awaitingDelivery) messages.push("Seat alert delivery is pending. This tab will check again automatically.");
         if (failedTerms.length) messages.push(`Could not check ${failedTerms.join(", ")}. Try again later.`);
         const message = messages.join(" ") || "Checked. No new openings.";
         if (!count || document.hidden || !document.querySelector("[data-watch-status]")) {
@@ -538,7 +546,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } else {
         announce(0);
       }
-      setRetryCheck(false);
+      setRetryCheck(awaitingDelivery ? "delivery" : null);
       return true;
     };
     setCheckingWatches(true);
@@ -550,8 +558,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [setUser]);
 
   useEffect(() => {
-    if (retryCheck && user.watchlist.length) return retryUntilConfirmed(refreshWatchlist, false);
+    if (retryCheck === "server" && user.watchlist.length) return retryUntilConfirmed(refreshWatchlist, false);
   }, [retryCheck, user.watchlist.length, refreshWatchlist]);
+
+  useEffect(() => {
+    if (retryCheck !== "delivery" || checkingWatches || !user.watchlist.length) return;
+    const id = window.setTimeout(() => void refreshWatchlist(), foregroundClaimMs);
+    return () => window.clearTimeout(id);
+  }, [retryCheck, checkingWatches, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;

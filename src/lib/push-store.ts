@@ -11,7 +11,7 @@ import { isDeepStrictEqual } from "node:util";
 import { watchId, type WatchItem } from "./user";
 import { watchOpening, withWatchCheck } from "./watchlist";
 import path from "node:path";
-import { isPushRevision, isReceipt, normalizeSubscription, type DeliveryReceipt, type PushSubscriptionRecord } from "./push-logic";
+import { foregroundClaimMs, isPushRevision, isReceipt, normalizeSubscription, type DeliveryReceipt, type PushSubscriptionRecord } from "./push-logic";
 
 interface PushStore {
   subscriptions: PushSubscriptionRecord[];
@@ -177,7 +177,7 @@ export async function reconcilePushChecks(subscription: PushSubscriptionRecord, 
         if (pendingDelivery && !check.missing) {
           const token = randomUUID();
           tokens[id] = token;
-          (record.foregroundClaims ??= {})[id] = { token, expiresAt: Date.now() + 30_000 };
+          (record.foregroundClaims ??= {})[id] = { token, expiresAt: Date.now() + foregroundClaimMs };
         }
         return { ...withWatchCheck(item, check), pendingDelivery, lastNotifiedAt: item.lastNotifiedAt,
           checkVersion: item.checkVersion! + 1 };

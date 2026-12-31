@@ -98,7 +98,11 @@ export default function SettingsPage() {
                 if (!file) return;
                 try {
                   const parsed = mergeUserData(JSON.parse(await file.text()));
-                  replaceUser(parsed);
+                  // The push subscription belongs to this browser, even when the backup came from another one.
+                  updateUser(prev => ({
+                    ...parsed,
+                    preferences: { ...parsed.preferences, backgroundRefreshEnabled: prev.preferences.backgroundRefreshEnabled },
+                  }));
                   setNotice("Imported your data.");
                 } catch {
                   setNotice("That file is not a Term Organize export.");

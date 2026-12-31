@@ -416,6 +416,35 @@ async function installPushBrowser(page: import("@playwright/test").Page, options
   }, { watch, options });
 }
 
+test("importing a backup with closed alerts off still syncs removals for this browser", async ({ page }) => {
+  await installPushBrowser(page);
+  let revision = 1;
+  let watchlist = [{ ...watch, checkGeneration: 1, checkVersion: 1 }];
+  await page.route("**/api/push/check", route =>
+    route.fulfill({ json: { revision, watchlist, accepted: [] } }));
+  await page.route("**/api/push/subscribe", route => {
+    const edit = route.request().postDataJSON();
+    revision = edit.revision;
+    watchlist = edit.watchlist.map((item: typeof watch) => ({ ...item, checkGeneration: 1, checkVersion: 1 }));
+    return route.fulfill({ json: { ok: true, watchlist } });
+  });
+  await page.goto("/settings");
+  await expect(page.getByRole("spinbutton", { name: "Minutes between seat checks" })).toHaveValue("1");
+  await page.getByLabel("Import JSON").setInputFiles({
+    name: "backup.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({
+      preferences: { selectedTermCode: watch.termCode, autoRefreshSeats: false, backgroundRefreshEnabled: false },
+      watchlist: [watch],
+    })),
+  });
+  await expect(page.getByText("Imported your data.")).toBeVisible();
+  await page.goto("/watchlist");
+  await expect(page.getByRole("checkbox", { name: "Also alert when this browser is closed" })).toBeChecked();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect.poll(() => watchlist).toEqual([]);
+  await expect(page.getByText(/Removed sections may still send alerts/)).toHaveCount(0);
+});
+
 for (const retry of ["online", "timer", "reload"]) {
   test(`last watch removal survives a failed sync and recovers on ${retry}`, async ({ page }) => {
     await page.clock.install();
@@ -493,6 +522,47 @@ for (const failure of ["read", "commit"]) {
 
 const claimId = "202730|12345";
 const claimToken = "12345678-1234-4567-8901-123456789012";
+
+test("a lost commit response leaves delivery pending until the claim expires", async ({ page }) => {
+  await page.clock.install();
+  await installPushBrowser(page);
+  const initial = { ...watch, checkGeneration: 1, checkVersion: 1 };
+  const reserved = { ...initial, checkVersion: 2, lastSeatsRemaining: 1, pendingDelivery: "seats" };
+  let submissions = 0;
+  const receipts: unknown[] = [];
+  await page.route("**/api/push/check", route => {
+    const { checks, receipts: delivered } = route.request().postDataJSON();
+    const reply = (item: unknown, accepted: string[] = [], tokens?: Record<string, string>) =>
+      route.fulfill({ json: { revision: 1, watchlist: [item], accepted, tokens } });
+    if (delivered) {
+      receipts.push(...delivered);
+      return reply({ ...reserved, checkVersion: 4, lastNotifiedAt: 4, pendingDelivery: undefined }, [claimId]);
+    }
+    if (!checks) return reply(submissions ? reserved : initial);
+    if (++submissions === 1) return route.abort("timedout");
+    expect(checks[0]).toMatchObject({ checkVersion: 2, pendingDelivery: "seats" });
+    if (submissions === 2) return reply(reserved);
+    return reply({ ...reserved, checkVersion: 3 }, [claimId], { [claimId]: claimToken });
+  });
+  await page.route("**/api/banner/watch", route => route.fulfill({ json: { sections: [section] } }));
+  await page.goto("/watchlist");
+  await expect(page.getByRole("checkbox", { name: "Also alert when this browser is closed" })).toBeChecked();
+  await page.getByRole("button", { name: "Check now" }).click();
+  const status = page.getByRole("status");
+  await expect(status).toContainText("Could not confirm seat checks");
+  await page.clock.fastForward(3_000);
+  await expect(page.getByText("1 of 20 open")).toBeVisible();
+  await expect(status).toContainText("Seat alert delivery is pending");
+  await page.clock.fastForward(24_000);
+  expect(submissions).toBe(2);
+  expect(await page.evaluate(() => sessionStorage.getItem("displays"))).toBeNull();
+  await page.clock.fastForward(7_000);
+  await expect(status).toHaveText("1 seat alert.");
+  await expect.poll(() => receipts).toEqual([{ id: claimId, token: claimToken, delivered: true }]);
+  await page.clock.fastForward(120_000);
+  expect(submissions).toBe(3);
+  expect(await page.evaluate(() => sessionStorage.getItem("displays"))).toBe("1");
+});
 
 for (const visible of [false, true]) {
   test(`a timer with a rejecting worker ${visible ? "confirms visible in-app delivery" : "releases the failed push away from the watchlist"}`, async ({ page }) => {
@@ -582,7 +652,7 @@ for (const remove of [false, true]) {
     }
     for (const tab of [page, other]) await tab.getByRole("button", { name: "Check now" }).click();
     await expect(other.getByText("1 of 20 open")).toBeVisible();
-    await expect(other.getByRole("status")).toHaveText("Checked. No new openings.");
+    await expect(other.getByRole("status")).toContainText("Seat alert delivery is pending");
     if (remove) {
       await other.getByRole("button", { name: "Remove", exact: true }).click();
       await expect.poll(() => removed).toBe(true);
