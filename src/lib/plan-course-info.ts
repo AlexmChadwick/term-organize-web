@@ -48,7 +48,7 @@ export type CatalogCourseState = "unknown" | "loading" | "found" | "notFound" | 
 interface CourseAnswer {
   kind: "found" | "notFound" | "failed";
   info?: CatalogEntry;
-  evidence?: PrerequisiteEvidence | null;
+  evidence?: { at: number; value: PrerequisiteEvidence | null };
 }
 
 interface AttributeAnswer {
@@ -85,12 +85,20 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
+const COURSE_TTL = 5 * 60_000;
+
 function needsCourse(id: string, now: number): boolean {
   const answer = memory.courses.get(id);
   if (!answer) return true;
   const age = now - (memory.at.get(id) ?? 0);
   if (answer.kind === "failed") return age > 60_000;
-  return age > 5 * 60_000;
+  return age > COURSE_TTL;
+}
+
+// Prerequisite-only lookups refresh course facts without renewing suggestion evidence.
+function freshEvidence(id: string, now = Date.now()) {
+  const evidence = memory.courses.get(id)?.evidence;
+  return evidence && now - evidence.at <= COURSE_TTL ? evidence : undefined;
 }
 
 export function factsSignature(request: CourseFactsRequest): string {
@@ -163,16 +171,15 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
     },
     equivalences: memory.equivalences,
     hasSuggestionAnswer(key) {
-      // A null answer rules out the course. Undefined means the lookup is incomplete.
-      return memory.courses.get(keyId(key))?.evidence !== undefined;
+      // A null value is a complete answer and still supplies a title for other courses.
+      return freshEvidence(keyId(key)) !== undefined;
     },
     evidence(key) {
-      return memory.courses.get(keyId(key))?.evidence ?? null;
+      return freshEvidence(keyId(key))?.value ?? null;
     },
     suggestionTitle(key) {
-      const answer = memory.courses.get(keyId(key));
-      // Null evidence is a complete answer. Undefined means the title may be stale.
-      return answer?.evidence === undefined ? undefined : answer.info?.title;
+      const id = keyId(key);
+      return freshEvidence(id) ? memory.courses.get(id)?.info?.title : undefined;
     },
     dismissed: dismissedSet(),
     dismiss(course, countsAs) {
@@ -229,7 +236,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
   const missing = uniquePlanKeys(request.keys).filter((key) => {
     const id = keyId(key);
     return needsCourse(id, now)
-      || (request.suggest && memory.courses.get(id)?.evidence === undefined)
+      || (request.suggest && !freshEvidence(id, now))
       || (request.attributes && !memory.attributes.has(id));
   });
   if (!missing.length) return snapshotCourseFacts();
@@ -263,8 +270,10 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
         }
         // A missing title can change every ranking. Keep successful facts, but
         // leave evidence undefined so the next suggestion lookup retries.
-        let evidence = previous?.evidence;
-        if (request.suggest) evidence = complete ? course.evidence : undefined;
+        let evidence = freshEvidence(course.id, stamp);
+        if (request.suggest) {
+          evidence = complete && course.evidence !== undefined ? { at: stamp, value: course.evidence } : undefined;
+        }
         memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
         memory.at.set(course.id, stamp);
       }

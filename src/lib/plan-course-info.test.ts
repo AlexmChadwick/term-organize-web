@@ -282,6 +282,46 @@ it.each(["batch", "course"])("excludes stale titles and retries without suggesti
   expect((await loadCourseFacts(request)).state(candidate)).toBe("notFound");
 });
 
+it("requests fresh evidence after a prerequisite-only refresh finds a current course", async () => {
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const plan = emptyPlan();
+  plan.completed = [course("SR 1000")];
+  const keys = planCourseKeys(plan);
+  const degree = { keys, attributes: true, suggest: true };
+  const prerequisites = { keys, attributes: false, suggest: false };
+  const title = "Software Development";
+  const catalogTitles = { "SR 2000": title };
+  const current = { id: "SR 1000", kind: "found", info: { title, isRetired: false } };
+  const attributes = [{ id: "SR 1000", type: "found", codes: ["EI"] }];
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({
+      courses: [{
+        id: "SR 1000", kind: "found", info: { title, isRetired: true },
+        evidence: { suggestions: [], dependents: 0 },
+      }],
+      attributes,
+    }))
+    .mockResolvedValueOnce(Response.json({ courses: [current] }))
+    .mockResolvedValueOnce(Response.json({ courses: [{ ...current, evidence: null }], attributes }));
+  vi.stubGlobal("fetch", fetch);
+
+  const initial = await loadCourseFacts(degree);
+  expect(promptsForPlan({ plan, facts: initial, listed: [], catalogTitles }).forPlanCourses).toMatchObject([
+    { course: keys[0], countsAs: { subject: "SR", number: "2000" } },
+  ]);
+  clock.mockReturnValue(start + 5 * 60_000 + 1);
+  const refreshed = await loadCourseFacts(prerequisites);
+  expect(refreshed.isRetired(keys[0])).toBe(false);
+  expect(refreshed.attribute(keys[0])?.codes).toEqual(["EI"]);
+  expect(promptsForPlan({ plan, facts: refreshed, listed: [], catalogTitles }).forPlanCourses).toEqual([]);
+  const returned = await loadCourseFacts(degree);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([degree, prerequisites, degree]);
+  expect(promptsForPlan({ plan, facts: returned, listed: [], catalogTitles }).forPlanCourses).toEqual([]);
+  await loadCourseFacts(degree);
+  expect(fetch).toHaveBeenCalledTimes(3);
+});
+
 it("deduplicates prerequisite-only keys and strips extra properties", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({}));
   vi.stubGlobal("fetch", fetch);
