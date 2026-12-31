@@ -11,15 +11,17 @@ import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, type UserData } from "@/lib/user";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const MAX_BACKUP_MIB = 16;
 
 export default function SettingsPage() {
-  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
+  const { user, currentUser, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const fileRead = useRef(0);
+  useEffect(() => () => { fileRead.current++; }, []);
   const [backup, setBackup] = useState<UserData | null>(null);
   const prefs = user.preferences;
 
@@ -34,22 +36,24 @@ export default function SettingsPage() {
   }
 
   function cancelImport() {
+    fileRead.current++;
     setBackup(null);
     setNotice("Import canceled. Your data is unchanged.");
   }
 
   function importData(data: UserData, useBackupWatches: boolean) {
-    const watchlist = useBackupWatches ? data.watchlist : user.watchlist;
+    const current = currentUser();
+    const watchlist = useBackupWatches ? data.watchlist : current.watchlist;
     // Alert permissions, polling and push enrollment belong to this browser.
     replaceUser({
       ...data,
       watchlist,
       preferences: {
         ...data.preferences,
-        autoRefreshSeats: prefs.autoRefreshSeats,
-        watchlistIntervalMinutes: prefs.watchlistIntervalMinutes,
-        notificationsEnabled: prefs.notificationsEnabled,
-        backgroundRefreshEnabled: prefs.backgroundRefreshEnabled,
+        autoRefreshSeats: current.preferences.autoRefreshSeats,
+        watchlistIntervalMinutes: current.preferences.watchlistIntervalMinutes,
+        notificationsEnabled: current.preferences.notificationsEnabled,
+        backgroundRefreshEnabled: current.preferences.backgroundRefreshEnabled,
       },
     });
     setBackup(null);
@@ -128,17 +132,22 @@ export default function SettingsPage() {
                 event.target.value = "";
                 fileInput.current?.focus();
                 if (!file) return;
+                const read = ++fileRead.current;
+                setBackup(null);
                 setNotice(null);
                 if (file.size > MAX_BACKUP_MIB * 1024 * 1024) {
                   setNotice(`Choose a JSON backup of ${MAX_BACKUP_MIB} MiB or less. Your data is unchanged.`);
                   return;
                 }
                 try {
-                  const parsed = decodeBackup(JSON.parse(await file.text()));
+                  const text = await file.text();
+                  if (read !== fileRead.current) return;
+                  const parsed = decodeBackup(JSON.parse(text));
                   if (!parsed) throw new Error("Invalid backup");
-                  if (parsed.watchlist.length || user.watchlist.length) setBackup(parsed);
+                  if (parsed.watchlist.length || currentUser().watchlist.length) setBackup(parsed);
                   else importData(parsed, false);
                 } catch {
+                  if (read !== fileRead.current) return;
                   setNotice("That file is not a valid Term Organize backup. Your data is unchanged.");
                 }
               }}
@@ -183,6 +192,7 @@ export default function SettingsPage() {
               <Button
                 type="button"
                 onClick={() => {
+                  fileRead.current++;
                   replaceUser(emptyUserData());
                   setNotice("Cleared local data.");
                   setEraseOpen(false);

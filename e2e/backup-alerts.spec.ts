@@ -509,3 +509,81 @@ test("turning off the timer discards an automatic check in progress", async ({ p
   await page.clock.runFor(100);
   expect((await stored(page)).watchlist).toEqual(data.watchlist);
 });
+
+async function deferBackup(page: Page, data: UserData) {
+  return page.getByLabel("Import JSON").evaluateHandle((element: HTMLInputElement, data) => {
+    const read = Promise.withResolvers<string>();
+    const file = new File([], "deferred.json");
+    file.text = () => read.promise;
+    const transfer = new DataTransfer();
+    transfer.items.add(file);
+    element.files = transfer.files;
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+    return async () => {
+      read.resolve(JSON.stringify(data));
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    };
+  }, data);
+}
+
+test("a delayed backup keeps the browser alert choices made during the read", async ({ page }) => {
+  const uploads = await openWithPush(page, withPlans("Original"));
+  const automatic = page.getByLabel("Refresh the watchlist");
+  await automatic.check();
+  const finish = await deferBackup(page, withPlans("Later"));
+  await automatic.uncheck();
+  await page.getByLabel("Minutes between seat checks").fill("7");
+  await finish.evaluate((resolve) => resolve());
+  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await page.reload();
+  await expect(automatic).not.toBeChecked();
+  expect((await stored(page)).preferences.watchlistIntervalMinutes).toBe(7);
+  expect((await stored(page)).plans[0].name).toBe("Later");
+  expect(uploads.at(-1)).toEqual({ ...expectedUpload([]), intervalMinutes: 7 });
+});
+
+test("a delayed first selection cannot dismiss the new watch choice or replace its plans", async ({ page }) => {
+  const uploads = await openWithPush(page, withPlans("Original"));
+  const finish = await deferBackup(page, withPlans("Discarded"));
+  const chosen = withPlans("Chosen");
+  chosen.watchlist = [watch("23456")];
+  await selectBackup(page, chosen);
+  await finish.evaluate((resolve) => resolve());
+  expect((await stored(page)).plans[0].name).toBe("Original");
+  await page.getByRole("button", { name: "Use backup watchlist" }).click();
+  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(["23456"]));
+  await page.reload();
+  expect((await stored(page)).plans[0].name).toBe("Chosen");
+  expect((await stored(page)).watchlist).toEqual(chosen.watchlist);
+  for (const body of uploads) expect([expectedUpload([]), expectedUpload(["23456"])]).toContainEqual(body);
+});
+
+test("leaving Settings cancels an unfinished file read", async ({ page }) => {
+  const uploads = await openWithPush(page, withPlans("Original"));
+  const finish = await deferBackup(page, withPlans("Discarded"));
+  await page.getByRole("link", { name: "Schedule", exact: true }).click();
+  await expect(page.getByLabel("Import JSON")).toHaveCount(0);
+  await finish.evaluate((resolve) => resolve());
+  await page.reload();
+  expect((await stored(page)).plans[0].name).toBe("Original");
+  for (const body of uploads) expect(body).toEqual(expectedUpload([]));
+});
+
+test("a watch added in another tab during a read requires a fresh choice", async ({ page }) => {
+  const uploads = await openWithPush(page, withPlans("Original"));
+  const finish = await deferBackup(page, withPlans("Incoming"));
+  const latest = await stored(page);
+  latest.watchlist = [watch("45678")];
+  await page.evaluate(({ data, key }) => {
+    localStorage.setItem(key, JSON.stringify(data));
+    window.dispatchEvent(new StorageEvent("storage", { key }));
+  }, { key: storageKey, data: latest });
+  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(["45678"]));
+  await finish.evaluate((resolve) => resolve());
+  expect((await stored(page)).plans[0].name).toBe("Original");
+  await page.getByRole("button", { name: "Keep current watchlist" }).click();
+  await page.reload();
+  expect((await stored(page)).plans[0].name).toBe("Incoming");
+  expect((await stored(page)).watchlist).toEqual(latest.watchlist);
+  for (const body of uploads.slice(1)) expect(body).toEqual(expectedUpload(["45678"]));
+});
