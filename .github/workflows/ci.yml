@@ -18,3 +18,11 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Test the standalone package in Chromium
+        if: github.event_name == 'pull_request'
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          node scripts/package-release.mjs e2e
+          npm run e2e -- --workers=2
+        env:
+          PLAYWRIGHT_SERVER_DIR: release/term-organize-web-e2e

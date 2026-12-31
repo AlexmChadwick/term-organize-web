@@ -286,6 +286,9 @@ test("closed-browser removal stays retryable after a server failure and reload",
   await expect(page.getByText("Full", { exact: true })).toBeVisible();
   await page.reload();
   await expect(retry).toBeVisible();
+  await expect(toggle).toBeChecked();
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).toHaveAccessibleDescription("Could not confirm removal. Closed-browser alerts may still be active.");
   seatsRemaining = 2;
   await check.click();
   await expect(page.getByText("2 of 20 open")).toBeVisible();
@@ -293,10 +296,60 @@ test("closed-browser removal stays retryable after a server failure and reload",
   available = true;
   await retry.click();
   await expect(toggle).not.toBeChecked();
+  await expect(toggle).not.toHaveAttribute("aria-describedby");
   await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
   await expect(retry).toHaveCount(0);
   expect(attempts).toEqual(["https://push.example/retry", "https://push.example/retry"]);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).preferences.backgroundRefreshEnabled)).toBe(false);
+});
+
+test("removal without a worker reports a lookup failure and keeps the enrollment controls", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("term-organize.push-enrollment", "confirmed");
+    Object.defineProperty(window, "PushManager", { value: {} });
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => undefined, getRegistration: async () => undefined,
+    } });
+  });
+  await page.route("**/api/push/vapid", route => route.fulfill({ json: { configured: true } }));
+  await page.goto("/watchlist");
+  const remove = page.getByRole("button", { name: "Remove subscription" });
+  await remove.click();
+  await expect(page.getByText(/Could not look up the browser subscription/)).toBeVisible();
+  await expect(remove).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retry enrollment" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Retry removal" })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("term-organize.pending-unsubscribe"))).toBeNull();
+});
+
+test("removal of a replaced endpoint leaves the new subscription enabled after reconciliation", async ({ page }) => {
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1_000);
+  await installPushBrowser(page);
+  await page.addInitScript(() => {
+    localStorage.setItem("term-organize.pending-unsubscribe", "https://push.example/old");
+  });
+  const removals: string[] = [];
+  await page.route("**/api/push/unsubscribe", route => {
+    removals.push(route.request().postDataJSON().endpoint);
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/push/check", route => {
+    expect(route.request().postDataJSON().subscription.endpoint).toBe("https://push.example/test");
+    return route.fulfill({ json: { revision: 1, watchlist: [], accepted: [] } });
+  });
+  await page.goto("/watchlist");
+  const retry = page.getByRole("button", { name: "Retry removal" });
+  await retry.click();
+  await expect(retry).toHaveCount(0);
+  const toggle = page.getByRole("checkbox", { name: "Also alert when this browser is closed" });
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toBeChecked();
+  await expect(page.getByText("Closed-browser alerts are off.")).toHaveCount(0);
+  expect(removals).toEqual(["https://push.example/old"]);
+  expect(await page.evaluate(() => localStorage.getItem("term-organize.pending-unsubscribe"))).toBeNull();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).preferences.backgroundRefreshEnabled)).toBe(true);
 });
 
 test("pending removal retries automatically outside the watchlist and stops on success", async ({ page }) => {

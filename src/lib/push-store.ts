@@ -18,7 +18,7 @@ interface PushStore {
   removed: Record<string, number>;
 }
 
-// Keep only the revision and a fingerprint after a browser unsubscribes.
+// Keep only the revision and a fingerprint after subscription removal.
 function endpointId(endpoint: string) {
   return createHash("sha256").update(endpoint).digest("hex");
 }

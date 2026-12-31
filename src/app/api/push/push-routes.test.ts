@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -93,6 +94,20 @@ it("rejects stale revisions across both routes and keeps the subscription cap", 
   expect((await unsubscribe(request({ endpoint: subscription.endpoint, revision: 5 }))).status).toBe(200);
   expect((await sync(4)).status).toBe(409);
   expect(await loadPushSubscriptions()).toEqual([]);
+});
+
+it.each([404, 410])("keeps only a fingerprint and revision after provider %i until re-enrollment", async statusCode => {
+  const enroll = (revision: number) => subscribe(request({ subscription, baseRevision: 0, revision, watchlist: [watch] }));
+  const store = () => JSON.parse(readFileSync(path.join(dir, "data/built/push-subscriptions.json"), "utf8"));
+  expect((await enroll(1)).status).toBe(200);
+  vi.mocked(refreshWatched).mockResolvedValueOnce([open]);
+  vi.mocked(webpush.sendNotification).mockRejectedValueOnce({ statusCode });
+  expect(await sendDuePushes(1_000_000)).toBe(0);
+  const fingerprint = createHash("sha256").update(subscription.endpoint).digest("hex");
+  expect(store()).toEqual({ subscriptions: [], removed: { [fingerprint]: 1 } });
+  expect((await enroll(1)).status).toBe(409);
+  expect((await enroll(2)).status).toBe(200);
+  expect(store().removed).toEqual({});
 });
 
 it("only accepts checks for a known subscription and observed watch creation", async () => {
