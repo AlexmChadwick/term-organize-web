@@ -136,7 +136,10 @@ function finishTerm(plan: DegreePlan, milestone: DegreeMilestone | null) {
   return plan.terms.findLast((t) => t.courses.length > 0);
 }
 
-function description(change: Change, reports: SemesterReport[], history: OfferingHistory, input: ReorganizationInput, changes: Change[]) {
+function description(
+  change: Change, reports: SemesterReport[], history: OfferingHistory, input: ReorganizationInput,
+  changes: Change[], unmet: keyof Requisites | undefined,
+) {
   const { row, from, to, replacement } = change;
   const name = label(row);
   const dest = semesterName(to);
@@ -150,11 +153,18 @@ function description(change: Change, reports: SemesterReport[], history: Offerin
   if (problem) return problem.text;
   const needs = requisitesFor(input, from, row);
   const destination = input.requisites.get(name)?.byTerm?.get(bannerCode(to));
-  if (needs?.prereqs) {
+  if (needs?.prereqs && unmet !== "coreqs") {
     if (destination && !destination.prereqs) return `${semesterName(from)} lists prerequisites for ${name}. ${dest} lists none.`;
-    const other = referencedCourses(needs.prereqs).find((k) => changes.some((c) => label(c.row) === keyId(k)));
-    if (other) return `${keyId(other)} moved, so ${name} moved to ${dest} to come after it.`;
-    return `${name} needs its prerequisites in an earlier semester.`;
+    const original = referencedCourses(needs.prereqs).map(keyId);
+    const moved = changes.filter((c) => !c.replacement && original.includes(label(c.row)));
+    const prereqs = requisitesFor(input, to, row)?.prereqs;
+    const required = prereqs ? referencedCourses(prereqs).map(keyId) : [];
+    const earlier = moved.find((c) => required.includes(label(c.row)) && chronological(c.to, to) < 0 && !concurrentTerms(c.to, to));
+    if (earlier) return `${label(earlier.row)} moved, so ${name} moved to ${dest} to come after it.`;
+    if (destination && moved.some((c) => !required.includes(label(c.row)))) {
+      return `${semesterName(from)} and ${dest} list different prerequisites for ${name}.`;
+    }
+    if (unmet === "prereqs") return `${name} needs its prerequisites in an earlier semester.`;
   }
   if (needs?.coreqs) {
     if (destination && !destination.coreqs) return `${semesterName(from)} lists corequisites for ${name}. ${dest} lists none.`;
@@ -191,7 +201,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   // starts; overlapping sessions such as full Summer are concurrent, not sequential.
   function missing(terms: DegreePlanTerm[], pending: string[] = []) {
     const tentative = { ...plan, completed, terms };
-    const ids: string[] = [];
+    const unmet = new Map<string, keyof Requisites>();
     for (const [index, term] of terms.entries()) {
       if (!term.courses.length) continue;
       const available = coursesBefore(tentative, index);
@@ -204,13 +214,14 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
       for (const row of term.courses) {
         if (!row.key || isCoop(row)) continue;
         const facts = requisitesFor(input, term, row);
-        if (statusOf(facts?.prereqs, available, equivalences).kind === "missing"
-          || statusOf(facts?.coreqs, concurrent, equivalences).kind === "missing") ids.push(row.id);
+        if (statusOf(facts?.prereqs, available, equivalences).kind === "missing") unmet.set(row.id, "prereqs");
+        else if (statusOf(facts?.coreqs, concurrent, equivalences).kind === "missing") unmet.set(row.id, "coreqs");
       }
     }
-    return ids;
+    return unmet;
   }
-  for (const id of missing(upcoming)) problemIDs.add(id);
+  const originalMissing = missing(upcoming);
+  for (const id of originalMissing.keys()) problemIDs.add(id);
   if (!problemIDs.size) return { kind: "unchanged" };
   const planned = active.flatMap((home) => home.courses.map((row) => ({ row, home })));
   const eligible = planned.filter(({ row }) => row.key && !isCoop(row));
@@ -278,7 +289,9 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     if (milestone && !after) return null;
     const finish = finishTerm(next, after);
     if (finish && termSortKey(finish) > limit) return null;
-    for (const change of changes) change.reason = description(change, reports, history, input, changes);
+    for (const change of changes) {
+      change.reason = description(change, reports, history, input, changes, originalMissing.get(change.row.id));
+    }
     const delayed = !!finish && !!originalFinish && chronological(finish, originalFinish) > 0;
     const late = changes.find((c) => originalFinish && chronological(c.to, originalFinish) > 0);
     let outcome = "Keeps the same finish.";
@@ -348,7 +361,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
         assigned.set(item.row.id, term);
         term.courses.push(row);
         const fits = sessionsFit(term, terms, catalogs);
-        const found = fits && !missing(terms, pending).length ? visit(index + 1, budget - cost) : null;
+        const found = fits && !missing(terms, pending).size ? visit(index + 1, budget - cost) : null;
         term.courses.pop();
         assigned.delete(item.row.id);
         if (fits === null) return { kind: "limit" };
