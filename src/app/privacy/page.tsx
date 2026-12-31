@@ -45,8 +45,8 @@ export default function PrivacyPage() {
 
       <h2 className="text-xl font-semibold">Optional alerts and removal</h2>
       <p>
-        If you enable closed-browser alerts, this server stores your push subscription, check interval and
-        the time of its last check. For the first {PUSH_WATCH_LIMIT} watched sections across all terms, it stores
+        If you enable closed-browser alerts, this server stores your push subscription, check interval,
+        last check time and a revision ID to prevent outdated updates. For the first {PUSH_WATCH_LIMIT} watched sections across all terms, it stores
         the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice.
         Watch titles, labels and browser activity times stay local. The server sends alerts through your browser’s push service.
       </p>

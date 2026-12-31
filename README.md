@@ -148,7 +148,7 @@ Opening or importing a plan can trigger catalog lookups. The browser sends cours
 
 ## Web Push seat alerts
 
-If you turn on closed-browser seat alerts, this server stores the push subscription, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts. It receives no watch titles, section labels or browser activity times.
+If you turn on closed-browser seat alerts, this server stores the push subscription, check interval, last run time and a revision ID to prevent outdated updates. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts. It receives no watch titles, section labels or browser activity times.
 
 New watches go first. Seat alerts shows which sections fall within the limit. Adding a 41st watch moves the last entry out of range. Removing a covered watch brings the next one into range on the next sync. Imported watchlists keep their order.
 
