@@ -314,6 +314,49 @@ test("an empty course lookup shows a failed catalog build and lets the user retr
   await expect(alert).toHaveCount(0);
 });
 
+test("completed live CPS restrictions appear with the first seat update despite a pending catalog list", async ({ page }) => {
+  const catalog = cpsCatalog();
+  const live = { ...catalog.sections[0]!, seatsRemaining: 3 };
+  catalog.sections[0]!.restrictions = [];
+  catalog.sections[0]!.restrictionsPending = true;
+  await mockTermSwitch(page, catalog);
+  await page.route("**/api/catalog/202710/details", (route) => route.fulfill({ status: 502, json: {} }));
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/banner/course?*", async (route) => {
+    await gate;
+    await route.fulfill({ json: { sections: [live], coursePatch: {} } });
+  });
+
+  await page.goto("/course/202710/ITC/1000");
+  const grid = page.getByRole("grid", { name: "Sections" });
+  await grid.getByText("Lecture 01").click();
+  const details = page.getByRole("complementary", { name: "Section details" });
+  await expect(details).toContainText("5 of 20 open");
+  await expect(page.getByText(CPS_NOTE)).toHaveCount(0);
+
+  // A retrying assertion alone would miss the render before applyLive updates the index.
+  const readRenders = await page.getByRole("main").evaluateHandle((main, note) => {
+    const renders: string[][] = [];
+    const observer = new MutationObserver(() => {
+      if (!main.querySelector('[role="grid"]')?.textContent?.includes("3 of 20 open")) return;
+      const regions = ["header", '[role="grid"]', '[aria-label="Section details"]'];
+      renders.push(regions.filter((selector) => !main.querySelector(selector)?.textContent?.includes(note)));
+    });
+    observer.observe(main, { childList: true, characterData: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      return renders;
+    };
+  }, CPS_NOTE);
+  release();
+  await expect(details).toContainText("3 of 20 open");
+  await expect(details).toContainText(CPS_NOTE);
+  const renders = await readRenders.evaluate((read) => read());
+  expect(renders.length).toBeGreaterThan(0);
+  for (const missingNotes of renders) expect(missingNotes).toEqual([]);
+});
+
 test("a delayed detail pass updates CPS eligibility and keeps live seats on both pages", async ({ page }) => {
   const catalog = cpsCatalog();
   const section = catalog.sections[0]!;
