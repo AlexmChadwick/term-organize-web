@@ -329,7 +329,11 @@ export function roomOverview(items: BuildingAvailability[], query: string, mostF
   );
   const rooms = buildings.flatMap((building) => roomRows(building, false, false));
   const free = buildings.flatMap((building) => building.free);
-  // Stable ties preserve the building order and then the catalog's natural room order.
-  free.sort((a, b) => minutesRemaining(b.status, b.moment.minutes) - minutesRemaining(a.status, a.moment.minutes));
+  // Keep rest-of-day openings in building order regardless of when local midnight falls.
+  free.sort((a, b) => {
+    if (a.status.until === null) return b.status.until === null ? 0 : -1;
+    if (b.status.until === null) return 1;
+    return minutesRemaining(b.status, b.moment.minutes) - minutesRemaining(a.status, a.moment.minutes);
+  });
   return { buildings, rooms, freeCount: free.length, longest: free.slice(0, 6) };
 }

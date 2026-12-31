@@ -8,7 +8,7 @@ import {
 } from "@/lib/rooms";
 import { freeSummary, hourLabel } from "@/lib/shell-support";
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 
 interface ListProps {
   overview: ReturnType<typeof roomOverview>;
@@ -109,7 +109,11 @@ export function RoomTrack({ bookings, moment }: { bookings: RoomBooking[]; momen
   );
 }
 
-export function BuildingList({ overview, mixed, inspect, freeOnly, byNumber }: ListProps & { freeOnly: boolean; byNumber: boolean }) {
+export function BuildingList({ overview, mixed, inspect, freeOnly, byNumber, warnings }: ListProps & {
+  freeOnly: boolean;
+  byNumber: boolean;
+  warnings: (local: RoomMoment) => ReactNode;
+}) {
   const { index, termCode } = useApp();
   if (freeOnly && !overview.freeCount) return <p className="state">All matching rooms are in use. Clear Free only to see their schedules.</p>;
   return (
@@ -123,9 +127,12 @@ export function BuildingList({ overview, mixed, inspect, freeOnly, byNumber }: L
         return (
           <section key={code} aria-label={name} className="card p-4">
             <header className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-semibold">{name} <span className="text-sm font-normal text-muted">
-                {code}{campus && ` · ${campus}`}{mixed && ` · ${momentLabel(rows[0].moment)}`}
-              </span></h2>
+              <div>
+                <h2 className="font-semibold">{name} <span className="text-sm font-normal text-muted">
+                  {code}{campus && ` · ${campus}`}{mixed && ` · ${momentLabel(rows[0].moment)}`}
+                </span></h2>
+                {mixed && warnings(rows[0].moment)}
+              </div>
               <span className="text-sm text-muted">{freeSummary(building.freeCount, building.roomCount)} in building</span>
             </header>
             <div className="mt-2 px-1 sm:ml-[21rem]"><TimeAxis /></div>

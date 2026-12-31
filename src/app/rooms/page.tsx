@@ -136,14 +136,25 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
   }
   const range = dates && `Most classes meet from ${dates.start} to ${dates.end}.`;
   const outsideDates = ({ date }: RoomMoment) => date && dates && (date < dates.start || date > dates.end);
-  const showRange = overview.rooms.some(({ moment }) => outsideDates(moment));
-  const outsideHours = overview.rooms.some(({ moment }) => !isWithinClassHours(moment));
+  const allOutsideDates = overview.rooms.length > 0 && overview.rooms.every(({ moment }) => outsideDates(moment));
+  const allOutsideHours = overview.rooms.length > 0 && overview.rooms.every(({ moment }) => !isWithinClassHours(moment));
   // Keep following the same room across the minute it drops out of Free only.
   const selected = roomID ? overview.rooms.find(({ room }) => room.id === roomID) : undefined;
 
   function inspect(id: string, button: HTMLButtonElement) {
     opener.current = button;
     setRoomID(id);
+  }
+
+  function warnings(local?: RoomMoment) {
+    const showRange = local ? !allOutsideDates && outsideDates(local) : allOutsideDates;
+    const outsideHours = local ? !allOutsideHours && !isWithinClassHours(local) : allOutsideHours;
+    return (
+      <>
+        {showRange && <p className="mt-1 text-sm text-warn">{range} Choose Typical week to see the regular schedule.</p>}
+        {outsideHours && <p className="mt-1 text-sm text-warn">Outside regular class hours (7 AM to 10 PM), most buildings are locked.</p>}
+      </>
+    );
   }
 
   return (
@@ -187,14 +198,14 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
               <strong role="status" className="text-xl text-ink">{freeSummary(overview.freeCount, overview.rooms.length)}</strong>
               {mixed ? "Right now · Local times by building" : when(moment)}
             </p>
-            {showRange && <p className="mt-1 text-sm text-warn">{range} Choose Typical week to see the regular schedule.</p>}
+            {warnings()}
             {!moment.date && <p className="mt-1 text-sm text-muted">A typical week excludes sessions shorter than three weeks.</p>}
-            {outsideHours && <p className="mt-1 text-sm text-warn">Outside regular class hours (7 AM to 10 PM), most buildings are locked.</p>}
           </div>
           {overview.rooms.length > 0 ? (
             <>
               <RoomHighlights overview={overview} mixed={mixed} inspect={inspect} />
-              <BuildingList overview={overview} mixed={mixed} inspect={inspect} freeOnly={freeOnly} byNumber={byNumber} />
+              <BuildingList overview={overview} mixed={mixed} inspect={inspect} freeOnly={freeOnly} byNumber={byNumber}
+                warnings={warnings} />
             </>
           ) : <p className="state text-muted">No rooms match. Try another campus or clear the building filter.</p>}
           {selected && (
