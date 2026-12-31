@@ -33,6 +33,16 @@ export function missingDetails(catalog: TermCatalog): boolean {
   return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
 }
 
+async function readBuiltCatalog(response: Response, term: string): Promise<TermCatalog> {
+  const body = (await response.json().catch(() => null)) as (TermCatalog & { error?: string }) | null;
+  // A download can break after the server has sent a successful status.
+  if (!response.ok || body?.term?.code !== term || !Number.isFinite(body.sectionsUpdatedAt)
+    || ![body.courses, body.sections, body.subjects, body.attributes, body.campuses].every(Array.isArray)) {
+    throw new Error(body?.error ?? "Couldn't download that term.");
+  }
+  return body;
+}
+
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
 
 export type ThemeChoice = "light" | "dark" | "system";
@@ -218,9 +228,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setCatalogStatus("building");
         setCatalogDetail("Downloading every section of this term from Banner…");
         const res = await fetch(`/api/catalog/${code}`, { method: "POST" });
-        const body = (await res.json().catch(() => ({}))) as TermCatalog & { error?: string };
+        const body = await readBuiltCatalog(res, code);
         if (isCancelled()) return;
-        if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
         await idbSetCatalog(code, body);
         if (isCancelled()) return;
         installCatalog(body);
@@ -286,9 +295,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshDetails: true }),
       });
-      const body = (await res.json().catch(() => ({}))) as TermCatalog & { error?: string };
+      const body = await readBuiltCatalog(res, termCode);
       if (isCancelled()) return;
-      if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
       // Keep the current load and detail fill alive until a replacement is available.
       load = ++catalogLoad.current;
       await idbSetCatalog(termCode, body);

@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { sectionsFromBanner } from "../src/lib/banner";
 
-for (const pending of ["initial load", "detail fill"]) {
-  test(`a rejected rebuild leaves the ${pending} running`, async ({ page }) => {
+for (const [failure, pending] of [
+  ["rejected", "initial load"],
+  ["rejected", "detail fill"],
+  ["truncated", "initial load"],
+] as const) {
+  test(`a ${failure} rebuild leaves the ${pending} running`, async ({ page }) => {
     const course = {
       subject: "CS", number: "3000", title: "Initial title", description: "",
       minCredits: 4, maxCredits: 4, attributes: [], postreqs: [], detailsLoaded: false,
@@ -18,6 +22,7 @@ for (const pending of ["initial load", "detail fill"]) {
     await page.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [] } }));
     await page.route(catalog, async (route) => {
       if (route.request().method() === "POST") {
+        if (failure === "truncated") return route.fulfill({ status: 200, contentType: "application/json", body: '{"term":' });
         return route.fulfill({ status: 502, json: { error: "Rebuild failed" } });
       }
       if (pending === "initial load") await release.promise;
@@ -38,10 +43,11 @@ for (const pending of ["initial load", "detail fill"]) {
     const failed = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/catalog/202730"));
     const rebuild = page.getByRole("button", { name: "Rebuild this term from Banner" });
     await rebuild.click();
-    expect((await failed).status()).toBe(502);
+    expect((await failed).status()).toBe(failure === "truncated" ? 200 : 502);
     await expect(rebuild).toBeEnabled();
     release.resolve();
 
+    await expect(page.getByText(/courses in this snapshot/)).toBeVisible();
     await page.getByRole("link", { name: "Search", exact: true }).press("Enter");
     await page.getByRole("textbox", { name: "Search" }).fill("CS 3000");
     await expect(page.getByRole("grid", { name: "Search results" })).toContainText("Updated course title");
