@@ -162,6 +162,6 @@ To stop closed-browser alerts, turn off **Also alert when this browser is closed
 
 ## License
 
-The build includes the web dependency inventory in `NOTICE.md` and the package copyright and license texts in `WEB-LICENSES.txt` in the standalone directory. Packaging checks both files against the archive.
+The build includes the web dependency inventory in `NOTICE.md` and the package copyright and license texts in `WEB-LICENSES.txt` in the standalone directory. The smoke test checks both files in the extracted archive.
 
 GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). Portions of the schedule search, Banner parsing, and requisite handling derive from [SearchNEU](https://github.com/sandboxnu/searchneu) and stay under the same license.

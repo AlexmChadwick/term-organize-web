@@ -41,7 +41,8 @@ try {
   for (let attempt = 0; ; attempt++) {
     assert.equal(server.exitCode, null, "Server stopped during startup");
     try {
-      await get("/");
+      const home = await get("/");
+      assert.match(await home.text(), /<meta name="description" content="Unofficial Northeastern course search, schedule builder and degree planner\."/);
       break;
     } catch (error) {
       if (attempt >= 60 || error.cause?.code !== "ECONNREFUSED") throw error;

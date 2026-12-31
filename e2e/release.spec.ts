@@ -11,7 +11,6 @@ async function expectSingleDisclaimer(page: Page) {
   await expect(page.getByRole("contentinfo")).toContainText("Term Organize is unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.");
   // Count occurrences, including two copies rendered inside a single element.
   expect((await page.locator("body").innerText()).match(/\bunofficial\b/gi)).toHaveLength(1);
-  await expect(page.locator('meta[content*="Term Organize is unofficial" i]')).toHaveCount(0);
 }
 
 test("privacy, license and web source are accessible from the footer", async ({ page }) => {
