@@ -4,6 +4,7 @@ import { Button, Select } from "@/components/ui";
 import { makePlan, useApp } from "@/lib/app-state";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { courseColorAt, keyId } from "@/lib/models";
+import { ensureManualPins } from "@/lib/schedule/pins";
 import {
   addDismissal,
   autofillNudge,
@@ -34,20 +35,21 @@ export function ScheduleAutofill(props: Props) {
 function PlanAutofill({ index, onEdit, courseHeading, target }: Props & { target: SchedulePlan }) {
   const { user, plan, updatePlan, updateUser } = useApp();
   const [choice, setChoice] = useState<string>();
-  const [change, setChange] = useState<{ before: SchedulePlan; after: SchedulePlan }>();
+  const [change, setChange] = useState<{ before: SchedulePlan; after: SchedulePlan; addedCount: number }>();
   const addButton = useRef<HTMLButtonElement>(null);
   const undoButton = useRef<HTMLButtonElement>(null);
+  const resolved = useMemo(() => ensureManualPins(target, (crn) => index.sectionByCRN(crn)), [target, index]);
   const suggestions = useMemo(() => autofillSuggestions({
-    plan: target, terms: [], degreePlans: user.degreePlans, schedulePlans: user.plans, index,
-  }), [target, user.degreePlans, user.plans, index]);
+    plan: resolved, terms: [], degreePlans: user.degreePlans, schedulePlans: user.plans, index,
+  }), [resolved, user.degreePlans, user.plans, index]);
 
   const dismissed = typeof user.preferences.dismissedAutofill === "string" ? user.preferences.dismissedAutofill : "";
-  const empty = !target.courses.length;
+  const empty = !resolved.courses.length;
   const source = empty ? autofillPreview(suggestions, choice) : autofillNudge(suggestions, target.id, dismissed);
-  const preview = source && prepareAutofill(target, source, index);
+  const preview = source && prepareAutofill(resolved, source, index);
   // A later course or section edit owns its rows. Undo must never roll it back.
   const undo = change && target.courses === change.after.courses && target.selectedCRNs === change.after.selectedCRNs
-    ? change.before : null;
+    ? change : null;
   if (!source && !undo) return null;
 
   function focusNextAction() {
@@ -59,14 +61,15 @@ function PlanAutofill({ index, onEdit, courseHeading, target }: Props & { target
     const after = { ...preview.next, updatedAt: Date.now() };
     if (plan) updatePlan(plan.id, () => after);
     else updateUser((prev) => ({ ...prev, plans: [...prev.plans, after] }));
-    setChange({ before: target, after });
+    setChange({ before: target, after, addedCount: preview.added.length });
     onEdit();
     requestAnimationFrame(() => undoButton.current?.focus());
   }
 
   function undoAdd() {
     if (!undo) return;
-    updatePlan(target.id, (item) => ({ ...item, courses: undo.courses, selectedCRNs: undo.selectedCRNs }));
+    const { courses, selectedCRNs, manualPinsMigrated } = undo.before;
+    updatePlan(target.id, (item) => ({ ...item, courses, selectedCRNs, manualPinsMigrated }));
     setChange(undefined);
     onEdit();
     focusNextAction();
@@ -83,7 +86,7 @@ function PlanAutofill({ index, onEdit, courseHeading, target }: Props & { target
     <>
       {undo ? (
         <div className="card flex flex-wrap items-center justify-between gap-2 p-4 text-sm">
-          <p role="status">Added {courseCountLabel(target.courses.length - undo.courses.length)}</p>
+          <p role="status">Added {courseCountLabel(undo.addedCount)}</p>
           <button ref={undoButton} type="button" className="btn ghost scroll-mt-24" onClick={undoAdd}>Undo</button>
         </div>
       ) : null}

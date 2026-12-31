@@ -431,6 +431,21 @@ describe("ScheduleSupportTests", () => {
     expect(nudge(next)).toBeUndefined();
   });
 
+  it("prefers available sections over an unpinned row in either order", () => {
+    const index = topicsIndex();
+    const degree = emptyPlan("Topics");
+    const preview = (...crns: string[]) => {
+      degree.terms = [term("fall", "fall", 2026, crns.map((crn) => ({ ...course("CS 5976"), crn })))];
+      return autofillSuggestions({ plan: plan([]), terms: [], degreePlans: [degree], schedulePlans: [], index })[0];
+    };
+    expect(preview("", "222").crns).toEqual(["222"]);
+    expect(preview("222", "").crns).toEqual(["222"]);
+    expect(preview("", "111", "111", "222").crns).toEqual(["111", "222"]);
+    const stale = preview("", "999");
+    expect(stale.crns).toEqual([null]);
+    expect(stale.unavailableSections).toEqual([{ key: parseCourseKey("CS 5976"), crn: "999" }]);
+  });
+
   it("previews and adds both legacy manual selections without migrating the source in place", () => {
     const index = topicsIndex();
     const target = plan([]);

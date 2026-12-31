@@ -392,6 +392,10 @@ export function scheduleSuggestions(options: {
         unavailableSections.push({ key, crn: pin });
       } else if (canPlacePlanCourse(offered, key, pin)) {
         offered.push({ key, pinnedCRN: pin });
+      } else if (pin) {
+        // Keep the course in its original position when a later row names a section.
+        const unpinned = offered.find((row) => !row.pinnedCRN && sameKey(row.key, key));
+        if (unpinned) unpinned.pinnedCRN = pin;
       }
     }
     return {

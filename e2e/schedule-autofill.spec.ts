@@ -20,6 +20,14 @@ function schedule(id: string, isPrimary: boolean) {
   };
 }
 
+function legacySchedule(...selectedCRNs: string[]) {
+  const first = schedule("First", true);
+  return {
+    ...first, manualPinsMigrated: undefined, selectedCRNs,
+    courses: [{ ...first.courses[0], pinnedCRN: undefined }],
+  };
+}
+
 async function openSchedule(page: Page, data: object) {
   await page.addInitScript((fixture) => {
     const key = "term-organize.user.v1";
@@ -126,12 +134,7 @@ test("copy a schedule or choose the closest semester without reusing its section
 });
 
 test("copy both manual selections from a legacy schedule before generating it", async ({ page }) => {
-  const first = schedule("First", true);
-  const legacy = {
-    ...first, manualPinsMigrated: undefined, selectedCRNs: ["31308", "31897"],
-    courses: [{ ...first.courses[0], pinnedCRN: undefined }],
-  };
-  const card = await openSchedule(page, { plans: [legacy] });
+  const card = await openSchedule(page, { plans: [legacySchedule("31308", "31897")] });
   await page.getByRole("button", { name: "New plan" }).click();
   await expect(card.getByRole("listitem")).toContainText(["CRN 31308", "CRN 31897"]);
   await card.getByRole("button", { name: "Add 2 courses" }).click();
@@ -158,10 +161,8 @@ test("add and undo a second planned section without changing the first pin", asy
 });
 
 test("preview preserves a legacy target, Add pins both sections and Undo restores the original choice", async ({ page }) => {
-  const first = schedule("First", true);
-  const courses = [{ ...first.courses[0], pinnedCRN: undefined }];
   const card = await openSchedule(page, {
-    plans: [{ ...first, courses, manualPinsMigrated: undefined }],
+    plans: [legacySchedule("31308")],
     degreePlans: [degree("Main", [row("3000", "31308"), row("3000", "31897")])],
   });
   const sections = page.getByRole("combobox", { name: "Section", exact: true });
@@ -183,10 +184,22 @@ test("preview preserves a legacy target, Add pins both sections and Undo restore
   await expect(card.getByRole("listitem")).toHaveText(["CS 3000 · CRN 31897"]);
 });
 
-test("autofill leaves a generated selection on a migrated target unpinned", async ({ page }) => {
-  const first = schedule("First", true);
+test("count only new courses when two existing manual sections shared one legacy row", async ({ page }) => {
   const card = await openSchedule(page, {
-    plans: [{ ...first, courses: [{ ...first.courses[0], pinnedCRN: undefined }] }],
+    plans: [legacySchedule("31308", "31897")],
+    degreePlans: [degree("Main", [row("3200")])],
+  });
+  await card.getByRole("button", { name: "Add 1 course" }).click();
+  await expect(page.getByText("Added 1 course", { exact: true })).toBeVisible();
+  const sections = page.getByRole("combobox", { name: "Section", exact: true });
+  await expect(sections).toHaveCount(3);
+  await expect(sections.nth(0)).toHaveValue("31308");
+  await expect(sections.nth(1)).toHaveValue("31897");
+});
+
+test("autofill leaves a generated selection on a migrated target unpinned", async ({ page }) => {
+  const card = await openSchedule(page, {
+    plans: [{ ...legacySchedule("31308"), manualPinsMigrated: true }],
     degreePlans: [degree("Main", [row("3000", "31897"), row("3200")])],
   });
   await expect(card.getByRole("listitem")).toHaveText(["CS 3200"]);
