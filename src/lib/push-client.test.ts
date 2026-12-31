@@ -5,7 +5,7 @@ import { disableClosedAlerts, enableClosedAlerts, syncClosedAlerts } from "./pus
 
 const unsubscribe = vi.fn(async () => true);
 const subscription = { endpoint: "https://example.invalid/push", toJSON: () => ({}), unsubscribe };
-const getSubscription = vi.fn(async () => subscription);
+const getSubscription = vi.fn(async (): Promise<typeof subscription | null> => subscription);
 const fetcher = vi.fn<typeof fetch>();
 
 beforeEach(() => {
@@ -58,6 +58,24 @@ it("waits for an outstanding upload and discards queued syncs before removal", a
   await Promise.all([first, queued]);
   expect(await removal).toBeNull();
   expect(fetcher.mock.calls.map(([path]) => path)).toEqual(["/api/push/subscribe", "/api/push/unsubscribe"]);
+});
+
+it("waits for server and browser removal before looking up a subscription for a later sync", async () => {
+  const started = Promise.withResolvers<void>();
+  getSubscription.mockResolvedValueOnce(subscription).mockResolvedValueOnce(null);
+  const response = Promise.withResolvers<Response>();
+  fetcher.mockImplementationOnce(() => {
+    started.resolve();
+    return response.promise;
+  });
+  const removal = disableClosedAlerts();
+  await started.promise;
+  const sync = syncClosedAlerts([], 15);
+  response.resolve(Response.json({ ok: true }));
+  expect(await removal).toBeNull();
+  await sync;
+  expect(getSubscription).toHaveBeenCalledTimes(2);
+  expect(getSubscription.mock.invocationCallOrder[1]).toBeGreaterThan(unsubscribe.mock.invocationCallOrder[0]);
 });
 
 it("does not send an outdated list when consent changes during subscription lookup", async () => {

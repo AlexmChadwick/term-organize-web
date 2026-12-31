@@ -20,3 +20,11 @@ jobs:
       - run: npm run build
       - run: npm run package:release
       - run: npm run smoke:release
+      - name: Test the production server in Chromium
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 20
+        env:
+          PLAYWRIGHT_STANDALONE: "1"
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run e2e -- --workers=2

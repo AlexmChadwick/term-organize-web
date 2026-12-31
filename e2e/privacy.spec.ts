@@ -136,6 +136,7 @@ test("schedule exports use catalog data and keep private plan labels out of file
   expect(calendar).toContain("SUMMARY:CS 3000");
   expect(calendar).not.toMatch(sensitive);
   for (const name of [
+    "/run/media/PathFixture/USB/plan.pdf", "/c/Users/PathFixture/plan.pdf", "/cygdrive/c/Users/PathFixture/x.pdf",
     "Plan (/home/PathFixture/audit.pdf)", "C:\\Users\\PathFixture\\plan.txt", "Draft: file:///Users/PathFixture/plan.txt",
   ]) {
     await page.getByLabel("Plan name").fill(name);
@@ -220,6 +221,9 @@ test("the first legacy write and JSON import keep both fall plans and report pri
           name: "Alternate", completed: [], terms: [terms[1]],
           substitutions: [{
             id: "sub", ruleID: "core", ruleTitle: "Core", note: "Check with Al.", createdAt: 1, change: { type: "waive" },
+          }, {
+            id: "petition", ruleID: "petition", ruleTitle: "Petition", note: "Petition file: approved by advisor",
+            createdAt: 2, change: { type: "waive" },
           }],
         },
       ],
@@ -246,6 +250,7 @@ test("the first legacy write and JSON import keep both fall plans and report pri
     expect(data.plans[0].name).toBe("Fall @ Oakland");
     expect(data.degreePlans.map((plan) => plan.terms)).toEqual([[terms[0]], [terms[1]]]);
     expect(data.degreePlans[1].substitutions[0].note).toBe("");
+    expect(data.degreePlans[1].substitutions[1].note).toBe("Petition file: approved by advisor");
   }
   checkPlans(first.data);
   checkPlans(exported);
@@ -318,7 +323,7 @@ test("opening Settings removes legacy identity fields before the first export", 
   }
 });
 
-test("pausing inside an email keeps the username out of search links and history", async ({ page }) => {
+test("pausing inside an email or ID keeps partial input out of search links and history", async ({ page }) => {
   const observed = observe(page);
   const navigations: string[] = [];
   page.on("framenavigated", (frame) => navigations.push(frame.url()));
@@ -331,6 +336,11 @@ test("pausing inside an email keeps the username out of search links and history
   await expect(page).toHaveURL(/\/search$/, { timeout: 1500 });
   await input.pressSequentially("@example.invalid");
   await expect(input).toHaveValue("alex1234@example.invalid");
+  await input.fill("00123");
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/\/search$/, { timeout: 1500 });
+  await input.pressSequentially("4567");
+  await expect(input).toHaveValue("001234567");
   await input.fill("CS3000");
   await expect(page).toHaveURL(/\/search\?q=CS3000$/);
   const history = async () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).searchHistory, storageKey);
@@ -340,11 +350,14 @@ test("pausing inside an email keeps the username out of search links and history
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(input).toHaveValue("alex1234");
   await expect(page).toHaveURL(/\/search$/);
-  expect([...navigations, ...observed].join("\n")).not.toMatch(/alex1234/i);
-  expect(await page.evaluate(() => JSON.stringify([window.history.state, localStorage, sessionStorage]))).not.toMatch(/alex1234/i);
+  expect([...navigations, ...observed].join("\n")).not.toMatch(/alex1234|00123/i);
+  expect(await page.evaluate(() => JSON.stringify([window.history.state, localStorage, sessionStorage]))).not.toMatch(/alex1234|00123/i);
   await page.reload();
   await expect(input).toHaveValue("");
   await expect.poll(history).toEqual(["CS 3000"]);
+  await input.fill("31308");
+  await expect(page).toHaveURL(/\/search\?q=31308$/);
+  await expect.poll(history).toEqual(["31308", "CS 3000"]);
 });
 
 test("a course stays in memory until the active catalog confirms the exact key", async ({ page }) => {

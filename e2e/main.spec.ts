@@ -92,6 +92,25 @@ async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
   });
 }
 
+test("the privacy notice describes the program URL sent for an archived edition", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(page.getByLabel("Plan name")).toBeVisible();
+  await page.getByLabel("Catalog year").selectOption("2022");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  const request = page.waitForRequest("**/api/catalog-site?*");
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  expect(new URL((await request).url()).searchParams.get("url")).toBe(
+    "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/",
+  );
+  await page.goto("/legal");
+  const notice = page.getByText("Course codes from your plans", { exact: false });
+  await expect(notice).toContainText("Choosing a program sends its catalog page URL to this server", { timeout: 5000 });
+  await expect(notice).toContainText("in memory");
+  await expect(notice).toContainText("one week");
+});
+
 test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
@@ -313,6 +332,53 @@ for (const label of ["NUID", "NU ID"]) {
     });
   }
 }
+
+test("an old ID link opens the missing page without refreshing a course", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/api/banner/course?*", (route) => {
+    requests.push(route.request().method());
+    return route.fulfill({ status: 400, json: {} });
+  });
+  await page.goto("/course/202730/NUID/1234");
+  await expect(page.getByRole("heading", { name: "That page is not in the catalog." })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+test("View Plan keeps an ID row unlinked immediately and after reload", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "orientation.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nSpring 2027 (4 Hours)\nNUID 1234 (4.0 Hours) Orientation"),
+  });
+  const checkRow = async () => {
+    await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    await expect(page.getByRole("link", { name: "NUID 1234" })).toHaveCount(0);
+    await expect(page.getByLabel("Title for Course", { exact: true })).toHaveValue("Orientation");
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+    expect(stored.degreePlans[0].terms[0].courses[0]).toMatchObject({ key: null, label: "Course" });
+  };
+  await checkRow();
+  await page.reload();
+  await checkRow();
+});
+
+test("edits show the same filtered course title as the saved plan", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nElective (4 Hours) Workshop"),
+  });
+  const title = page.getByLabel("Title for Elective");
+  await expect(title).toHaveValue("Workshop");
+  await title.fill("NUID 1234");
+  await expect(title).toHaveValue("");
+  await page.reload();
+  await expect(title).toHaveValue("");
+});
 
 test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {
   const requests: unknown[] = [];

@@ -191,7 +191,7 @@ export default function SettingsPage() {
             Erase local data
           </Button>
           <Modal open={eraseOpen} onOpenChange={setEraseOpen} title="Erase local data?">
-            <p className="text-sm text-muted">This clears schedules, degree plans, saved courses and watches from this browser. Downloaded files and any push subscription remain. To unsubscribe, turn off closed-browser alerts in Seat alerts.</p>
+            <p className="text-sm text-muted">This clears schedules, degree plans, saved courses and watched sections from this browser. It keeps your push subscription and sync setting. To stop closed-browser alerts, turn them off in Seat alerts. Exported files are unchanged.</p>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <Button variant="ghost" type="button" onClick={() => setEraseOpen(false)}>
                 Cancel

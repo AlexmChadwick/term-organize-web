@@ -8,7 +8,7 @@ Term Organize is unofficial and is not affiliated with, endorsed by, or sponsore
 
 Run these commands in Bash from the repository root. **done** records local verification on Linux with Node 24.24.0 unless stated otherwise. CI uses Node 22. **needs Alex** marks an owner decision or action. **blocked** marks work that requires an earlier step.
 
-The table covers `f3bc5309b35d400ada0f230c99425058000cada4`. Verification of any later head stays pending until a run record names that SHA and the results of blocks 1 to 6. GitHub CI runs typecheck, lint, Vitest, build, packaging and archive smoke. Playwright and Lighthouse run locally.
+The table covers `f3bc5309b35d400ada0f230c99425058000cada4`. Verification of any later head stays pending until a run record names that SHA and the results of blocks 1 to 6. GitHub CI runs typecheck, lint, Vitest, build, packaging and archive smoke. Pull request CI also runs Playwright against the standalone production build. The archive browser checks and Lighthouse measurements below ran locally.
 
 | Status | Step | How to check |
 | --- | --- | --- |

@@ -1,12 +1,12 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeBackup } from "./backup";
 import { decodeBackup as stage } from "./backup-import";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
-import { emptyUserData, mergeUserData, serializeUserData } from "./user";
+import { emptyUserData, loadUserData, mergeUserData, saveUserData, serializeUserData } from "./user";
 
 function populatedBackup() {
   const data = emptyUserData();
@@ -22,6 +22,20 @@ function populatedBackup() {
 }
 
 describe("web backups", () => {
+  it("retains catalog searches without a schedule and drops unknown subjects on save and reload", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+    try {
+      const data = emptyUserData();
+      data.searchHistory = ["CS", "smith1234", "cs 3000"];
+      saveUserData(data);
+      expect(loadUserData().searchHistory).toEqual(["CS", "cs 3000"]);
+      expect(decodeBackup(JSON.parse(serializeUserData(data)))?.searchHistory).toEqual(["CS", "cs 3000"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("round trips a complete export with or without saved plans", () => {
     for (const data of [emptyUserData(), populatedBackup()]) {
       const exported = JSON.parse(JSON.stringify(data));
@@ -134,6 +148,15 @@ describe("backup replacement", () => {
   });
 });
 
+it.each(["Petition file: approved by advisor", "File: ask the registrar"])("keeps ordinary notes containing file: (%s)", (note) => {
+  const data = populatedBackup();
+  data.degreePlans[0].substitutions = [{
+    id: "petition", ruleID: "core", ruleTitle: "Core", note, createdAt: 1, change: { type: "waive" },
+  }];
+  const restored = stage(JSON.parse(serializeUserData(data)));
+  expect(restored?.data.degreePlans[0].substitutions[0].note).toBe(note);
+});
+
 it.each([
   "Audit (/Users/PathFixture/Downloads/plan.pdf)",
   "See: C:\\Users\\PathFixture\\plan.pdf",
@@ -143,6 +166,12 @@ it.each([
   "Notes [\\\\server\\PathFixture\\plan.pdf]",
   "Saved in /root/PathFixture/plan.pdf",
   "file:///private/tmp/PathFixture/plan.pdf",
+  "file:/PathFixture/plan.pdf",
+  "file:\\PathFixture\\plan.pdf",
+  "file:C:/PathFixture/plan.pdf",
+  "/run/media/PathFixture/USB/plan.pdf",
+  "/c/Users/PathFixture/plan.pdf",
+  "/cygdrive/c/Users/PathFixture/plan.pdf",
 ])("removes local paths embedded in planner prose but preserves the catalog path (%s)", (label) => {
   const data = populatedBackup();
   const path = "undergraduate/computer-information-science/computer-science/bscs/";

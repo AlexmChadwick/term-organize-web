@@ -177,10 +177,10 @@ export function loadUserData(removed?: Set<string>): UserData {
   }
 }
 
-export function saveUserData(data: UserData): string[] {
-  const removed = new Set<string>();
-  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, serializeUserData(data, undefined, removed));
-  return [...removed];
+export function saveUserData(data: UserData, removed?: Set<string>): UserData {
+  const saved = mergeUserData(data, removed);
+  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+  return saved;
 }
 
 export function serializeUserData(data: UserData, space?: number, removed?: Set<string>): string {
@@ -244,7 +244,7 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
   base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) => storedFields(plan, stored.schedule, privacy))
     .filter((plan) => plan?.termCode && Array.isArray(plan.courses))
     .map((plan) => ({
-      ...plan, id: plan.id || newId(), name: plan.name || "My schedule",
+      ...plan, id: plan.id || newId(), name: plan.name ?? "My schedule",
       // Older local schedules predate the metadata required in a complete v1 export.
       isPrimary: plan.isPrimary ?? false,
       createdAt: plan.createdAt ?? plan.updatedAt ?? Date.now(),

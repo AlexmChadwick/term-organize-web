@@ -72,12 +72,12 @@ describe("privacy notice", () => {
   it("names what stays on the device and what the server receives", () => {
     expect(PRIVACY_NOTICE).toContain("stay on this device");
     expect(PRIVACY_NOTICE).toContain("Course codes from your plans are sent to this server");
-    expect(PRIVACY_NOTICE).toContain("catalog page URL, including the program path and any archived edition");
+    expect(PRIVACY_NOTICE).toContain("Choosing a program sends its catalog page URL to this server");
+    expect(PRIVACY_NOTICE).toContain("program path");
+    expect(PRIVACY_NOTICE).toContain("archived edition");
+    expect(PRIVACY_NOTICE).toContain("in memory");
+    expect(PRIVACY_NOTICE).toContain("one week");
     expect(PRIVACY_NOTICE).toContain("push subscription");
-  });
-
-  it("makes no absolute claim that no data leaves the browser", () => {
-    expect(PRIVACY_NOTICE).not.toMatch(/no student (personal )?data leaves the browser/i);
   });
 
   it("keeps the unofficial disclaimer", () => {

@@ -16,7 +16,7 @@ import {
   type SearchFilters,
   type TermCatalog,
 } from "./models";
-import { searchCatalog } from "./search";
+import { catalogQuery, searchCatalog } from "./search";
 
 let index: CatalogIndex;
 
@@ -33,6 +33,22 @@ function courseCode(subject: string, number: string): string {
 function top(text: string, filters: SearchFilters = emptySearchFilters()): string[] {
   return searchCatalog(index, text, filters, "relevance").results.slice(0, 5).map((result) => courseCode(result.course.subject, result.course.number));
 }
+
+it("checks the subject of a course query against the loaded catalog", () => {
+  expect(catalogQuery("cs3000", index)).toBe("cs3000");
+  expect(catalogQuery("CS-3000", index)).toBe("CS-3000");
+  expect(catalogQuery("smith1234", index)).toBe("");
+  expect(catalogQuery("smith 1234", index)).toBe("");
+});
+
+it("only shares and records five digits when they identify a section in the loaded term", () => {
+  const { crn } = index.catalog.sections[0];
+  for (const target of ["link", "history"] as const) {
+    expect.soft(catalogQuery(crn, index, target)).toBe(crn);
+    expect.soft(catalogQuery(crn, null, target)).toBe("");
+    expect.soft(catalogQuery("00123", index, target)).toBe("");
+  }
+});
 
 describe("SearchEngineTests", () => {
   it("bundledCatalogIsComplete", () => {

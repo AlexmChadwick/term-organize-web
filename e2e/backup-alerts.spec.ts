@@ -54,14 +54,19 @@ async function openWithPush(page: Page, current: UserData, path = "/settings") {
   await page.addInitScript(({ key, data, subscription }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
     // Start with an enrolled browser, independent of when the dev server installs sw.js.
+    const browserSubscription = {
+      endpoint: subscription.endpoint,
+      toJSON: () => subscription,
+      unsubscribe: async () => {
+        sessionStorage.setItem("unsubscribed", "yes");
+        return true;
+      },
+    };
     const pushManager = {
-      getSubscription: async () => sessionStorage.getItem("unsubscribed") ? null : {
-        endpoint: subscription.endpoint,
-        toJSON: () => subscription,
-        unsubscribe: async () => {
-          sessionStorage.setItem("unsubscribed", "yes");
-          return true;
-        },
+      getSubscription: async () => sessionStorage.getItem("unsubscribed") ? null : browserSubscription,
+      subscribe: async () => {
+        sessionStorage.removeItem("unsubscribed");
+        return browserSubscription;
       },
     };
     const showNotification = async (title: string) => sessionStorage.setItem("seatAlert", title);
@@ -108,10 +113,16 @@ test("only chosen watch IDs and seat state reach an existing push subscription",
     courseTitle: "From C:\\Users\\ExampleStudent\\Downloads\\title.txt",
   };
   incoming.watchlist.push(other);
+  const paths = [
+    "/run/media/ExampleStudent/USB/plan.pdf",
+    "/c/Users/ExampleStudent/plan.pdf",
+    "/cygdrive/c/Users/ExampleStudent/x.pdf",
+  ];
+  paths.forEach((courseTitle, i) => incoming.watchlist.push({ ...watch(String(23457 + i)), courseTitle }));
   await selectBackup(page, incoming);
   for (const body of uploads) expect(body).toEqual(expectedUpload(["12345"]));
   await page.getByRole("button", { name: "Use backup watchlist" }).click();
-  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(["23456", "34567"]));
+  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(incoming.watchlist.map((item) => item.crn)));
   expect(JSON.stringify(uploads)).not.toMatch(/studentID|ExampleStudent|courseTitle|sectionLabel/);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export JSON" }).click();
@@ -120,6 +131,7 @@ test("only chosen watch IDs and seat state reach an existing push subscription",
   const cleaned = [
     { ...watch("23456"), ...display },
     { ...watch("34567"), sectionLabel: "", courseTitle: "" },
+    ...incoming.watchlist.slice(2).map(({ crn }) => ({ ...watch(crn), courseTitle: "" })),
   ];
   expect(JSON.parse(json).watchlist).toEqual(cleaned);
   expect((await stored(page)).watchlist).toEqual(cleaned);
@@ -144,7 +156,7 @@ test("import keeps 41 watches locally and warns which section misses push covera
   await page.getByRole("button", { name: "Keep current watchlist" }).click();
   await expect(page.getByRole("status")).toContainText(/first 40 sections on your watchlist.*CRN 10040/);
   await page.goto("/watchlist");
-  await expect(page.getByRole("status")).toContainText("first 40 of your 41");
+  await expect(page.getByRole("status", { name: "Closed-browser alert coverage" })).toContainText("first 40 of your 41");
   await expect(page.getByRole("listitem").filter({ hasText: "Outside the closed-browser alert limit" })).toHaveCount(1);
   const row = (crn: string) => page.getByRole("listitem").filter({ hasText: `CRN ${crn}` });
   await expect(row("10040")).toContainText("Outside the closed-browser alert limit");
@@ -425,6 +437,7 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   current.watchlist = [watch("12345")];
   const requests: unknown[] = [];
   const pending = Promise.withResolvers<void>();
+  const retryPending = Promise.withResolvers<void>();
   await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true } }));
   await page.route("**/api/push/unsubscribe", async (route) => {
     requests.push(route.request().postDataJSON());
@@ -432,6 +445,7 @@ test("closed-browser alerts stay checked until the server confirms removal on re
       await pending.promise;
       return route.fulfill({ status: 503, json: { ok: false } });
     }
+    await retryPending.promise;
     return route.fulfill({ json: { ok: true } });
   });
   const uploads = await openWithPush(page, current, "/watchlist");
@@ -454,7 +468,11 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   const count = uploads.length;
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(async () => (await stored(page)).watchlist).toEqual([]);
-  await error.getByRole("button", { name: "Retry removal" }).click();
+  const retry = error.getByRole("button", { name: "Retry removal" });
+  await retry.click();
+  await expect.poll(() => requests.length).toBe(2);
+  await expect(retry).toBeDisabled();
+  retryPending.resolve();
   await expect(off).toBeVisible();
   await expect(toggle).not.toBeChecked();
   await expect(error).toHaveCount(0);
@@ -462,6 +480,19 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   expect(requests).toEqual([{ endpoint: subscription.endpoint }, { endpoint: subscription.endpoint }]);
   expect(uploads).toHaveLength(count);
 });
+
+async function failNextAlertSave(page: Page, enabled: boolean) {
+  await page.evaluate(({ key, enabled }) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key && JSON.parse(value).preferences.backgroundRefreshEnabled === enabled) {
+        Storage.prototype.setItem = write;
+        throw new DOMException("Storage full", "QuotaExceededError");
+      }
+      write.call(this, name, value);
+    };
+  }, { key: storageKey, enabled });
+}
 
 test("a failed save of the sync pause allows removal to be retried", async ({ page }) => {
   const data = emptyUserData();
@@ -472,21 +503,14 @@ test("a failed save of the sync pause allows removal to be retried", async ({ pa
     return route.fulfill({ json: { ok: true } });
   });
   await openWithPush(page, data, "/watchlist");
-  await page.evaluate((key) => {
-    const write = Storage.prototype.setItem;
-    Storage.prototype.setItem = function (name, value) {
-      if (this === localStorage && name === key && !JSON.parse(value).preferences.backgroundRefreshEnabled) {
-        Storage.prototype.setItem = write;
-        throw new DOMException("Storage full", "QuotaExceededError");
-      }
-      write.call(this, name, value);
-    };
-  }, storageKey);
+  await failNextAlertSave(page, false);
   const toggle = page.getByLabel("Also alert when this browser is closed");
   await expect(toggle).toBeChecked();
   await toggle.click();
   const error = page.getByRole("main").getByRole("alert");
-  await expect(error).toContainText("Could not pause watchlist sync");
+  await expect(error).toContainText("Could not pause watchlist sync", { timeout: 5000 });
+  await expect(toggle).toBeEnabled();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(true);
   await expect(error).not.toContainText("sync is paused");
   await expect(toggle).toBeChecked();
   expect(requests).toBe(0);
@@ -494,6 +518,32 @@ test("a failed save of the sync pause allows removal to be retried", async ({ pa
   await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
   expect(requests).toBe(1);
   expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+});
+
+test("a failed save after enrollment offers a retry and keeps removal available", async ({ page }) => {
+  const data = emptyUserData();
+  data.watchlist = [watch("12345")];
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true, publicKey: "AQID" } }));
+  await page.route("**/api/push/unsubscribe", (route) => route.fulfill({ json: { ok: true } }));
+  const uploads = await openWithPush(page, data, "/watchlist");
+  const toggle = page.getByLabel("Also alert when this browser is closed");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  await failNextAlertSave(page, true);
+  const count = uploads.length;
+  await toggle.click();
+  await expect.poll(() => uploads.length).toBeGreaterThan(count);
+  const error = page.getByRole("main").getByRole("alert");
+  await expect(error).toContainText("Could not save alert settings", { timeout: 5000 });
+  await expect(error).toContainText("Alerts may still arrive");
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toBeChecked();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+  await error.getByRole("button", { name: "Retry enabling" }).click();
+  await expect(page.getByText("Closed-browser alerts are on.")).toBeVisible();
+  await expect(error).toHaveCount(0);
+  expect((await stored(page)).preferences).toMatchObject({ backgroundRefreshEnabled: true, notificationsEnabled: true });
 });
 
 test("erasing plans after a failed unsubscribe keeps sync paused through import and reload", async ({ page }) => {
@@ -519,7 +569,9 @@ test("erasing plans after a failed unsubscribe keeps sync paused through import 
   await page.getByRole("button", { name: "Use backup watchlist" }).click();
   await expect(page.getByRole("status")).toContainText("Imported your data.");
   await page.goto("/watchlist");
+  await page.reload();
   await expect(page.getByText(/CRN 23456/)).toBeVisible();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
   await page.getByRole("button", { name: "Retry removal" }).click();
   await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
   expect(attempts).toBe(2);
@@ -540,9 +592,11 @@ test("a completed check respects a notification opt-out during the request", asy
   });
   await page.getByRole("button", { name: "Check now" }).click();
   await started.promise;
+  const status = page.getByRole("status", { name: "Seat check" });
+  await expect(status).toHaveText("Checking Banner…");
   await page.getByLabel("Browser notifications").uncheck();
   pending.resolve();
-  await expect(page.getByText("1 seat alert.", { exact: true })).toBeVisible();
+  await expect(status).toHaveText("1 seat alert.");
   expect(await page.evaluate(() => sessionStorage.getItem("seatAlert"))).toBeNull();
   expect((await stored(page)).preferences.notificationsEnabled).toBe(false);
 });

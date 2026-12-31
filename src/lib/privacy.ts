@@ -32,7 +32,8 @@ export function privateText(text: string, identities: readonly string[] = []): b
   const value = normalized(text);
   // Quotes and punctuation can start a path in pasted prose. Catalog
   // routes such as undergraduate/... and /graduate/... are public.
-  if (/(?:^|[^\p{L}\p{N}_/])(?:file:|[a-z]:[\\/]|\\\\|(?:~|\.{1,2})[\\/]|\/(?:users|home|root|private|tmp|var|workspace|mnt|volumes|media|storage)\/)/u.test(value)) return true;
+  if (/(?:^|[^\p{L}\p{N}_/])(?:file:(?:[\\/]|[a-z]:)|[a-z]:[\\/]|\\\\|(?:~|\.{1,2})[\\/])/u.test(value)) return true;
+  if (/(?:^|[^\p{L}\p{N}_/])\/(?:users|home|root|private|tmp|var|workspace|mnt|volumes|media|storage|run\/media|[a-z]\/users|cygdrive)\//u.test(value)) return true;
   return /\bstudent(?:[ _-]*name)?\s*:\s*\p{L}/u.test(value)
     || hasEmail(value)
     || hasIdentifier(value)

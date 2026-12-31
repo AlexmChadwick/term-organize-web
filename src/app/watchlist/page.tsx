@@ -16,7 +16,8 @@ export default function WatchlistPage() {
   const [subscribed, setSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState("");
-  const [removalError, setRemovalError] = useState("");
+  const [pushError, setPushError] = useState<{ message: string; retryEnable: boolean } | null>(null);
+  const syncPaused = subscribed && !user.preferences.backgroundRefreshEnabled;
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -33,45 +34,41 @@ export default function WatchlistPage() {
 
   async function changeClosedAlerts(enabled: boolean) {
     setPushBusy(true);
-    setRemovalError("");
-    if (enabled) {
-      setPushStatus("Asking this browser for push…");
+    try {
+      // Save the pause before attempting removal. A retry may already be paused.
+      if (!enabled && currentUser().preferences.backgroundRefreshEnabled) {
+        updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+      }
+      setPushStatus(enabled ? "Asking this browser for push…" : "Turning off closed-browser alerts…");
       const { watchlistIntervalMinutes, backgroundRefreshEnabled } = user.preferences;
-      const error = await enableClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
-        const current = currentUser();
-        return mounted.current && current.watchlist === user.watchlist &&
-          current.preferences.backgroundRefreshEnabled === backgroundRefreshEnabled &&
-          current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes;
-      })
-        .catch(() => "Could not enable closed-browser alerts. Try again.");
-      if (error) setPushStatus(error);
-      else {
-        setSubscribed(true);
-        updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
-        setPushStatus("Closed-browser alerts are on.");
-      }
-    } else {
-      if (currentUser().preferences.backgroundRefreshEnabled) {
-        try {
-          updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
-        } catch {
-          setPushStatus("");
-          setRemovalError("Could not pause watchlist sync. Check browser storage and try again. Alerts may still arrive.");
-          setPushBusy(false);
-          return;
-        }
-      }
-      setPushStatus("Turning off closed-browser alerts…");
-      const error = await disableClosedAlerts().catch(() => "Could not confirm removal.");
+      const error = enabled
+        ? await enableClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
+            const current = currentUser();
+            return mounted.current && current.watchlist === user.watchlist &&
+              current.preferences.backgroundRefreshEnabled === backgroundRefreshEnabled &&
+              current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes;
+          }).catch(() => "Could not enable closed-browser alerts. Try again.")
+        : await disableClosedAlerts().catch(() => "Could not confirm removal.");
       if (error) {
         setPushStatus("");
-        setRemovalError(error);
-      } else {
-        setSubscribed(false);
-        setPushStatus("Closed-browser alerts are off.");
+        setPushError({ message: error, retryEnable: enabled });
+        return;
       }
+
+      // The browser subscription exists even if saving the local preferences fails.
+      setSubscribed(enabled);
+      if (enabled) {
+        updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
+      }
+      setPushError(null);
+      setPushStatus(enabled ? "Closed-browser alerts are on." : "Closed-browser alerts are off.");
+    } catch {
+      setPushStatus("");
+      const message = enabled ? "Could not save alert settings." : "Could not pause watchlist sync.";
+      setPushError({ message: message + " Alerts may still arrive. Check browser storage and try again.", retryEnable: enabled });
+    } finally {
+      setPushBusy(false);
     }
-    setPushBusy(false);
   }
 
   const covered = new Set(user.watchlist.slice(0, PUSH_WATCH_LIMIT));
@@ -97,7 +94,7 @@ export default function WatchlistPage() {
           Check now
         </Button>
       </header>
-      {status ? <p className="text-sm text-muted">{status}</p> : null}
+      <p role="status" aria-label="Seat check" className="text-sm text-muted empty:sr-only">{status}</p>
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"
@@ -125,17 +122,16 @@ export default function WatchlistPage() {
         Also alert when this browser is closed
       </label>
       {pushStatus ? <p role="status" className="text-sm text-muted">{pushStatus}</p> : null}
-      {removalError || (subscribed && !pushBusy && !user.preferences.backgroundRefreshEnabled) ? (
+      {pushError || (syncPaused && !pushBusy) ? (
         <div role="alert" className="text-sm text-warn">
-          <p>
-            {removalError || "This browser still has a subscription."}
-            {!user.preferences.backgroundRefreshEnabled && " Watchlist sync is paused."}
-          </p>
-          <Button type="button" variant="ghost" onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
+          <p>{pushError?.message ?? "This browser still has a subscription."}{syncPaused && " Watchlist sync is paused."}</p>
+          <Button type="button" variant="ghost" disabled={pushBusy} onClick={() => void changeClosedAlerts(pushError?.retryEnable ?? false)}>
+            {pushError?.retryEnable ? "Retry enabling" : "Retry removal"}
+          </Button>
         </div>
       ) : null}
       {user.watchlist.length > PUSH_WATCH_LIMIT ? (
-        <p className="text-sm text-warn" role="status">
+        <p className="text-sm text-warn" role="status" aria-label="Closed-browser alert coverage">
           Closed-browser alerts cover only the first {PUSH_WATCH_LIMIT} of your {user.watchlist.length} watched sections across all terms.
         </p>
       ) : null}
