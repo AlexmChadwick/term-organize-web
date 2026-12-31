@@ -28,14 +28,15 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main">Skip to content</a>
       <header className="topbar">
-        <Link href="/" className="wordmark">
-          <span className="mark">T</span>
+        <Link href="/" className="wordmark" aria-label="Term Organize home">
+          <span className="mark" aria-hidden="true" />
           <span>Term Organize</span>
         </Link>
         <nav className="nav-links" aria-label="Primary">
           {LINKS.map((link) => (
-            <Link key={link.href} href={link.href} data-active={active(link.href)}>
+            <Link key={link.href} href={link.href} data-active={active(link.href)} aria-current={active(link.href) ? "page" : undefined}>
               {link.label}
             </Link>
           ))}
@@ -61,8 +62,20 @@ export function Shell({ children }: { children: ReactNode }) {
           </button>
         </div>
       </header>
-      <main className="main">{children}</main>
-      <p className="footer-note">
+      <nav className="bottom-nav" aria-label="Mobile">
+        {LINKS.slice(0, 4).map((link) => (
+          <Link key={link.href} href={link.href} data-active={active(link.href)} aria-current={active(link.href) ? "page" : undefined}>
+            <link.icon size={16} className="mx-auto mb-0.5" />
+            {link.label}
+          </Link>
+        ))}
+        <Link href="/settings" aria-current={active("/settings") ? "page" : undefined} data-active={active("/settings") || active("/watchlist") || active("/professors")}>
+          <Settings size={16} className="mx-auto mb-0.5" />
+          More
+        </Link>
+      </nav>
+      <main id="main" tabIndex={-1} className="main">{children}</main>
+      <footer className="footer-note">
         {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
         {index ? ` · ${index.courses.length.toLocaleString()} courses in this snapshot` : ""}.{" "}
         <Link href="/legal" className="underline">
@@ -72,19 +85,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <a className="underline" href={SOURCE_URL}>
           Source code
         </a>
-      </p>
-      <nav className="bottom-nav" aria-label="Mobile">
-        {LINKS.slice(0, 4).map((link) => (
-          <Link key={link.href} href={link.href} data-active={active(link.href)}>
-            <link.icon size={16} className="mx-auto mb-0.5" />
-            {link.label}
-          </Link>
-        ))}
-        <Link href="/settings" data-active={active("/settings") || active("/watchlist") || active("/professors")}>
-          <Settings size={16} className="mx-auto mb-0.5" />
-          More
-        </Link>
-      </nav>
+      </footer>
     </div>
   );
 }

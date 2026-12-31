@@ -20,10 +20,10 @@ export function CreditStepper({
 }) {
   const caption = creditsCaption(credits, low, high);
   return (
-    <label className="inline-flex items-center gap-2 text-sm text-muted">
+    <label className="inline-flex max-w-full flex-wrap items-center gap-2 text-sm text-muted">
       <span>{caption}</span>
       <input
-        className="field w-20 py-1"
+        className="field max-w-20 py-1"
         type="number"
         inputMode="numeric"
         min={Math.ceil(low)}

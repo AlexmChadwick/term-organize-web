@@ -14,7 +14,7 @@ test("View Plan preserves fractional planned hours after loading the catalog and
   await page.reload();
   await expect(warning).toBeVisible();
   await expect(total).toBeVisible();
-  const credits = page.getByRole("spinbutton", { name: "Credits: 1.5 (1 to 4) for ARTD 3000" });
+  const credits = page.getByRole("spinbutton", { name: "Credits: 1.5 (1 to 4) for ARTD 3000, Spring 2027", exact: true });
   await expect(credits).toHaveAccessibleDescription(/Kept 1\.5 imported credits.*1 to 4/);
   await credits.fill("3");
   await expect(warning).toHaveCount(0);
@@ -34,23 +34,23 @@ test("repeated fixed-credit fields name the copy and describe only its own warni
     ].join("\n")),
   });
   const field = (name: string) => page.getByRole("textbox", { name, exact: true });
-  await expect(field("Title for CS 3000")).toHaveValue("First title");
-  await expect(field("Title for CS 3000 (2)")).toHaveValue("Second title");
-  const first = field("Credits for CS 3000");
-  const second = field("Credits for CS 3000 (2)");
+  await expect(field("Title for CS 3000, Spring 2027")).toHaveValue("First title");
+  await expect(field("Title for CS 3000 (2), Spring 2027")).toHaveValue("Second title");
+  const first = field("Credits for CS 3000, Spring 2027");
+  const second = field("Credits for CS 3000 (2), Spring 2027");
   await expect(first).toHaveAccessibleDescription("Kept 2 imported credits. The catalog lists 4 credits. Review this row.");
   await expect(second).toHaveAccessibleDescription("Kept 3 imported credits. The catalog lists 4 credits. Review this row.");
   await second.fill("4");
   await expect(second).toHaveAccessibleDescription("");
   await expect(first).toHaveAccessibleDescription(/Kept 2 imported credits/);
 
-  await expect(field("Title for Elective")).toHaveValue("Studio");
-  await expect(field("Title for Elective (2)")).toHaveValue("Seminar");
-  await expect(field("Title for Elective (3)")).toHaveValue("Workshop");
-  await field("Credits for Elective (2)").fill("3");
-  await expect(field("Credits for Elective")).toHaveValue("4");
-  await expect(field("Credits for Elective (2)")).toHaveValue("3");
-  await expect(field("Credits for Elective (3)")).toHaveValue("4");
+  await expect(field("Title for Elective, completed")).toHaveValue("Studio");
+  await expect(field("Title for Elective (2), Spring 2027")).toHaveValue("Seminar");
+  await expect(field("Title for Elective (3), Spring 2027")).toHaveValue("Workshop");
+  await field("Credits for Elective (2), Spring 2027").fill("3");
+  await expect(field("Credits for Elective, completed")).toHaveValue("4");
+  await expect(field("Credits for Elective (2), Spring 2027")).toHaveValue("3");
+  await expect(field("Credits for Elective (3), Spring 2027")).toHaveValue("4");
 });
 
 test("variable-credit rows keep a chosen value in light and dark", async ({ page }, testInfo) => {

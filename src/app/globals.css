@@ -26,7 +26,7 @@
   --ink: #f6f1f2;
   --muted: #c9bdc0;
   --line: #342c30;
-  --accent: #f24555;
+  --accent: #fa5261;
   --accent-ink: #1a0a0c;
   --good: #8ee0b0;
   --warn: #f0c36a;
@@ -56,7 +56,7 @@
 
 * { box-sizing: border-box; }
 
-html { color-scheme: light; scroll-padding-bottom: 96px; }
+html { color-scheme: light; scroll-padding-block: 6rem calc(6rem + env(safe-area-inset-bottom)); }
 html.dark { color-scheme: dark; }
 html, body { min-height: 100%; }
 
@@ -75,6 +75,17 @@ button, input, select, textarea { font: inherit; color: inherit; }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent); }
 
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; overflow-x: clip; }
+
+.skip-link {
+  position: fixed;
+  z-index: 50;
+  top: 8px;
+  left: 8px;
+  padding: 10px;
+  background: var(--surface);
+  transform: translateY(-150%);
+}
+.skip-link:focus { transform: none; }
 
 .topbar {
   position: sticky;
@@ -101,7 +112,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 .topbar-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.term-select { width: auto; max-width: 210px; }
+.topbar .term-select { width: auto; max-width: 210px; border-color: var(--muted); }
 
 .mark {
   width: 28px;
@@ -114,6 +125,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-size: 13px;
   font-weight: 750;
 }
+.mark::before { content: "T"; }
 
 .main {
   width: min(1120px, calc(100% - 32px));
@@ -121,6 +133,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   padding: 28px 0 48px;
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .main .grid > * { min-width: 0; }
 
@@ -147,7 +160,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--accent-ink);
 }
 
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn:disabled, .btn[aria-disabled="true"],
+.btn.ghost:disabled, .btn.ghost[aria-disabled="true"],
+.btn.soft:disabled, .btn.soft[aria-disabled="true"] {
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px dashed var(--muted);
+  cursor: not-allowed;
+}
 
 .btn.ghost {
   background: transparent;
@@ -208,6 +228,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .nav-links a[data-active="true"], .nav-links a:hover { background: var(--surface); color: var(--ink); }
 
+.more-pages { display: none; }
 .bottom-nav {
   display: none;
   position: fixed;
@@ -273,9 +294,9 @@ body:has(.modal-overlay) .bottom-nav { visibility: hidden; }
   font-size: 11px;
   line-height: 1.25;
   border: 1px solid transparent;
-  color: var(--block-ink-light, var(--block-ink));
+  color: var(--block-ink-light);
 }
-.dark .week-block { color: var(--block-ink-dark, var(--block-stroke)); }
+.dark .week-block { color: var(--block-ink-dark); }
 .hour-label { font-size: 10px; color: var(--muted); text-align: right; padding-right: 4px; }
 
 .table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -313,7 +334,8 @@ a.url { overflow-wrap: normal; word-break: normal; }
 @media (max-width: 1100px) {
   .nav-links { display: none; }
   .bottom-nav { display: flex; }
-  .app-shell { padding-bottom: 72px; }
+  .more-pages { display: flex; flex-wrap: wrap; }
+  .app-shell { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
   .main { padding-bottom: 8px; }
   .footer-note { margin-bottom: 8px; }
 }
@@ -323,18 +345,27 @@ a.url { overflow-wrap: normal; word-break: normal; }
   .footer-note { width: min(1120px, calc(100% - 24px)); }
   .topbar { padding: 10px 12px; gap: 10px; }
   .wordmark { font-size: 15px; gap: 8px; }
-  .term-select { max-width: 36vw; }
+  .topbar .term-select { max-width: 36vw; }
   .week { min-width: 680px; grid-template-columns: 36px repeat(var(--days, 5), minmax(72px, 1fr)); }
 }
 
-.main :is(.field, .select) { border-color: var(--muted); }
-.main .field::placeholder { color: var(--muted); opacity: 1; }
-.main :focus-visible {
+@media (max-width: 360px) {
+  .wordmark span:last-child { display: none; }
+  .topbar .term-select { max-width: 58vw; }
+}
+
+.main :is(.field, .select, .area) { border-color: var(--muted); }
+.main :is(.field, .area)::placeholder { color: var(--muted); opacity: 1; }
+/* The native time picker can hold focus inside its input. */
+.app-shell :focus-visible,
+.app-shell input[type="time"]:focus-within,
+[role="dialog"] :focus-visible,
+.btn:has(> input[type="file"]:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-  scroll-margin-block: 6rem;
 }
-.main tr:focus-visible { outline-offset: -3px; }
+.main tr:focus-visible, .main .week-block:focus-visible { outline-offset: -3px; }
+.main .week-block:focus-visible { outline-color: currentColor; z-index: 1; }
 .main [role="row"][aria-selected="true"] {
   border-color: var(--accent);
   box-shadow: inset 4px 0 var(--accent);

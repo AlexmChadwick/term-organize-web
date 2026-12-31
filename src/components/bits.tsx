@@ -2,6 +2,7 @@
 
 import type { CourseKey, CourseSection, DaySet, Requisite } from "@/lib/models";
 import {
+  DAY_FULL,
   DAY_SHORT,
   courseColorAt,
   creditsLabel,
@@ -142,34 +143,31 @@ export function WeekCalendar({
                 const color = block.paint ?? courseColorAt(block.colorIndex);
                 const width = 100 / (block.columns || 1);
                 const left = (block.column || 0) * width;
+                const style = {
+                  top: `${top}%`,
+                  height: `${height}%`,
+                  left: `calc(${left}% + 2px)`,
+                  right: "auto",
+                  width: `calc(${width}% - 4px)`,
+                  background: color.fill,
+                  borderColor: color.stroke,
+                  "--block-ink-light": readableInk(color.text, color.fill, "#f7f1ea"),
+                  "--block-ink-dark": readableInk(color.text, color.fill, "#261f23"),
+                };
                 const body = (
-                  <div
-                    className="week-block"
-                    style={{
-                      top: `${top}%`,
-                      height: `${height}%`,
-                      left: `calc(${left}% + 2px)`,
-                      right: "auto",
-                      width: `calc(${width}% - 4px)`,
-                      background: color.fill,
-                      borderColor: color.stroke,
-                      ["--block-ink" as string]: color.text,
-                      ["--block-stroke" as string]: color.stroke,
-                      ["--block-ink-light" as string]: readableInk(color.text, color.stroke, "#f7f1ea"),
-                      ["--block-ink-dark" as string]: readableInk(color.text, color.stroke, "#261f23"),
-                    }}
-                  >
+                  <>
                     <div className="font-semibold">{block.title}</div>
                     <div>{weekRange(block.start, block.end)}</div>
                     <div>{block.detail}</div>
-                  </div>
+                  </>
                 );
                 return block.href ? (
-                  <Link key={block.id} href={block.href} className="contents">
+                  <Link key={block.id} href={block.href} className="week-block" style={style}>
+                    <span className="sr-only">{DAY_FULL[day]} </span>
                     {body}
                   </Link>
                 ) : (
-                  <div key={block.id} className="contents">
+                  <div key={block.id} className="week-block" style={style}>
                     {body}
                   </div>
                 );
@@ -266,7 +264,7 @@ function weekRange(start: number, end: number): string {
   const samePeriod = start / 60 < 12 === end / 60 < 12;
   const startLabel = timeLabel(start, !samePeriod).replace(" ", "");
   const endLabel = timeLabel(end).replace(" ", "");
-  return `${startLabel}–${endLabel}`;
+  return `${startLabel}-${endLabel}`;
 }
 
 type RGB = [number, number, number];
@@ -304,20 +302,22 @@ function contrastRatio(a: RGB, b: RGB): number {
 }
 
 /** Darken or lighten palette ink until it clears the translucent block fill. CSS variables pass through. */
-export function readableInk(text: string, stroke: string, surface: string): string {
-  if (text.startsWith("var(") || stroke.startsWith("var(")) return text;
+export function readableInk(text: string, fill: string, surface: string): string {
   const ink = hexToRgb(text);
-  const line = hexToRgb(stroke);
   const ground = hexToRgb(surface);
-  if (!ink || !line || !ground) return text;
-  const background = mixRgb(ground, line, 0.18);
-  if (contrastRatio(ink, background) >= 4.5) return text;
+  const match = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(fill);
+  if (!ink || !ground || !match) return text;
+  const tint: RGB = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const background = mixRgb(ground, tint, Number(match[4]));
+  // Leave room for browsers to round composited channels to whole bytes.
+  const minimum = 4.6;
+  if (contrastRatio(ink, background) >= minimum) return text;
   const toward: RGB = luminance(background) > 0.4 ? [28, 20, 22] : [255, 252, 248];
   let best = ink;
   for (let step = 1; step <= 10; step++) {
     const next = mixRgb(ink, toward, step / 10);
     best = next;
-    if (contrastRatio(next, background) >= 4.5) return rgbToHex(next);
+    if (contrastRatio(next, background) >= minimum) return rgbToHex(next);
   }
   return rgbToHex(best);
 }

@@ -8,10 +8,10 @@ function hoursLabel(minutes: number): string {
   return Number.isInteger(hours) ? `${hours} h` : `${hours.toFixed(1)} h`;
 }
 
-function StrengthSelect({ value, onChange }: { value: PreferenceStrength; onChange: (value: PreferenceStrength) => void }) {
+function StrengthSelect({ preference, value, onChange }: { preference: string; value: PreferenceStrength; onChange: (value: PreferenceStrength) => void }) {
   return (
     <label className="label">
-      How strict
+      How strict for {preference}
       <select className="select" value={value} onChange={(event) => onChange(event.target.value as PreferenceStrength)}>
         <option value="preferred">If possible</option>
         <option value="required">Always</option>
@@ -45,7 +45,7 @@ export function ScheduleSurveyExtras({
       </label>
       {prefs.daysOff ? (
         <div className="grid gap-1">
-          <StrengthSelect value={prefs.daysOffStrength} onChange={(daysOffStrength) => onChange({ ...prefs, daysOffStrength })} />
+          <StrengthSelect preference="days off" value={prefs.daysOffStrength} onChange={(daysOffStrength) => onChange({ ...prefs, daysOffStrength })} />
           <p className="text-sm text-muted">Always leaves out any class on a day off. If possible puts schedules with those days free first.</p>
         </div>
       ) : null}
@@ -75,7 +75,7 @@ export function ScheduleSurveyExtras({
                   onChange={(event) => onChange({ ...prefs, minimumBreakMinutes: Math.min(60, Math.max(5, Number(event.target.value) || 5)) })}
                 />
               </label>
-              <StrengthSelect value={prefs.minimumBreakStrength} onChange={(minimumBreakStrength) => onChange({ ...prefs, minimumBreakStrength })} />
+              <StrengthSelect preference="walking time" value={prefs.minimumBreakStrength} onChange={(minimumBreakStrength) => onChange({ ...prefs, minimumBreakStrength })} />
             </div>
           ) : null}
           <label className="label">
@@ -164,8 +164,8 @@ export function ScheduleSurveyExtras({
               />
             </label>
           ) : null}
-          {prefs.format !== "noPreference" ? <StrengthSelect value={prefs.formatStrength} onChange={(formatStrength) => onChange({ ...prefs, formatStrength })} /> : null}
-          {prefs.campus ? <StrengthSelect value={prefs.campusStrength} onChange={(campusStrength) => onChange({ ...prefs, campusStrength })} /> : null}
+          {prefs.format !== "noPreference" ? <StrengthSelect preference="format" value={prefs.formatStrength} onChange={(formatStrength) => onChange({ ...prefs, formatStrength })} /> : null}
+          {prefs.campus ? <StrengthSelect preference="campus" value={prefs.campusStrength} onChange={(campusStrength) => onChange({ ...prefs, campusStrength })} /> : null}
           {credits.optionalCourseCount > 0 ? (
             <>
               <h3 className="text-sm font-semibold text-muted">Credit load</h3>
