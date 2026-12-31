@@ -27,7 +27,7 @@ export function countsSeparately(a: Pick<DegreePlanCourse, "title" | "credits">,
   return first.includes("topic") || second.includes("topic");
 }
 
-/** Distinct manual CRNs count separately. Without them, the title rule stands, and the same CRN does not. */
+/** If either row has a CRN, both must have one and they must differ. Otherwise the title rule applies. */
 export function entriesCountSeparately(
   a: Pick<DegreePlanCourse, "title" | "credits" | "crn">,
   b: Pick<DegreePlanCourse, "title" | "credits" | "crn">,
@@ -195,9 +195,7 @@ export function planCourseRows(plan: DegreePlan): DegreePlanCourse[] {
   return [...plan.completed, ...plan.terms.flatMap((term) => term.courses)];
 }
 
-/**
- * Course numbers with a repeated listing. A warning keeps every credit-bearing attempt.
- */
+/** Course numbers with at least two rows that do not count separately. */
 export function duplicateKeys(plan: DegreePlan): Set<string> {
   const rows = planCourseRows(plan).filter((course): course is DegreePlanCourse & { key: CourseKey } => course.key != null);
   const warned = new Set<string>();
@@ -235,7 +233,7 @@ function duplicateCreditSuffix(copies: readonly DegreePlanCourse[], current?: De
   return " Only copies with credit can fill course requirements.";
 }
 
-/** Plan header. `count` is the number of course numbers that appear more than once. */
+/** Plan header. `count` is the size of the set returned by `duplicateKeys`. */
 export function duplicatePlanNote(count: number, copies: readonly DegreePlanCourse[] = []): string {
   const courses = count === 1 ? "course appears" : "courses appear";
   return `${count} ${courses} more than once in this plan.${duplicateCreditSuffix(copies)}`;

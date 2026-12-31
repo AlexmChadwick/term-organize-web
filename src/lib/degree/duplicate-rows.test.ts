@@ -150,7 +150,7 @@ describe("degree plan duplicate rows", () => {
     expect(resultFor(audit, electives!.id)?.used.map((use) => use.id).sort()).toEqual([first.id, second.id].sort());
   });
 
-  it("warns for the same CRN, and not for different CRNs or a topic title", () => {
+  it("requires distinct CRNs to avoid a warning when either row has a CRN", () => {
     const req = requirements();
     const sameCrn = emptyPlan("Same CRN");
     sameCrn.completed = [
@@ -160,6 +160,15 @@ describe("degree plan duplicate rows", () => {
     expect(duplicateKeys(sameCrn)).toEqual(new Set(["CS 4973"]));
     expect(runDegreeAudit(sameCrn, req).completedHours).toBe(8);
     expect(copyNames(runDegreeAudit(sameCrn, req), "CS 4973")).toEqual(["CS 4973", "CS 4973 (2)"]);
+
+    const oneCrn = emptyPlan("One CRN");
+    const logic = { ...course("CS 4973", 4, "Logic"), crn: "10001" };
+    const robotics = course("CS 4973", 4, "Robotics");
+    oneCrn.terms = [term("fall", "fall", 2026, [logic]), term("spring", "spring", 2027, [robotics])];
+    expect(duplicateKeys(oneCrn)).toEqual(new Set(["CS 4973"]));
+    expect(duplicateRowNote(oneCrn, logic)).toBe("Also planned in Spring 2027. Each copy still counts.");
+    expect(duplicateRowNote(oneCrn, robotics)).toBe("Also planned in Fall 2026. Each copy still counts.");
+    expect(runDegreeAudit(oneCrn, req).plannedHours).toBe(8);
 
     const differentCrn = emptyPlan("Different CRNs");
     const pinned = [
