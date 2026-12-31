@@ -9,7 +9,7 @@ import { courseColorAt } from "./models";
 import { emptyPreferences } from "./preferences";
 import {
   emptyPlanFilters, emptyUserData, exportUserData, importUserData, loadUserData, mergeUserData,
-  portableWatchlist, readUserStorage, saveUserData, type UserData,
+  portableWatchlist, readRecentCourseUpdate, readUserStorage, saveUserData, type UserData,
 } from "./user";
 
 const storageKey = "term-organize.user.v1";
@@ -269,6 +269,23 @@ describe("browser persistence", () => {
     const user = fixture();
     user.degreePlans[0]!.id = user.plans[0]!.id;
     expect(importUserData(JSON.stringify(user))).toEqual(user);
+  });
+
+  it("adopts only recent courses and preserves the watchlist revision", async () => {
+    const map = install();
+    const first = (await saveUserData(fixture(), readUserStorage()))!;
+    const next = { ...first.data, recents: [{ termCode, key: other, viewedAt: 2 }] };
+    const saved = (await saveUserData(next, first))!;
+    const update = readRecentCourseUpdate(first);
+    expect(update).toEqual(saved);
+    expect(update?.data.watchlist).toBe(first.data.watchlist);
+
+    for (const change of [{ plans: [] }, { extra: true }, { version: 2 }, { recents: [null] }]) {
+      map.set(storageKey, JSON.stringify({ ...JSON.parse(saved.revision!), ...change }));
+      expect(readRecentCourseUpdate(first)).toBeNull();
+    }
+    map.clear();
+    expect(readRecentCourseUpdate(first)).toBeNull();
   });
 
   it("checks the last successful revision before writing, even before a storage event arrives", async () => {

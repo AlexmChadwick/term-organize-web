@@ -361,6 +361,32 @@ function pendingWrites(page: Page) {
   }, storageKey);
 }
 
+test("opening a course in another tab keeps the original schedule editable", async ({ page, context }) => {
+  await page.goto("/schedule");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect.poll(async () => JSON.parse((await stored(page))!).plans).toMatchObject([{ name: "Plan 1" }]);
+
+  const other = await context.newPage();
+  const key = { subject: "TEST", number: "1000" };
+  const course = {
+    ...key, title: "Example", description: "", minCredits: 4, maxCredits: 4,
+    attributes: [], postreqs: [], specialTopics: false, detailsLoaded: true,
+  };
+  await other.route("**/api/catalog/202730", (route) => route.fulfill({ json: { ...catalog, courses: [course] } }));
+  await other.route("**/api/banner/course?*", (route) => route.abort());
+  await other.goto("/course/202730/TEST/1000");
+  await expect(other.getByRole("heading", { name: "Example", exact: true })).toBeVisible();
+  const recents = [{ termCode, key }];
+  await expect.poll(async () => JSON.parse((await stored(page))!).recents).toMatchObject(recents);
+  await page.getByLabel("Plan name").fill("Revised");
+  await expect.poll(async () => JSON.parse((await stored(page))!)).toMatchObject({
+    plans: [{ name: "Revised" }], recents,
+  });
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByLabel("Plan name")).toHaveValue("Revised");
+});
+
 test("rapid edits queued in one tab save against the preceding revision", async ({ page }) => {
   await page.goto("/settings");
   await expect.poll(() => stored(page)).toBeTruthy();

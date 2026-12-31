@@ -13,6 +13,7 @@ import {
   emptyUserData,
   keepOnePrimaryDegree,
   keepOnePrimaryPlan,
+  readRecentCourseUpdate,
   readUserStorage,
   newId,
   nextColorIndex,
@@ -137,10 +138,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     function onStorage(event: StorageEvent) {
       if (event.key !== USER_STORAGE_KEY && event.key !== null) return;
-      if (storage.current && !storageIsCurrent(storage.current)) {
-        storage.current = null;
-        setLastSave("changed");
+      const previous = storage.current;
+      if (!previous || storageIsCurrent(previous)) return;
+      if (!replacing.current && previous.data === userRef.current) {
+        const updated = readRecentCourseUpdate(previous);
+        if (updated) {
+          storage.current = updated;
+          userRef.current = updated.data;
+          setUser(updated.data);
+          setLastSave(updated.data);
+          return;
+        }
       }
+      storage.current = null;
+      setLastSave("changed");
     }
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);

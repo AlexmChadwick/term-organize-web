@@ -241,6 +241,18 @@ export function storageIsCurrent(snapshot: UserStorage): boolean {
   }
 }
 
+/** Adopt only a recent-course update, keeping local plan and watchlist references stable. */
+export function readRecentCourseUpdate(previous: UserStorage): UserStorage | null {
+  if (previous.protected || !previous.revision) return null;
+  const latest = readUserStorage();
+  if (latest.protected || !latest.revision) return null;
+  const data = { ...previous.data, recents: latest.data.recents };
+  // Compare the exact bytes a save would write, including any additive fields.
+  const parsed = local.data.safeParse(data);
+  if (!parsed.success || JSON.stringify(parsed.data) !== latest.revision) return null;
+  return { ...latest, data };
+}
+
 /** All tabs, including imports and erases, must check and commit under the same exclusive lock. */
 export async function saveUserData(data: UserData, previous: UserStorage, replace = false): Promise<UserStorage | null> {
   if (previous.protected && !replace) return null;
