@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { offeringHistoryFor } from "@/lib/banner-server";
 import { parseCourseKey } from "@/lib/models";
+import { catalogKey } from "@/lib/privacy";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -15,9 +16,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Expected a list of course codes." }, { status: 400 });
   }
   const courses = keys.flatMap((code) => {
-    const key = parseCourseKey(code);
+    const key = catalogKey(parseCourseKey(code));
     return key ? [key] : [];
   });
+  if (!courses.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
   try {
     const history = await offeringHistoryFor(courses);
     return NextResponse.json(history.toJSON(), { headers: { "Cache-Control": "no-store" } });

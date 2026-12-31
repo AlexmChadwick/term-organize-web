@@ -10,6 +10,7 @@
  */
 
 import { isCRN, privateText } from "./privacy";
+import bundledSubjects from "./bundled-subjects.json";
 import type { CatalogIndex } from "./catalog-index";
 import type { Course, CourseKey, CourseSection, SearchFilters, SearchSort, Subject } from "./models";
 import {
@@ -85,14 +86,16 @@ const ALIASES: Record<string, string> = {
   lab: "lab",
 };
 
+const knownSubjects = new Set(bundledSubjects);
+
 /** Only share catalog codes, CRNs and built-in shorthand. Other searches stay in memory. */
-export function catalogQuery(raw: unknown, subjects?: ReadonlyMap<string, number>): string {
+export function catalogQuery(raw: unknown, subjects: Pick<ReadonlySet<string>, "has"> = knownSubjects): string {
   if (typeof raw !== "string") return "";
   const query = raw.trim();
   if (!query || privateText(query)) return "";
   if (isCRN(query) || Object.hasOwn(ALIASES, query.toLowerCase())) return query;
-  if (/^[a-z]{2,5}[ -]?\d{3,4}[a-z]?$/i.test(query)) return query;
-  return /^[a-z]{2,5}$/i.test(query) && subjects?.has(query.toUpperCase()) ? query : "";
+  const code = query.match(/^([a-z]{2,5})(?:[ -]?\d{3,4}[a-z]?)?$/i);
+  return code && subjects.has(code[1].toUpperCase()) ? query : "";
 }
 
 export function normalizeSearch(s: string): string {

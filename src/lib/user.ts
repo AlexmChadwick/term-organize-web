@@ -178,10 +178,10 @@ export function loadUserData(removed?: Set<string>): UserData {
   }
 }
 
-export function saveUserData(data: UserData): string[] {
-  const removed = new Set<string>();
-  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, serializeUserData(data, undefined, removed));
-  return [...removed];
+export function saveUserData(data: UserData): UserData {
+  const saved = mergeUserData(data);
+  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+  return saved;
 }
 
 export function serializeUserData(data: UserData, space?: number, removed?: Set<string>): string {
@@ -259,8 +259,7 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
     const watch = decodeWatchItem(item);
     return watch ? [storedFields(watch, stored.watch, privacy)] : [];
   });
-  const subjects = new Map(base.plans.flatMap((plan) => plan.courses.map(({ key }) => [key.subject, 1] as const)));
-  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item, subjects)).filter(Boolean).slice(0, 12);
+  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item)).filter(Boolean).slice(0, 12);
   base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan, privacy);
     return decoded ? [decoded] : [];

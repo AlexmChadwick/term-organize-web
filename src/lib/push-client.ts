@@ -46,15 +46,19 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     }));
-  const write = pendingSync.then(() => stale() ? cancelled : syncSubscription(subscription, watchlist, intervalMinutes));
-  pendingSync = write.then(() => undefined, () => undefined);
-  const result = await write;
+  const result = await queueWrite(() => stale() ? cancelled : syncSubscription(subscription, watchlist, intervalMinutes));
   return stale() ? cancelled : result;
 }
 
 // Keep writes in order. A removal waits for any POST already sent and cancels queued syncs.
 let pendingSync = Promise.resolve();
 let syncRevision = 0;
+
+function queueWrite<T>(write: () => T | Promise<T>) {
+  const result = pendingSync.then(write);
+  pendingSync = result.then(() => undefined, () => undefined);
+  return result;
+}
 
 export function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, current: () => boolean = () => true): Promise<void> {
   const revision = ++syncRevision;
@@ -69,10 +73,13 @@ export function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number
   return write;
 }
 
-/** Keep the browser endpoint available for retries until the server confirms deletion. */
-export async function disableClosedAlerts(): Promise<string | null> {
+export function disableClosedAlerts(): Promise<string | null> {
   syncRevision++;
-  await pendingSync;
+  return queueWrite(removeSubscription);
+}
+
+/** Keep the browser endpoint available for retries until the server confirms deletion. */
+async function removeSubscription(): Promise<string | null> {
   const subscription = await currentSubscription().catch(() => null);
   if (!subscription?.endpoint) return "Could not read the browser subscription to confirm removal.";
   const response = await fetch("/api/push/unsubscribe", {

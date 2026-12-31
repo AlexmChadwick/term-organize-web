@@ -101,9 +101,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
     if (next === userRef.current) return;
-    if (readyRef.current) saveUserData(next);
-    userRef.current = next;
-    setUserState(next);
+    const saved = readyRef.current ? saveUserData(next) : mergeUserData(next);
+    // Preserve unchanged watches across edits so a pending check can recognize them.
+    // Imports and newly added sections always use the filtered copies.
+    if (typeof updater === "function") {
+      const previous = userRef.current.watchlist;
+      if (next.watchlist === previous) {
+        saved.watchlist = previous;
+      } else if (next.watchlist.length === saved.watchlist.length) {
+        const existing = new Set(previous);
+        saved.watchlist = saved.watchlist.map((watch, i) => existing.has(next.watchlist[i]) ? next.watchlist[i] : watch);
+      }
+    }
+    userRef.current = saved;
+    setUserState(saved);
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const termCode = initialTermCode(user.preferences.selectedTermCode);
@@ -149,7 +160,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const replaceUser = useCallback((next: UserData) => {
     freeTextSearch.current = "";
-    setUser(mergeUserData(next));
+    setUser(next);
   }, []);
 
   const setTheme = useCallback((next: ThemeChoice) => {
@@ -340,7 +351,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const updates = new Map(checked.map((item, i) => [item, outcome.items[i]]));
       const watchlist = current.map((item) => updates.get(item) ?? item);
       setUser((prev) => ({ ...prev, watchlist }));
-      const changed = () => signal.aborted || !readyRef.current || userRef.current.watchlist !== watchlist;
+      const savedWatches = userRef.current.watchlist;
+      const changed = () => signal.aborted || !readyRef.current || userRef.current.watchlist !== savedWatches;
       const count = outcome.alerts.length;
       const missing = outcome.missingIDs.length;
       const failed = checked.length < surviving.length;

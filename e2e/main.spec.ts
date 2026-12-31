@@ -288,6 +288,53 @@ for (const { label, gap } of [
   });
 }
 
+test("an old ID link opens the missing page without refreshing a course", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/api/banner/course?*", (route) => {
+    requests.push(route.request().method());
+    return route.fulfill({ status: 400, json: {} });
+  });
+  await page.goto("/course/202730/NUID/1234");
+  await expect(page.getByRole("heading", { name: "That page is not in the catalog." })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+test("View Plan keeps an ID row unlinked immediately and after reload", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "orientation.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nSpring 2027 (4 Hours)\nNUID 1234 (4.0 Hours) Orientation"),
+  });
+  const checkRow = async () => {
+    await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    await expect(page.getByRole("link", { name: "NUID 1234" })).toHaveCount(0);
+    await expect(page.getByLabel("Title for Course", { exact: true })).toHaveValue("Orientation");
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+    expect(stored.degreePlans[0].terms[0].courses[0]).toMatchObject({ key: null, label: "Course" });
+  };
+  await checkRow();
+  await page.reload();
+  await checkRow();
+});
+
+test("edits show the same filtered course title as the saved plan", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nElective (4 Hours) Workshop"),
+  });
+  const title = page.getByLabel("Title for Elective");
+  await expect(title).toHaveValue("Workshop");
+  await title.fill("NUID 1234");
+  await expect(title).toHaveValue("");
+  await page.reload();
+  await expect(title).toHaveValue("");
+});
+
 test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {
   const requests: unknown[] = [];
   await page.route("**/api/banner/course-info", async (route) => {
