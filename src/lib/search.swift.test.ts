@@ -233,6 +233,18 @@ describe("Unicode course and room search", () => {
     expect(searchCatalog(tiny, "１００００", emptySearchFilters(), "relevance").crnMatch?.crn).toBe("10000");
   });
 
+  it("does not match an instructor initial just because the query contains another word", () => {
+    const catalog = tinyCatalog([
+      listed({ subject: "CS", number: "1000", title: "Writing" }),
+      listed({ subject: "CS", number: "2000", title: "Writing J" }),
+    ]);
+    catalog.sections[0]!.instructors = [{ name: "Test, Jamie", primary: true }];
+    const tiny = CatalogIndex.build(catalog);
+    const ids = (q: string) => searchCatalog(tiny, q, emptySearchFilters(), "relevance").results.map((r) => r.id);
+    expect(ids("writing j")).toEqual(["CS 2000"]);
+    expect(ids("writing ja")).toEqual(["CS 1000"]);
+  });
+
   it("finds a one-character surname and searches both sides of a room query consistently", () => {
     const catalog = tinyCatalog([listed({ subject: "CS", number: "1000", title: "Café" })]);
     catalog.sections[0]!.instructors = [{ name: "林, 明", primary: true }];

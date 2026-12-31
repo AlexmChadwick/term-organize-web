@@ -381,15 +381,16 @@ function minutesIn(intervals: readonly ScheduleInterval[], bands: readonly TimeB
 
 function namesMatching(sections: readonly CourseSection[], wanted: readonly string[]): string[] {
   const set = new Set(wanted.map(caseKey));
-  const result: string[] = [];
+  const names = new Map<string, string>();
   for (const section of sections) {
     for (const instructor of section.instructors ?? []) {
       if (!set.has(caseKey(instructor.name))) continue;
       const display = instructorDisplayName(instructor.name);
-      if (!result.includes(display)) result.push(display);
+      const key = display.normalize();
+      if (!names.has(key)) names.set(key, display);
     }
   }
-  return result;
+  return [...names.values()];
 }
 
 function uniqueReasons(reasons: ScheduleReason[]): ScheduleReason[] {

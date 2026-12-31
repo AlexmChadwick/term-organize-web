@@ -191,7 +191,7 @@ function scoreTokens(
       best = 24;
       bestNote = "Topic match";
     }
-    if (best === 0 && (canPrefix || tokens.length > 1) && doc.instructorWords.some((w) => w.startsWith(token))) {
+    if (best === 0 && canPrefix && doc.instructorWords.some((w) => w.startsWith(token))) {
       best = 22;
       const name = doc.instructorNames.find((n) => searchWords(n).some((w) => w.startsWith(token)));
       if (name) bestNote = `Taught by ${name}`;

@@ -5,6 +5,20 @@ import { renderDegreePlanPDF } from "./degree-pdf";
 import { textFromPDF } from "./pdf-text";
 
 describe("Unicode degree PDF", () => {
+  it("preserves brackets and word order when re-importing right-to-left fields", async () => {
+    const plan = parseDegreePlanText([
+      "Plan Name: خطة (2027)",
+      "Completed Courses:",
+      "CS 1000 (4 Hours) العربية (مقدمة)",
+      "CS 2000 (4 Hours) עברית [א]",
+      "CS 3000 (4 Hours) Intro (العربية)",
+    ].join("\n")).plan;
+    const text = await textFromPDF(await renderDegreePlanPDF(plan));
+    const result = parseDegreePlanText(text).plan;
+    expect.soft(result.name).toBe(plan.name);
+    expect(result.completed.map((c) => c.title)).toEqual(plan.completed.map((c) => c.title));
+  }, 30_000);
+
   it("preserves mixed scripts, joining controls and complete titles through PDF extraction", async () => {
     const plan = parseDegreePlanText([
       "Plan Name: 計画 👩🏽‍🔬",

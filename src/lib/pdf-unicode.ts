@@ -31,9 +31,10 @@ async function makeCanvas(width: number, height: number) {
 }
 
 function selectableText(page: PDFPage, text: string, x: number, y: number, width: number) {
-  // PDF text is stored in visual order. Readers apply bidi on extraction.
+  // PDF.js reverses visual order on extraction but does not undo mirrored
+  // brackets. Only the painted image needs mirrored glyphs.
   const levels = bidi.getEmbeddingLevels(text);
-  const visual = bidi.getReorderedString(text, levels);
+  const visual = bidi.getReorderedIndices(text, levels).map((i) => text[i]).join("");
   // Keep direction-sensitive marks with their word. Some PDF readers skip
   // standalone format characters, or give isolated vowel signs zero width.
   const units = visual.split(/(\s+)/).flatMap((word) =>
@@ -93,20 +94,24 @@ export async function drawUnicodeField(page: PDFPage, text: string, x: number, y
   ctx.fillText(text, 4, 19, maxWidth);
   const image = await page.doc.embedPng(canvas.toDataURL("image/png"));
   page.drawImage(image, { x: x - 4, y: y - 9, width, height });
-  // Keep different writing directions in separate PDF text runs so a reader
-  // cannot infer the wrong paragraph direction from the majority script.
-  const { levels } = bidi.getEmbeddingLevels(text, "ltr");
+  // Determine each word's direction from its first strong character. An
+  // opening bracket can otherwise inherit the previous word's direction.
   const scale = Math.min(1, maxWidth / measured);
   let start = 0;
-  for (const boundary of text.matchAll(/\s+|$/gu)) {
-    const i = boundary.index + boundary[0].length;
-    if (i < text.length && levels[i]! % 2 === levels[start]! % 2) continue;
-    const run = text.slice(start, i);
+  let direction: number | undefined;
+  const drawRun = (end: number) => {
+    const run = text.slice(start, end);
     // Leave a physical gap for the space between runs. External extractors
     // otherwise join the surrounding words when the writing direction changes.
-    const word = run.trimEnd();
-    if (word) selectableText(page, word, x, y, Math.max(1, ctx.measureText(word).width * scale));
+    const content = run.trimEnd();
+    if (content) selectableText(page, content, x, y, Math.max(1, ctx.measureText(content).width * scale));
     x += ctx.measureText(run).width * scale;
-    start = i;
+    start = end;
+  };
+  for (const word of text.matchAll(/\S+/gu)) {
+    const next = bidi.getEmbeddingLevels(word[0]).paragraphs[0]!.level;
+    if (direction !== undefined && direction !== next) drawRun(word.index);
+    direction = next;
   }
+  drawRun(text.length);
 }
