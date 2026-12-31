@@ -14,14 +14,46 @@ export default function WatchlistPage() {
   const [status, setStatus] = useState<string | null>(null);
   const [pushReady, setPushReady] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushStatus, setPushStatus] = useState("");
+  const [removalError, setRemovalError] = useState("");
   useEffect(() => {
-    void pushConfigured().then(setPushReady);
+    void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
     void navigator.serviceWorker.ready
       .then((registration) => registration.pushManager.getSubscription())
       .then((subscription) => setSubscribed(!!subscription))
       .catch(() => setSubscribed(false));
   }, []);
+
+  async function changeClosedAlerts(enabled: boolean) {
+    setPushBusy(true);
+    setRemovalError("");
+    if (enabled) {
+      setPushStatus("Asking this browser for push…");
+      const error = await enableClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes)
+        .catch(() => "Could not enable closed-browser alerts. Try again.");
+      if (error) setPushStatus(error);
+      else {
+        setSubscribed(true);
+        updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
+        setPushStatus("Closed-browser alerts are on.");
+      }
+    } else {
+      updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+      setPushStatus("Turning off closed-browser alerts…");
+      const error = await disableClosedAlerts().catch(() => "Could not confirm removal.");
+      if (error) {
+        setPushStatus("");
+        setRemovalError(error);
+      } else {
+        setSubscribed(false);
+        setPushStatus("Closed-browser alerts are off.");
+      }
+    }
+    setPushBusy(false);
+  }
+
   const covered = new Set(user.watchlist.slice(0, PUSH_WATCH_LIMIT));
   const items = user.watchlist.filter((item) => item.termCode === termCode);
   const others = user.watchlist.filter((item) => item.termCode !== termCode);
@@ -67,30 +99,18 @@ export default function WatchlistPage() {
         <input
           type="checkbox"
           checked={subscribed}
-          disabled={!pushReady}
-          onChange={(event) => {
-            const enabled = event.target.checked;
-            if (!enabled) {
-              updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
-              setSubscribed(false);
-              void disableClosedAlerts();
-              setStatus("Closed-browser alerts are off.");
-              return;
-            }
-            setStatus("Asking this browser for push…");
-            void enableClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes).then((error) => {
-              if (error) {
-                setStatus(error);
-                return;
-              }
-              setSubscribed(true);
-              updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
-              setStatus("Closed-browser alerts are on.");
-            });
-          }}
+          disabled={pushBusy || (!pushReady && !subscribed)}
+          onChange={(event) => void changeClosedAlerts(event.target.checked)}
         />
         Also alert when this browser is closed
       </label>
+      {pushStatus ? <p role="status" className="text-sm text-muted">{pushStatus}</p> : null}
+      {removalError || (subscribed && !pushBusy && !user.preferences.backgroundRefreshEnabled) ? (
+        <div role="alert" className="text-sm text-warn">
+          <p>{removalError || "This browser still has a subscription."} Watchlist sync is paused.</p>
+          <Button type="button" variant="ghost" onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
+        </div>
+      ) : null}
       {user.watchlist.length > PUSH_WATCH_LIMIT ? (
         <p className="text-sm text-warn" role="status">
           Closed-browser alerts cover only the first {PUSH_WATCH_LIMIT} of your {user.watchlist.length} watched sections across all terms.

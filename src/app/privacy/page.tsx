@@ -57,7 +57,9 @@ export default function PrivacyPage() {
       </p>
       <p>
         Turn off “Also alert when this browser is closed” in{" "}
-        <Link className="underline" href="/watchlist">Seat alerts</Link> while online to request removal.
+        <Link className="underline" href="/watchlist">Seat alerts</Link> while online. Watchlist sync pauses while the server
+        removes the subscription. The browser then unsubscribes. If either step fails, choose “Retry removal”
+        before clearing browser data.
       </p>
       <p>
         Use <Link className="underline" href="/settings">Settings</Link> to export a JSON backup or choose

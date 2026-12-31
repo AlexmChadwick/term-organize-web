@@ -156,7 +156,7 @@ Leave the VAPID variables unset for the default configuration. To enable this op
 
 Restart the server, reopen the site, open Seat alerts, and turn on “Also alert when this browser is closed.” After each server restart, reopen the site so the sender starts, and leave the server running. With VAPID configured, the sender starts on a request to `/api/banner/terms`, `/api/push/subscribe`, or `/api/push/vapid`. It wakes about once a minute and checks Banner for subscriptions whose interval has elapsed (the watchlist setting, from 1 to 120 minutes). Subscriptions are stored in `data/built/push-subscriptions.json`. There is no account.
 
-To remove an active subscription, turn off **Also alert when this browser is closed** while online before clearing browser storage. Deleting local plans leaves existing downloads in place.
+To remove an active subscription, turn off **Also alert when this browser is closed** while online. Sync pauses until you opt back in. Wait for confirmation or choose **Retry removal** before clearing browser storage. Deleting local plans leaves existing downloads in place.
 
 ## License
 

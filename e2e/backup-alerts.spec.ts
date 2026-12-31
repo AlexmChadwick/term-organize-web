@@ -53,7 +53,16 @@ async function openWithPush(page: Page, current: UserData) {
   await page.addInitScript(({ key, data, subscription }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
     // Start with an enrolled browser, independent of when the dev server installs sw.js.
-    const pushManager = { getSubscription: async () => ({ toJSON: () => subscription }) };
+    const pushManager = {
+      getSubscription: async () => sessionStorage.getItem("unsubscribed") ? null : {
+        endpoint: subscription.endpoint,
+        toJSON: () => subscription,
+        unsubscribe: async () => {
+          sessionStorage.setItem("unsubscribed", "yes");
+          return true;
+        },
+      },
+    };
     const showNotification = async (title: string) => sessionStorage.setItem("seatAlert", title);
     Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
     Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager, showNotification }) });
@@ -401,3 +410,47 @@ for (const action of ["erase", "replace", "remove"]) {
     for (const body of uploads.slice(count)) expect(body).toEqual(expectedUpload(expected));
   });
 }
+
+test("closed-browser alerts stay checked until the server confirms removal on retry", async ({ page }) => {
+  const current = emptyUserData();
+  current.watchlist = [watch("12345")];
+  const uploads = await openWithPush(page, current);
+  const requests: unknown[] = [];
+  const pending = Promise.withResolvers<void>();
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true } }));
+  await page.route("**/api/push/unsubscribe", async (route) => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await pending.promise;
+      return route.fulfill({ status: 503, json: { ok: false } });
+    }
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.getByRole("link", { name: /^(Seat alerts|Alerts)$/ }).click();
+  const toggle = page.getByRole("checkbox", { name: "Also alert when this browser is closed" });
+  const off = page.getByText("Closed-browser alerts are off.");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(toggle).toBeDisabled();
+  await expect(toggle).toBeChecked();
+  await expect(off).toHaveCount(0);
+  await expect.poll(() => requests).toEqual([{ endpoint: subscription.endpoint }]);
+  expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBeNull();
+  pending.resolve();
+  const error = page.getByRole("alert").filter({ hasText: "server did not confirm removal" });
+  await expect(error).toBeVisible();
+  await expect(toggle).toBeChecked();
+  await expect(off).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBeNull();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+  const count = uploads.length;
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect.poll(async () => (await stored(page)).watchlist).toEqual([]);
+  await error.getByRole("button", { name: "Retry removal" }).click();
+  await expect(off).toBeVisible();
+  await expect(toggle).not.toBeChecked();
+  await expect(error).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBe("yes");
+  expect(requests).toEqual([{ endpoint: subscription.endpoint }, { endpoint: subscription.endpoint }]);
+  expect(uploads).toHaveLength(count);
+});

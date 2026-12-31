@@ -44,22 +44,38 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
   return syncSubscription(subscription, watchlist, intervalMinutes);
 }
 
-export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
-  const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
-  await syncSubscription(subscription, watchlist, intervalMinutes);
+// Keep writes in order. A removal waits for any POST already sent and cancels queued syncs.
+let pendingSync = Promise.resolve();
+let syncRevision = 0;
+
+export function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
+  const revision = ++syncRevision;
+  pendingSync = pendingSync.then(async () => {
+    if (revision !== syncRevision) return;
+    const subscription = await currentSubscription();
+    if (subscription && revision === syncRevision) await syncSubscription(subscription, watchlist, intervalMinutes);
+  }).catch(() => undefined);
+  return pendingSync;
 }
 
-export async function disableClosedAlerts(): Promise<void> {
+/** Keep the browser endpoint available for retries until the server confirms deletion. */
+export async function disableClosedAlerts(): Promise<string | null> {
+  syncRevision++;
+  await pendingSync;
   const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
-  const endpoint = subscription.endpoint;
-  await subscription.unsubscribe().catch(() => undefined);
-  await fetch("/api/push/unsubscribe", {
+  if (!subscription?.endpoint) return "Could not read the browser subscription to confirm removal.";
+  const response = await fetch("/api/push/unsubscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint }),
-  }).catch(() => undefined);
+    body: JSON.stringify({ endpoint: subscription.endpoint }),
+  }).catch(() => null);
+  if (!response?.ok || (await response.json().catch(() => null))?.ok !== true) {
+    return "The server did not confirm removal. Alerts may still arrive.";
+  }
+  if (!await subscription.unsubscribe().catch(() => false)) {
+    return "The server removed the subscription, but this browser could not unsubscribe.";
+  }
+  return null;
 }
 
 async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
