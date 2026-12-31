@@ -6,6 +6,8 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // A pasted link can include private query text before the browser cleans it.
   logging: { incomingRequests: false },
+  // The server creates this directory at runtime. It can include private push records.
+  outputFileTracingExcludes: { "/*": ["./data/built/**"] },
   // web-push talks to push services with Node's http stack. Keep it out of the bundle.
   serverExternalPackages: ["web-push"],
   async headers() {

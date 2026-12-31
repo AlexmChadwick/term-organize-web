@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makePlan } from "./app-state";
 import { decodeDismissed, dismissPair } from "./degree/suggestions";
-import { decodeBackup } from "./backup";
+import { decodeBackup } from "./backup-import";
 import { course, emptyPlan, samplePlan, substitution, term } from "./degree/swift-fixtures";
 import { emptyPreferences } from "./preferences";
 import { catalogKey, privateText } from "./privacy";

@@ -163,7 +163,7 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
   return `${item.termCode}|${keyId(item.key)}`;
 }
 
-const STORAGE_KEY = "term-organize.user.v1";
+export const STORAGE_KEY = "term-organize.user.v1";
 
 /** Reading is side-effect free so the app can show omissions before saving the filtered copy. */
 export function loadUserData(removed?: Set<string>): UserData {
@@ -210,7 +210,7 @@ export function decodeDegreePlan(raw: unknown, privacy: PlannerPrivacy = {}): De
   if (!Array.isArray(plan.substitutions)) plan.substitutions = [];
   if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
   const rows = (courses: DegreePlan["completed"]) => courses.map((course) =>
-    migrateDegreeCourse({ ...course, id: course.id || newId(), title: course.title ?? "", label: course.label || "Course" }),
+    migrateDegreeCourse({ ...course, key: course.key ?? null, id: course.id || newId(), title: course.title ?? "", label: course.label || "Course" }),
   );
   plan.completed = rows(plan.completed);
   plan.terms = plan.terms.filter((term) => term.season && Array.isArray(term.courses))
@@ -228,7 +228,11 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
   const base = emptyUserData();
   if (!raw || typeof raw !== "object") return base;
   const o = raw as Partial<UserData>;
-  const privacy = { identities: [...studentIdentities(o), ...arrayOf(o.degreePlans).flatMap(studentIdentities)], removed };
+  // Read legacy identity headers before decodeWatchItem discards non-planner fields.
+  const privacy = {
+    identities: [o, ...arrayOf(o.degreePlans), ...arrayOf(o.watchlist)].flatMap(studentIdentities),
+    removed,
+  };
   base.version = typeof o.version === "number" ? o.version : 1;
   if (o.preferences && typeof o.preferences === "object") {
     base.preferences = { ...base.preferences, ...storedFields(o.preferences, stored.preferences, privacy) };
@@ -254,7 +258,8 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
     const watch = decodeWatchItem(item);
     return watch ? [storedFields(watch, stored.watch, privacy)] : [];
   });
-  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item)).filter(Boolean).slice(0, 12);
+  const subjects = new Map(base.plans.flatMap((plan) => plan.courses.map(({ key }) => [key.subject, 1] as const)));
+  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item, subjects)).filter(Boolean).slice(0, 12);
   base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan, privacy);
     return decoded ? [decoded] : [];

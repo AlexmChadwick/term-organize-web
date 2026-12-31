@@ -76,7 +76,6 @@ export function compareWatchlist<T extends PushWatch & Partial<WatchItem>>(
     const section = (termSections[keyId(item.courseKey)] ?? []).find((s) => s.crn === item.crn);
     if (!section) {
       missingIDs.push(watchId(item));
-      updated[index] = { ...item, lastCheckedAt: now };
       return;
     }
     // Freed seats go to the waitlist first, so a waitlisted section has no open seats.

@@ -10,7 +10,7 @@ import { PUSH_WATCH_LIMIT } from "./watch-data";
 export const APP_NAME = "Term Organize";
 
 export const UNOFFICIAL_NOTICE =
-  "Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
+  "Term Organize is unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
 
 export const APP_COPYRIGHT = "Copyright (C) 2026 Term Organize contributors.";
 
@@ -30,7 +30,7 @@ export const SEARCHNEU_URL = "https://github.com/sandboxnu/searchneu";
 export const SOURCE_OFFER = `The complete corresponding source code for this website is available under the GNU Affero General Public License v3.0 at ${SOURCE_URL}.`;
 
 export const PRIVACY_NOTICE =
-  `No accounts, no analytics, no tracking. Your schedules and degree plans stay in this browser (localStorage). You can export them as a JSON file and import that file in another browser. Degree audits are read in the browser. The app discards student headers and filenames. Course lookups send course codes and flags for attributes and prerequisite evidence to this server. This browser compares titles and applies your declared equivalences. Keep personal details out of names, labels, titles and notes. Review exports before sharing them. The browser parses your schedule preferences locally. If you turn on seat alerts for a closed browser, this server stores the push subscription, check interval and last run time. It stores section and course codes, seat and waitlist counts and the waitlist alert choice for the first ${PUSH_WATCH_LIMIT} watched sections across all terms. It uses these only for alerts. The site contacts Northeastern only through this app’s server, which requests public pages from nubanner.neu.edu and catalog.northeastern.edu.`;
+  `Your audit files, schedules and degree plans stay on this device unless you export them. Student headers and source filenames are discarded. Keep personal details out of plan names, course titles and notes. Course codes from your plans are sent to this server for catalog lookups. It requests public course data from Banner and program pages from Northeastern’s catalog. Seat checks send terms and course codes. If you turn on closed-browser alerts, this server stores your push subscription, check interval, revision and last run time. For the first ${PUSH_WATCH_LIMIT} watched sections across all terms it stores the term, CRN, course code, seat and waitlist counts and waitlist alert choice. The server uses these records for alerts. Term Organize has no accounts or analytics.`;
 
 export const DATA_NOTICE =
   "Course information is © Northeastern University and is retrieved from its public class search. Northeastern University and its marks belong to their owners and are used only to say where the data comes from. The AGPL license grant excludes the bundled Fall 2026 and Spring 2027 snapshots.";

@@ -10,7 +10,7 @@ that Northeastern’s course data is not part of the license grant.
 ## Web dependencies
 
 The [Web source](https://github.com/AlexmChadwick/term-organize-web) includes the lockfile for these direct dependencies.
-The standalone archive includes `WEB-LICENSES.txt` with the package notices and license texts.
+Both the standalone server directory and the release archive include `WEB-LICENSES.txt` with the package notices and license texts.
 It covers the installed production dependencies, additional packages included by Next.js in the standalone server,
 and the license files for libraries bundled with Next.js. Some packages support optional features or other platforms.
 
@@ -52,8 +52,6 @@ and the GNU LGPL and GPL version 3 texts for the [libvips builds](https://github
 used by sharp. The libvips package readme lists its component licenses.
 
 ## Upstream Apple app notice
-
-The original notice follows. Its descriptions of Apple frameworks and third-party software refer to the Apple app.
 
 **Term Organize** — an unofficial iPhone, iPad and Mac app for searching Northeastern
 University courses, building class schedules, planning degrees, and getting seat alerts.

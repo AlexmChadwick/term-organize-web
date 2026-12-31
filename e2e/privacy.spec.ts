@@ -135,6 +135,15 @@ test("schedule exports use catalog data and keep private plan labels out of file
   expect(calendar).toContain("BEGIN:VEVENT\r\n");
   expect(calendar).toContain("SUMMARY:CS 3000");
   expect(calendar).not.toMatch(sensitive);
+  for (const name of [
+    "Plan /home/PathFixture/audit.pdf", "C:\\Users\\PathFixture\\plan.txt", "file:///Users/PathFixture/plan.txt",
+  ]) {
+    await page.getByLabel("Plan name").fill(name);
+    const unfolded = (await downloadText(page, "Export .ics")).replace(/\r\n[ \t]/g, "");
+    expect(unfolded).toContain("X-WR-CALNAME:Spring 2027\r\n");
+    expect(unfolded).not.toMatch(/PathFixture|audit\.pdf|plan\.txt|file:/i);
+  }
+  await page.getByLabel("Plan name").fill("privacyfixture@example.invalid");
   const drawn = await page.evaluateHandle(() => {
     const labels: string[] = [];
     const original = CanvasRenderingContext2D.prototype.fillText;
@@ -163,7 +172,7 @@ test("schedule exports use catalog data and keep private plan labels out of file
 test("the first legacy write and JSON import keep both fall plans and report private text", async ({ page }) => {
   const terms = ["Algorithms", "Linear Algebra"].map((title, i) => ({
     id: `fall-${i}`, season: "fall", year: 2026 + i,
-    courses: [{ id: `row-${i}`, label: `Course ${i}`, title, credits: 4 }],
+    courses: [{ id: `row-${i}`, key: null, label: `Course ${i}`, title, credits: 4 }],
   }));
   await page.addInitScript(({ key, terms }) => {
     localStorage.setItem(key, JSON.stringify({
