@@ -50,12 +50,15 @@ async function openRooms(page: Page) {
 
 test("the room stays open through a live class start even when Free only hides its row", async ({ page }) => {
   await page.clock.install({ time: new Date("2026-09-15T13:58:00Z") });
-  await page.clock.pauseAt(new Date("2026-09-15T13:59:55Z"));
+  await page.clock.pauseAt(new Date("2026-09-15T13:58:55Z"));
   await openRooms(page);
   const search = page.getByRole("searchbox");
   await search.fill("LH 101");
   await page.getByLabel("Free only").check();
-  await expect(page.getByRole("status")).toContainText("Right now · Tuesday at 9:59 AM");
+  await expect(page.getByRole("status")).toHaveText("1 of 1 room free");
+  await page.clock.fastForward(60_000);
+  await expect(page.getByText("Right now · Tuesday at 9:59 AM")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("1 of 1 room free");
   const opener = page.getByRole("button", { name: "LH 101 Free until 10:00 AM" });
   await opener.focus();
   await page.keyboard.press("Enter");
@@ -89,8 +92,9 @@ test("date and typical week distinguish short sessions, full hours and all meeti
   await expect(page.getByRole("link", { name: "TEST 1000" })).toHaveAttribute("href", "/course/202710/TEST/1000");
   await page.getByRole("button", { name: "Typical week" }).click();
   await expect(chart.getByText("10 AM to 11 AM, 1 of 1 room free")).toBeAttached();
-  await expect(page.getByRole("status")).toContainText("Typical week · Tuesday at 10:15 AM");
+  await expect(page.getByText("Typical week · Tuesday at 10:15 AM")).toBeVisible();
   const shortcut = page.getByRole("region", { name: "Free the longest" }).getByRole("button", { name: /LH 101.*45 min/ });
+  await expect(shortcut).toHaveAccessibleName("LH 101 Lake Hall. Free until 11:00 AM. 45 min");
   await shortcut.click();
   const dialog = page.getByRole("dialog", { name: "LH 101" });
   await expect(dialog.getByRole("status")).toContainText("Next: TEST 1001");
@@ -147,7 +151,13 @@ test("incomplete inputs and missing term locations never imply an available room
   } }));
   await openRooms(page);
   await expect(page.getByText(/Outside regular class hours/)).toBeVisible();
-  await expect(page.getByText(/Most classes meet from 2026-09-09 to 2026-12-13/)).toBeVisible();
+  const range = "Most classes meet from 2026-09-09 to 2026-12-13.";
+  await expect(page.getByText(`${range} Choose Typical week to see the regular schedule.`)).toBeVisible();
+  await page.getByRole("region", { name: "Lake Hall" }).getByRole("button").first().click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(range, { exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText("Choose Typical week");
+  await dialog.getByRole("button", { name: "Close" }).click();
   const date = page.getByLabel("Date", { exact: true });
   await expect(date).toHaveValue("2026-12-15");
   await date.fill("");
@@ -162,4 +172,38 @@ test("incomplete inputs and missing term locations never imply an available room
   await page.getByLabel("Term", { exact: true }).selectOption("202730");
   await expect(page.getByText(/no classroom locations/)).toBeVisible();
   await expect(page.getByRole("region", { name: "Lake Hall" })).toHaveCount(0);
+});
+
+test("free and booked segments contrast before and after the time marker in both themes", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-09-15T16:05:00Z"));
+  await openRooms(page);
+  await page.getByRole("searchbox").fill("LH 101");
+  const track = page.getByRole("region", { name: "Lake Hall" }).getByTitle("Free 7:00 AM to 10:00 AM").locator("..");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+    // Sample the rendered pixels, including the past-time overlay, between hour ticks.
+    const png = await track.screenshot({ scale: "css" });
+    const [past, future] = await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(image, 0, 0);
+      function luminance(hour: number) {
+        const pixel = ctx.getImageData(canvas.width * (hour - 7) / 15, canvas.height / 2, 1, 1).data;
+        const [r, g, b] = Array.from(pixel, (v) => v / 255).map((v) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      return [9.5, 12.5].map((hour) => {
+        const free = luminance(hour);
+        const booked = luminance(hour + 1);
+        return (Math.max(free, booked) + 0.05) / (Math.min(free, booked) + 0.05);
+      });
+    }, `data:image/png;base64,${png.toString("base64")}`);
+    expect(past, `${theme} past`).toBeGreaterThanOrEqual(3);
+    expect(future, `${theme} future`).toBeGreaterThanOrEqual(3);
+  }
 });

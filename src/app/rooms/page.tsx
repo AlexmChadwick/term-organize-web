@@ -134,7 +134,7 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
   const overview = useMemo(() => roomOverview(items, query, mostFree, moment?.minutes ?? 0), [items, query, mostFree, moment]);
   const when = moment ? `${live ? "Right now · " : moment.date ? `${moment.date} · ` : "Typical week · "}${momentLabel(moment)}` : "";
   const warning = moment?.date && dates && (moment.date < dates.start || moment.date > dates.end)
-    ? `Most classes meet from ${dates.start} to ${dates.end}. Choose Typical week to see the regular schedule.` : null;
+    ? `Most classes meet from ${dates.start} to ${dates.end}.` : null;
   // Keep following the same room across the minute it drops out of Free only.
   const selected = roomID ? overview.rooms.find((room) => room.id === roomID) : undefined;
 
@@ -180,10 +180,10 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
       {!moment ? <p className="state" role="status">Choose a valid day and time to see room availability.</p> : (
         <>
           <div>
-            <p role="status" className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted">
-              <strong className="text-xl text-ink">{freeSummary(overview.freeCount, overview.rooms.length)}</strong> {when}
+            <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted">
+              <strong role="status" className="text-xl text-ink">{freeSummary(overview.freeCount, overview.rooms.length)}</strong> {when}
             </p>
-            {warning && <p className="mt-1 text-sm text-warn">{warning}</p>}
+            {warning && <p className="mt-1 text-sm text-warn">{warning} Choose Typical week to see the regular schedule.</p>}
             {!moment.date && <p className="mt-1 text-sm text-muted">A typical week excludes sessions shorter than three weeks.</p>}
             {!isWithinClassHours(moment) && <p className="mt-1 text-sm text-warn">Outside regular class hours (7 AM to 10 PM), most buildings are locked.</p>}
           </div>

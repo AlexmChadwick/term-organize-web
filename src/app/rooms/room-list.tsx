@@ -67,6 +67,7 @@ export function RoomHighlights({ overview, moment, inspect }: ListProps) {
                 <button className="h-full w-full cursor-pointer rounded-xl bg-surface-2 px-2 py-1.5 text-left hover:ring-1 hover:ring-accent"
                   aria-haspopup="dialog" onClick={(event) => inspect(room.id, event.currentTarget)}>
                   <span className="block truncate text-sm font-semibold">{room.label}</span>
+                  <span className="sr-only">{room.buildingName}. {roomStatusSummary(status)}.</span>
                   <span className={`block text-xs ${statusColor(status, moment)}`}>{duration(status, moment.minutes)}</span>
                 </button>
               </li>
@@ -94,13 +95,13 @@ function position(minutes: number) {
 export function RoomTrack({ bookings, moment }: { bookings: RoomBooking[]; moment?: RoomMoment }) {
   const gaps = freeStretches(bookings, FIRST_CLASS_MINUTE, LAST_CLASS_MINUTE);
   return (
-    <span aria-hidden="true" className="relative block h-4 overflow-hidden rounded bg-muted/25">
+    <span aria-hidden="true" className="relative block h-4 overflow-hidden rounded bg-line">
       {gaps.map(([from, to]) => (
-        <span key={from} className="absolute inset-y-0 bg-good/75" title={`Free ${timeLabel(from)} to ${timeLabel(to)}`}
+        <span key={from} className="absolute inset-y-0 bg-good" title={`Free ${timeLabel(from)} to ${timeLabel(to)}`}
           style={{ left: position(from), right: `calc(100% - ${position(to)})` }} />
       ))}
       {moment && isWithinClassHours(moment) && (
-        <span className="pointer-events-none absolute inset-y-0 left-0 z-10 border-r-2 border-ink bg-surface/50" style={{ width: position(moment.minutes) }} />
+        <span className="pointer-events-none absolute inset-y-0 left-0 z-10 border-r-2 border-ink bg-surface/10" style={{ width: position(moment.minutes) }} />
       )}
       <span className="pointer-events-none absolute inset-0" style={{ background: "linear-gradient(to right, var(--surface) 1px, transparent 1px) 0 0 / calc(100% / 15) 100%" }} />
     </span>
