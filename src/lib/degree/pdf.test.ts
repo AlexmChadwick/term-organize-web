@@ -21,6 +21,12 @@ describe("View Plan privacy", () => {
     expect(result.plan.completed).toHaveLength(1);
   });
 
+  it("keeps a row with an ID label as an unlinked course", () => {
+    const { plan } = parseDegreePlanText("Plan Name: Sample\nSpring 2027 (4 Hours)\nNUID 1234 (4.0 Hours) Orientation");
+    expect(plan.terms[0].courses[0]).toMatchObject({ key: null, label: "Course", title: "Orientation", credits: 4 });
+    expect(JSON.stringify(plan)).not.toContain("NUID");
+  });
+
   it.each(["\r", "\n", "\r\n", "\v", "\f", "\u0085", "\u2028", "\u2029"])(
     "separates private headers before normalizing lines split by %j",
     (separator) => {

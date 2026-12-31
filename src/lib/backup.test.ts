@@ -1,11 +1,11 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { decodeBackup } from "./backup";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
-import { emptyUserData, mergeUserData } from "./user";
+import { emptyUserData, loadUserData, mergeUserData, saveUserData, serializeUserData } from "./user";
 
 function populatedBackup() {
   const data = emptyUserData();
@@ -21,6 +21,20 @@ function populatedBackup() {
 }
 
 describe("web backups", () => {
+  it("retains catalog searches without a schedule and drops unknown subjects on save and reload", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+    try {
+      const data = emptyUserData();
+      data.searchHistory = ["CS", "smith1234", "cs 3000"];
+      saveUserData(data);
+      expect(loadUserData().searchHistory).toEqual(["CS", "cs 3000"]);
+      expect(decodeBackup(JSON.parse(serializeUserData(data)))?.searchHistory).toEqual(["CS", "cs 3000"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("round trips a complete export with or without saved plans", () => {
     for (const data of [emptyUserData(), populatedBackup()]) {
       const exported = JSON.parse(JSON.stringify(data));
