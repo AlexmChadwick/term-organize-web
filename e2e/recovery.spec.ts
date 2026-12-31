@@ -134,6 +134,24 @@ test.describe("individual requests", () => {
   test.use({ serviceWorkers: "block" });
   test.beforeEach(async ({ page }) => mockServices(page));
 
+  test("Retry page resets the error boundary after a render failure", async ({ page }) => {
+    await page.goto("/rooms");
+    const search = page.getByRole("textbox", { name: "Building or room" });
+    await expect(search).toBeVisible();
+    // Fail the campus clock on the next render, including React's automatic retries.
+    const restore = await page.evaluateHandle(() => {
+      const format = Intl.DateTimeFormat.prototype.formatToParts;
+      Intl.DateTimeFormat.prototype.formatToParts = () => { throw new RangeError("Clock unavailable"); };
+      return () => { Intl.DateTimeFormat.prototype.formatToParts = format; };
+    });
+    await search.fill("EX");
+    await expect(page.getByRole("heading", { name: "This page hit a problem" })).toBeVisible();
+    await restore.evaluate((restoreClock) => restoreClock());
+    await page.getByRole("button", { name: "Retry page" }).press("Enter");
+    await expect(search).toBeVisible();
+    await expect(search).toHaveValue("");
+  });
+
   test("a linked subject survives a reload while the catalog is still loading", async ({ page }) => {
     const first = Promise.withResolvers<Route>();
     await page.route("**/api/catalog/202730", (route) => first.resolve(route), { times: 1 });
@@ -430,9 +448,9 @@ test.describe("individual requests", () => {
     await expect(retry).toHaveCount(0);
   });
 
-  test("a seat check updates only surviving watches from dispatch after client navigation", async ({ page }) => {
+  test("a seat check skips a new section of a checked course after client navigation", async ({ page }) => {
     const watched = ["11111", "22222"].map((crn, i) => ({
-      ...catalog.sections[0], crn, number: String(2000 + i), seatsRemaining: 0,
+      ...catalog.sections[0], crn, number: i === 0 ? "2000" : "1000", seatsRemaining: 0,
     }));
     await page.addInitScript((watchlist) => {
       localStorage.setItem("term-organize.user.v1", JSON.stringify({ watchlist }));
@@ -452,7 +470,15 @@ test.describe("individual requests", () => {
     const watches = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist);
     const [added] = await watches();
     expect(added.crn).toBe("12345");
+    expect(added.courseKey).toEqual({ subject: "CS", number: watched[1].number });
+    await page.goBack();
+    await expect(page).toHaveURL(/\/search\?q=12345$/);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/watchlist$/);
+    const status = page.getByRole("status", { name: "Seat check" });
+    await expect(status).toContainText("Checking watched seats");
     await response.fulfill({ json: { sections: watched.map((section) => ({ ...section, seatsRemaining: 3 })) } });
+    await expect(status).toHaveText("1 seat alert.");
     await expect.poll(watches).toEqual([added, expect.objectContaining({ crn: "22222", lastSeatsRemaining: 3 })]);
   });
 

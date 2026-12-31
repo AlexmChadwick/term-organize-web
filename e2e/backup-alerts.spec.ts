@@ -649,11 +649,14 @@ for (const action of ["seat opening", "last removal"]) {
     const retry = page.getByRole("button", { name: "Retry alert sync" });
     const count = page.getByText("1 seat alert.", { exact: true });
     await expect(retry).toBeVisible();
+    const warning = page.getByRole("alert").filter({ hasText: "Could not update closed-browser alerts." });
+    await expect(warning).toHaveText("Could not update closed-browser alerts. The server may still have an older watchlist, seat counts or check interval.");
     if (opening) await expect(count).toBeVisible();
     else await expect(page.getByRole("button", { name: "Check now" })).toBeDisabled();
     await retry.click();
     await expect.poll(() => attempts).toEqual([expected, expected]);
     await expect(retry).toHaveCount(0);
+    await expect(warning).toHaveCount(0);
     if (opening) await expect(count).toBeVisible();
     expect(checks).toBe(opening ? 1 : 0);
   });
