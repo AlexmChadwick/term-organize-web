@@ -50,6 +50,8 @@ describe("natural language time bounds", () => {
     ["no classes before 10, done by 5", 600, 1020],
     ["No classes before 9am or after 5pm", 540, 1020],
     ["No classes starting earlier than 9am, or later than 5pm", 540, 1020],
+    ["No classes starting earlier than 9am and starting later than 5pm", 540, 1020],
+    ["No classes that start earlier than 9am or start later than 5pm", 540, 1020],
     ["I cannot take classes after 5pm and before 9am", 540, 1020],
     ["nothing after 5 and after 9", 540, 1020],
     ["AFTER 9:15 a.m. but NOTHING AFTER 5:45 P.M.", 555, 1065],
@@ -123,6 +125,7 @@ describe("natural language time bounds", () => {
 
   it.each([
     "No classes scheduled to run later than 5pm",
+    "No classes on Mondays that run later than 5pm",
     "I don't want lectures earlier than 9am",
     "I cannot possibly start before 9am",
   ])("explains an unrecognized negation instead of reversing %s", (text) => {
@@ -479,6 +482,17 @@ describe("days off", () => {
     },
   );
 
+  it.each([", start after", ", starting after", ", starting later than", " and start after"])(
+    "keeps a new start after a Friday restriction in %s 10am", (cue) => {
+      const { preferences } = interpretPreferences("No classes on Fridays after 3pm" + cue + " 10am");
+      expect(preferences).toEqual({
+        ...emptyPreferences(),
+        earliestStart: { minutes: 600, strength: "required" },
+        blockedTimes: [expect.objectContaining({ days: Day.friday, start: 900, end: 1440 })],
+      });
+    },
+  );
+
   it("reports a second start without turning it into an end after a day off", () => {
     const { preferences, summary } = interpretPreferences("No classes before 9am, Fridays off, starting after 10am");
     expect(preferences).toEqual({ ...emptyPreferences(), earliestStart: { minutes: 540, strength: "required" }, daysOff: Day.friday });
@@ -705,6 +719,14 @@ describe("class format", () => {
     expect(preferences.format).toBe("hybrid");
   });
 
+  it.each(["No Monday and Wednesday online classes", "No Monday, Wednesday or Friday hybrid classes"])(
+    "keeps the format negated across the weekday list in %s", (text) => {
+      const { preferences, draft } = interpretPreferences(text);
+      expect(draft.format).toBeUndefined();
+      expect(preferences.format).toBe("noPreference");
+    },
+  );
+
   it.each([
     ["online", "online"], ["remote", "online"], ["virtual", "online"], ["Zoom", "online"],
     ["hybrid", "hybrid"], ["in person", "inPerson"], ["in-person", "inPerson"],
@@ -898,6 +920,7 @@ describe("blocked time feedback", () => {
     "This term I don't want classes on Tuesdays 6-8pm",
     "I really don't want classes Tuesdays 6-8pm",
     "Also I'd like to avoid Tuesdays 6-8pm",
+    "I like to avoid classes on Tuesdays 6-8pm",
     "I'm not available for CS 3000 Tuesdays from 6pm to 8pm",
     "I'm not free for CS 3000 Tuesdays from 6pm to 8pm",
     "I'm not open for CS 3000 Tuesdays from 6pm to 8pm",
