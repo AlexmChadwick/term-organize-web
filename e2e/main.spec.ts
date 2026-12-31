@@ -89,7 +89,7 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
-  const planName = "Audit plan 計画 👩🏽‍🔬";
+  const planName = "Audit plan 計画 👩🏽‍🔬 Intro(العربية)";
   await page.getByLabel("Plan name").fill(planName);
   await page.getByPlaceholder("CS 2500").fill("CS 3000");
   await page.getByRole("button", { name: "Add completed" }).click();
