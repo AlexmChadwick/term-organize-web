@@ -39,14 +39,17 @@ export default function WatchlistPage() {
     setPushBusy(true);
     try {
       if (!enabled) {
-        setRetryEnrollment(false);
         setStatus("Turning off closed-browser alerts…");
-        if (!await removeClosedAlerts()) {
-          setStatus(null);
-          return;
+        const result = await removeClosedAlerts();
+        if (result === "unavailable") {
+          setStatus("Could not look up the browser subscription. Closed-browser alerts may still be active.");
+        } else if (result === "removed") {
+          setRetryEnrollment(false);
+          setSubscribed(false);
+          setStatus("Closed-browser alerts are off.");
+        } else {
+          setStatus(result === "replaced" ? "Previous subscription removed." : null);
         }
-        setSubscribed(false);
-        setStatus("Closed-browser alerts are off.");
         return;
       }
       setStatus("Asking this browser for push…");
@@ -105,7 +108,8 @@ export default function WatchlistPage() {
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"
-          checked={subscribed}
+          checked={subscribed || retryRemoval}
+          aria-describedby={retryRemoval ? "pending-removal" : undefined}
           disabled={pushBusy || retryRemoval || (!pushReady && !subscribed)}
           onChange={(event) => void changeClosedAlerts(event.target.checked)}
         />
@@ -124,7 +128,7 @@ export default function WatchlistPage() {
       ) : null}
       {retryRemoval ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-sm">Could not confirm removal. Closed-browser alerts may still be active.</p>
+          <p id="pending-removal" role="alert" className="text-sm">Could not confirm removal. Closed-browser alerts may still be active.</p>
           <Button type="button" disabled={pushBusy} onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
         </div>
       ) : null}

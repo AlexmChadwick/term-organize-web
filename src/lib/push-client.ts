@@ -252,6 +252,7 @@ export function pendingRemoval(): string | null {
 interface RemovalResult {
   browserRemoved: boolean;
   serverRemoved: boolean;
+  replaced?: boolean;
 }
 
 async function removeFromServer(endpoint: string, revision: number): Promise<boolean> {
@@ -282,9 +283,11 @@ export async function disableClosedAlerts(): Promise<RemovalResult> {
         : subscription === null,
       removeFromServer(endpoint, revision).catch(() => false),
     ]);
-    if (serverRemoved && (browserRemoved || (subscription && subscription.endpoint !== endpoint))) {
+    const replaced = subscription && subscription.endpoint !== endpoint;
+    if (serverRemoved && (browserRemoved || replaced)) {
       localStorage.removeItem(removalKey);
-      if (browserRemoved) localStorage.removeItem(enrollmentKey);
+      if (replaced) return { browserRemoved, serverRemoved, replaced };
+      localStorage.removeItem(enrollmentKey);
     }
     return { browserRemoved, serverRemoved };
   }).catch(() => ({ browserRemoved: false, serverRemoved: false }));

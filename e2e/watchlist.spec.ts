@@ -343,6 +343,7 @@ test("removal of a replaced endpoint leaves the new subscription enabled after r
   const retry = page.getByRole("button", { name: "Retry removal" });
   await retry.click();
   await expect(retry).toHaveCount(0);
+  await expect(page.getByText("Previous subscription removed.")).toBeVisible();
   const toggle = page.getByRole("checkbox", { name: "Also alert when this browser is closed" });
   await expect(toggle).toBeEnabled();
   await expect(toggle).toBeChecked();

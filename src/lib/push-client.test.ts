@@ -181,6 +181,19 @@ it("does not report removal when the browser lookup fails or the server does not
   expect(pendingRemoval()).toBe(endpoint);
 });
 
+it("removes only the saved endpoint when the browser subscription has changed", async () => {
+  const oldEndpoint = "https://push.example/old";
+  storage.set("term-organize.pending-unsubscribe", oldEndpoint);
+  storage.set("term-organize.push-enrollment", "confirmed");
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: false, serverRemoved: true, replaced: true });
+  expect(subscription.unsubscribe).not.toHaveBeenCalled();
+  expect(JSON.parse(fetch.mock.calls[0]![1].body).endpoint).toBe(oldEndpoint);
+  expect(pendingRemoval()).toBeNull();
+  expect(storage.get("term-organize.push-enrollment")).toBe("confirmed");
+});
+
 it("never enrolls a browser while explicit removal is pending", async () => {
   const fetch = vi.fn(async () => Response.json({}, { status: 503 }));
   vi.stubGlobal("fetch", fetch);

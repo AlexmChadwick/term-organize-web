@@ -42,6 +42,7 @@ export function missingDetails(catalog: TermCatalog): boolean {
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
 
 export type ThemeChoice = "light" | "dark" | "system";
+type RemovalStatus = "removed" | "replaced" | "pending" | "unavailable";
 
 export type { TermOption };
 
@@ -76,7 +77,7 @@ interface AppContextValue {
   watchCheckStatus: string;
   checkingWatches: boolean;
   retryRemoval: boolean;
-  removeClosedAlerts: () => Promise<boolean>;
+  removeClosedAlerts: () => Promise<RemovalStatus>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -434,22 +435,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const removing = useRef<Promise<boolean> | null>(null);
+  const removing = useRef<Promise<RemovalStatus> | null>(null);
   const removeClosedAlerts = useCallback(() => {
     if (removing.current) return removing.current;
-    removing.current = disableClosedAlerts().then(({ browserRemoved, serverRemoved }) => {
-      const confirmed = browserRemoved && serverRemoved;
-      setRetryRemoval(!confirmed);
-      if (confirmed) {
-        setUser(prev => ({ ...prev, watchSyncPending: undefined, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
-      }
-      return confirmed;
+    removing.current = disableClosedAlerts().then<RemovalStatus>(({ browserRemoved, serverRemoved, replaced }) => {
+      const pending = !!pendingRemoval();
+      setRetryRemoval(pending);
+      if (pending) return "pending";
+      if (replaced) return "replaced";
+      if (!browserRemoved || !serverRemoved) return "unavailable";
+      setUser(prev => ({ ...prev, watchSyncPending: undefined, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+      return "removed";
     }).finally(() => { removing.current = null; });
     return removing.current;
   }, [setUser]);
 
   useEffect(() => {
-    if (retryRemoval) return retryUntilConfirmed(async () => !pendingRemoval() || removeClosedAlerts(), false);
+    if (!retryRemoval) return;
+    return retryUntilConfirmed(async () => {
+      if (!pendingRemoval()) return true;
+      return (await removeClosedAlerts()) !== "pending";
+    }, false);
   }, [retryRemoval, removeClosedAlerts]);
 
   const [watchCheckStatus, setWatchCheckStatus] = useState("");
