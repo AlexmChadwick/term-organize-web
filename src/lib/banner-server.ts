@@ -265,10 +265,12 @@ async function loadSectionPrerequisites(term: string, section: CourseSection, lo
 /** Update only the queried section's rule and return the details used for the course. */
 async function loadSectionDetails(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
   const crn = section.crn;
-  const [descriptionHTML, prereqs, coreqHTML, detailsHTML] = await Promise.all([
+  const [descriptionHTML, prereqs, coreqs, detailsHTML] = await Promise.all([
     postForm("searchResults/getCourseDescription", term, crn).catch(() => ""),
     loadSectionPrerequisites(term, section, lookup),
-    postForm("searchResults/getCorequisites", term, crn).catch(() => undefined),
+    postForm("searchResults/getCorequisites", term, crn)
+      .then((html) => parseCorequisites(html, lookup))
+      .catch(() => undefined),
     postForm("searchResults/getSectionCatalogDetails", term, crn).catch(() => ""),
   ]);
   const patch: Partial<Course> = { description: parseDescription(descriptionHTML) };
@@ -276,7 +278,7 @@ async function loadSectionDetails(term: string, section: CourseSection, lookup: 
     patch.prereqs = prereqs;
     patch.detailsLoaded = true;
   }
-  if (coreqHTML !== undefined) patch.coreqs = parseCorequisites(coreqHTML, lookup);
+  if (coreqs !== undefined) patch.coreqs = coreqs;
   const details = parseCatalogDetails(detailsHTML);
   if (details.title && !specialTopics) patch.title = details.title;
   if (details.college) patch.college = details.college;
@@ -527,13 +529,15 @@ export async function fetchCatalogEntry(course: CourseKey, term: string): Promis
   const details = parseCatalogDetails(detailsHTML);
   const prerequisites = parsePrerequisites(prerequisitesHTML, lookup);
   if (prerequisites === undefined) throw new Error("Could not read the course prerequisites from Banner.");
+  const corequisites = parseCorequisites(corequisitesHTML, lookup);
+  if (corequisites === undefined) throw new Error("Could not read the course corequisites from Banner.");
   return {
     key: course,
     title: details.title ?? "",
     minCredits: details.minCredits ?? null,
     maxCredits: details.maxCredits ?? null,
     prerequisites,
-    corequisites: parseCorequisites(corequisitesHTML, lookup),
+    corequisites,
     equivalents: parseMutualExclusions(exclusionsHTML, lookup),
     sourceTerm: term,
     isRetired: null,

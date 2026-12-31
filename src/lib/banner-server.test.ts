@@ -189,6 +189,11 @@ function restrictionCrns(): string[] {
 }
 
 describe("prerequisite detail refresh", () => {
+  const partialCorequisites = `<table><tbody>
+    <tr><td>CS</td><td>4001</td><td>Lab</td></tr>
+    <tr><td>CS</td><td></td><td>Lab</td></tr>
+  </tbody></table>`;
+
   beforeEach(() => {
     calls = [];
   });
@@ -229,13 +234,16 @@ describe("prerequisite detail refresh", () => {
     expect(check(refreshed, "36902").kind).toBe("met");
   });
 
-  it("preserves known corequisites on a failed refresh and replay until Banner confirms removal", async () => {
-    const term = "202747";
+  it.each([
+    { term: "202747", failure: "a rejected request", response: errorResponse(403) },
+    { term: "202751", failure: "an expired session", response: fakeResponse("<p>Your session has expired.</p>") },
+    { term: "202752", failure: "an incomplete table", response: fakeResponse(partialCorequisites) },
+  ])("preserves known corequisites through $failure and replay until Banner confirms removal", async ({ term, response }) => {
     const target = key("CS 3000");
     const coreqs = { s: "CS", n: "3001" };
     const course = { ...fixtureCourse("CS", "3000", true), coreqs };
     const catalog = fixtureCatalog(term, [course], [fixtureSection("91003", "CS", "3000", [])]);
-    const responses = [errorResponse(403), fakeResponse("")];
+    const responses = [response, fakeResponse("")];
     vi.stubGlobal("fetch", mockBannerFetch(
       { "CS 3000": [bannerSection("91003", "CS", "3000")] }, {}, undefined, undefined, () => responses.shift()!,
     ));
@@ -389,20 +397,24 @@ describe("prerequisite detail refresh", () => {
     }
   });
 
-  it("does not return partial prerequisites as a catalog entry for an absent course", async () => {
+  it.each([
+    {
+      field: "prerequisites", endpoint: "getPrerequisites",
+      html: `<table><tbody>
+        <tr><td></td><td></td><td></td><td></td><td>CS</td><td>1800</td></tr>
+        <tr><td>And</td><td></td><td></td><td></td><td>CS</td><td></td></tr>
+      </tbody></table>`,
+    },
+    { field: "corequisites", endpoint: "getCorequisites", html: partialCorequisites },
+  ])("does not return partial $field as a catalog entry for an absent course", async ({ field, endpoint, html }) => {
     vi.stubGlobal("fetch", async (input: string) => {
       const path = new URL(input).pathname;
       if (path.endsWith("/get_subjectcoursecombo")) return fakeResponse('[{"code":"CS3000"}]');
       if (path.endsWith("/get_subject")) return fakeResponse("[]");
-      if (path.endsWith("/getPrerequisites")) {
-        return fakeResponse(`<table><tbody>
-          <tr><td></td><td></td><td></td><td></td><td>CS</td><td>1800</td></tr>
-          <tr><td>And</td><td></td><td></td><td></td><td>CS</td><td></td></tr>
-        </tbody></table>`);
-      }
+      if (path.endsWith(`/${endpoint}`)) return fakeResponse(html);
       return fakeResponse("");
     });
-    await expect(fetchCatalogEntry(key("CS 3000"), "202746")).rejects.toThrow("prerequisites");
+    await expect(fetchCatalogEntry(key("CS 3000"), "202746")).rejects.toThrow(field);
   });
 
   it("keeps an unloaded course unknown and retries it in the next detail pass", async () => {

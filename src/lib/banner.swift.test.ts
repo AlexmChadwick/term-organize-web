@@ -119,6 +119,15 @@ describe("BannerParserTests", () => {
     expect(requisiteSatisfied(tree, new Set(["CS 3001", "MATH 1342"]))).toBe(true);
   });
 
+  it("distinguishes confirmed empty corequisites from a truncated table", () => {
+    expect(parseCorequisites("<p>No corequisite information available.</p>", subjects)).toBeNull();
+    expect(parseCorequisites(table([]), subjects)).toBeNull();
+    const first = "<tr><td>CS</td><td>3001</td><td>Lab</td></tr>";
+    for (const partial of ["<tr><td>DS</td></tr>", first.replace("</tr>", ""), first.replace("</td>", "")]) {
+      expect.soft(parseCorequisites(table([first, partial]), subjects)).toBeUndefined();
+    }
+  });
+
   it("parsesSingleCourseAndTests", () => {
     const single = table([row("", false, "", "", "Computer Science", "2100")]);
     expect.soft(parsePrerequisites(single, subjects)).toEqual(reqCourse({ subject: "CS", number: "2100" }));

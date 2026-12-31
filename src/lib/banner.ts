@@ -103,24 +103,23 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
   return simplifyRequisite(root) ?? undefined;
 }
 
-export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null {
-  const rows = tableRows(html);
-  if (!rows) return null;
+/** As with prerequisites, an unreadable response cannot confirm a removal. */
+export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null | undefined {
+  const rows = tableRows(html, { requireComplete: true });
+  if (!rows?.length) {
+    if (rows && /basePreqTable/i.test(html)) return null;
+    if (!html.trim() || /no co-?requisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
+    return undefined;
+  }
   const items: Requisite[] = [];
   for (const cells of rows) {
-    let subjectName = "";
-    let number = "";
-    if (cells.length === 3) {
-      subjectName = cells[0] ?? "";
-      number = cells[1] ?? "";
-    } else if (cells.length >= 4) {
-      subjectName = cells[1] ?? "";
-      number = cells[2] ?? "";
-    } else continue;
-    if (!subjectName || !number) continue;
+    if (cells.length < 3) return undefined;
+    const offset = cells.length === 3 ? 0 : 1;
+    const subjectName = cells[offset];
+    const number = cells[offset + 1];
+    if (!subjectName || !number) return undefined;
     items.push(reqCourse({ subject: subjects.code(subjectName), number }));
   }
-  if (items.length === 0) return null;
   if (items.length === 1) return items[0]!;
   return reqAnd(items);
 }

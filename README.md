@@ -90,7 +90,7 @@ Settings stores appearance and a JSON export and import of schedules, plans, and
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
-Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute. Catalog HTML is cached for a week.
+Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. The server can reuse a live course result for one minute. If a prerequisite or corequisite read fails, the app keeps the known rule and the next refresh can retry immediately. The server caches academic catalog HTML for up to a week.
 
 See [PARITY.md](PARITY.md) for how this site lines up with the Swift app.
 
