@@ -38,8 +38,8 @@ test("deep link to a section and the schedule builder", async ({ page }) => {
 
 test("rooms, settings, and the license", async ({ page }) => {
   await page.goto("/rooms");
-  await expect(page.getByRole("heading", { name: "Free rooms" })).toBeVisible();
-  await expect(page.getByText(/free/).first()).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Free rooms", exact: true })).toBeVisible();
+  await expect(page.getByRole("status")).toContainText(/\d+ of \d+ rooms? free/);
   await page.goto("/settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   const backup = page.getByRole("button", { name: "Export JSON" });

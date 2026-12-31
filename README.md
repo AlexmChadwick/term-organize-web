@@ -82,7 +82,7 @@ A catalog audit loads a year, program, and concentration from the academic catal
 
 ### Rooms, professors, and alerts
 
-Free rooms are the classrooms with no meeting in the current snapshot at the time you pick. Times are Northeastern campus time. A professor page lists that person’s sections and a teaching calendar.
+Free rooms are classrooms with no meeting in the current snapshot, now or at a time you pick. Times are local to each campus. A professor page lists that person’s sections and a teaching calendar.
 
 Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
