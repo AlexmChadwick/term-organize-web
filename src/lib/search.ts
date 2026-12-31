@@ -10,6 +10,7 @@
  */
 
 import { isCRN, privateText } from "./privacy";
+import bundledSubjects from "./bundled-subjects.json";
 import type { CatalogIndex } from "./catalog-index";
 import type { Course, CourseKey, CourseSection, SearchFilters, SearchSort, Subject } from "./models";
 import {
@@ -85,6 +86,8 @@ const ALIASES: Record<string, string> = {
   lab: "lab",
 };
 
+const knownSubjects = new Set(bundledSubjects);
+
 type SearchCatalog = {
   coursesByKey: ReadonlyMap<string, unknown>;
   courseCountBySubject: ReadonlyMap<string, number>;
@@ -109,7 +112,9 @@ export function catalogQuery(raw: unknown, index?: SearchCatalog | null, target:
 
 /** Keep spaced legacy codes in their original case. Compact entries may be usernames. */
 export function storedQuery(raw: unknown): string {
-  if (typeof raw === "string" && raw && raw.toUpperCase() === courseCode(raw) && !privateText(raw)) return raw;
+  if (typeof raw !== "string" || privateText(raw)) return "";
+  const upper = raw.toUpperCase();
+  if (knownSubjects.has(upper) || (upper === courseCode(raw) && knownSubjects.has(upper.split(" ")[0]))) return raw;
   return catalogQuery(raw);
 }
 

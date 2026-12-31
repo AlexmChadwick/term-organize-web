@@ -33,8 +33,8 @@ export default function WatchlistPage() {
 
   async function changeClosedAlerts(enabled: boolean) {
     setPushBusy(true);
-    setRemovalError("");
     if (enabled) {
+      setRemovalError("");
       setPushStatus("Asking this browser for push…");
       const { watchlistIntervalMinutes, backgroundRefreshEnabled } = user.preferences;
       const error = await enableClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
@@ -58,6 +58,7 @@ export default function WatchlistPage() {
         setPushStatus("");
         setRemovalError(error);
       } else {
+        setRemovalError("");
         setSubscribed(false);
         setPushStatus("Closed-browser alerts are off.");
       }
@@ -88,7 +89,7 @@ export default function WatchlistPage() {
           Check now
         </Button>
       </header>
-      {status ? <p className="text-sm text-muted">{status}</p> : null}
+      <p role="status" aria-label="Seat check" className="text-sm text-muted empty:sr-only">{status}</p>
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"
@@ -119,11 +120,11 @@ export default function WatchlistPage() {
       {removalError || (subscribed && !pushBusy && !user.preferences.backgroundRefreshEnabled) ? (
         <div role="alert" className="text-sm text-warn">
           <p>{removalError || "This browser still has a subscription."} Watchlist sync is paused.</p>
-          <Button type="button" variant="ghost" onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
+          <Button type="button" variant="ghost" disabled={pushBusy} onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
         </div>
       ) : null}
       {user.watchlist.length > PUSH_WATCH_LIMIT ? (
-        <p className="text-sm text-warn" role="status">
+        <p className="text-sm text-warn" role="status" aria-label="Closed-browser alert coverage">
           Closed-browser alerts cover only the first {PUSH_WATCH_LIMIT} of your {user.watchlist.length} watched sections across all terms.
         </p>
       ) : null}

@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const standalone = process.env.PLAYWRIGHT_STANDALONE === "1";
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
@@ -14,9 +16,10 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 5"] } },
   ],
   webServer: {
-    command: "npm run dev",
+    command: standalone ? "node .next/standalone/server.js" : "npm run dev",
+    env: { PORT: "43123", HOSTNAME: "127.0.0.1" },
     url: "http://127.0.0.1:43123",
-    reuseExistingServer: true,
+    reuseExistingServer: !standalone,
     timeout: 180_000,
   },
 });

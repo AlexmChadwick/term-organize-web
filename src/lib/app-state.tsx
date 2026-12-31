@@ -14,6 +14,7 @@ import {
   keepOnePrimaryDegree,
   keepOnePrimaryPlan,
   loadUserData,
+  mergeUserData,
   newId,
   nextColorIndex,
   saveUserData,
@@ -120,9 +121,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
     if (next === userRef.current) return;
-    if (readyRef.current) setUnsavedFields(saveUserData(next).join(", "));
-    userRef.current = next;
-    setUserState(next);
+    const removed = new Set<string>();
+    const saved = readyRef.current ? saveUserData(next, removed) : mergeUserData(next, removed);
+    setUnsavedFields([...removed].join(", "));
+    // Unrelated edits must not invalidate a pending seat check or trigger another push upload.
+    if (typeof updater === "function" && next.watchlist === userRef.current.watchlist) {
+      saved.watchlist = userRef.current.watchlist;
+    }
+    userRef.current = saved;
+    setUserState(saved);
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -171,7 +178,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     // Show omissions before the first write of a migrated browser session.
     readyRef.current = true;
-    setUnsavedFields(saveUserData(userRef.current).join(", "));
+    saveUserData(userRef.current);
   }, [ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
@@ -491,7 +498,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (stale()) return cancelled;
     const outcome = compareWatchlist(watches, live);
     setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    const changed = () => !readyRef.current || userRef.current.watchlist !== outcome.items;
+    const checked = userRef.current.watchlist;
+    const changed = () => !readyRef.current || userRef.current.watchlist !== checked;
     if (outcome.alerts.length && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {

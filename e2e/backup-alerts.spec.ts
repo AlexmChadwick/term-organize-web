@@ -134,7 +134,7 @@ test("import keeps 41 watches locally and warns which section misses push covera
   await page.getByRole("button", { name: "Keep current watchlist" }).click();
   await expect(page.getByRole("status")).toContainText(/first 40 sections on your watchlist.*CRN 10040/);
   await page.goto("/watchlist");
-  await expect(page.getByRole("status")).toContainText("first 40 of your 41");
+  await expect(page.getByRole("status", { name: "Closed-browser alert coverage" })).toContainText("first 40 of your 41");
   await expect(page.getByRole("listitem").filter({ hasText: "Outside the closed-browser alert limit" })).toHaveCount(1);
   await expect(page.getByRole("listitem").filter({ hasText: "CRN 10040" })).toContainText("Outside the closed-browser alert limit");
 });
@@ -407,6 +407,7 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   current.watchlist = [watch("12345")];
   const requests: unknown[] = [];
   const pending = Promise.withResolvers<void>();
+  const retryPending = Promise.withResolvers<void>();
   await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true } }));
   await page.route("**/api/push/unsubscribe", async (route) => {
     requests.push(route.request().postDataJSON());
@@ -414,6 +415,7 @@ test("closed-browser alerts stay checked until the server confirms removal on re
       await pending.promise;
       return route.fulfill({ status: 503, json: { ok: false } });
     }
+    await retryPending.promise;
     return route.fulfill({ json: { ok: true } });
   });
   const uploads = await openWithPush(page, current, "/watchlist");
@@ -436,7 +438,11 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   const count = uploads.length;
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(async () => (await stored(page)).watchlist).toEqual([]);
-  await error.getByRole("button", { name: "Retry removal" }).click();
+  const retry = error.getByRole("button", { name: "Retry removal" });
+  await retry.click();
+  await expect.poll(() => requests.length).toBe(2);
+  await expect(retry).toBeDisabled();
+  retryPending.resolve();
   await expect(off).toBeVisible();
   await expect(toggle).not.toBeChecked();
   await expect(error).toHaveCount(0);
@@ -459,9 +465,11 @@ test("a completed check respects a notification opt-out during the request", asy
   });
   await page.getByRole("button", { name: "Check now" }).click();
   await started.promise;
+  const status = page.getByRole("status", { name: "Seat check" });
+  await expect(status).toHaveText("Checking Banner…");
   await page.getByLabel("Browser notifications").uncheck();
   pending.resolve();
-  await expect(page.getByText("1 seat alert.", { exact: true })).toBeVisible();
+  await expect(status).toHaveText("1 seat alert.");
   expect(await page.evaluate(() => sessionStorage.getItem("seatAlert"))).toBeNull();
   expect((await stored(page)).preferences.notificationsEnabled).toBe(false);
 });

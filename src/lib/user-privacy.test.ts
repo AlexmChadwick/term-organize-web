@@ -72,9 +72,12 @@ describe("user storage and backups", () => {
     expect(JSON.stringify(clean)).not.toMatch(marker);
     expect(removed).toEqual(new Set(["plan name", "label", "course title", "note"]));
     expect(store.get("term-organize.user.v1")).toBe(JSON.stringify(original));
-    expect(saveUserData(clean)).toEqual([]);
+    const omissions = new Set<string>();
+    expect(saveUserData(clean, omissions)).toEqual(clean);
+    expect(omissions.size).toBe(0);
     expect(store.get("term-organize.user.v1")).toBe(JSON.stringify(clean));
-    expect(new Set(saveUserData(original))).toEqual(removed);
+    expect(saveUserData(original, omissions)).toEqual(clean);
+    expect(omissions).toEqual(removed);
     expect(store.get("term-organize.user.v1")).not.toMatch(marker);
     expect(serializeUserData(original, 2)).not.toMatch(marker);
     expect(original.degreePlans[0]?.studentID).toBe(id);
@@ -150,7 +153,9 @@ describe("user storage and backups", () => {
     const loaded = loadUserData();
     expect(loaded.degreePlans[0]?.substitutions[0]?.note).toBe("Approved at 3.5 GPA");
     loaded.degreePlans[0]!.substitutions[0]!.note = "Keep GPA at 3.5";
-    expect(saveUserData(loaded)).toEqual([]);
+    const omissions = new Set<string>();
+    expect(saveUserData(loaded, omissions)).toEqual(loaded);
+    expect(omissions.size).toBe(0);
     const reloaded = loadUserData();
     const restored = mergeUserData(JSON.parse(serializeUserData(reloaded, 2)));
     expect(restored.plans[0]).toMatchObject({
