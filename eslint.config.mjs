@@ -17,6 +17,7 @@ const eslintConfig = [
       ".next/**",
       "out/**",
       "build/**",
+      "release/**",
       "next-env.d.ts",
       "public/**",
       "uploads/**",

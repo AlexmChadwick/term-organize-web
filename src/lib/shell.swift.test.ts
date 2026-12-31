@@ -145,6 +145,13 @@ describe("ShellSupportTests", () => {
     expect(outcome.items[0]?.lastSeatsRemaining).toBe(1);
   });
 
+  it("preserves the last check time for a course skipped within a checked term", () => {
+    const skipped = { ...watchItem(), lastCheckedAt: 123 };
+    const result = compareWatchlist([skipped], { "202710": {} }, now);
+    expect(result.items).toEqual([skipped]);
+    expect(result.missingIDs).toEqual([watchId(skipped)]);
+  });
+
   it("termsThatWereNotCheckedStayUntouched", () => {
     const other = watchItem({ seats: 0, termCode: "202730" });
     const outcome = compareWatchlist([other], { "202710": { [keyId(cs3000)]: [section("12345", 3)] } }, now);

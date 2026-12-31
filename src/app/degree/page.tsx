@@ -2,6 +2,7 @@
 
 import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
+import { PlannerTextInput } from "@/components/planner-text-input";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
@@ -18,8 +19,9 @@ import { courseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, uniquePlanKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
-import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
+import { degreePlanText, parseDegreePlanText, DegreeImportError, type ParseResult } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
+import { catalogKey, privateText } from "@/lib/privacy";
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -31,10 +33,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
 
 export default function DegreePage() {
-  const { user, updateUser, index, termCode } = useApp();
+  const { user, updateUser, index, termCode, ready } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
-  const [pending, setPending] = useState<{ incoming: DegreePlan; skipped: number; matchID: string } | null>(null);
-  const [keepStudent, setKeepStudent] = useState(false);
+  const [pending, setPending] = useState<{ parsed: ParseResult; matchID: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const importChoices = useRef<HTMLElement>(null);
@@ -121,7 +122,7 @@ export default function DegreePage() {
   }
 
   function save(next: DegreePlan) {
-    updateUser((prev) => ({
+    return updateUser((prev) => ({
       ...prev,
       degreePlans: prev.degreePlans.some((item) => item.id === next.id)
         ? prev.degreePlans.map((item) => (item.id === next.id ? { ...next, updatedAt: Date.now() } : item))
@@ -139,7 +140,7 @@ export default function DegreePage() {
     updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, draft], draft.id) }));
   }
 
-  function importPlan(incoming: DegreePlan, skipped: number, existing?: DegreePlan) {
+  function importPlan({ plan: incoming, skippedLineCount, removedFields }: ParseResult, existing?: DegreePlan) {
     const { plans, index, termCode } = importContext.current;
     const imported = preparePlanImport(incoming, existing, index && index.catalog.term.code === termCode
       ? { termCode, course: (key) => index.course(key) }
@@ -152,7 +153,10 @@ export default function DegreePage() {
       return { ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, imported], imported.id) };
     });
     setPending(null);
-    setNotice(`Imported ${imported.name}.` + (skipped ? ` Skipped ${skipped} lines.` : ""));
+    const summary = `Imported ${imported.name}.` + (skippedLineCount ? ` Skipped ${skippedLineCount} lines.` : "");
+    setNotice(removedFields.length
+      ? `${summary} We removed text that looked personal from the audit (${removedFields.join(", ")}).`
+      : summary);
     fileInput.current?.focus();
   }
 
@@ -162,17 +166,16 @@ export default function DegreePage() {
     const read = ++fileRead.current;
     setPending(null);
     setNotice(null);
-    setKeepStudent(false);
     try {
       const bytes = await file.arrayBuffer();
       const header = new TextDecoder().decode(bytes.slice(0, 5));
       const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf" || header.startsWith("%PDF");
       const text = isPdf ? await (await import("@/lib/pdf-text")).textFromPDF(bytes) : new TextDecoder().decode(bytes);
       if (fileRead.current !== read) return;
-      const parsed = parseDegreePlanText(text, undefined, keepStudent);
+      const parsed = parseDegreePlanText(text);
       const existing = matchingPlan(importContext.current.plans, parsed.plan);
-      if (existing) setPending({ incoming: parsed.plan, skipped: parsed.skippedLines.length, matchID: existing.id });
-      else importPlan(parsed.plan, parsed.skippedLines.length);
+      if (existing) setPending({ parsed, matchID: existing.id });
+      else importPlan(parsed);
     } catch (error) {
       if (fileRead.current !== read) return;
       setNotice(error instanceof DegreeImportError ? error.message : "Could not read that file.");
@@ -234,20 +237,17 @@ export default function DegreePage() {
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-3xl font-semibold tracking-tight">Degree plan</h1>
-          <p className="text-muted">Import the degree audit’s View Plan PDF, edit it, and check it against the academic catalog.</p>
+          <p className="text-muted">Import a View Plan PDF or text file. Student headers and the original filename are discarded. Keep personal details out of plan names, titles, and notes.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={createPlan}>New plan</Button>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={keepStudent} onChange={(event) => setKeepStudent(event.target.checked)} />
-            Save student name and ID with the next imported plan
-          </label>
+          <Button type="button" disabled={!ready} onClick={createPlan}>New plan</Button>
           <label className="btn ghost cursor-pointer focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-2">
             Import PDF or text
             <input
               ref={fileInput}
               className="sr-only"
               type="file"
+              disabled={!ready}
               accept="application/pdf,text/plain,.pdf,.txt"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -267,12 +267,12 @@ export default function DegreePage() {
           tabIndex={-1}
           ref={importChoices}
         >
-          <p id="import-match">A plan named {pending.incoming.name} already exists for this program. Updating replaces its courses and student details, keeping requirements, substitutions and equivalences.</p>
-          {pending.skipped > 0 ? <p>{pending.skipped} lines could not be read.</p> : null}
+          <p id="import-match">A plan named {pending.parsed.plan.name} already exists for this program. Updating replaces its courses and keeps requirements, substitutions and equivalences.</p>
+          {pending.parsed.skippedLineCount > 0 ? <p>{pending.parsed.skippedLineCount} lines could not be read.</p> : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={() => importPlan(pending.incoming, pending.skipped)}>Import as new plan</Button>
-            {match && matchingPlan([match], pending.incoming) ? (
-              <Button type="button" variant="ghost" onClick={() => importPlan(pending.incoming, pending.skipped, match)}>Update existing plan</Button>
+            <Button type="button" onClick={() => importPlan(pending.parsed)}>Import as new plan</Button>
+            {match && matchingPlan([match], pending.parsed.plan) ? (
+              <Button type="button" variant="ghost" onClick={() => importPlan(pending.parsed, match)}>Update existing plan</Button>
             ) : null}
             <Button type="button" variant="ghost" onClick={() => {
               setPending(null);
@@ -303,25 +303,25 @@ export default function DegreePage() {
           termCode={termCode}
           onChange={save}
           onDelete={() => updateUser((prev) => ({ ...prev, degreePlans: prev.degreePlans.filter((item) => item.id !== plan.id) }))}
-          onExportText={(includeStudent) => {
-            const text = degreePlanText(plan, new Date(), includeStudent);
+          onExportText={() => {
+            const text = degreePlanText(plan);
             const blob = new Blob([text], { type: "text/plain" });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
-            link.download = `${plan.name || "degree-plan"}.txt`;
+            link.download = "degree-plan.txt";
             link.click();
             URL.revokeObjectURL(url);
             setNotice("Text export started.");
           }}
-          onExportPDF={async (includeStudent) => {
+          onExportPDF={async () => {
             try {
-              const bytes = await renderDegreePlanPDF(plan, new Date(), includeStudent);
-              downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf");
+              const bytes = await renderDegreePlanPDF(plan);
+              downloadBytes("degree-plan.pdf", bytes, "application/pdf");
               setNotice("PDF export started.");
             } catch (error) {
               const message = error instanceof UnsupportedPDFCharacter ? error.message : "Could not export the PDF. Try Export text instead.";
-              setNotice(message + (includeStudent ? " To include student details, check the box again." : ""));
+              setNotice(message);
             }
           }}
           onAutofill={() => {
@@ -525,10 +525,10 @@ function PlanEditor({
   plan: DegreePlan;
   duplicates: Set<string>;
   termCode: string;
-  onChange: (plan: DegreePlan) => void;
+  onChange: (plan: DegreePlan) => string[];
   onDelete: () => void;
-  onExportText: (includeStudent: boolean) => void;
-  onExportPDF: (includeStudent: boolean) => void;
+  onExportText: () => void;
+  onExportPDF: () => void;
   onAutofill: () => void;
   lookupPrereq: (key: ReturnType<typeof parseCourseKey> & object, termIndex: number, crn?: string | null) => { kind: string; text?: string };
   index: CatalogIndex | null;
@@ -540,19 +540,14 @@ function PlanEditor({
   onConfirmEquivalence: (prompt: DegreeEquivalencePrompt) => void;
   onDismissEquivalence: (prompt: DegreeEquivalencePrompt) => void;
 }) {
-  const [exportPlan, setExportPlan] = useState<DegreePlan | null>(null);
   const [draft, setDraft] = useState("CS 3000");
+  const privateDraft = privateText(draft);
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
-  function exportOnce(download: (includeStudent: boolean) => void) {
-    setExportPlan(null);
-    download(exportPlan === plan);
-  }
-
   function addCourse(where: "completed" | number) {
-    const key = parseCourseKey(draft);
+    const key = catalogKey(parseCourseKey(draft));
     const place = key ? duplicateAddPlace(plan, key, where) : null;
     setAddNote(key && place ? { id: keyId(key), text: duplicateAddNote(place) } : null);
     const course = planCourseFromDraft(draft, (lookupKey) => {
@@ -571,34 +566,22 @@ function PlanEditor({
   return (
     <section className="card grid gap-4 p-5">
       <div className="grid gap-3 md:grid-cols-2">
-        <label className="label">
-          Plan name
-          <TextInput value={plan.name} onChange={(event) => onChange({ ...plan, name: event.target.value })} />
-        </label>
-        <label className="label">
-          Program code
-          <TextInput value={plan.program ?? ""} onChange={(event) => onChange({ ...plan, program: event.target.value })} placeholder="CS-B-CSCI-BSCS" />
-        </label>
+        <PlannerTextInput label="Plan name" value={plan.name} onSave={(name) => onChange({ ...plan, name })} />
+        <PlannerTextInput label="Program code" value={plan.program ?? ""} onSave={(program) => onChange({ ...plan, program })} placeholder="CS-B-CSCI-BSCS" />
       </div>
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
       </p>
       {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
       <div className="flex flex-wrap gap-2">
-        {plan.studentName || plan.studentID ? (
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={exportPlan === plan} onChange={(event) => setExportPlan(event.target.checked ? plan : null)} />
-            Include student name and ID in the next export
-          </label>
-        ) : null}
-        <Button variant="ghost" type="button" onClick={() => exportOnce(onExportPDF)}>Export PDF</Button>
-        <Button variant="ghost" type="button" onClick={() => exportOnce(onExportText)}>Export text</Button>
+        <Button variant="ghost" type="button" onClick={onExportPDF}>Export PDF</Button>
+        <Button variant="ghost" type="button" onClick={onExportText}>Export text</Button>
         <Button variant="soft" type="button" onClick={onAutofill}>Autofill from schedules</Button>
         <Button variant="ghost" type="button" onClick={onDelete}>Delete plan</Button>
       </div>
       <div className="flex flex-wrap gap-2">
         <TextInput className="max-w-xs" value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="CS 2500" />
-        <Button variant="soft" type="button" onClick={() => addCourse("completed")}>Add completed</Button>
+        <Button variant="soft" type="button" disabled={privateDraft} onClick={() => addCourse("completed")}>Add completed</Button>
         <Button
           variant="ghost"
           type="button"
@@ -612,6 +595,7 @@ function PlanEditor({
           Add semester
         </Button>
       </div>
+      {privateDraft ? <p role="alert" className="text-sm text-warn">Remove personal details before adding this course.</p> : null}
       {addMessage ? <p className="text-sm text-muted">{addMessage}</p> : null}
       {prompts.length ? (
         <div className="grid gap-2">
@@ -637,7 +621,7 @@ function PlanEditor({
             </Select>
             <TextInput className="w-28" value={String(term.year)} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, year: Number(event.target.value) || item.year } : item)) })} />
             <span className="text-sm text-muted">{termCreditTotal(term.courses)} credits</span>
-            <Button className="tiny" variant="ghost" type="button" onClick={() => addCourse(termIndex)}>
+            <Button className="tiny" variant="ghost" type="button" disabled={privateDraft} onClick={() => addCourse(termIndex)}>
               Add course
             </Button>
             <Button className="tiny" variant="ghost" type="button" onClick={() => onChange({ ...plan, terms: plan.terms.filter((item) => item.id !== term.id) })}>
@@ -724,7 +708,7 @@ function CourseList({
   courses: DegreePlanCourse[];
   duplicates: Set<string>;
   termName?: string;
-  onChange: (courses: DegreePlanCourse[]) => void;
+  onChange: (courses: DegreePlanCourse[]) => string[];
   onRemoveRow: (courseId: string) => void;
   onCredits: (courseId: string, credits: number) => void;
   termCode: string;
@@ -749,11 +733,12 @@ function CourseList({
               <span className="font-semibold">{copy}</span>
             )}
             {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
-            <TextInput
+            <PlannerTextInput
               className="max-w-[220px] py-1"
-              aria-label={`Title for ${copy}`}
+              label={`Title for ${copy}`}
+              hideLabel
               value={course.title}
-              onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))}
+              onSave={(title) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title } : item)))}
             />
             {rowIsVariable(course) ? (
               <CreditStepper
@@ -929,7 +914,7 @@ function SubstitutionForm({
                 aria-describedby={courseError ? "substitution-course-error" : undefined}
                 onChange={(event) => {
                   setCourseText(event.target.value);
-                  if (parseCourseKey(event.target.value.trim())) setCourseError(false);
+                  if (catalogKey(parseCourseKey(event.target.value.trim()))) setCourseError(false);
                 }}
               />
             </label>
@@ -959,7 +944,7 @@ function SubstitutionForm({
           let change: SubstitutionChange;
           if (kind === "countCourse") {
             const selected = rows.find((row) => row.id === rowID) ?? rows[0];
-            const course = selected?.key ?? parseCourseKey(courseText.trim());
+            const course = selected?.key ?? catalogKey(parseCourseKey(courseText.trim()));
             if (!course) {
               setCourseError(true);
               courseInput.current?.focus();
@@ -968,7 +953,7 @@ function SubstitutionForm({
             change = { type: kind, course, rowID: selected?.id };
           } else if (kind === "replace") {
             const keys = courseText.split(/[,;\n]/).flatMap((part) => {
-              const key = parseCourseKey(part.trim());
+              const key = catalogKey(parseCourseKey(part.trim()));
               return key ? [key] : [];
             });
             change = { type: kind, replacement: { courses: keys, count: keys.length || 1, hours: null } };
@@ -999,8 +984,8 @@ function SubstitutionForm({
           variant="ghost"
           type="button"
           onClick={() => {
-            const course = parseCourseKey(equivFrom);
-            const countsAs = parseCourseKey(equivTo);
+            const course = catalogKey(parseCourseKey(equivFrom));
+            const countsAs = catalogKey(parseCourseKey(equivTo));
             if (!course || !countsAs) return;
             onChange({ ...plan, courseEquivalences: [...plan.courseEquivalences, { id: newId(), course, countsAs, note: "" }] });
             setEquivFrom("");

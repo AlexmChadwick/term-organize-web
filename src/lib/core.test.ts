@@ -353,11 +353,12 @@ Fall 2027 (0.0 Hours)
 
 describe("degree plans", () => {
   it("parses a view-plan export", () => {
-    const result = parseDegreePlanText(sampleExport, "view-plan.pdf", true);
+    const result = parseDegreePlanText(sampleExport);
     const plan = result.plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
-    expect(plan.studentName).toBe("SAMPLE STUDENT");
+    expect(plan).not.toHaveProperty("studentName");
+    expect(plan).not.toHaveProperty("studentID");
     expect(plan.completed).toHaveLength(6);
     expect(plan.completed[1]!.credits).toBe(1);
     expect(plan.completed[2]!.key).toBeNull();
@@ -365,7 +366,7 @@ describe("degree plans", () => {
     expect(plan.completed[0]!.key).toEqual({ subject: "CS", number: "1800" });
     expect(plan.terms.map((term) => `${term.season} ${term.year}`)).toEqual(["spring 2027", "summerA 2027", "summerB 2027", "fall 2027"]);
     expect(plan.terms[0]!.courses).toHaveLength(3);
-    expect(result.skippedLines).toEqual([]);
+    expect(result.skippedLineCount).toBe(0);
     expect(duplicateKeys(plan).size).toBe(0);
   });
 
@@ -375,10 +376,10 @@ describe("degree plans", () => {
 
   it("round-trips text and writes a PDF", async () => {
     const plan = parseDegreePlanText(sampleExport).plan;
-    const text = degreePlanText(plan, new Date("2026-10-03T16:42:00Z"), true);
+    const text = degreePlanText(plan, new Date("2026-10-03T16:42:00Z"));
     expect(text).toContain("Degree Audit Plan Name:");
     expect(bodyLines(plan).some((line) => line.text.includes("CS 1800"))).toBe(true);
-    const pdf = await renderDegreePlanPDF(plan, new Date("2026-10-03T16:42:00Z"), false);
+    const pdf = await renderDegreePlanPDF(plan, new Date("2026-10-03T16:42:00Z"));
     expect(pdf[0]).toBe(0x25);
     expect(pdf[1]).toBe(0x50);
   });
