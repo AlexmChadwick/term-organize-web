@@ -22,6 +22,14 @@ function populatedBackup() {
 }
 
 describe("web backups", () => {
+  it("preserves a cleared degree name across saves and JSON backups but defaults a missing name", () => {
+    const data = populatedBackup();
+    data.degreePlans[0].name = "";
+    expect.soft(saveUserData(data).degreePlans[0].name).toBe("");
+    expect.soft(decodeBackup(JSON.parse(serializeUserData(data)))?.degreePlans[0].name).toBe("");
+    expect(mergeUserData({ degreePlans: [{}] }).degreePlans[0].name).toBe("Degree Plan");
+  });
+
   it("reports only removed field names and keeps rejected drafts out of saves and exports", () => {
     const data = populatedBackup();
     const plan = data.degreePlans[0];

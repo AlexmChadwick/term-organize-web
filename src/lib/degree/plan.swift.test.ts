@@ -206,6 +206,15 @@ describe("DegreePlanTests", () => {
     );
   });
 
+  it("labels an unnamed degree plan in text and PDF exports without changing its name", { timeout: 20_000 }, async () => {
+    const plan = parseDegreePlanText(sampleExport).plan;
+    plan.name = "";
+    for (const text of [degreePlanText(plan), await textFromPDF(await renderDegreePlanPDF(plan))]) {
+      expect.soft(parseDegreePlanText(text).plan.name).toBe("Degree Plan");
+    }
+    expect(plan.name).toBe("");
+  });
+
   it("keeps ordinary plan names and titles in text and PDF exports", { timeout: 20_000 }, async () => {
     const plan = parseDegreePlanText([
       "Plan Name: Fall @ Oakland", "Completed Courses:",
@@ -295,6 +304,14 @@ describe("DegreePlanTests", () => {
     expect(beforeSummer.has("CS 3650")).toBe(true);
     expect(beforeSummer.has("CS 1800")).toBe(true);
     expect(beforeSummer.has("CS 4500")).toBe(false);
+  });
+
+  it("identifies an unnamed degree plan in schedule suggestions", () => {
+    const plan = parseDegreePlanText(sampleExport).plan;
+    plan.name = "";
+    const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
+    const [suggestion] = scheduleSuggestions({ term, degreePlans: [plan], schedulePlans: [], index: null });
+    expect(suggestion).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
   });
 
   it("autofillPrefersTheExactTermThenTheClosest", () => {
