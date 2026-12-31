@@ -49,7 +49,7 @@ interface AppContextValue {
   user: UserData;
   currentUser: () => UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
-  replaceUser: (data: UserData, removed?: Set<string>) => void;
+  replaceUser: (data: UserData, removed?: Set<string>) => boolean;
   removedFields: string;
   dismissRemoval: () => void;
   unsavedFields: string;
@@ -294,9 +294,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [setUser]);
 
   const replaceUser = useCallback((data: UserData, removed = new Set<string>()) => {
+    if (!readyRef.current) return false;
+    // setUser writes synchronously before publishing to React or the seat checker.
+    try {
+      setUser(data);
+    } catch {
+      return false;
+    }
     freeTextSearch.current = "";
-    setUser(data);
     setRemovedFields([...removed].join(", "));
+    return true;
   }, [setUser]);
 
   const setTheme = useCallback((next: ThemeChoice) => {

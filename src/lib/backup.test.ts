@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { decodeBackup } from "./backup";
+import { decodeBackup as stage } from "./backup-import";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
@@ -94,4 +95,41 @@ it("rejects ID labels even when the number looks like a course", () => {
     lastWaitlistRemaining: 0, seatCapacity: 20, notifyOnWaitlist: false,
   }];
   expect(decodeBackup(data)).toBeNull();
+});
+
+describe("backup replacement", () => {
+  it("rejects duplicate identifiers in every editable collection before migration", () => {
+    const data = populatedBackup();
+    const schedule = data.plans[0];
+    const plan = data.degreePlans[0];
+    const term = plan.terms[0];
+    const row = term.courses[0];
+    const key = row.key!;
+    const block = { id: "block", label: "Study", days: 2, start: 540, end: 600, strength: "required", isEnabled: true };
+    const sub = { id: "sub", ruleID: "r", ruleTitle: "Core", note: "", createdAt: 1, change: { type: "waive" } };
+    const pair = { id: "pair", course: key, countsAs: { subject: "CS", number: "3000" }, note: "" };
+    const watch = {
+      termCode: "202730", crn: "12345", courseKey: key, addedAt: 1, seatCapacity: 10, notifyOnWaitlist: true,
+      lastSeatsRemaining: 0, lastWaitlistRemaining: 0, courseTitle: "Studio", sectionLabel: "Lecture",
+    };
+    for (const duplicate of [
+      { plans: [schedule, { ...schedule, termCode: "202710" }] },
+      { plans: [{ ...schedule, preferences: { ...schedule.preferences, blockedTimes: [block, block] } }] },
+      { degreePlans: [plan, { ...plan, name: "Another" }] },
+      { degreePlans: [{ ...plan, terms: [term, { ...term, courses: [] }] }] },
+      { degreePlans: [{ ...plan, terms: [term, { ...term, id: "other" }] }] },
+      { degreePlans: [{ ...plan, completed: [row] }] },
+      { degreePlans: [{ ...plan, terms: [], completed: [row, row] }] },
+      { degreePlans: [{ ...plan, substitutions: [sub, sub] }] },
+      { degreePlans: [{ ...plan, courseEquivalences: [pair, pair] }] },
+      { saved: [...data.saved, ...data.saved] }, { recents: [...data.recents, ...data.recents] },
+      { watchlist: [watch, watch] },
+    ]) {
+      const file = { ...data, ...duplicate };
+      expect.soft(stage(file)).toBeNull();
+    }
+    const other = { ...plan, id: "other", completed: [{ ...row, id: "new-row" }] };
+    const valid = { ...data, degreePlans: [plan, other], watchlist: [watch, { ...watch, termCode: "202710" }] };
+    expect(stage(valid)?.data).toEqual(valid);
+  });
 });

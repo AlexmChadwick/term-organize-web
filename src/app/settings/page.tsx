@@ -45,7 +45,7 @@ export default function SettingsPage() {
     const current = currentUser();
     const watchlist = useBackupWatches ? data.watchlist : current.watchlist;
     // Alert permissions, polling and push enrollment belong to this browser.
-    replaceUser({
+    const saved = replaceUser({
       ...data,
       watchlist,
       preferences: {
@@ -57,6 +57,10 @@ export default function SettingsPage() {
       },
     }, removed);
     setBackup(null);
+    if (!saved) {
+      setNotice("Could not save this backup in this browser. Check available storage and try again. Your data is unchanged.");
+      return;
+    }
     setNotice(["Imported your data.", pushWarning(watchlist, "your watchlist")].filter(Boolean).join(" "));
   }
 
@@ -193,8 +197,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => {
                   fileRead.current++;
-                  replaceUser(emptyUserData());
-                  setNotice("Cleared local data.");
+                  setNotice(replaceUser(emptyUserData()) ? "Cleared local data." : "Could not erase local data. Your data is unchanged.");
                   setEraseOpen(false);
                 }}
               >

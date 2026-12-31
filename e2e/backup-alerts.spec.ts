@@ -637,3 +637,93 @@ test("Degree keeps a free-form backup row local and requests only the real cours
   expect(requests).toEqual([{ keys: [real], attributes: true, suggest: true }]);
   expect((await stored(page)).degreePlans[0].completed[1]).toMatchObject({ label: "Local placeholder", key: null });
 });
+
+test("duplicate IDs cannot replace populated plans but distinct rows may repeat a course", async ({ page }) => {
+  const uploads = await openWithPush(page, withPlans("Original"));
+  const before = await stored(page);
+  const file = page.getByLabel("Import JSON");
+  const data = withPlans("Replacement");
+  const plan = data.degreePlans[0];
+  const row = plan.completed[0];
+  const term = { id: "fall", season: "fall" as const, year: 2026, courses: [{ ...row, id: "second" }] };
+  plan.terms = [term];
+  const different = { ...row, id: "third", key: { subject: "CS", number: "3000" } };
+  for (const degreePlans of [
+    [plan, { ...plan, completed: [different] }],
+    [{ ...plan, terms: [term, { ...term, year: 2027, courses: [different] }] }],
+    [{ ...plan, terms: [{ ...term, courses: [row] }] }],
+  ]) {
+    await file.setInputFiles(backupFile({ ...data, degreePlans }));
+    await expect(page.getByRole("status")).toContainText(/not a valid Term Organize backup.*unchanged/, { timeout: 3000 });
+    expect(await stored(page)).toEqual(before);
+  }
+  await page.reload();
+  await expect.poll(() => uploads.length).toBeGreaterThan(1);
+  expect(await stored(page)).toEqual(before);
+  await file.setInputFiles(backupFile(data));
+  await expect(page.getByRole("status")).toContainText("Imported your data.");
+  expect((await stored(page)).degreePlans).toEqual([plan]);
+});
+
+for (const hasWatches of [true, false]) {
+  test("a quota failure leaves the current planner and alerts unchanged " + (hasWatches ? "after a watch choice" : "without watches"), async ({ page }) => {
+    const current = withPlans("Original");
+    const data = withPlans("Replacement");
+    data.preferences.showWeekends = true;
+    data.plans[0].name = "file:///home/PathFixture/plan.txt";
+    if (hasWatches) {
+      current.watchlist = [watch("12345")];
+      data.watchlist = [watch("23456")];
+    }
+    const uploads = await openWithPush(page, current);
+    const before = await stored(page);
+    const count = uploads.length;
+    await page.evaluate((key) => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (name, value) {
+        if (this === localStorage && name === key && value.includes("Replacement")) {
+          throw new DOMException("Storage full", "QuotaExceededError");
+        }
+        write.call(this, name, value);
+      };
+    }, storageKey);
+    if (hasWatches) {
+      await selectBackup(page, data);
+      await page.getByRole("button", { name: "Use backup watchlist" }).click();
+    } else {
+      await page.getByLabel("Import JSON").setInputFiles(backupFile(data));
+    }
+    await expect(page.getByRole("status")).toContainText(/could not save.*unchanged/i, { timeout: 3000 });
+    await expect(page.getByRole("alert").filter({ hasText: "removed text" })).toHaveCount(0);
+    await expect(page.getByLabel("Show Saturday")).not.toBeChecked();
+    expect(await stored(page)).toEqual(before);
+    expect(uploads).toHaveLength(count);
+    await page.reload();
+    await expect.poll(() => uploads.length).toBeGreaterThan(count);
+    await expect(page.getByLabel("Show Saturday")).not.toBeChecked();
+    expect(await stored(page)).toEqual(before);
+    for (const body of uploads) expect(body).toEqual(expectedUpload(hasWatches ? ["12345"] : []));
+  });
+}
+
+test("an unsuccessful erase keeps the current data and watchlist", async ({ page }) => {
+  const current = withPlans("Original");
+  current.watchlist = [watch("12345")];
+  const uploads = await openWithPush(page, current);
+  const before = await stored(page);
+  const count = uploads.length;
+  await page.evaluate((key) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key && !JSON.parse(value).plans.length) {
+        throw new DOMException("Storage blocked", "SecurityError");
+      }
+      write.call(this, name, value);
+    };
+  }, storageKey);
+  await page.getByRole("button", { name: "Erase local data" }).click();
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText(/could not erase.*unchanged/i, { timeout: 3000 });
+  expect(await stored(page)).toEqual(before);
+  expect(uploads).toHaveLength(count);
+});
