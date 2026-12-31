@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 
 const CPS_NOTE = "Restricted to CPS (College of Professional Studies) students";
 

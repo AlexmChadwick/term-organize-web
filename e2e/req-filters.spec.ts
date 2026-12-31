@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 test("no requisite filters in light and dark", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "desktop screenshots only");

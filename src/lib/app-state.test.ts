@@ -79,6 +79,10 @@ describe("missingDetails", () => {
   it("is true for bundled catalogs whose sections still have unknown restrictions", () => {
     expect(missingDetails(catalog([course(true)], [section(null)]))).toBe(true);
   });
+
+  it("is true when a confirmed prerequisite still has a pending corequisite read", () => {
+    expect(missingDetails(catalog([{ ...course(true), pendingRequisites: { prereqCRNs: [], coreqs: true } }], [section([])]))).toBe(true);
+  });
 });
 
 describe("live course updates", () => {

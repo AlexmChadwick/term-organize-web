@@ -990,16 +990,20 @@ export function courseMatchesFilters(course: Course, f: SearchFilters): boolean 
 /**
  * True when Banner has been read and the course has no requisite of this kind.
  *
- * `detailsLoaded` is what separates none from unknown. A section sync leaves
+ * `detailsLoaded` means the default prerequisite read succeeded, so a null
+ * `prereqs` is none even if a corequisite or later section is still pending.
+ * A pending corequisite read leaves `coreqs` unknown. A section sync leaves
  * `detailsLoaded` false and does not write `prereqs` or `coreqs` (or writes null
  * on a section before the requisite pages are fetched). That is unknown, and a
- * null field on an unloaded course is not "none". After the requisite pages load,
- * `detailsLoaded` is true and the field is null for an empty table or for
- * "No prerequisite information available.", which is none. A requisite tree means
- * the course has that requirement.
+ * null field on an unloaded course is not "none". After the default prerequisite
+ * page loads, `detailsLoaded` is true and the field is null for an empty table
+ * or for "No prerequisite information available.", which is none. A requisite
+ * tree means the course has that requirement.
  */
 export function requisiteIsNone(course: Course, kind: "prereqs" | "coreqs"): boolean {
-  return course.detailsLoaded && course[kind] == null;
+  if (!course.detailsLoaded || course[kind] != null) return false;
+  if (kind === "coreqs" && course.pendingRequisites?.coreqs) return false;
+  return true;
 }
 
 export function sectionMatchesFilters(s: CourseSection, f: SearchFilters): boolean {

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { sectionsFromBanner } from "../src/lib/banner";
 
 for (const order of ["live before catalog", "live during background details"] as const) {
@@ -141,4 +141,27 @@ test("local dependents stay navigable when an absent course lookup fails and a r
   await dependent.click();
   await expect(page).toHaveURL(/\/course\/202710\/CS\/3000$/);
   await expect(page.getByRole("heading", { name: "Algorithms and Data" })).toBeVisible();
+});
+
+test("a failed corequisite read keeps a confirmed empty prerequisite visible", async ({ page }) => {
+  const [section] = sectionsFromBanner([{ courseReferenceNumber: "30001", subject: "CS", courseNumber: "3000" }]);
+  await page.route("**/api/catalog/202730", async (route) => {
+    await route.fulfill({ json: {
+      version: 1, term: { code: "202730", bannerDescription: "Spring 2027 Semester" },
+      generatedAt: 1, sectionsUpdatedAt: 1, subjects: [], attributes: [], campuses: [],
+      courses: [{
+        subject: "CS", number: "3000", title: "Algorithms and Data", description: "Confirmed empty prerequisites.",
+        minCredits: 4, maxCredits: 4, attributes: [], postreqs: [], detailsLoaded: true,
+        prereqs: null, coreqs: null, pendingRequisites: { prereqCRNs: [], coreqs: true },
+      }],
+      sections: [{ ...section, restrictions: [] }],
+    } });
+  });
+  await page.goto("/course/202730/CS/3000");
+  const prerequisites = page.locator("section").filter({ has: page.getByRole("heading", { name: "Prerequisites", exact: true }) });
+  const corequisites = page.locator("section").filter({ has: page.getByRole("heading", { name: "Corequisites", exact: true }) });
+  await expect(prerequisites).toContainText("None listed.");
+  await expect(prerequisites).not.toContainText("Prerequisites unavailable.");
+  await expect(corequisites).toContainText("Corequisites unavailable.");
+  await expect(corequisites).not.toContainText("None listed.");
 });

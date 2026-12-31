@@ -9,7 +9,7 @@ import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { course as plannedCourse, emptyPlan, key } from "@/lib/degree/swift-fixtures";
 import { prerequisiteStatus } from "@/lib/degree-logic";
-import type { Course, CourseSection, TermCatalog } from "@/lib/models";
+import { requisiteIsNone, type Course, type CourseSection, type TermCatalog } from "@/lib/models";
 import { sectionIsCpsOnly, type SectionRestriction } from "@/lib/restrictions";
 
 // In-memory catalog store so fillTermCourseDetails never reads or writes data/.
@@ -305,11 +305,38 @@ describe("prerequisite detail refresh", () => {
     const failed = (await fillTermCourseDetails(term))!;
     expect(failed.catalog.courses[0]?.coreqs).toEqual(course.coreqs);
     expect(failed.remaining).toBe(1);
+    const failedCourse = failed.catalog.courses[0]!;
+    const failedIndex = CatalogIndex.build(failed.catalog);
+    expect(failedCourse).toMatchObject({ prereqs: null, detailsLoaded: true, pendingRequisites: { prereqCRNs: [], coreqs: true } });
+    expect(prerequisiteStatus(key("CS 3000"), 0, emptyPlan(), failedIndex)).toEqual({ kind: "met" });
+    expect(requisiteIsNone(failedCourse, "prereqs")).toBe(true);
+    expect(requisiteIsNone(failedCourse, "coreqs")).toBe(false);
     const retried = (await fillTermCourseDetails(term))!;
     expect(retried.remaining).toBe(0);
     expect(retried.catalog.courses[0]).toMatchObject({ coreqs: null, detailsLoaded: true });
     expect(readPrereqs).toHaveBeenCalledTimes(1);
     expect(readCoreqs).toHaveBeenCalledTimes(2);
+  });
+
+  it("rereads the default prerequisite when a kept rebuild drops the pending first CRN", async () => {
+    const term = "202759";
+    const course = {
+      ...fixtureCourse("CS", "3000", false),
+      pendingRequisites: { prereqCRNs: ["91030"], coreqs: false },
+    };
+    store.catalogs.set(term, fixtureCatalog(term, [course], [fixtureSection("91030", "CS", "3000", [])]));
+    const read = vi.fn((crn: string) => crn === "91031"
+      ? fakeResponse("<p>No prerequisite information available.</p>")
+      : errorResponse(403));
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection("91031", "CS", "3000")] }, {}, undefined, read,
+    ));
+    await buildTermCatalog(term, false);
+    const filled = (await fillTermCourseDetails(term))!;
+    expect(read.mock.calls.flat()).toEqual(["91031"]);
+    expect(filled.remaining).toBe(0);
+    expect(filled.catalog.courses[0]).toMatchObject({ prereqs: null, detailsLoaded: true });
+    expect(filled.catalog.courses[0]?.pendingRequisites).toBeUndefined();
   });
 
   it.each([

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 const header = "1 course appears more than once in this plan. Each copy still counts.";
 const added = "Already in Fall 2026. Adding it again keeps both copies.";

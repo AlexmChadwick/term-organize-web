@@ -30,7 +30,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
 export function missingDetails(catalog: TermCatalog): boolean {
-  return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
+  return catalog.courses.some((course) => !course.detailsLoaded || !!course.pendingRequisites) || catalog.sections.some((section) => section.restrictions == null);
 }
 
 async function readBuiltCatalog(response: Response, term: string): Promise<TermCatalog> {
@@ -160,7 +160,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     for (let guard = 0; guard < 400; guard += 1) {
       if (isCancelled()) return;
       const res = await fetch(`/api/catalog/${code}/details`, { method: "POST" });
-      const body = (await res.json().catch(() => ({}))) as { error?: string; remaining?: number; catalog?: TermCatalog };
+      const body = (await res.json().catch(() => ({}))) as { error?: string; remaining?: number; untried?: number; catalog?: TermCatalog };
       if (isCancelled()) return;
       if (!res.ok || !body.catalog) {
         setCatalogDetail(body.error ?? "Could not load this term's course descriptions.");
@@ -174,8 +174,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setCatalogDetail(null);
         return;
       }
-      if (remaining >= previous) {
-        setCatalogDetail("Some course descriptions could not be read from Banner.");
+      if (remaining >= previous && (body.untried ?? 0) <= 0) {
+        setCatalogDetail("Some course details could not be read from Banner.");
         return;
       }
       previous = remaining;

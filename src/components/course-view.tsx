@@ -167,7 +167,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
               </div>
             </>
           ) : (
-            <p className="mt-2 text-sm text-muted">None listed.</p>
+            <p className="mt-2 text-sm text-muted">{course.pendingRequisites?.coreqs || !course.detailsLoaded ? "Corequisites unavailable." : "None listed."}</p>
           )}
           <DependentCourses term={term} dependents={dependents} titleFor={(item) => index?.course(item)?.title} />
         </section>

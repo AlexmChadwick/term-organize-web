@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 test("arrow keys move search results and sections only while that list is focused", async ({ page }) => {
   await page.goto("/search?q=cs");

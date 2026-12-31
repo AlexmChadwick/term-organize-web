@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { sectionsFromBanner } from "../src/lib/banner";
 
 for (const [failure, pending] of [
