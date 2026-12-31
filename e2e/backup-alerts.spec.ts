@@ -54,7 +54,9 @@ async function openWithPush(page: Page, current: UserData) {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
     // Start with an enrolled browser, independent of when the dev server installs sw.js.
     const pushManager = { getSubscription: async () => ({ toJSON: () => subscription }) };
-    Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager }) });
+    const showNotification = async (title: string) => sessionStorage.setItem("seatAlert", title);
+    Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
+    Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager, showNotification }) });
   }, { key: storageKey, data: current, subscription });
 
   const uploads: unknown[] = [];
@@ -306,3 +308,96 @@ test("an oversized backup is rejected before reading or replacing data", async (
   expect(read).toBe(false);
   expect(await stored(page)).toEqual(before);
 });
+
+function liveSection(item: WatchItem, seatsRemaining: number) {
+  return {
+    ...item.courseKey, crn: item.crn, seatsRemaining, waitlistRemaining: 0, waitlistCount: 0,
+    seatCapacity: 20, title: "Example", classType: "Lecture", sectionNumber: "01",
+  };
+}
+
+for (const trigger of ["Check now", "timer"]) {
+  test(`${trigger} finds an opening on distinct course 41 and leaves missing sections unchecked`, async ({ page }) => {
+    const data = emptyUserData();
+    data.preferences.selectedTermCode = "202730";
+    data.preferences.watchlistIntervalMinutes = 1;
+    data.watchlist = Array.from({ length: 41 }, (_, i) => ({
+      ...watch(String(10000 + i)), courseKey: { subject: "TEST", number: String(1000 + i) },
+    }));
+    const keys = data.watchlist.map((item) => item.courseKey);
+    data.watchlist.push({ ...watch("20000"), lastCheckedAt: 123 });
+    await page.clock.install();
+    await page.addInitScript(({ key, data }) => localStorage.setItem(key, JSON.stringify(data)), { key: storageKey, data });
+    const requests: unknown[] = [];
+    await page.route("**/api/banner/watch", (route) => {
+      const request = route.request().postDataJSON();
+      requests.push(request);
+      const sections = request.courses.slice(0, 40).map(({ number }: { number: string }) =>
+        liveSection(data.watchlist[Number(number) - 1000], number === "1040" ? 3 : 0));
+      return route.fulfill({ json: { sections } });
+    });
+    await page.goto("/watchlist");
+    await expect(page.getByText(/CRN 20000/)).toBeVisible();
+    if (trigger === "timer") await page.clock.fastForward(61_000);
+    else {
+      await page.getByRole("button", { name: "Check now" }).click();
+      await expect(page.getByText(/1 seat alert.*could not be checked/)).toBeVisible();
+    }
+    await expect.poll(async () => (await stored(page)).watchlist[40].lastSeatsRemaining).toBe(3);
+    expect(requests).toEqual([
+      { term: "202730", courses: keys.slice(0, 40) }, { term: "202730", courses: keys.slice(40) },
+    ]);
+    const { watchlist } = await stored(page);
+    expect(watchlist[40].lastNotifiedAt).toBeGreaterThan(0);
+    expect(watchlist.slice(0, 41).every((item) => item.lastCheckedAt)).toBe(true);
+    expect(watchlist[41]).toEqual(data.watchlist[41]);
+  });
+}
+
+for (const action of ["erase", "replace", "remove"]) {
+  test(`a pending seat check cannot undo ${action} or sync the old watch again`, async ({ page }) => {
+    const data = emptyUserData();
+    data.preferences.notificationsEnabled = true;
+    data.preferences.selectedTermCode = "202730";
+    data.watchlist = [watch("12345")];
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    await page.route("**/api/banner/watch", async (route) => {
+      started.resolve();
+      await pending.promise;
+      await route.fulfill({ json: { sections: [liveSection(data.watchlist[0], 3)] } });
+    });
+    const uploads = await openWithPush(page, data);
+    await page.getByRole("link", { name: /^(Seat alerts|Alerts)$/ }).click();
+    await page.getByRole("button", { name: "Check now" }).click();
+    await started.promise;
+    if (action === "remove") {
+      await page.getByRole("button", { name: "Remove" }).click();
+    } else {
+      await page.getByRole("navigation").getByRole("link", { name: "Settings" }).click();
+      if (action === "erase") {
+        await page.getByRole("button", { name: "Erase local data" }).click();
+        await page.getByRole("button", { name: "Erase", exact: true }).click();
+      } else {
+        await selectBackup(page);
+        await page.getByRole("button", { name: "Use backup watchlist" }).click();
+      }
+    }
+    const expected = action === "replace" ? ["23456"] : [];
+    const crns = async () => (await stored(page)).watchlist.map((item) => item.crn);
+    await expect.poll(crns).toEqual(expected);
+    await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(expected));
+    const count = uploads.length;
+    const finished = page.waitForEvent("requestfinished", (req) => req.url().endsWith("/api/banner/watch"));
+    pending.resolve();
+    await finished;
+    // Wait for the response handler and React's save and push effects before checking the next startup.
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(await crns()).toEqual(expected);
+    expect(await page.evaluate(() => sessionStorage.getItem("seatAlert"))).toBeNull();
+    await page.reload();
+    await expect.poll(() => uploads.length).toBeGreaterThan(count);
+    expect(await crns()).toEqual(expected);
+    for (const body of uploads.slice(count)) expect(body).toEqual(expectedUpload(expected));
+  });
+}

@@ -1,5 +1,6 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
+import { keyId, type CourseKey } from "./models";
 import { catalogKey, isCRN, isTermCode } from "./privacy";
 import type { WatchItem } from "./user";
 
@@ -8,6 +9,25 @@ export const PUSH_WATCH_LIMIT = 40;
 export type PushWatch = Pick<WatchItem,
   "termCode" | "crn" | "courseKey" | "lastSeatsRemaining" | "lastWaitlistRemaining" | "notifyOnWaitlist"
 >;
+
+// Banner limits distinct courses per request. Push limits sections per subscription separately.
+export const WATCH_COURSE_LIMIT = 40;
+
+export function* watchBatches(watches: PushWatch[]) {
+  const terms = new Map<string, Map<string, CourseKey>>();
+  for (const { termCode, courseKey } of watches) {
+    const courses = terms.get(termCode) ?? new Map<string, CourseKey>();
+    const { subject, number } = courseKey;
+    courses.set(keyId(courseKey), { subject, number });
+    terms.set(termCode, courses);
+  }
+  for (const [term, courses] of terms) {
+    const keys = [...courses.values()];
+    for (let i = 0; i < keys.length; i += WATCH_COURSE_LIMIT) {
+      yield { term, courses: keys.slice(i, i + WATCH_COURSE_LIMIT) };
+    }
+  }
+}
 
 function seatCount(value: unknown, min = 0): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= 99_999;

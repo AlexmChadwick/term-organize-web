@@ -26,6 +26,7 @@ import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins"
 import { decodeDismissed, DISMISSED_EQUIVALENCE_KEY } from "./degree/suggestions";
 import { catalogQuery } from "./search";
 import { syncClosedAlerts } from "@/lib/push-client";
+import { watchBatches } from "@/lib/watch-data";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
@@ -298,7 +299,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setUser((prev) => fn(prev));
   }, []);
 
+  const watchRevision = useRef(0);
   const replaceUser = useCallback((data: UserData, removed = new Set<string>()) => {
+    watchRevision.current++;
     freeTextSearch.current = "";
     setUser(data);
     setRemovedFields([...removed].join(", "));
@@ -422,6 +425,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const watchSection = useCallback((section: CourseSection) => {
+    watchRevision.current++;
     const item = newWatchItem(section, termCode, Date.now());
     setUser((prev) => {
       const rest = prev.watchlist.filter((watched) => !(watched.termCode === termCode && watched.crn === section.crn));
@@ -431,6 +435,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const unwatch = useCallback(
     (crn: string) => {
+      watchRevision.current++;
       setUser((prev) => ({ ...prev, watchlist: prev.watchlist.filter((item) => !(item.termCode === termCode && item.crn === crn)) }));
     },
     [termCode],
@@ -464,46 +469,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshWatchlist = useCallback(async () => {
-    const groups = new Map<string, { subject: string; number: string }[]>();
-    for (const item of user.watchlist) {
-      const list = groups.get(item.termCode) ?? [];
-      if (!list.some((course) => course.subject === item.courseKey.subject && course.number === item.courseKey.number)) {
-        list.push({ subject: item.courseKey.subject, number: item.courseKey.number });
-      }
-      groups.set(item.termCode, list);
-    }
-    if (!groups.size) return null;
+    const watches = userRef.current.watchlist;
+    if (!watches.length) return null;
+    const revision = watchRevision.current;
+    const stale = () => revision !== watchRevision.current;
+    const cancelled = "Watchlist changed. Check again for current seats.";
     const live: Record<string, Record<string, CourseSection[]>> = {};
-    try {
-      for (const [term, courses] of groups) {
+    let failed = false;
+    for (const batch of watchBatches(watches)) {
+      if (stale()) return cancelled;
+      try {
         const res = await fetch("/api/banner/watch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ term, courses }),
+          body: JSON.stringify(batch),
         });
-        const body = (await res.json()) as { sections?: CourseSection[]; error?: string };
-        if (!res.ok) throw new Error(body.error || "Seat check failed.");
-        const byCourse: Record<string, CourseSection[]> = {};
-        for (const section of body.sections ?? []) {
-          const id = keyId(courseKeyOf(section));
-          byCourse[id] = [...(byCourse[id] ?? []), section];
+        if (!res.ok) throw new Error("Seat check failed.");
+        const { sections } = (await res.json()) as { sections: CourseSection[] };
+        const byCourse = live[batch.term] ??= {};
+        for (const section of sections) {
+          (byCourse[keyId(courseKeyOf(section))] ??= []).push(section);
         }
-        live[term] = byCourse;
+      } catch {
+        failed = true;
       }
-    } catch (error) {
-      return error instanceof Error ? error.message : "Seat check failed.";
     }
-    const outcome = compareWatchlist(user.watchlist, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+    if (stale() || userRef.current.watchlist !== watches) return cancelled;
+    const outcome = compareWatchlist(watches, live);
+    // Supersede overlapping checks on this same snapshot as soon as one finishes.
+    const committed = ++watchRevision.current;
+    const changed = () => watchRevision.current !== committed;
+    setUser((prev) => prev.watchlist === watches ? { ...prev, watchlist: outcome.items } : prev);
+    if (outcome.alerts.length && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {
+        if (changed() || !userRef.current.preferences.notificationsEnabled) break;
         if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
         else new Notification(alert.title, { body: alert.body });
       }
     }
-    return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
-  }, [user.watchlist, user.preferences.notificationsEnabled]);
+    if (changed()) return cancelled;
+    const count = outcome.alerts.length;
+    const alerts = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "";
+    const incomplete = failed || outcome.missingIDs.length ? "Some sections could not be checked. Try again." : "";
+    return [alerts, incomplete].filter(Boolean).join(" ") || null;
+  }, []);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
