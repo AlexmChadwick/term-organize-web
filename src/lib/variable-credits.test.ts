@@ -560,40 +560,43 @@ describe("schedule credits in degree autofill", () => {
     const draft = emptyPlan("Sync");
     draft.terms = [term("fall", "fall", 2026, [course("CS 8982", 2)])];
     addScheduleCourses(draft, [plan], () => fall);
-    const refresh = (data: UserData) => refreshCreditsFromCatalog(data, plan.termCode, (key) => fall.course(key), (crn) => fall.sectionByCRN(crn));
+    const sectionOf = (crn: string) => fall.sectionByCRN(crn);
+    const refresh = (data: UserData) => refreshCreditsFromCatalog(data, plan.termCode, (key) => fall.course(key), sectionOf);
     const data = refresh(withData(draft, [plan]));
     expect(data.plans[0]!.courses[0]).toMatchObject({ creditLow: 2, creditHigh: 4 });
     const fromSchedule = setScheduleRowCredits(data, plan.id, 0, 3, "10001");
     const rows = fromSchedule.degreePlans[0]!.terms[0]!.courses;
     expect(rows.map((item) => item.credits)).toEqual([2, 3]);
-    expect(setDegreeRowCredits(fromSchedule, draft.id, rows[0]!.id, 4).plans[0]!.courses[0]!.credits).toBe(3);
-    const fromDegree = setDegreeRowCredits(fromSchedule, draft.id, rows[1]!.id, 4);
+    expect(setDegreeRowCredits(fromSchedule, draft.id, rows[0]!.id, 4, sectionOf).plans[0]!.courses[0]!.credits).toBe(3);
+    const fromDegree = setDegreeRowCredits(fromSchedule, draft.id, rows[1]!.id, 4, sectionOf);
     expect(fromDegree.plans[0]!.courses[0]!.credits).toBe(4);
     fromDegree.plans[0]!.selectedCRNs = ["10002"];
     const fixed = refresh(fromDegree);
     const saved = mergeUserData(JSON.parse(JSON.stringify(fixed)));
     expect(saved.plans[0]!.courses[0]!.credits).toBe(1);
     expect(saved.plans[0]!.courses[0]!.creditHigh).toBeUndefined();
-    expect(setDegreeRowCredits(saved, draft.id, rows[1]!.id, 3).plans[0]!.courses[0]!.credits).toBe(1);
+    expect(setDegreeRowCredits(saved, draft.id, rows[1]!.id, 3, sectionOf).plans[0]!.courses[0]!.credits).toBe(1);
   });
 
   it("writes degree edits through only when the generated section is uniquely resolved", () => {
-    const schedule = makeSchedule([row("8982", 4)]);
-    const draft = emptyPlan("Generated");
-    const generated = { ...course("CS 8982", 1), crn: "10002", autofillScheduleId: schedule.id };
-    draft.terms = [term("fall", "fall", 2026, [{ ...generated }])];
+    const schedule = makeSchedule([row("8982", 4, [1, 4])]);
+    schedule.selectedCRNs = ["10001"];
+    const draft = newDegreePlanDraft("Generated", null, [schedule], () => fall);
+    const generated = draft.terms[0]!.courses[0]!;
     const data = withData(draft, [schedule]);
-    const sectionOf = (crn: string) => fall.sectionByCRN(crn);
-    // Both selected CRNs belong to CS 8982, so the schedule resolves no unique section.
+    const sectionOf = (crn: string, code: string) => code === fall.catalog.term.code ? fall.sectionByCRN(crn) : null;
+
     schedule.selectedCRNs = ["10001", "10002"];
-    const ambiguous = setDegreeRowCredits(data, draft.id, generated.id, 3, sectionOf);
-    expect(ambiguous.degreePlans[0]!.terms[0]!.courses[0]!.credits).toBe(3);
-    expect(ambiguous.plans[0]!.courses[0]!.credits).toBe(4);
-    // A single resolvable selection still writes through to the schedule row.
-    schedule.selectedCRNs = ["10002"];
+    for (const lookup of [sectionOf, undefined]) {
+      const edited = setDegreeRowCredits(data, draft.id, generated.id, 3, lookup);
+      expect(edited.degreePlans[0]!.terms[0]!.courses[0]!.credits).toBe(3);
+      expect(edited.plans[0]).toEqual(schedule);
+    }
+
+    // A second selection for a different course leaves exactly one matching section.
+    schedule.selectedCRNs = ["10001", "10003"];
     const unique = setDegreeRowCredits(data, draft.id, generated.id, 3, sectionOf);
-    expect(unique.degreePlans[0]!.terms[0]!.courses[0]!.credits).toBe(3);
-    expect(unique.plans[0]!.courses[0]!.credits).toBe(3);
+    expect(unique.plans[0]!.courses[0]).toMatchObject({ credits: 3, creditLow: 2, creditHigh: 4 });
   });
 
   it("updates a matched generated section only for an explicit choice and keeps its identity", () => {

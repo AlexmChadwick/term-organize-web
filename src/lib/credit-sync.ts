@@ -16,7 +16,13 @@ function scheduleMark(course: PlanCourse): string {
 }
 
 /** Set one degree-plan row and the matching schedule rows. Other copies are left alone. */
-export function setDegreeRowCredits(data: UserData, planId: string, courseId: string, credits: number, sectionOf?: (crn: string) => CourseKey | null | undefined): UserData {
+export function setDegreeRowCredits(
+  data: UserData,
+  planId: string,
+  courseId: string,
+  credits: number,
+  sectionOf?: (crn: string, termCode: string) => CourseKey | null | undefined,
+): UserData {
   const plan = data.degreePlans.find((item) => item.id === planId);
   if (!plan) return data;
   let term: DegreePlanTerm | null = null;
@@ -51,15 +57,14 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
     if (schedule.termCode !== termCode) return schedule;
     const generated = term.courses.find((item) =>
       item.autofillScheduleId === schedule.id && item.key && sameKey(item.key, key) &&
-      item.crn && schedule.selectedCRNs.some((crn) => crn.trim() === item.crn?.trim()) &&
-      // Write through only when the schedule resolves this exact section for the course.
-      // Ambiguous selections resolve no section, so a stale generated row must not edit the schedule.
-      (!sectionOf || schedule.courses.some((row) => sameKey(row.key, key) && scheduleSelection(row, schedule, sectionOf).crn === item.crn?.trim())),
+      item.crn && schedule.selectedCRNs.some((crn) => crn.trim() === item.crn?.trim()),
     );
-    if (generated && !course.crn) return schedule;
+    // A separate unpinned attempt must not take the generated row's place.
+    if (generated && !course.crn?.trim()) return schedule;
     const same = schedule.courses.flatMap((row, index) => (scheduleMark(row) === mark ? [index] : []));
     const source = generated?.id === courseId ? schedule.courses.findIndex((row) =>
-      !row.pinnedCRN?.trim() && sameKey(row.key, key) && scheduleSelection(row, schedule).uniqueRow,
+      !row.pinnedCRN?.trim() && sameKey(row.key, key) &&
+      scheduleSelection(row, schedule, (crn) => sectionOf?.(crn, termCode)).crn === generated.crn?.trim(),
     ) : -1;
     const index = source >= 0 ? source : same[occurrence];
     if (index == null) return schedule;
