@@ -94,8 +94,6 @@ export async function drawUnicodeField(page: PDFPage, text: string, x: number, y
   ctx.fillText(text, 4, 19, maxWidth);
   const image = await page.doc.embedPng(canvas.toDataURL("image/png"));
   page.drawImage(image, { x: x - 4, y: y - 9, width, height });
-  // Determine each word's direction from its first strong character. An
-  // opening bracket can otherwise inherit the previous word's direction.
   const scale = Math.min(1, maxWidth / measured);
   let start = 0;
   let direction: number | undefined;
@@ -109,9 +107,16 @@ export async function drawUnicodeField(page: PDFPage, text: string, x: number, y
     start = end;
   };
   for (const word of text.matchAll(/\S+/gu)) {
-    const next = bidi.getEmbeddingLevels(word[0]).paragraphs[0]!.level;
-    if (direction !== undefined && direction !== next) drawRun(word.index);
-    direction = next;
+    // Resolve brackets within their own word. PDF.js can reverse an entire
+    // LTR word like Intro(العربية) unless its embedded RTL run is separate.
+    // Keep RTL words intact so their numbers and punctuation stay in order.
+    const { levels, paragraphs } = bidi.getEmbeddingLevels(word[0]);
+    const base = paragraphs[0]!.level;
+    for (let i = 0; i < levels.length; i++) {
+      const next = base ? 1 : levels[i]! % 2;
+      if (direction !== undefined && direction !== next) drawRun(word.index + i);
+      direction = next;
+    }
   }
   drawRun(text.length);
 }

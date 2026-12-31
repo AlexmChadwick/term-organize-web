@@ -306,7 +306,7 @@ export function searchCatalog(
   });
 
   const rawTokens = rawNormalized.split(" ").filter(Boolean);
-  if (isSearchPrefix(rawNormalized, rawLength) && !rawTokens.every((t) => /^\d+$/.test(t))) {
+  if (rawTokens.some((t) => isSearchPrefix(t)) && !rawTokens.every((t) => /^\d+$/.test(t))) {
     response.instructors = index.instructors
       .filter((instructor) => {
         const words = searchWords(instructor.displayName);
