@@ -167,6 +167,23 @@ describe("live course updates", () => {
     expect(state.index?.course(target)?.prereqs).toEqual(prior);
   });
 
+  it("keeps new seats without renewing an older rule when a refresh omits details", () => {
+    const old = { type: "live", term, key: target, live: clear, plans: [] } as const;
+    const seats = { fetchedAt: 12, coursePatch: {}, sections: [{ ...section(null), seatsRemaining: 2 }] };
+    let state = catalogReducer({ index: null, liveByTerm: new Map() }, old);
+    state = catalogReducer(state, { ...old, live: seats });
+    const install = (sectionsUpdatedAt: number) => {
+      state = catalogReducer(state, { type: "snapshot", catalog: { ...snapshot, sectionsUpdatedAt }, plans: [] });
+      expect(state.index?.sectionByCRN("90001")?.seatsRemaining).toBe(2);
+    };
+    install(9);
+    expect(state.index?.course(target)?.prereqs).toBeNull();
+    install(11);
+    expect(state.index?.course(target)?.prereqs).toEqual(prior);
+    expect(state.index?.sectionByCRN("90001")?.prereqs).toEqual(prior);
+    expect(state.index?.dependentsOf(key("ITC 0900"))).toEqual([target]);
+  });
+
   it("lets an explicit rebuild replace earlier results while retaining a refresh that arrived during the rebuild", () => {
     const first = catalogReducer({ index: null, liveByTerm: new Map() }, { type: "live", term, key: target, live: clear, plans: [] });
     const beforeRebuild = first.liveByTerm.get(term);

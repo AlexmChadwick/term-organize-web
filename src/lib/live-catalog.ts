@@ -9,7 +9,8 @@ import { keyId, type CourseKey, type CourseSection, type TermCatalog } from "./m
 import { mergeRefreshedSections } from "./schedule/pins";
 import type { SchedulePlan } from "./user";
 
-export type CourseUpdates = ReadonlyMap<string, LiveCourse>;
+type CourseUpdate = LiveCourse & { sources?: readonly LiveCourse[] };
+export type CourseUpdates = ReadonlyMap<string, CourseUpdate>;
 
 export interface CatalogState {
   index: CatalogIndex | null;
@@ -28,6 +29,33 @@ function pinsFor(plans: readonly SchedulePlan[], term: string, id: string): stri
     // mergeRefreshedSections only retains selected CRNs from this course.
     return [...pinned, ...plan.selectedCRNs];
   });
+}
+
+/**
+ * Keep the original fetch time of omitted details, including confirmed removals.
+ * Only responses that still supply a field or a pinned section need to survive.
+ */
+function combineUpdates(sources: readonly LiveCourse[], pins: string[]): CourseUpdate {
+  const latest = sources.at(-1)!;
+  if (sources.length === 1) return latest;
+  const active = new Set([...pins, ...latest.sections.map((section) => section.crn)]);
+  const owners = new Map<string, LiveCourse>();
+  let sections: CourseSection[] = [];
+  const coursePatch: LiveCourse["coursePatch"] = {};
+  for (const source of sources) {
+    Object.assign(coursePatch, source.coursePatch);
+    for (const field of Object.keys(source.coursePatch)) owners.set(field, source);
+    sections = mergeRefreshedSections(sections, source.sections, pins);
+    for (const section of source.sections) {
+      if (!active.has(section.crn)) continue;
+      if (pins.includes(section.crn)) owners.set(`pin:${section.crn}`, source);
+      if (section.prereqs || section.prereqsLoaded) owners.set(`rule:${section.crn}`, source);
+      if (section.restrictions != null) owners.set(`restrictions:${section.crn}`, source);
+    }
+  }
+  const needed = new Set(owners.values()).add(latest);
+  if (needed.size === 1) return latest;
+  return { fetchedAt: latest.fetchedAt, coursePatch, sections, sources: sources.filter((source) => needed.has(source)) };
 }
 
 /** Apply all matching updates before normalizing subjects and building reverse links once. */
@@ -72,7 +100,12 @@ export function catalogReducer(state: CatalogState, action: CatalogAction): Cata
     // from another session or a rebuild that finished after a term switch.
     const updates = new Map(liveByTerm.get(term));
     for (const [id, live] of updates) {
-      if (live.fetchedAt < catalog.sectionsUpdatedAt || beforeRebuild?.get(id) === live) updates.delete(id);
+      if (live.fetchedAt < catalog.sectionsUpdatedAt || beforeRebuild?.get(id) === live) {
+        updates.delete(id);
+      } else if (live.sources && live.sources[0]!.fetchedAt < catalog.sectionsUpdatedAt) {
+        const current = live.sources.filter((source) => source.fetchedAt >= catalog.sectionsUpdatedAt);
+        updates.set(id, combineUpdates(current, pinsFor(plans, term, id)));
+      }
     }
     if (updates.size) liveByTerm.set(term, updates);
     else liveByTerm.delete(term);
@@ -86,12 +119,9 @@ export function catalogReducer(state: CatalogState, action: CatalogAction): Cata
   const updates = new Map(state.liveByTerm.get(term));
   const previous = updates.get(id);
   if (previous && live.fetchedAt < previous.fetchedAt) return state;
-  // A later seat-only response can omit a previously confirmed rule, including an explicit null.
-  updates.set(id, previous ? {
-    fetchedAt: live.fetchedAt,
-    coursePatch: { ...previous.coursePatch, ...live.coursePatch },
-    sections: mergeRefreshedSections(previous.sections, live.sections, pinsFor(plans, term, id)),
-  } : live);
+  updates.set(id, previous
+    ? combineUpdates([...(previous.sources ?? [previous]), live], pinsFor(plans, term, id))
+    : live);
   return {
     index: state.index && applyLiveCourse(state.index, term, key, live, plans),
     liveByTerm: new Map(state.liveByTerm).set(term, updates),
