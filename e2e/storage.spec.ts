@@ -2,6 +2,7 @@
 
 import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { PDFDocument } from "pdf-lib";
 import { emptyUserData } from "../src/lib/user";
 
 const storageKey = "term-organize.user.v1";
@@ -224,6 +225,35 @@ test.describe("Settings backups", () => {
     });
   }
 });
+
+for (const format of ["text", "PDF"]) {
+  test(`degree ${format} import skips oversized rows and keeps 99 hours through reload and JSON export`, async ({ page }) => {
+    const lines = [
+      "Plan Name: Transfer", "Completed Courses:", "Transfer Credit (99.0 Hours) Example",
+      "Spring 2027 (100.0 Hours)", "TEST 1000 (100.0 Hours) Example", "Total (128.0 Hours)",
+    ];
+    let file = { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from(lines.join("\n")) };
+    if (format === "PDF") {
+      const pdf = await PDFDocument.create();
+      pdf.addPage().drawText(lines.join("\n"), { x: 30, y: 700, size: 12 });
+      file = { name: "plan.pdf", mimeType: "application/pdf", buffer: Buffer.from(await pdf.save()) };
+    }
+    await page.goto("/degree");
+    await page.getByLabel("Import PDF or text").setInputFiles(file);
+    await expect(page.getByRole("status")).toHaveText("Imported Transfer. Skipped 2 lines.");
+    await page.getByLabel("Plan name").fill("Updated");
+    const expected = [{
+      name: "Updated", completed: [{ label: "Transfer Credit", credits: 99 }],
+      terms: [{ season: "spring", year: 2027, courses: [] }],
+    }];
+    await expect.poll(async () => JSON.parse((await stored(page))!).degreePlans).toMatchObject(expected);
+    await page.reload();
+    await expect(page.getByLabel("Plan name")).toHaveValue("Updated");
+    await expect(page.getByLabel("Credits for Transfer Credit")).toHaveValue("99");
+    await page.locator('a[href="/settings"]:visible').click();
+    expect((await downloadBackup(page)).degreePlans).toMatchObject(expected);
+  });
+}
 
 test("the degree editor rejects unsafe credits and saves a fractional edit", async ({ page }) => {
   const row = { id: "row", key: { subject: "TEST", number: "1000" }, label: "TEST 1000", title: "Example", credits: 4 };

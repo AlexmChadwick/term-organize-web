@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planCourseRows, removePlanCourseRow } from "./degree-logic";
+import { parseDegreePlanText } from "./degree-format";
 import { runDegreeAudit } from "./degree/audit";
 import { requirements } from "./degree/swift-fixtures";
 import { courseColorAt } from "./models";
@@ -130,6 +131,18 @@ describe("browser persistence", () => {
     const schedule = fixture();
     Object.assign(schedule.plans[0]!.courses[0]!, patch);
     expect(() => importUserData(JSON.stringify(schedule))).toThrow();
+  });
+
+  it("skips oversized degree rows before they can block saves and exports", async () => {
+    install();
+    const lines = ["Transfer Credit (99.0 Hours) Example", "Transfer Credit (100.0 Hours) Example", "Total (128.0 Hours)"];
+    const { plan, skippedLines } = parseDegreePlanText(["Plan Name: Sample", ...lines].join("\n"));
+    const user = { ...emptyUserData(), degreePlans: [plan] };
+    expect(await saveUserData(user, readUserStorage())).not.toBeNull();
+    expect(skippedLines).toEqual(lines.slice(1));
+    expect(importUserData(exportUserData(loadUserData())).degreePlans[0]?.completed).toMatchObject([
+      { label: "Transfer Credit", credits: 99 },
+    ]);
   });
 
   it("preserves printed hours outside the catalog range in JSON backups", () => {
