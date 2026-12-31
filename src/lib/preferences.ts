@@ -209,6 +209,10 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.min(Math.max(n, lo), hi);
 }
 
+export function clampHour(value: number, min: number, max: number): number {
+  return Number.isNaN(value) ? min : clamp(Math.round(value), min, max);
+}
+
 export function normalizePreferences(input: SchedulePreferences): SchedulePreferences {
   const p: SchedulePreferences = {
     ...input,

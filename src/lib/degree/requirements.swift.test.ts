@@ -459,7 +459,7 @@ describe("DegreeRequirementsTests", () => {
     expect(resultFor(audit, electives.id)?.status).toBe("planned");
   });
 
-  it("bounds elective allocation even when a caller bypasses profile validation", () => {
+  it("bounds elective allocation for large course or requirement values", () => {
     const plan = emptyPlan();
     plan.completed = [course("TEST 1000", 3_000_000_000)];
     const audit = runDegreeAudit(plan, requirements());

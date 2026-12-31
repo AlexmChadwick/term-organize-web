@@ -4,7 +4,7 @@ import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type Calenda
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { defaultChosenCredits, isVariableCredit, rowIsVariable, savedCreditWarning } from "@/lib/variable-credits";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -288,6 +288,8 @@ export default function SchedulePage() {
                 const sections = index.sectionsOf(course.key);
                 const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
                 const color = courseColorAt(course.colorIndex);
+                const creditWarning = savedCreditWarning(course.credits);
+                const warningID = creditWarning ? `schedule-credit-warning-${courseIndex}` : undefined;
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
                     <div className="flex items-start justify-between gap-2">
@@ -304,11 +306,13 @@ export default function SchedulePage() {
                     {rowIsVariable(course) ? (
                       <CreditStepper
                         credits={course.credits ?? course.creditLow!}
+                        describedBy={warningID}
                         low={course.creditLow!}
                         high={course.creditHigh!}
                         onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value))}
                       />
                     ) : null}
+                    {creditWarning ? <p id={warningID} className="text-xs text-warn">{creditWarning}</p> : null}
                     <label className="mt-1 flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"

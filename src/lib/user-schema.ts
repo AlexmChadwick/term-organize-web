@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { TERM_CODE_PATTERN } from "./bundled-terms";
-import { emptyPreferences } from "./preferences";
+import { clampHour, emptyPreferences } from "./preferences";
 import { MAX_COURSE_CREDITS, migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 
 const text = z.string();
@@ -11,8 +11,10 @@ const number = z.number();
 const bool = z.boolean();
 const termCode = text.regex(TERM_CODE_PATTERN);
 const strength = z.enum(["preferred", "required"]);
-const courseCredits = number.min(0).max(MAX_COURSE_CREDITS);
-const credits = { creditLow: courseCredits.nullish(), creditHigh: courseCredits.nullish() };
+// Older saves and backups can contain a chosen value above the current input limit.
+const courseCredits = number.min(0);
+const creditBound = courseCredits.max(MAX_COURSE_CREDITS).nullish();
+const credits = { creditLow: creditBound, creditHigh: creditBound };
 function orderedCredits({ creditLow, creditHigh }: { creditLow?: number | null; creditHigh?: number | null }) {
   return creditLow == null || creditHigh == null || creditLow <= creditHigh;
 }
@@ -180,7 +182,8 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     selectedTermCode: termCode.nullish(), preferredCampus: text.nullish(),
     hasCompletedOnboarding: bool.default(false), showWeekends: bool.default(false),
     autoRefreshSeats: bool.default(true), backgroundRefreshEnabled: bool.default(true),
-    calendarStartHour: number.int().min(6).max(12).default(8), calendarEndHour: number.int().min(16).max(23).default(21),
+    calendarStartHour: number.transform((hour) => clampHour(hour, 6, 12)).default(8),
+    calendarEndHour: number.transform((hour) => clampHour(hour, 16, 23)).default(21),
     watchlistIntervalMinutes: number.min(1).max(120).default(15), notificationsEnabled: bool.default(false),
     searchLevel: z.enum(["all", "undergrad", "grad"]).optional(),
   });

@@ -7,6 +7,7 @@
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
+import { clampHour } from "@/lib/preferences";
 import { emptyUserData, exportUserData, importUserData } from "@/lib/user";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -22,12 +23,12 @@ export default function SettingsPage() {
   const returnFocus = useRef<HTMLButtonElement>(null);
   const prefs = user.preferences;
 
-  // Wait for React to remove inert and re-enable the fieldset after the write.
+  // Reading disables the fieldset. A confirmed replacement also makes the page inert.
   useEffect(() => {
-    if (replacementPending) return;
+    if (reading || replacementPending) return;
     returnFocus.current?.focus();
     returnFocus.current = null;
-  }, [replacementPending, notice]);
+  }, [reading, replacementPending, notice]);
 
   function download() {
     try {
@@ -49,6 +50,7 @@ export default function SettingsPage() {
 
   async function importBackup(file: File) {
     if (reading || replacementPending) return;
+    returnFocus.current = importButton.current;
     setReading(true);
     let json: string;
     try {
@@ -70,7 +72,6 @@ export default function SettingsPage() {
       setNotice("Import canceled. Your data is unchanged.");
       return;
     }
-    returnFocus.current = importButton.current;
     const saved = await replaceUser(parsed);
     setNotice(saved ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
   }
@@ -97,11 +98,11 @@ export default function SettingsPage() {
         <div className="grid grid-cols-2 gap-2">
           <label className="label">
             Calendar starts
-            <TextInput type="number" min={6} max={12} value={prefs.calendarStartHour} onChange={(event) => updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, calendarStartHour: clampHour(event.target.value, 6, 12) } }))} />
+            <TextInput type="number" min={6} max={12} value={prefs.calendarStartHour} onChange={(event) => updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, calendarStartHour: clampHour(event.target.valueAsNumber, 6, 12) } }))} />
           </label>
           <label className="label">
             Calendar ends
-            <TextInput type="number" min={16} max={23} value={prefs.calendarEndHour} onChange={(event) => updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, calendarEndHour: clampHour(event.target.value, 16, 23) } }))} />
+            <TextInput type="number" min={16} max={23} value={prefs.calendarEndHour} onChange={(event) => updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, calendarEndHour: clampHour(event.target.valueAsNumber, 16, 23) } }))} />
           </label>
         </div>
         <label className="label flex-row items-center gap-2">
@@ -189,10 +190,4 @@ export default function SettingsPage() {
       </section>
     </div>
   );
-}
-
-function clampHour(value: string, min: number, max: number): number {
-  const number = Number(value);
-  if (Number.isNaN(number)) return min;
-  return Math.min(max, Math.max(min, Math.round(number)));
 }

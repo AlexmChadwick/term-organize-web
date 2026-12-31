@@ -86,7 +86,9 @@ Free rooms are the classrooms with no meeting in the current snapshot at the tim
 
 Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
-Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
+Settings lets you change appearance and transfer schedules, plans, and saved courses with a JSON backup. Browser profiles live in `localStorage`. The catalog snapshot stays in IndexedDB.
+
+When you open an older profile or import a JSON backup, calendar hours round to the nearest whole hour within the allowed range. Courses saved with more than 99 credits keep their recorded value and show a warning. Review these rows before relying on credit totals. New credit entries are limited to 99.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 

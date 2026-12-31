@@ -82,21 +82,32 @@ export function applyChosenCredits<T extends { credits?: number; creditLow?: num
   return { ...row, credits, creditLow: bounds.low, creditHigh: bounds.high };
 }
 
+function keepRecordedCredits(row: { credits?: number; creditsFromImport?: boolean }): boolean {
+  return !!row.creditsFromImport || (row.credits != null && row.credits > MAX_COURSE_CREDITS);
+}
+
+export function savedCreditWarning(credits?: number): string | null {
+  if (credits == null || credits <= MAX_COURSE_CREDITS) return null;
+  return `Kept ${credits} saved credits. Review this row. New entries are limited to ${MAX_COURSE_CREDITS} credits.`;
+}
+
 export function importCreditWarning(row: DegreePlanCourse): string | null {
   const { credits, creditLow: low, creditHigh: high } = row;
+  const warning = savedCreditWarning(credits);
+  if (warning) return warning;
   if (!row.creditsFromImport || low == null || high == null) return null;
   if (low === high ? credits === low : Number.isInteger(credits) && credits >= low && credits <= high) return null;
   const expected = low === high ? `${low} credits` : `whole credits from ${low} to ${high}`;
   return `Kept ${credits} imported credits. The catalog lists ${expected}. Review this row.`;
 }
 
-/** A refresh can update the range of a printed value, but only user choices are clamped. */
+/** Refresh catalog bounds without changing printed hours or older values awaiting review. */
 export function refreshRowCredits<T extends { credits?: number; creditsFromImport?: boolean; creditLow?: number | null; creditHigh?: number | null }>(
   row: T,
   course: { minCredits: number; maxCredits: number; defaultCredits?: number | null } | null | undefined,
 ): T {
   if (!course) return row;
-  if (row.creditsFromImport) {
+  if (keepRecordedCredits(row)) {
     return { ...row, creditLow: course.minCredits, creditHigh: course.maxCredits };
   }
   const variable = isVariableCredit(course.minCredits, course.maxCredits);
@@ -169,12 +180,12 @@ export function pushCreditsToDegree(degreeCourses: DegreePlanCourse[], scheduleC
 
 export function migrateDegreeCourse(course: DegreePlanCourse): DegreePlanCourse {
   const credits = Number.isFinite(course.credits) ? course.credits : 4;
-  if (course.creditsFromImport || course.creditLow == null || course.creditHigh == null) return { ...course, credits };
+  if (keepRecordedCredits(course) || course.creditLow == null || course.creditHigh == null) return { ...course, credits };
   return { ...course, credits: clampChosenCredits(credits, course.creditLow, course.creditHigh) };
 }
 
 export function migratePlanCourse(course: PlanCourse): PlanCourse {
-  if (course.creditLow == null || course.creditHigh == null) return course;
+  if (keepRecordedCredits(course) || course.creditLow == null || course.creditHigh == null) return course;
   if (typeof course.credits === "number" && Number.isFinite(course.credits)) {
     return { ...course, credits: clampChosenCredits(course.credits, course.creditLow, course.creditHigh) };
   }

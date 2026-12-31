@@ -40,8 +40,12 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     }));
-  if (!canSync()) return "The watchlist changed or could not be saved. Try again after saving.";
-  return syncSubscription(subscription, watchlist, intervalMinutes);
+  const error = canSync()
+    ? await syncSubscription(subscription, watchlist, intervalMinutes)
+    : "The watchlist changed or could not be saved. Try again after saving.";
+  // A later profile save retries uploads for any active browser subscription.
+  if (error && !existing) await subscription.unsubscribe().catch(() => false);
+  return error;
 }
 
 export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, canSync: () => boolean): Promise<boolean> {
@@ -68,11 +72,15 @@ export async function disableClosedAlerts(): Promise<void> {
 }
 
 async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
-  const res = await fetch("/api/push/subscribe", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist: portableWatchlist(watchlist), intervalMinutes }),
-  });
-  if (!res.ok) return "Could not save the push subscription.";
-  return null;
+  try {
+    const res = await fetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscription: subscription.toJSON(), watchlist: portableWatchlist(watchlist), intervalMinutes }),
+    });
+    if (res.ok) return null;
+  } catch {
+    // A network failure needs the same rollback or retry as a rejected upload.
+  }
+  return "Could not save the push subscription.";
 }
