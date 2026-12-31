@@ -44,10 +44,15 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
   return syncSubscription(subscription, watchlist, intervalMinutes);
 }
 
-export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, canSync: () => boolean): Promise<void> {
-  const subscription = await currentSubscription().catch(() => null);
-  if (!subscription || !canSync()) return;
-  await syncSubscription(subscription, watchlist, intervalMinutes);
+export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, canSync: () => boolean): Promise<boolean> {
+  try {
+    const subscription = await currentSubscription();
+    if (!subscription || !canSync()) return false;
+    return (await syncSubscription(subscription, watchlist, intervalMinutes)) === null;
+  } catch {
+    // A failed lookup or network request leaves this revision pending.
+    return false;
+  }
 }
 
 export async function disableClosedAlerts(): Promise<void> {

@@ -289,12 +289,12 @@ test("removing a recovered semester leaves its sibling and the original save int
   expect(await stored(page)).toBe(raw);
 });
 
-async function seedWatchlist(page: Page) {
+async function seedWatchlist(page: Page, crns = ["12345", "12346"]) {
   const data = emptyUserData();
   Object.assign(data.preferences, {
     selectedTermCode: termCode, showWeekends: true, watchlistIntervalMinutes: 1, notificationsEnabled: true,
   });
-  data.watchlist = ["12345", "12346"].map((crn) => ({
+  data.watchlist = crns.map((crn) => ({
     crn, termCode, courseKey: { subject: "TEST", number: "1000" }, courseTitle: "Example",
     sectionLabel: "Lecture", addedAt: 1, lastSeatsRemaining: 0, lastWaitlistRemaining: 0,
     seatCapacity: 20, notifyOnWaitlist: false,
@@ -359,6 +359,65 @@ function pendingWrites(page: Page) {
     const { pending } = await navigator.locks.query();
     return pending?.filter((lock) => lock.name === key).length;
   }, storageKey);
+}
+
+for (const interruption of ["delayed lookup", "failed upload"]) {
+  test(`a saved last watch removal retries after a ${interruption} and a preference save`, async ({ page }) => {
+    await seedWatchlist(page, ["12345"]);
+    await page.addInitScript(() => {
+      Object.defineProperty(PushManager.prototype, "getSubscription", {
+        value: async () => {
+          if (sessionStorage.getItem("delayLookup")) {
+            sessionStorage.setItem("delayLookup", "waiting");
+            await new Promise<void>((resolve) => window.addEventListener("releaseLookup", () => resolve(), { once: true }));
+            sessionStorage.removeItem("delayLookup");
+          }
+          return { toJSON: () => ({ endpoint: "https://example.invalid/push" }) };
+        },
+      });
+    });
+    const uploads: string[][] = [];
+    const intervals: number[] = [];
+    await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true } }));
+    await page.route("**/api/push/subscribe", (route) => {
+      const body = route.request().postDataJSON();
+      uploads.push(body.watchlist.map((row: { crn: string }) => row.crn));
+      intervals.push(body.intervalMinutes);
+      const fail = interruption === "failed upload" && uploads.length === 2;
+      return route.fulfill({ status: fail ? 503 : 200, json: {} });
+    });
+    await page.goto("/watchlist");
+    await expect(page.getByLabel("Also alert when this browser is closed")).toBeChecked();
+    await expect.poll(() => uploads).toEqual([["12345"]]);
+    const delayed = interruption === "delayed lookup";
+    if (delayed) await page.evaluate(() => sessionStorage.setItem("delayLookup", "next"));
+    await page.getByRole("button", { name: "Remove" }).click();
+    await expect.poll(async () => JSON.parse((await stored(page))!).watchlist).toEqual([]);
+    if (delayed) {
+      await expect.poll(() => page.evaluate(() => sessionStorage.getItem("delayLookup"))).toBe("waiting");
+    } else {
+      await expect.poll(() => uploads).toEqual([["12345"], []]);
+    }
+    await holdWrites(page);
+    await page.getByLabel("Browser notifications").uncheck();
+    await expect.poll(() => pendingWrites(page)).toBe(1);
+    if (delayed) {
+      await page.evaluate(() => window.dispatchEvent(new Event("releaseLookup")));
+      await expect.poll(() => page.evaluate(() => sessionStorage.getItem("delayLookup"))).toBeNull();
+      expect(uploads).toEqual([["12345"]]);
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event("releaseWrites")));
+    await expect.poll(async () => JSON.parse((await stored(page))!).preferences.notificationsEnabled).toBe(false);
+    await expect.poll(() => uploads).toEqual(delayed ? [["12345"], []] : [["12345"], [], []]);
+
+    // After success, only a relevant change should send the empty list again.
+    await page.locator('a[href="/settings"]:visible').click();
+    await page.getByLabel("Show Saturday").uncheck();
+    await expect.poll(async () => JSON.parse((await stored(page))!).preferences.showWeekends).toBe(false);
+    await page.getByLabel("Minutes between seat checks").fill("2");
+    await expect.poll(() => intervals).toEqual(delayed ? [1, 1, 2] : [1, 1, 1, 2]);
+    expect(uploads.at(-1)).toEqual([]);
+  });
 }
 
 test("opening a course in another tab keeps the original schedule editable", async ({ page, context }) => {

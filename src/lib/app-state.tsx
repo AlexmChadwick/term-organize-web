@@ -547,12 +547,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, [canSyncWatchlist, committed?.preferences.autoRefreshSeats, savedInterval, savedWatchlist, refreshWatchlist]);
 
+  const alertRevision = useMemo(() => {
+    if (!committed?.preferences.backgroundRefreshEnabled || !savedWatchlist || !savedInterval) return null;
+    return { watchlist: savedWatchlist, interval: savedInterval };
+  }, [committed?.preferences.backgroundRefreshEnabled, savedInterval, savedWatchlist]);
+  const uploadedAlerts = useRef<typeof alertRevision>(null);
+  const alertWrites = useRef(Promise.resolve());
   useEffect(() => {
-    if (!committed?.preferences.backgroundRefreshEnabled || !savedWatchlist || !savedInterval || !canSyncWatchlist()) return;
+    // Retry on every commit until the server accepts this revision, even if
+    // the last watch was removed and there is no refresh timer left.
+    if (!alertRevision || replacementPending || uploadedAlerts.current === alertRevision) return;
     let cancelled = false;
-    void syncClosedAlerts(savedWatchlist, savedInterval, () => !cancelled && canSyncWatchlist());
+    const canUpload = () => !cancelled && canSyncWatchlist();
+    // Keep a slow older POST from finishing after a newer removal.
+    alertWrites.current = alertWrites.current.then(async () => {
+      if (uploadedAlerts.current === alertRevision || !canUpload()) return;
+      const sent = await syncClosedAlerts(alertRevision.watchlist, alertRevision.interval, canUpload);
+      if (sent) uploadedAlerts.current = alertRevision;
+    });
     return () => { cancelled = true; };
-  }, [canSyncWatchlist, committed?.preferences.backgroundRefreshEnabled, savedInterval, savedWatchlist]);
+  }, [alertRevision, canSyncWatchlist, committed, replacementPending]);
 
   const value: AppContextValue = {
     ready,
