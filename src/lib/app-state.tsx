@@ -43,7 +43,7 @@ interface AppContextValue {
   ready: boolean;
   user: UserData;
   currentUser: () => UserData;
-  updateUser: (fn: (user: UserData) => UserData) => void;
+  updateUser: (fn: (user: UserData) => UserData) => string[];
   replaceUser: (user: UserData) => void;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
@@ -57,7 +57,7 @@ interface AppContextValue {
   rebuildTerm: () => Promise<void>;
   plan: SchedulePlan | null;
   ensurePlan: () => SchedulePlan;
-  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => void;
+  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => string[];
   addCourseToPlan: (key: CourseKey, planId?: string) => void;
   toggleSaved: (key: CourseKey) => void;
   isSaved: (key: CourseKey) => boolean;
@@ -108,14 +108,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const currentUser = useCallback(() => userRef.current, []);
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
-    if (next === userRef.current) return;
-    const saved = readyRef.current ? saveUserData(next) : mergeUserData(next);
+    if (next === userRef.current) return [];
+    const removed = new Set<string>();
+    const saved = readyRef.current ? saveUserData(next, removed) : mergeUserData(next, removed);
     // Unrelated edits must not invalidate a pending seat check or trigger another push upload.
     if (typeof updater === "function" && next.watchlist === userRef.current.watchlist) {
       saved.watchlist = userRef.current.watchlist;
     }
     userRef.current = saved;
     setUserState(saved);
+    return [...removed];
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -265,10 +267,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
-    setUser((prev) => fn(prev));
-  }, []);
-
   const replaceUser = useCallback((next: UserData) => {
     freeTextSearch.current = "";
     setUser(next);
@@ -328,7 +326,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [termCode]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
-    setUser((prev) => ({
+    return setUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
@@ -499,7 +497,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ready,
     user,
     currentUser,
-    updateUser,
+    updateUser: setUser,
     replaceUser,
     theme,
     setTheme,

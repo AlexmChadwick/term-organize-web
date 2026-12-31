@@ -21,6 +21,21 @@ function populatedBackup() {
 }
 
 describe("web backups", () => {
+  it("reports only removed field names and keeps rejected drafts out of saves and exports", () => {
+    const data = populatedBackup();
+    const plan = data.degreePlans[0];
+    plan.name = "NUID 1234";
+    plan.program = "test@example.invalid";
+    plan.terms[0].courses[0].title = "Workshop test@example.invalid notes";
+    const removed = new Set<string>();
+    const saved = saveUserData(data, removed);
+    expect(removed).toEqual(new Set(["plan name", "program", "course title"]));
+    expect(saved.degreePlans[0]).toMatchObject({ name: "Degree Plan", program: "" });
+    expect(saved.degreePlans[0].terms[0].courses[0].title).toBe("");
+    expect(serializeUserData(data)).not.toMatch(/NUID|example\.invalid/);
+    expect(plan.terms[0].courses[0].title).toBe("Workshop test@example.invalid notes");
+  });
+
   it("retains catalog searches without a schedule and drops unknown subjects on save and reload", () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });

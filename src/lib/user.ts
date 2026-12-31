@@ -177,8 +177,8 @@ export function loadUserData(removed?: Set<string>): UserData {
   }
 }
 
-export function saveUserData(data: UserData): UserData {
-  const saved = mergeUserData(data);
+export function saveUserData(data: UserData, removed?: Set<string>): UserData {
+  const saved = mergeUserData(data, removed);
   if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
   return saved;
 }

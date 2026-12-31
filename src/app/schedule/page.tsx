@@ -2,6 +2,7 @@
 
 import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type CalendarBlock } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
+import { PlannerTextInput } from "@/components/planner-text-input";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
@@ -149,6 +150,7 @@ export default function SchedulePage() {
   }
 
   const prefs = active?.preferences ?? emptyPreferences();
+  const termPlans = user.plans.filter((item) => item.termCode === termCode);
   const hours = { start: user.preferences.calendarStartHour, end: user.preferences.calendarEndHour };
   const degreePlan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
   const matchingSemester = degreePlan?.terms.find((term) => planTermMatches(term, index.catalog.term)) ?? null;
@@ -196,7 +198,7 @@ export default function SchedulePage() {
             onClick={() => {
               const fresh = {
                 id: crypto.randomUUID(),
-                name: `Plan ${user.plans.filter((item) => item.termCode === termCode).length + 1}`,
+                name: `Plan ${termPlans.length + 1}`,
                 termCode,
                 courses: [],
                 selectedCRNs: [],
@@ -219,36 +221,30 @@ export default function SchedulePage() {
         </div>
       </header>
 
-      {user.plans.filter((item) => item.termCode === termCode).length > 1 ? (
+      {termPlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
-          {user.plans
-            .filter((item) => item.termCode === termCode)
-            .map((item) => (
-              <button
-                key={item.id}
-                className={`chip ${item.isPrimary ? "border-accent text-accent" : ""}`}
-                type="button"
-                onClick={() => updateUser((prev) => ({ ...prev, plans: prev.plans.map((plan) => (plan.termCode === termCode ? { ...plan, isPrimary: plan.id === item.id } : plan)) }))}
-              >
-                {item.name}
-              </button>
-            ))}
+          {termPlans.map((item) => (
+            <button
+              key={item.id}
+              className={`chip ${item.isPrimary ? "border-accent text-accent" : ""}`}
+              type="button"
+              onClick={() => updateUser((prev) => ({ ...prev, plans: prev.plans.map((plan) => (plan.termCode === termCode ? { ...plan, isPrimary: plan.id === item.id } : plan)) }))}
+            >
+              {item.name}
+            </button>
+          ))}
         </div>
       ) : null}
 
       <div className="grid gap-4 lg:grid-cols-[380px_1fr]">
         <div className="grid content-start gap-3">
           <section className="card p-4">
-            <label className="label">
-              Plan name
-              <TextInput
-                value={active?.name ?? "My schedule"}
-                onChange={(event) => {
-                  const target = current();
-                  updatePlan(target.id, (item) => ({ ...item, name: event.target.value }));
-                }}
-              />
-            </label>
+            <PlannerTextInput
+              key={termPlans.length > 1 ? active?.id : termCode}
+              label="Plan name"
+              value={active?.name ?? "My schedule"}
+              onSave={(name) => updatePlan(current().id, (item) => ({ ...item, name }))}
+            />
             <label className="label mt-3">
               Add a course
               <TextInput value={query} onChange={(event) => setQuery(event.target.value)} placeholder="CS 3000 or fundies" />
@@ -760,9 +756,9 @@ function blocksFromBlocked(blocks: BlockedTime[]) {
   return out;
 }
 
-function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onChange: (next: BlockedTime[]) => void }) {
+function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onChange: (next: BlockedTime[]) => string[] }) {
   function patch(id: string, change: Partial<BlockedTime>) {
-    onChange(blocks.map((block) => (block.id === id ? { ...block, ...change } : block)));
+    return onChange(blocks.map((block) => (block.id === id ? { ...block, ...change } : block)));
   }
   return (
     <div className="grid gap-2">
@@ -772,7 +768,7 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
       </div>
       {blocks.map((block) => (
         <div key={block.id} className="grid gap-2 rounded-xl border border-line p-3">
-          <TextInput aria-label="Blocked time name" value={block.label} placeholder="Name" onChange={(event) => patch(block.id, { label: event.target.value })} />
+          <PlannerTextInput label="Blocked time name" hideLabel value={block.label} placeholder="Name" onSave={(label) => patch(block.id, { label })} />
           <div className="flex flex-wrap gap-1">
             {NAME_IDEAS.map((idea) => (
               <button key={idea} className="chip" type="button" onClick={() => patch(block.id, { label: idea })}>
