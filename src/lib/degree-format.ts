@@ -212,8 +212,10 @@ export function parsePrintedDate(value: string): number | null {
 }
 
 export function hoursLabel(credits: number): string {
-  const number = Number.isInteger(credits) ? credits.toFixed(1) : creditNumber(credits);
-  return `(${number} ${credits === 1 ? "Hour" : "Hours"})`;
+  const formatted = creditNumber(credits);
+  const rounded = Number(formatted);
+  const number = Number.isInteger(rounded) ? rounded.toFixed(1) : formatted;
+  return `(${number} ${rounded === 1 ? "Hour" : "Hours"})`;
 }
 
 export function exportCode(course: DegreePlanCourse): string {

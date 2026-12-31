@@ -236,6 +236,8 @@ describe("DegreePlanTests", () => {
     expect(creditNumber(0.125)).toBe("0.125");
     expect(creditNumber(0.0000001)).toBe("0.0000001");
     expect(hoursLabel(0.1 + 0.2)).toBe("(0.3 Hours)");
+    expect.soft(hoursLabel(0.2 + 0.7 + 0.1)).toBe("(1.0 Hour)");
+    expect.soft(hoursLabel(0.1 + 2.7 + 0.2)).toBe("(3.0 Hours)");
     expect(hoursLabel(4)).toBe("(4.0 Hours)");
   });
 

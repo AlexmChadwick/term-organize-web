@@ -450,6 +450,33 @@ describe("schedule credits in degree autofill", () => {
     }
   });
 
+  it.each(["sibling pin", "optional course", "completed course"])("matches online autofill after an offline start (%s)", (scenario) => {
+    const pinned = scenario === "sibling pin";
+    const completed = scenario === "completed course";
+    const schedule = makeSchedule([
+      { ...row("2500"), pinnedCRN: pinned ? " 10003 " : undefined },
+      { ...row("8982"), isRequired: scenario !== "optional course" },
+    ]);
+    schedule.selectedCRNs = ["10003"];
+    const draft = emptyPlan("Other selection");
+    const existing = course("CS 8982", 3);
+    const sibling = { ...course("CS 2500", 4), crn: "10003" };
+    draft.terms = [term("fall", "fall", 2026, completed ? [sibling] : [sibling, existing])];
+    if (completed) draft.completed = [existing];
+    const online = structuredClone(draft);
+    addScheduleCourses(online, [schedule], () => fall);
+
+    addScheduleCourses(draft, [schedule], () => null);
+    expect(draft.terms[0]!.courses).toHaveLength(completed ? 1 : 2);
+    expect(existing.credits).toBe(3);
+    expect(existing.autofillScheduleId).toBe(pinned ? schedule.id : undefined);
+    for (let pass = 0; pass < 2; pass++) {
+      addScheduleCourses(draft, [schedule], () => fall);
+      expect(draft.terms).toEqual(online.terms);
+      expect(draft.completed).toEqual(online.completed);
+    }
+  });
+
   it.each([4, undefined])("keeps an untagged planned repeat separate across offline-first autofill and recovery (choice %s)", (credits) => {
     const schedule = makeSchedule([row("8982", credits)]);
     schedule.selectedCRNs = ["10002"];
@@ -458,22 +485,23 @@ describe("schedule credits in degree autofill", () => {
     draft.terms = [term("fall", "fall", 2026, [{ ...manual }])];
     let data = withData(draft, [schedule]);
     let generatedId: string | undefined;
-    for (const [catalog, expected] of [[null, credits ?? 4], [fall, 1], [null, 1]] as const) {
+    for (const [catalog, expected] of [[null, 0], [fall, 1], [null, 1]] as const) {
       addScheduleCourses(data.degreePlans[0]!, data.plans, () => catalog);
       data = mergeUserData(JSON.parse(JSON.stringify(data)));
       const plan = data.degreePlans[0]!;
       const rows = plan.terms[0]!.courses;
-      expect(rows).toHaveLength(2);
+      expect(rows).toHaveLength(expected ? 2 : 1);
       expect(rows[0]).toMatchObject({ id: manual.id, credits: 3 });
       expect(rows[0]!.crn).toBeUndefined();
       expect(rows[0]!.autofillScheduleId).toBeUndefined();
+      expect(runDegreeAudit(plan, requirements()).plannedHours).toBe(3 + expected);
+      if (!expected) continue;
       const generated = rows[1]!;
       generatedId ??= generated.id;
       expect(generated.id).toBe(generatedId);
       expect(generated.autofillScheduleId).toBe(schedule.id);
       expect(generated.credits).toBe(expected);
-      expect(generated.crn).toBe(expected === 1 ? "10002" : undefined);
-      expect(runDegreeAudit(plan, requirements()).plannedHours).toBe(3 + expected);
+      expect(generated.crn).toBe("10002");
     }
   });
 
@@ -485,7 +513,7 @@ describe("schedule credits in degree autofill", () => {
     draft.completed = [{ ...completed }];
     let data = withData(draft, [schedule]);
     let generatedId: string | undefined;
-    for (const [catalog, expected] of [[null, 4], [fall, 1], [null, 1]] as const) {
+    for (const [catalog, expected] of [[null, 0], [fall, 1], [null, 1]] as const) {
       addScheduleCourses(data.degreePlans[0]!, data.plans, () => catalog);
       data = mergeUserData(JSON.parse(JSON.stringify(data)));
       const plan = data.degreePlans[0]!;
@@ -493,14 +521,15 @@ describe("schedule credits in degree autofill", () => {
       expect(plan.completed[0]!.crn).toBeUndefined();
       expect(plan.completed[0]!.autofillScheduleId).toBeUndefined();
       const rows = plan.terms[0]!.courses;
-      expect(rows).toHaveLength(1);
+      expect(rows).toHaveLength(expected ? 1 : 0);
+      expect(runDegreeAudit(plan, requirements())).toMatchObject({ completedHours: 3, plannedHours: expected });
+      if (!expected) continue;
       const generated = rows[0]!;
       generatedId ??= generated.id;
       expect(generated.id).toBe(generatedId);
       expect(generated.autofillScheduleId).toBe(schedule.id);
       expect(generated.credits).toBe(expected);
-      expect(generated.crn).toBe(expected === 1 ? "10002" : undefined);
-      expect(runDegreeAudit(plan, requirements())).toMatchObject({ completedHours: 3, plannedHours: expected });
+      expect(generated.crn).toBe("10002");
     }
   });
 
@@ -578,6 +607,26 @@ describe("schedule credits in degree autofill", () => {
     expect(setDegreeRowCredits(saved, draft.id, rows[1]!.id, 3, sectionOf).plans[0]!.courses[0]!.credits).toBe(1);
   });
 
+  it("keeps edits on the right repeat when a saved generated row still has no CRN", () => {
+    const schedule = makeSchedule([row("8982", 4, [1, 4])]);
+    schedule.selectedCRNs = ["10001"];
+    const draft = emptyPlan("Saved offline");
+    const manual = { ...course("CS 8982", 3), creditLow: 1, creditHigh: 4 };
+    const generated = { ...course("CS 8982", 4), creditLow: 1, creditHigh: 4, autofillScheduleId: schedule.id };
+    draft.terms = [term("fall", "fall", 2026, [manual, generated])];
+    const saved = withData(draft, [schedule]);
+    const first = setDegreeRowCredits(saved, draft.id, manual.id, 2);
+    expect.soft(first.plans[0]).toEqual(schedule);
+    const second = setDegreeRowCredits(first, draft.id, generated.id, 3);
+    expect.soft(second.plans[0]!.courses[0]!.credits).toBe(3);
+    const edited = setScheduleRowCredits(second, schedule.id, 0, 4);
+    expect.soft(edited.degreePlans[0]!.terms[0]!.courses.map((item) => item.credits)).toEqual([2, 4]);
+    addScheduleCourses(second.degreePlans[0]!, second.plans, () => fall);
+    expect(second.degreePlans[0]!.terms[0]!.courses).toMatchObject([
+      { id: manual.id, credits: 2 }, { id: generated.id, crn: "10001", credits: 3 },
+    ]);
+  });
+
   it("writes degree edits through only when the generated section is uniquely resolved", () => {
     const schedule = makeSchedule([row("8982", 4, [1, 4])]);
     schedule.selectedCRNs = ["10001"];
@@ -611,6 +660,25 @@ describe("schedule credits in degree autofill", () => {
     addScheduleCourses(draft, [plan], () => fall);
     expect(draft.terms[0]!.courses).toMatchObject([{ id: existing.id, credits: 1 }]);
     expect(draft.terms[0]!.courses[0]!.creditHigh).toBeUndefined();
+  });
+
+  it.each(["explicit choice", "changed section", "offline choice"])("clears the import flag when autofill replaces printed hours (%s)", (scenario) => {
+    const schedule = makeSchedule([row("8982", scenario === "changed section" ? undefined : 3)]);
+    schedule.selectedCRNs = ["10001"];
+    const imported = {
+      ...course("CS 8982", 1.5), creditsFromImport: true, creditLow: 1, creditHigh: 4,
+      crn: scenario === "changed section" ? "10002" : "10001",
+      autofillScheduleId: schedule.id,
+    };
+    const draft = emptyPlan("Imported");
+    draft.terms = [term("fall", "fall", 2026, [imported])];
+    addScheduleCourses(draft, [schedule], () => scenario === "offline choice" ? null : fall);
+    expect(imported.credits).toBe(scenario === "changed section" ? 4 : 3);
+    expect.soft(imported.creditsFromImport).toBeUndefined();
+    const refreshed = refreshCreditsFromCatalog(withData(draft, [schedule]), "202710", () => ({ minCredits: 5, maxCredits: 6 }));
+    const updated = refreshed.degreePlans[0]!.terms[0]!.courses[0]!;
+    expect(updated.credits).toBe(5);
+    expect(importCreditWarning(updated)).toBeNull();
   });
 
   it("pairs explicit repeated choices with planned then completed rows once each", () => {

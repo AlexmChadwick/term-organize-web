@@ -170,7 +170,7 @@ export default function DegreePage() {
   function importPlan(incoming: DegreePlan, skipped: number, existing?: DegreePlan) {
     const { plans, index, termCode } = importContext.current;
     const imported = preparePlanImport(incoming, existing, index && index.catalog.term.code === termCode
-      ? { termCode, course: (key) => index.course(key) }
+      ? { termCode, course: (key) => index.course(key), section: (crn) => index.sectionByCRN(crn) }
       : undefined);
     if (!existing) imported.name = uniqueName(imported.name, plans.map((item) => item.name));
     updateUser((prev) => {

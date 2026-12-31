@@ -2,7 +2,7 @@ import { exportCode, normalizePlanLine, TITLE_LENGTH } from "@/lib/degree-format
 import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey } from "@/lib/models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
-import { refreshRowCredits } from "@/lib/variable-credits";
+import { refreshRowCredits, sectionCreditBounds, type CourseCredits, type SectionCredits } from "@/lib/variable-credits";
 
 export function matchingPlan(plans: readonly DegreePlan[], incoming: DegreePlan): DegreePlan | undefined {
   const normalized = (value?: string | null) => value?.trim().toLowerCase() ?? "";
@@ -64,7 +64,8 @@ export function preparePlanImport(
   existing?: DegreePlan,
   catalog?: {
     termCode: string;
-    course: (key: CourseKey) => { minCredits: number | null; maxCredits: number | null; defaultCredits?: number | null } | null | undefined;
+    course: (key: CourseKey) => CourseCredits | null | undefined;
+    section?: (crn: string) => SectionCredits | null | undefined;
   },
 ): DegreePlan {
   const plan = { ...incoming };
@@ -93,8 +94,10 @@ export function preparePlanImport(
     const rows = old ? restoreRows(term.courses, old.courses) : term.courses;
     const termCatalog = catalog && planTermMatches(term, { code: catalog.termCode, bannerDescription: "" }) ? catalog : null;
     const courses = rows.map((row) => {
-      const course = row.key && termCatalog?.course(row.key);
-      return refreshRowCredits(printed(row), course);
+      if (!row.key || !termCatalog) return printed(row);
+      const crn = row.crn?.trim();
+      const bounds = crn ? sectionCreditBounds(row.key, termCatalog.section?.(crn)) : null;
+      return refreshRowCredits(printed(row), termCatalog.course(row.key), bounds);
     });
     return { ...term, id: old?.id ?? term.id, courses };
   });

@@ -56,18 +56,19 @@ export function setDegreeRowCredits(
   const plans = data.plans.map((schedule) => {
     if (schedule.termCode !== termCode) return schedule;
     const generated = term.courses.find((item) =>
-      item.autofillScheduleId === schedule.id && item.key && sameKey(item.key, key) &&
-      item.crn && schedule.selectedCRNs.some((crn) => crn.trim() === item.crn?.trim()),
+      item.autofillScheduleId === schedule.id && item.key && sameKey(item.key, key),
     );
-    // A separate unpinned attempt must not take the generated row's place.
-    if (generated && !course.crn?.trim()) return schedule;
-    const same = schedule.courses.flatMap((row, index) => (scheduleMark(row) === mark ? [index] : []));
-    const source = generated?.id === courseId ? schedule.courses.findIndex((row) =>
-      !row.pinnedCRN?.trim() && sameKey(row.key, key) &&
-      scheduleSelection(row, schedule, (crn) => sectionOf?.(crn, termCode)).crn === generated.crn?.trim(),
-    ) : -1;
-    const index = source >= 0 ? source : same[occurrence];
-    if (index == null) return schedule;
+    // A saved schedule link identifies the attempt even before its CRN is known.
+    if (generated && generated.id !== courseId) return schedule;
+    const index = generated
+      ? schedule.courses.findIndex((row) => {
+          if (!sameKey(row.key, key)) return false;
+          if (row.pinnedCRN?.trim()) return scheduleMark(row) === mark;
+          const selection = scheduleSelection(row, schedule, (crn) => sectionOf?.(crn, termCode));
+          return selection.uniqueRow && selection.crn === (generated.crn?.trim() || undefined);
+        })
+      : schedule.courses.flatMap((row, i) => scheduleMark(row) === mark ? [i] : [])[occurrence];
+    if (index == null || index < 0) return schedule;
     const courses = schedule.courses.map((row, rowIndex) =>
       rowIndex === index ? { ...row, credits: nextCredits, creditLow: course.creditLow, creditHigh: course.creditHigh } : row,
     );
@@ -94,7 +95,8 @@ export function setScheduleRowCredits(data: UserData, scheduleId: string, course
     const terms = plan.terms.map((term) => {
       if (bannerCodeForSeason(term.season, term.year) !== schedule.termCode) return term;
       const same = term.courses.flatMap((row, index) => (row.key && creditMark(row.key, row.crn) === mark ? [index] : []));
-      const index = same[occurrence];
+      const generated = same.find((i) => term.courses[i]!.autofillScheduleId === schedule.id);
+      const index = generated ?? same[occurrence];
       if (index == null) return term;
       changed = true;
       const courses = term.courses.map((row, rowIndex) =>
@@ -126,10 +128,10 @@ export function refreshCreditsFromCatalog(
     key: CourseKey,
     crn?: string | null,
   ): T {
-    // Printed hours from a View Plan import stay until the user edits the row; only the range refreshes.
-    if (row.creditsFromImport) return refreshRowCredits(row, courseOf(key));
     const section = crn?.trim() ? sectionOf?.(crn.trim()) : null;
-    const bounds = sectionCreditBounds(key, section) ?? courseCreditBounds(courseOf(key));
+    const sectionBounds = sectionCreditBounds(key, section);
+    if (row.creditsFromImport) return refreshRowCredits(row, courseOf(key), sectionBounds);
+    const bounds = sectionBounds ?? courseCreditBounds(courseOf(key));
     return bounds ? applyChosenCredits(row, bounds) : row;
   }
 

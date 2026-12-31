@@ -508,6 +508,11 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
     const courses = draft.terms[termPosition]!.courses;
     // A retake belongs in this semester. Never turn a zero-hour attempt into earned credit.
     const unmatched = [...courses, ...draft.completed.filter((item) => item.credits > 0)];
+    // Pins already belong to a known row, even without the catalog.
+    const unresolved = new Set(index ? [] : plan.selectedCRNs.map((crn) => crn.trim()).filter(Boolean));
+    for (const { pinnedCRN } of plan.courses) {
+      if (pinnedCRN) unresolved.delete(pinnedCRN.trim());
+    }
     for (const row of plan.courses) {
       const { crn: pin, uniqueRow } = scheduleSelection(row, plan, (crn) => index?.sectionsByCRN.get(crn));
       const uniqueUnpinned = uniqueRow && !row.pinnedCRN?.trim();
@@ -517,18 +522,20 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
         item.autofillScheduleId === plan.id && item.key && sameKey(item.key, row.key),
       ) : undefined;
       const previous = source?.crn?.trim();
-      if (!index && !pin && source && previous && plan.selectedCRNs.some((crn) => crn.trim() === previous)) {
+      if (!pin && source && previous && unresolved.has(previous)) {
         // Preserve the last resolved section. Fixed hours beat an offline course choice.
         const bounds = savedCreditBounds(source);
-        if (bounds && row.credits != null) Object.assign(source, applyChosenCredits({ credits: row.credits }, bounds));
+        if (bounds && row.credits != null) {
+          Object.assign(source, applyChosenCredits({ credits: row.credits }, bounds), { creditsFromImport: undefined });
+        }
         continue;
       }
-      // An unresolved generated section (no catalog, selections not yet resolvable) is
-      // ambiguous: never consume an untagged manual or completed row. Insert a fresh
-      // tagged row instead so a catalog recovery updates only this generated row in place.
-      const unresolved = !index && !pin && !source && uniqueUnpinned && plan.selectedCRNs.length > 0;
+      // Wait for the catalog to distinguish a repeat from an existing attempt.
+      if (!source && uniqueUnpinned && unresolved.size && unmatched.some((item) =>
+        !item.autofillScheduleId && item.key && sameKey(item.key, row.key),
+      )) continue;
       const mark = creditMark(row.key, pin);
-      const match = source ? unmatched.indexOf(source) : unresolved ? -1 : unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
+      const match = source ? unmatched.indexOf(source) : unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
       const matched = match < 0 ? undefined : unmatched.splice(match, 1)[0];
       const changedSection = source && previous !== pin;
       if (uniqueUnpinned && matched && courses.includes(matched)) matched.autofillScheduleId = plan.id;
@@ -542,7 +549,7 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
         : { credits: row.credits ?? 4, creditLow: undefined, creditHigh: undefined };
       if (matched) {
         if (changedSection) matched.crn = pin;
-        Object.assign(matched, choice);
+        Object.assign(matched, choice, { creditsFromImport: undefined });
         continue;
       }
       courses.push({

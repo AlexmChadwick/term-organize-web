@@ -9,7 +9,7 @@
  */
 
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
-import { keyId, sameKey } from "@/lib/models";
+import { creditsLabel, keyId, sameKey } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse, SchedulePlan } from "@/lib/user";
 
@@ -37,7 +37,7 @@ export function bannerCreditBounds(section: {
 }
 
 export type CourseCredits = Pick<Course, "minCredits" | "maxCredits" | "defaultCredits">;
-type SectionCredits = Pick<CourseSection, "subject" | "number" | "creditLow" | "creditHigh" | "creditHours">;
+export type SectionCredits = Pick<CourseSection, "subject" | "number" | "creditLow" | "creditHigh" | "creditHours">;
 
 export function courseCreditBounds(course?: CourseCredits | null): CreditBounds | null {
   if (course?.minCredits == null || course.maxCredits == null) return null;
@@ -103,7 +103,7 @@ export function generatorCredits(row: ScheduleCreditRow, course?: CourseCredits 
   return chosen != null && Number.isFinite(chosen) ? Math.round(chosen) : 0;
 }
 
-/** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
+/** Choose the allowed value nearest the in-range Banner default or the low end. */
 export function defaultChosenCredits(bounds: CreditBounds): number {
   const low = Math.min(bounds.low, bounds.high);
   const high = Math.max(bounds.low, bounds.high);
@@ -161,22 +161,24 @@ export function importCreditWarning(row: DegreePlanCourse): string | null {
   if (!row.creditsFromImport || low == null || high == null) return null;
   if (credits === clampChosenCredits(credits, low, high)) return null;
   const { min, max, step } = creditChoices(low, high);
-  const expected = min === max ? `${min} credits` : step === 1 ? `whole credits from ${min} to ${max}` : `${min} or ${max} credits`;
+  const expected = min === max ? creditsLabel(min, max) : step === 1 ? `whole credits from ${min} to ${max}` : `${min} or ${max} credits`;
   return `Kept ${credits} imported credits. The catalog lists ${expected}. Review this row.`;
 }
 
 /** A refresh can update the range of a printed value, but only user choices are clamped. */
 export function refreshRowCredits<T extends { credits?: number; creditsFromImport?: boolean; creditLow?: number | null; creditHigh?: number | null }>(
   row: T,
-  course: { minCredits: number | null; maxCredits: number | null; defaultCredits?: number | null } | null | undefined,
+  course: CourseCredits | null | undefined,
+  sectionBounds?: CreditBounds | null,
 ): T {
-  if (!course || course.minCredits == null || course.maxCredits == null) return row;
+  const bounds = sectionBounds ?? courseCreditBounds(course);
+  if (!bounds) return row;
   if (row.creditsFromImport) {
-    return { ...row, creditLow: course.minCredits, creditHigh: course.maxCredits };
+    return { ...row, creditLow: bounds.low, creditHigh: bounds.high };
   }
-  const variable = isVariableCredit(course.minCredits, course.maxCredits);
+  const variable = isVariableCredit(bounds.low, bounds.high);
   if (!variable && !rowIsVariable(row)) return row;
-  return applyChosenCredits(row, { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits }, { fillMissing: true });
+  return applyChosenCredits(row, bounds, { fillMissing: true });
 }
 
 export function creditMark(key: CourseKey, crn?: string | null): string {

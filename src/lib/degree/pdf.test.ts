@@ -178,6 +178,27 @@ describe("View Plan re-import", () => {
     expect(plannedCredits(imported)).toBe(6);
   });
 
+  it("checks imported hours against the restored section on import and refresh", () => {
+    const saved = emptyPlan();
+    saved.terms = [term("fall", "fall", 2026, [{ ...course("CS 8982", 1, "Readings"), crn: " 10002 " }])];
+    const incoming = parseDegreePlanText("Plan Name: Sample\nFall 2026 (3 Hours)\nCS 8982 (3 Hours) Readings").plan;
+    const catalog = {
+      termCode: "202710",
+      course: () => ({ minCredits: 1, maxCredits: 4 }),
+      section: (crn: string) => crn === "10002" ? { subject: "CS", number: "8982", creditHours: 1 } : undefined,
+    };
+    const imported = preparePlanImport(incoming, saved, catalog);
+    const data = mergeUserData({ degreePlans: [preparePlanImport(incoming, saved)] });
+    const refreshed = refreshCreditsFromCatalog(data, catalog.termCode, catalog.course, catalog.section);
+    for (const plan of [refreshed.degreePlans[0], imported]) {
+      const row = plan.terms[0].courses[0];
+      expect.soft(row).toMatchObject({ creditsFromImport: true, credits: 3, creditLow: 1, creditHigh: 1 });
+      expect.soft(importCreditWarning(row)).toContain("Kept 3 imported credits. The catalog lists 1 credit.");
+    }
+    const stale = refreshCreditsFromCatalog(data, catalog.termCode, catalog.course, () => ({ subject: "CS", number: "2500", creditHours: 1 }));
+    expect(stale.degreePlans[0].terms[0].courses[0]).toMatchObject({ credits: 3, creditLow: 1, creditHigh: 4 });
+  });
+
   it("keeps printed planned hours through import, storage and later catalog refreshes", () => {
     const incoming = parseDegreePlanText([
       "Plan Name: Sample",

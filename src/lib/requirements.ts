@@ -354,7 +354,7 @@ export interface DegreePlanCourse {
   label: string;
   title: string;
   credits: number;
-  /** Keep the printed hours until the user edits them, even if the catalog disagrees. */
+  /** Preserve printed hours until an edit or schedule choice replaces them. */
   creditsFromImport?: boolean;
   /** Banner range when this row is variable credit. Equal or missing values are fixed. */
   creditLow?: number | null;
