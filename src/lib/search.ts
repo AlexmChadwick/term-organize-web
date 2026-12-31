@@ -86,10 +86,10 @@ const ALIASES: Record<string, string> = {
   lab: "lab",
 };
 
-const knownSubjects = new Set(bundledSubjects);
+export const bundledSubjectCodes: ReadonlySet<string> = new Set(bundledSubjects);
 
 /** Only share catalog codes, CRNs and built-in shorthand. Other searches stay in memory. */
-export function catalogQuery(raw: unknown, subjects: Pick<ReadonlySet<string>, "has"> = knownSubjects): string {
+export function catalogQuery(raw: unknown, subjects: Pick<ReadonlySet<string>, "has"> = bundledSubjectCodes): string {
   if (typeof raw !== "string") return "";
   const query = raw.trim();
   if (!query || privateText(query)) return "";

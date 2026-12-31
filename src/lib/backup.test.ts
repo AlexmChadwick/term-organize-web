@@ -5,7 +5,7 @@ import { decodeBackup } from "./backup";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
-import { emptyUserData, loadUserData, mergeUserData, saveUserData, serializeUserData } from "./user";
+import { emptyUserData, loadUserData, mergeUserData, rememberCatalogSubjects, saveUserData, serializeUserData } from "./user";
 
 function populatedBackup() {
   const data = emptyUserData();
@@ -45,6 +45,29 @@ describe("web backups", () => {
       saveUserData(data);
       expect(loadUserData().searchHistory).toEqual(["CS", "cs 3000"]);
       expect(decodeBackup(JSON.parse(serializeUserData(data)))?.searchHistory).toEqual(["CS", "cs 3000"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("learns extra subjects only from catalogs and never includes the subject cache in a backup", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+    try {
+      const data = emptyUserData();
+      data.searchHistory = ["ZXQ", "zxq1000", "CS", "smith1234"];
+      expect(decodeBackup({ ...data, subjects: ["ZXQ", "SMITH"] })?.searchHistory).toEqual(["CS"]);
+      rememberCatalogSubjects(["CS", "ZXQ", "ZXQ", "test@example.invalid"]);
+      rememberCatalogSubjects(["ZXY"]);
+      expect([...storage.values()].map((value) => JSON.parse(value))).toEqual([["ZXQ", "ZXY"]]);
+      saveUserData(data);
+      const saved = loadUserData();
+      expect(saved.searchHistory).toEqual(["ZXQ", "zxq1000", "CS"]);
+      const backup = serializeUserData(saved);
+      expect(backup).not.toContain("ZXY");
+      expect(decodeBackup(JSON.parse(backup))?.searchHistory).toEqual(saved.searchHistory);
+      storage.clear();
+      expect(decodeBackup(JSON.parse(backup))?.searchHistory).toEqual(["CS"]);
     } finally {
       vi.unstubAllGlobals();
     }

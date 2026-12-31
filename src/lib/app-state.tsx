@@ -17,6 +17,7 @@ import {
   mergeUserData,
   newId,
   nextColorIndex,
+  rememberCatalogSubjects,
   saveUserData,
   STORAGE_KEY,
   type SchedulePlan,
@@ -247,6 +248,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
+    rememberCatalogSubjects(index.courseCountBySubject.keys());
     setUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;

@@ -15,7 +15,7 @@ import type { SchedulePreferences } from "./preferences";
 import { decodeWatchItem } from "./watch-data";
 import type { DegreePlan } from "./requirements";
 import { studentIdentities, type PlannerPrivacy } from "./privacy";
-import { catalogQuery } from "./search";
+import { bundledSubjectCodes, catalogQuery } from "./search";
 import { stored, storedFields } from "./user-fields";
 
 export interface SavedCourse {
@@ -164,6 +164,37 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
 }
 
 export const STORAGE_KEY = "term-organize.user.v1";
+const SUBJECTS_KEY = "term-organize.catalog-subjects.v1";
+const EXTRA_SUBJECT_LIMIT = 256;
+
+function extraSubject(code: unknown): code is string {
+  return typeof code === "string" && /^[A-Z]{2,5}$/.test(code) && !bundledSubjectCodes.has(code);
+}
+
+function downloadedSubjects(): string[] {
+  try {
+    const raw = typeof localStorage !== "undefined" && localStorage.getItem(SUBJECTS_KEY);
+    const codes: unknown = raw && JSON.parse(raw);
+    return Array.isArray(codes) ? codes.slice(-EXTRA_SUBJECT_LIMIT).filter(extraSubject) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Only a loaded catalog can extend the subject list. Backups and queries cannot add codes. */
+export function rememberCatalogSubjects(codes: Iterable<string>) {
+  const extra = new Set(downloadedSubjects());
+  const previous = extra.size;
+  for (const code of codes) {
+    if (extraSubject(code)) extra.add(code);
+  }
+  if (extra.size === previous) return;
+  try {
+    localStorage.setItem(SUBJECTS_KEY, JSON.stringify([...extra].slice(-EXTRA_SUBJECT_LIMIT)));
+  } catch {
+    // Searches still work if the browser cannot cache additional subject codes.
+  }
+}
 
 /** Reading is side-effect free so the app can show omissions before saving the filtered copy. */
 export function loadUserData(removed?: Set<string>): UserData {
@@ -258,7 +289,11 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
     const watch = decodeWatchItem(item);
     return watch ? [storedFields(watch, stored.watch, privacy)] : [];
   });
-  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item)).filter(Boolean).slice(0, 12);
+  const history = arrayOf(o.searchHistory);
+  if (history.length) {
+    const subjects = new Set([...bundledSubjectCodes, ...downloadedSubjects()]);
+    base.searchHistory = history.map((item) => catalogQuery(item, subjects)).filter(Boolean).slice(0, 12);
+  }
   base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan, privacy);
     return decoded ? [decoded] : [];
