@@ -254,6 +254,33 @@ describe("prerequisite detail refresh", () => {
     expect(state.index?.course(target)?.coreqs).toBeNull();
   });
 
+  it("keeps rebuilt seats and refreshes the second rule when an older detail fill is still running", async () => {
+    const term = "202750";
+    const first = fixtureSection("91008", "CS", "3000", null);
+    const second = { ...fixtureSection("91009", "CS", "3000", []), prereqs: { s: "CS", n: "1800" } };
+    store.catalogs.set(term, fixtureCatalog(term, [fixtureCourse("CS", "3000", true)], [first, second]));
+    const sections = [first, second].map(({ crn }) => ({ ...bannerSection(crn, "CS", "3000"), seatsAvailable: 0 }));
+    const fetchBanner = mockBannerFetch({ "CS 3000": sections }, {}, undefined, () => fakeResponse(""));
+    const started = Promise.withResolvers<void>();
+    const restriction = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", fetchBanner.mockImplementationOnce(() => {
+      started.resolve();
+      return restriction.promise;
+    }));
+
+    const filling = fillTermCourseDetails(term);
+    await started.promise;
+    const rebuilding = buildTermCatalog(term, true);
+    // Let the mocked section download finish before replying to the old restriction read.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    restriction.resolve(fakeResponse(OPEN_HTML));
+    const [, rebuilt] = await Promise.all([filling, rebuilding]);
+    const filled = (await fillTermCourseDetails(term))!;
+    expect.soft(filled.catalog.sectionsUpdatedAt).toBe(rebuilt.sectionsUpdatedAt);
+    expect.soft(filled.catalog.sections[1]?.seatsRemaining).toBe(0);
+    expect(filled.catalog.sections[1]?.prereqs).toBeNull();
+  });
+
   it.each([
     { outcome: "changes", number: "2100" },
     { outcome: "removes", number: null },

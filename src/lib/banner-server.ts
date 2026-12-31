@@ -215,29 +215,33 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
     fetchAttributes(termCode).catch(() => null as AttributeInfo[] | null),
   ]);
   const sections = await fetchAllSections(termCode);
-  const stored = await loadBestCatalog(termCode);
-  const catalog = normalizeBundledCatalog(mergeCatalog({
-    now: startedAt,
-    existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
-    fresh: sections,
-    term,
-    subjects,
-    campuses,
-    attributes,
-  }));
-  await saveBuiltCatalog(catalog);
-  return catalog;
+  // Download in parallel with any fill, then serialize the read and write.
+  // A fill working from the old catalog must finish before we replace it.
+  return enqueueCatalogUpdate(termCode, async () => {
+    const stored = await loadBestCatalog(termCode);
+    const catalog = normalizeBundledCatalog(mergeCatalog({
+      now: startedAt,
+      existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
+      fresh: sections,
+      term,
+      subjects,
+      campuses,
+      attributes,
+    }));
+    await saveBuiltCatalog(catalog);
+    return catalog;
+  });
 }
 
 const DETAIL_BATCH = 24;
 /** Consecutive no-progress passes per course, by term, so the fill rotates past unreadable courses. */
 const fillStalls = new Map<string, Map<string, number>>();
-const detailQueues = new Map<string, Promise<unknown>>();
+const catalogQueues = new Map<string, Promise<unknown>>();
 
-function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
-  const previous = detailQueues.get(termCode) ?? Promise.resolve();
+function enqueueCatalogUpdate<T>(termCode: string, job: () => Promise<T>): Promise<T> {
+  const previous = catalogQueues.get(termCode) ?? Promise.resolve();
   const run = previous.then(job, job);
-  detailQueues.set(
+  catalogQueues.set(
     termCode,
     run.then(
       () => undefined,
@@ -303,7 +307,7 @@ export function fillTermCourseDetails(
   limit = DETAIL_BATCH,
   restrictionBudget = RESTRICTION_FILL_BUDGET,
 ): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
-  return enqueueDetail(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
+  return enqueueCatalogUpdate(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
 }
 
 /** At most this many restriction reads per call, so a user-facing GET stays short. */
