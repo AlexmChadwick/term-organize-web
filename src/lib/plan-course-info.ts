@@ -114,15 +114,25 @@ function sortedUnique(values: string[]): string[] {
   return [...new Set(values)].sort();
 }
 
-/** Moving a row leaves the lookup unchanged. Keep distinct titles for the same course number. */
+/** Match the catalog fallback: the first nonblank title per course in plan order. */
+function firstPlanTitles(plan: DegreePlan): Map<string, string> {
+  const titles = new Map<string, string>();
+  for (const { key, title } of planCourseRows(plan)) {
+    if (!key || !title.trim()) continue;
+    const id = keyId(key);
+    if (!titles.has(id)) titles.set(id, title.trim());
+  }
+  return titles;
+}
+
 export function factsSignature(request: CourseFactsRequest): string {
-  const rows = request.plan ? planCourseRows(request.plan) : [];
+  const titles = request.plan ? [...firstPlanTitles(request.plan)] : [];
   const pairs = request.plan?.courseEquivalences ?? [];
   return JSON.stringify({
     keys: sortedUnique(request.keys.map(keyId)),
     attributes: request.attributes,
     suggest: request.suggest,
-    titles: sortedUnique(rows.flatMap(({ key, title }) => key ? [JSON.stringify([keyId(key), title])] : [])),
+    titles: titles.sort(([a], [b]) => a.localeCompare(b)),
     equivalences: sortedUnique(pairs.map(({ course, countsAs }) => JSON.stringify([keyId(course), keyId(countsAs)]))),
     catalogTitles: request.catalogTitles ?? {},
     also: sortedUnique((request.alsoComparing ?? []).map(keyId)),

@@ -35,11 +35,41 @@ it("reuses course suggestions after moving, reordering or repeating the same cou
 
     seminar.title = "Directed study";
     await loadCourseFacts(request());
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    plan.completed[0]!.title = "Directed study";
+    await loadCourseFacts(request());
     expect(fetcher).toHaveBeenCalledTimes(2);
     expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body)).plan.terms).toEqual([
       { courses: [{ key: data.key, title: "Data science" }] },
       { courses: [{ key: seminar.key, title: "Directed study" }] },
     ]);
+  } finally {
+    fetcher.mockRestore();
+  }
+});
+
+it("refreshes suggestions when a swap changes the first nonblank title for a course", async () => {
+  const plan = emptyPlan();
+  const retired = key("CS 9999");
+  const candidate = key("CS 4100");
+  const fall = term("fall", "fall", 2026, [course("CS 9999", 4, "Artificial Intelligence")]);
+  const spring = term("spring", "spring", 2027, [course("CS 9999", 4, "Marine Biology")]);
+  plan.completed = [course("CS 9999", 0, "  ")];
+  plan.terms = [fall, spring];
+  const request = { keys: [retired], plan, attributes: false, suggest: true };
+  const courses = [{ id: "CS 9999", kind: "notFound" }];
+  const fetcher = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(Response.json({
+      courses,
+      suggestions: [{ id: "CS 9999", suggestions: [{ course: retired, candidate, together: 0, total: 0 }] }],
+    }))
+    .mockResolvedValueOnce(Response.json({ courses, suggestions: [] }));
+  try {
+    expect((await loadCourseFacts(request)).suggestions(retired)).toMatchObject([{ candidate }]);
+    [fall.courses, spring.courses] = [spring.courses, fall.courses];
+    const updated = await loadCourseFacts(request);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(updated.suggestions(retired)).toEqual([]);
   } finally {
     fetcher.mockRestore();
   }
