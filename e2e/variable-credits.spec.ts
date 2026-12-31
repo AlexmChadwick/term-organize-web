@@ -6,7 +6,7 @@ import { emptyPlanFilters } from "@/lib/user";
 
 async function openReadings(
   page: Page,
-  start: "wide" | "unselected" | "generated" | "autofill",
+  start: "wide" | "unselected" | "generated" | "autofill" | "first",
   narrowRange = { creditLow: 2, creditHigh: 4, creditHours: 3 },
 ) {
   const key = { subject: "CS", number: "8982" };
@@ -23,20 +23,21 @@ async function openReadings(
     sections: [wide, narrow, fractional],
   };
   await page.route("**/api/catalog/202710", (route) => route.fulfill({ json: catalog }));
-  const withDegree = start === "generated" || start === "autofill";
+  const autofill = start === "autofill" || start === "first";
+  const withDegree = start === "generated" || autofill;
   const initial = start === "generated" ? narrow : start === "wide" ? wide : null;
   const degree = emptyPlan("Readings");
   degree.terms = [term("fall", "fall", 2026, [{
-    ...course("CS 8982", 8, "Readings"), crn: start === "autofill" ? narrow.crn : undefined, creditLow: 1, creditHigh: 8,
+    ...course("CS 8982", 8, "Readings"), crn: autofill ? narrow.crn : undefined, creditLow: 1, creditHigh: 8,
   }])];
-  await page.addInitScript(({ plan, degreePlans }) => {
+  await page.addInitScript(({ plan, degreePlans, first }) => {
     if (localStorage.getItem("term-organize.user.v1")) return;
     localStorage.setItem("term-organize.user.v1", JSON.stringify({
-      version: 1, preferences: { selectedTermCode: plan.termCode }, plans: [plan], degreePlans,
+      version: 1, preferences: { selectedTermCode: plan.termCode }, plans: first ? [] : [plan], degreePlans,
     }));
-  }, { degreePlans: withDegree ? [degree] : [], plan: {
+  }, { first: start === "first", degreePlans: withDegree ? [degree] : [], plan: {
     id: "credits", name: "Readings", termCode: "202710", isPrimary: true, manualPinsMigrated: true,
-    courses: start === "autofill" ? [] : [{
+    courses: autofill ? [] : [{
       key, pinnedCRN: start === "wide" ? wide.crn : undefined, credits: 8, isRequired: true, colorIndex: 0, excludedCRNs: [],
     }],
     selectedCRNs: initial ? [initial.crn] : [], filters: emptyPlanFilters(), favoriteCombinations: [],
@@ -108,6 +109,15 @@ test("applying a generated section uses its credit limits without locking future
   await page.getByRole("button", { name: "Use this week" }).click();
   await expect(picker).toHaveValue(wide.crn);
   await expect(page.getByRole("spinbutton", { name: "Credits: 8 (1 to 8)" })).toHaveValue("8");
+});
+
+test("Autofill creates the first schedule with the selected section and its credits", async ({ page }) => {
+  const { narrow, picker } = await openReadings(page, "first");
+  await page.getByRole("button", { name: /^Autofill / }).click();
+  await expect(picker).toHaveValue(narrow.crn);
+  await page.reload();
+  await expect(picker).toHaveValue(narrow.crn);
+  await expect(page.getByRole("spinbutton", { name: "Credits: 3 (2 to 4)" })).toHaveValue("3");
 });
 
 for (const pinned of [false, true]) {
