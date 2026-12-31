@@ -69,15 +69,11 @@ export function setScheduleRowCredits(
   const schedule = data.plans.find((item) => item.id === scheduleId);
   const course = schedule?.courses[courseIndex];
   if (!schedule || !course) return data;
-  const creditLow = bounds?.low ?? course.creditLow;
-  const creditHigh = bounds?.high ?? course.creditHigh;
-  const choice = {
-    credits: clampChosenCredits(credits, creditLow ?? 0, creditHigh ?? 99),
-    ...(creditLow != null && creditHigh != null ? { creditLow, creditHigh } : {}),
-  };
+  // A section limits this edit. Both saved rows keep their catalog ranges when the section changes.
+  const nextCredits = clampChosenCredits(credits, bounds?.low ?? course.creditLow ?? 0, bounds?.high ?? course.creditHigh ?? 99);
   const plans = data.plans.map((item) => {
     if (item.id !== scheduleId) return item;
-    const courses = item.courses.map((row, index) => (index === courseIndex ? { ...row, ...choice } : row));
+    const courses = item.courses.map((row, index) => (index === courseIndex ? { ...row, credits: nextCredits } : row));
     return { ...item, courses, updatedAt: Date.now() };
   });
   const mark = scheduleMark(course);
@@ -91,7 +87,7 @@ export function setScheduleRowCredits(
       if (index == null) return term;
       changed = true;
       const courses = term.courses.map((row, rowIndex) =>
-        rowIndex === index ? { ...row, ...choice, creditsFromImport: undefined } : row,
+        rowIndex === index ? { ...row, credits: nextCredits, creditsFromImport: undefined } : row,
       );
       return { ...term, courses };
     });

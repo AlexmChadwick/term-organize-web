@@ -84,17 +84,20 @@ describe("variable credits", () => {
     expect(draft.terms[0]!.courses.map((item) => [item.credits, item.creditLow, item.creditHigh])).toEqual([[6, 1, 8]]);
   });
 
-  it("uses the current pin bounds when editing and syncing a saved choice", () => {
+  it.each(["12345", undefined])("clamps the edit but keeps catalog bounds on both rows with pin %s", (crn) => {
     const plan = emptyPlan("Readings");
-    const reading = { ...course("CS 8982", 8, "Readings"), crn: "12345", creditLow: 1, creditHigh: 8 };
+    const reading = { ...course("CS 8982", 8, "Readings"), crn, creditLow: 1, creditHigh: 8, creditsFromImport: true };
     plan.terms = [term("fall", "fall", 2026, [reading])];
     const schedule = makeSchedule([{ ...row("8982", 8, [1, 8]), pinnedCRN: reading.crn }]);
+    schedule.selectedCRNs = ["12345"];
     const updated = setScheduleRowCredits(withData(plan, [schedule]), schedule.id, 0, 8, { low: 2, high: 4 });
-    const expected = { credits: 4, creditLow: 2, creditHigh: 4 };
+    const expected = { credits: 4, creditLow: 1, creditHigh: 8 };
     expect(updated.plans[0].courses[0]).toMatchObject(expected);
     expect(updated.degreePlans[0].terms[0].courses[0]).toMatchObject(expected);
+    expect(updated.degreePlans[0].terms[0].courses[0].creditsFromImport).toBeUndefined();
     const widened = setScheduleRowCredits(updated, schedule.id, 0, 7, { low: 1, high: 8 });
     expect(widened.plans[0].courses[0].credits).toBe(7);
+    expect(widened.degreePlans[0].terms[0].courses[0].credits).toBe(7);
   });
 
   it("uses the chosen value for schedule totals and overload", () => {

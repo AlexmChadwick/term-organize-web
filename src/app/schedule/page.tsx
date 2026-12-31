@@ -84,8 +84,8 @@ export default function SchedulePage() {
     const listed = index?.course(key);
     const pin = pinnedCRN ? index?.sectionsOf(key).find((section) => section.crn === pinnedCRN) : undefined;
     const choice = listed && scheduleCreditChoice(undefined, listed, pin);
-    const chosen = choice && isVariableCredit(choice.low, choice.high)
-      ? { credits: choice.credits, creditLow: choice.low, creditHigh: choice.high }
+    const chosen = listed && choice && isVariableCredit(listed.minCredits, listed.maxCredits)
+      ? { credits: choice.credits, creditLow: listed.minCredits, creditHigh: listed.maxCredits }
       : undefined;
     updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
     setQuery("");

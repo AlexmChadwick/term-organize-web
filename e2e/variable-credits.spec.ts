@@ -1,9 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
+import { course, emptyPlan, term } from "@/lib/degree/swift-fixtures";
 import { emptyPreferences } from "@/lib/preferences";
 import { section } from "@/lib/schedule/swift-fixtures";
 import { emptyPlanFilters } from "@/lib/user";
 
-async function openReadings(page: Page, pinned: boolean) {
+async function openReadings(page: Page, start: "wide" | "unselected" | "generated" | "autofill") {
   const key = { subject: "CS", number: "8982" };
   const wide = { ...section("10001", "CS", "8982", [1], 9, 10), creditLow: 1, creditHigh: 8 };
   const narrow = { ...wide, crn: "10002", creditLow: 2, creditHigh: 4, creditHours: 3 };
@@ -17,24 +18,32 @@ async function openReadings(page: Page, pinned: boolean) {
     }],
     sections: [wide, narrow, fractional],
   } }));
-  await page.addInitScript((plan) => {
+  const withDegree = start === "generated" || start === "autofill";
+  const initial = start === "generated" ? narrow : start === "wide" ? wide : null;
+  const degree = emptyPlan("Readings");
+  degree.terms = [term("fall", "fall", 2026, [{
+    ...course("CS 8982", 8, "Readings"), crn: start === "autofill" ? narrow.crn : undefined, creditLow: 1, creditHigh: 8,
+  }])];
+  await page.addInitScript(({ plan, degreePlans }) => {
     if (localStorage.getItem("term-organize.user.v1")) return;
     localStorage.setItem("term-organize.user.v1", JSON.stringify({
-      version: 1, preferences: { selectedTermCode: plan.termCode }, plans: [plan],
+      version: 1, preferences: { selectedTermCode: plan.termCode }, plans: [plan], degreePlans,
     }));
-  }, {
+  }, { degreePlans: withDegree ? [degree] : [], plan: {
     id: "credits", name: "Readings", termCode: "202710", isPrimary: true, manualPinsMigrated: true,
-    courses: [{ key, pinnedCRN: pinned ? wide.crn : undefined, credits: 8, isRequired: true, colorIndex: 0, excludedCRNs: [] }],
-    selectedCRNs: pinned ? [wide.crn] : [], filters: emptyPlanFilters(), favoriteCombinations: [],
-    preferences: { ...emptyPreferences(), creditTarget: { lower: 4, upper: 4 } },
-  });
+    courses: start === "autofill" ? [] : [{
+      key, pinnedCRN: start === "wide" ? wide.crn : undefined, credits: 8, isRequired: true, colorIndex: 0, excludedCRNs: [],
+    }],
+    selectedCRNs: initial ? [initial.crn] : [], filters: emptyPlanFilters(), favoriteCombinations: [],
+    preferences: { ...emptyPreferences(), creditTarget: { lower: withDegree ? 3 : 4, upper: 4 } },
+  } });
   await page.goto("/schedule");
   const picker = page.getByRole("combobox", { name: "Section", exact: true });
   return { wide, narrow, fractional, picker };
 }
 
 test("a fractional-only section offers both labeled credit choices by keyboard", async ({ page }) => {
-  const { picker, fractional } = await openReadings(page, true);
+  const { picker, fractional } = await openReadings(page, "wide");
   await picker.selectOption(fractional.crn);
   const credits = page.getByRole("combobox", { name: /^Credits: .* \(1\.25 to 1\.75\)$/ });
   await expect(page.getByRole("spinbutton", { name: /^Credits:/ })).toHaveCount(0);
@@ -53,7 +62,7 @@ test("a fractional-only section offers both labeled credit choices by keyboard",
 });
 
 test("applying a generated section uses its credit limits without locking future weeks", async ({ page }) => {
-  const { wide, narrow, picker } = await openReadings(page, false);
+  const { wide, narrow, picker } = await openReadings(page, "unselected");
   await expect(picker).toHaveValue("");
   await page.getByRole("button", { name: "Generate schedules" }).click();
   await expect(page.getByText("1 schedule fit.")).toBeVisible();
@@ -80,8 +89,38 @@ test("applying a generated section uses its credit limits without locking future
   await expect(page.getByRole("spinbutton", { name: "Credits: 8 (1 to 8)" })).toHaveValue("8");
 });
 
+for (const pinned of [false, true]) {
+  test(`editing a narrow ${pinned ? "pinned" : "generated"} section leaves both plans free to use a wider range`, async ({ page }) => {
+    const { wide, narrow, picker } = await openReadings(page, pinned ? "autofill" : "generated");
+    if (pinned) {
+      await page.getByRole("button", { name: /^Autofill / }).click();
+      await page.getByRole("spinbutton", { name: "Credits: 3 (2 to 4)" }).fill("4");
+    }
+    await expect(picker).toHaveValue(narrow.crn);
+    await page.getByRole("spinbutton", { name: "Credits: 4 (2 to 4)" }).fill("3");
+    if (pinned) {
+      await picker.selectOption(wide.crn);
+    } else {
+      await page.getByRole("button", { name: "Generate schedules" }).click();
+      await expect(page.getByText("Option 1 of 2")).toBeVisible();
+      if (await page.getByText(`CS 8982 ${narrow.crn}`, { exact: true }).isVisible()) {
+        await page.getByRole("button", { name: "Next", exact: true }).click();
+      }
+      await expect(page.getByText(`CS 8982 ${wide.crn}`, { exact: true })).toBeVisible();
+      await page.getByRole("button", { name: "Use this week" }).click();
+    }
+    await expect(picker).toHaveValue(wide.crn);
+    await expect(page.getByRole("spinbutton", { name: "Credits: 3 (1 to 8)" })).toHaveValue("3");
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans[0].courses[0]);
+    expect(saved).toMatchObject({ credits: 3, creditLow: 1, creditHigh: 8 });
+    expect(saved.pinnedCRN).toBe(pinned ? wide.crn : undefined);
+    await page.getByRole("link", { name: "Degree", exact: true }).click();
+    await expect(page.getByRole("spinbutton", { name: "Credits: 3 (1 to 8) for CS 8982" })).toHaveValue("3");
+  });
+}
+
 test("switching pins clamps the stepper and lets a four-credit week fit", async ({ page }) => {
-  const { wide, narrow, picker } = await openReadings(page, true);
+  const { wide, narrow, picker } = await openReadings(page, "wide");
   await expect(page.getByRole("spinbutton", { name: "Credits: 8 (1 to 8)" })).toBeVisible();
   await picker.selectOption(narrow.crn);
   const credits = page.getByRole("spinbutton", { name: "Credits: 4 (2 to 4)" });
