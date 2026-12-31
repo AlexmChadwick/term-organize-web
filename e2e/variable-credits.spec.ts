@@ -107,7 +107,9 @@ test("variable-credit rows keep a chosen value in light and dark", async ({ page
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   const stepper = page.getByRole("spinbutton", { name: "Credits: 4 (1 to 8)" });
   await expect(stepper).toBeVisible();
-  await expect(page.getByRole("spinbutton")).toHaveCount(1);
+  await expect(page.getByRole("spinbutton", { name: /^Credits:/ })).toHaveCount(1);
+  await expect(page.getByRole("spinbutton", { name: "Credits for CS 1800", exact: true })).toHaveValue("4");
+  await expect(page.getByRole("spinbutton")).toHaveCount(2);
   const semester = page.locator(".rounded-2xl", { has: page.getByRole("link", { name: "CS 8982" }) });
   await expect(semester.getByText("8 credits", { exact: true })).toBeVisible();
 

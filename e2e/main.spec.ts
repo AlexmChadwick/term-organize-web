@@ -176,7 +176,7 @@ test("removing one recovered waiver or equivalence preserves its sibling and the
   await expect(page.getByText(/Changes are only in this tab/)).toBeVisible();
   await page.getByRole("button", { name: "Load programs" }).click();
   await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
-  for (const [first, second] of [["waive · CS 3000", "waive · CS 4500"], ["TEST 1000 counts as", "TEST 2000 counts as"]]) {
+  for (const [first, second] of [["Waiver · CS 3000", "Waiver · CS 4500"], ["TEST 1000 counts as", "TEST 2000 counts as"]]) {
     const removal = (value: string) => page.getByRole("listitem").filter({ hasText: value }).getByRole("button", { name: "Remove" });
     await removal(first).click();
     await expect(removal(first)).toHaveCount(0);

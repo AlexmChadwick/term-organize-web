@@ -86,22 +86,24 @@ test("completed and planned copies keep independent credits and renumber after r
   const original = row("CS 3000");
   const copy = row("CS 3000 (2)");
   // A row added before the catalog loads can start with just the course code as its title.
-  await original.getByRole("textbox").first().fill("Algorithms and Data");
-  const copyTitle = copy.getByRole("textbox").first();
+  await original.getByRole("textbox", { name: "Title for CS 3000", exact: true }).fill("Algorithms and Data");
+  const copyTitle = copy.getByRole("textbox", { name: "Title for CS 3000 (2)", exact: true });
   await copyTitle.fill("Different title");
   await expect(page.getByText(header)).toHaveCount(0);
   await copyTitle.fill("Algorithms and Data");
   await expect(page.getByText(header)).toBeVisible();
   await expect(original).toContainText("Also planned in Fall");
   await expect(copy).toContainText("Already in your completed courses.");
-  await copy.getByRole("textbox").last().fill("3");
+  const copyCredits = copy.getByRole("spinbutton", { name: "Credits for CS 3000 (2)", exact: true });
+  await copyCredits.fill("3");
   await expect(page.getByText("4 completed · 3 planned · 7 total credits")).toBeVisible();
 
   await page.reload();
-  await expect(copy.getByRole("textbox").last()).toHaveValue("3");
+  await expect(copyCredits).toHaveValue("3");
+  await expect(copyTitle).toHaveValue("Algorithms and Data");
   await original.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByText("0 completed · 3 planned · 3 total credits")).toBeVisible();
-  await expect(original.getByRole("textbox").last()).toHaveValue("3");
+  await expect(original.getByRole("spinbutton", { name: "Credits for CS 3000", exact: true })).toHaveValue("3");
   await expect(copy).toHaveCount(0);
   await expect(page.getByText(/Each copy still counts/)).toHaveCount(0);
 });
