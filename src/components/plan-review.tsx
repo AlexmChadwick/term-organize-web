@@ -59,7 +59,7 @@ export function PlanReview({ plan, review, onChange }: {
           Stored catalogs are checked for a conflict-free combination of sections, regardless of pins or seats.
           {reports.some((r) => r.source !== "catalog") ? " Other semesters use recent offerings to predict availability." : ""}
           {pending && warning ? " Checks are still running." : ""}
-          {!review.hasRequirements ? " Load a program below to check requirements and consider replacements." : ""}
+          {!review.hasRequirements ? " Load a program to check requirements and consider replacements." : ""}
         </p>
       ) : null}
     </section>
@@ -146,7 +146,7 @@ function ProposalReview({ proposal, plan, onApply }: {
       <div role="status">
         {all ? (
           <>
-            <p className={delay ? "font-semibold text-warn" : "font-semibold"}>{outcome}</p>
+            <p className={proposal.delayed ? "font-semibold text-warn" : "font-semibold"}>{outcome}</p>
             {delay ? <p>{delay}</p> : null}
           </>
         ) : <p className="text-warn">Only the full proposal was checked. Partial changes may leave conflicts or affect your finish date.</p>}

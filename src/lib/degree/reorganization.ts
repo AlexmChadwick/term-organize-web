@@ -37,7 +37,7 @@ export interface Change {
 
 export type SearchResult =
   | { kind: "unchanged" | "unavailable" | "limit" | "invalid" }
-  | { kind: "proposal"; changes: Change[]; outcome: string; delay: string | null; uncertain: string[] };
+  | { kind: "proposal"; changes: Change[]; outcome: string; delayed: boolean; delay: string | null; uncertain: string[] };
 
 function chronological(a: DegreePlanTerm, b: DegreePlanTerm) {
   return termSortKey(a) - termSortKey(b);
@@ -257,7 +257,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     const finish = finishTerm(next, after);
     if (finish && termSortKey(finish) > limit) return null;
     for (const change of changes) change.reason = description(change, reports, history, input, changes);
-    const delayed = finish && originalFinish && chronological(finish, originalFinish) > 0;
+    const delayed = !!finish && !!originalFinish && chronological(finish, originalFinish) > 0;
     const late = changes.find((c) => originalFinish && chronological(c.to, originalFinish) > 0);
     let outcome = "Keeps the same finish.";
     if (finish && originalFinish) {
@@ -267,15 +267,14 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
       outcome = `${subject} ${semesterName(finish)}${comparison}.`;
     }
     const lateRow = late?.replacement?.row ?? late?.row;
-    let constraint = late?.reason;
+    let delay: string | null = null;
     if (delayed && lateRow) {
       const beforeFinish = coursesBefore(next, next.terms.findIndex((term) => term.id === originalFinish.id));
       const status = statusOf(requisites.get(label(lateRow))?.prereqs, beforeFinish, equivalences);
       if (status.kind === "missing") {
-        constraint = `${label(lateRow)} needs ${status.text} in an earlier semester.`;
+        delay = `${label(lateRow)} needs ${status.text} in an earlier semester.`;
       }
     }
-    const delay = delayed ? `${constraint ?? "The remaining courses need more time."} No earlier arrangement was found.` : null;
     const uncertain = new Set<string>();
     for (const term of next.terms) {
       if (past.some((t) => t.id === term.id)) continue;
@@ -286,7 +285,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
         }
       }
     }
-    return { kind: "proposal", changes, outcome, delay, uncertain: [...uncertain] };
+    return { kind: "proposal", changes, outcome, delayed, delay, uncertain: [...uncertain] };
   }
 
   // Iterative deepening minimizes changed rows within each phase. Domains

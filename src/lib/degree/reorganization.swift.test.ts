@@ -397,8 +397,8 @@ describe("DegreePlanReorganization", () => {
     ctx.requisites.set("CS 4500", { prereqs: reqCourse(key("CS 3500")) });
     const found = propose(ctx);
     expect(found.codes).toEqual([["CS 3500"], ["CS 6000"], [], ["CS 4500"]]);
-    expect(found.delay).toContain("CS 4500 has only been offered in fall");
-    expect(found.delay).not.toContain("needs CS 3500");
+    expect(found.changes[0].reason).toContain("CS 4500 has only been offered in fall");
+    expect(found.delay).toBeNull();
   });
 
   it("names only the unmet part of a prerequisite at the original finish", () => {
@@ -414,7 +414,9 @@ describe("DegreePlanReorganization", () => {
     const ctx = input([semester("summerA", ["CS 3500"]), semester("summerB", ["CS 4500"])],
       { "CS 3500": summer, "CS 4500": fall });
     ctx.requisites.set("CS 4500", { prereqs: reqCourse(key("CS 3500")) });
-    expect(propose(ctx).delay).toContain("CS 4500 has only been offered in fall");
+    const found = propose(ctx);
+    expect(found.changes[0].reason).toContain("CS 4500 has only been offered in fall");
+    expect(found.delay).toBeNull();
   });
 
   it.each([false, true])("tries the earliest summer with a trailing empty fall set to %s", (trailing) => {

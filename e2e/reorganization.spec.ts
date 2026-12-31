@@ -193,3 +193,16 @@ test("a late program response keeps the accepted move and its sibling row", asyn
   expect(terms[0].courses.map((row) => row.id)).toEqual(["spring-2031-1"]);
   expect(terms[1].courses.map((row) => row.id)).toEqual(["fall-2031-0", "spring-2031-0"]);
 });
+
+test("a delay gives the offering reason once on its change", async ({ page }) => {
+  await setup(page, [semester("spring", 2031, ["CS 3386"])], { "CS 3386": fall });
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "Reorganize plan" }).click();
+  const dialog = page.getByRole("dialog", { name: "Reorganize plan" });
+  await expect(dialog.getByRole("status")).toContainText("Last planned semester is Fall 2031 instead of Spring 2031.");
+  const reason = "CS 3386 has only been offered in fall";
+  await expect(dialog.getByRole("checkbox", { name: new RegExp(reason) })).toBeChecked();
+  expect((await dialog.innerText()).match(new RegExp(reason, "g"))).toHaveLength(1);
+  await expect(dialog.getByRole("status")).not.toContainText("The remaining courses need more time.");
+  await expect(page.getByText(/Load a program below/)).toHaveCount(0);
+});
