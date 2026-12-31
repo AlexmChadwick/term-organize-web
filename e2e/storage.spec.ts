@@ -384,10 +384,13 @@ for (const action of ["import", "erase"]) {
     const original = await stored(page);
     const weekends = page.getByLabel("Show Saturday");
     const erase = page.getByRole("button", { name: "Erase local data", includeHidden: true });
+    const importButton = page.getByRole("button", { name: "Import JSON" });
     if (action === "import") {
+      const picker = page.waitForEvent("filechooser");
+      await importButton.press("Enter");
       page.once("dialog", (dialog) => dialog.accept());
       const data = { ...emptyUserData(), searchHistory: ["replacement"] };
-      await page.locator('input[type="file"]').setInputFiles(backupFile(JSON.stringify(data)));
+      await (await picker).setFiles(backupFile(JSON.stringify(data)));
     } else {
       await erase.click();
       await page.getByRole("button", { name: "Erase", exact: true }).click();
@@ -407,6 +410,7 @@ for (const action of ["import", "erase"]) {
     await page.evaluate(() => window.dispatchEvent(new Event("releaseWrites")));
     await expect(page.getByRole("status")).toHaveText(action === "import" ? "Imported your data." : "Cleared local data.");
     await expect(weekends).toBeEnabled();
+    await expect(action === "import" ? importButton : erase).toBeFocused();
     await page.reload();
     await expect(weekends).not.toBeChecked();
     expect(JSON.parse((await stored(page))!).searchHistory).toEqual(action === "import" ? ["replacement"] : []);

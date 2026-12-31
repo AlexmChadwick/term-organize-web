@@ -9,7 +9,7 @@ import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, exportUserData, importUserData } from "@/lib/user";
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export default function SettingsPage() {
   const { user, updateUser, replaceUser, replacementPending, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
@@ -17,7 +17,17 @@ export default function SettingsPage() {
   const [reading, setReading] = useState(false);
   const [eraseOpen, setEraseOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const eraseButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLButtonElement>(null);
   const prefs = user.preferences;
+
+  // Wait for React to remove inert and re-enable the fieldset after the write.
+  useEffect(() => {
+    if (replacementPending) return;
+    returnFocus.current?.focus();
+    returnFocus.current = null;
+  }, [replacementPending, notice]);
 
   function download() {
     try {
@@ -60,6 +70,7 @@ export default function SettingsPage() {
       setNotice("Import canceled. Your data is unchanged.");
       return;
     }
+    returnFocus.current = importButton.current;
     const saved = await replaceUser(parsed);
     setNotice(saved ? "Imported your data." : "Could not save this backup. Your data is unchanged.");
   }
@@ -124,7 +135,7 @@ export default function SettingsPage() {
           <Button type="button" onClick={download} aria-describedby="backup-privacy">
             Export JSON
           </Button>
-          <Button variant="ghost" type="button" onClick={() => fileInput.current?.click()}>
+          <Button ref={importButton} variant="ghost" type="button" onClick={() => fileInput.current?.click()}>
             Import JSON
           </Button>
           <input
@@ -138,7 +149,7 @@ export default function SettingsPage() {
               if (file) void importBackup(file);
             }}
           />
-          <Button variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
+          <Button ref={eraseButton} variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
             Erase local data
           </Button>
           <Modal open={eraseOpen} onOpenChange={setEraseOpen} title="Erase local data?">
@@ -151,6 +162,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={async () => {
                   setEraseOpen(false);
+                  returnFocus.current = eraseButton.current;
                   const saved = await replaceUser(emptyUserData());
                   setNotice(saved ? "Cleared local data." : "Could not clear local data.");
                 }}
