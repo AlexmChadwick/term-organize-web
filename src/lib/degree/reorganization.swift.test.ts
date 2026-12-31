@@ -33,7 +33,8 @@ function input(terms: DegreePlanTerm[], offered: Record<string, string[]>, requi
   const plan = { ...emptyPlan(), terms };
   return {
     plan, now, catalogs: new Map(), requisites: new Map(), equivalences: [], requirements,
-    attributes: EMPTY_ATTRIBUTES, candidates: gatherCandidates(plan, requirements, EMPTY_ATTRIBUTES, new Map()),
+    attributes: EMPTY_ATTRIBUTES,
+    candidates: gatherCandidates(plan, requirements, EMPTY_ATTRIBUTES, new Map(), () => ({ minCredits: 4, maxCredits: 4 })),
     history: { checkedTerms: checkedTerms ?? [...fall, ...spring, ...summer].sort().reverse(), checkedKeys: Object.keys(offered), offered },
   };
 }
@@ -146,6 +147,24 @@ describe("DegreePlanReorganization", () => {
     req.totalHours = 4;
     ctx.candidates.get("CY 3740")!.credits = 2;
     expect(propose(ctx).codes).toEqual([[], ["CY 2550"]]);
+  });
+
+  it.each([1, null])("never counts an absent alternative as four hours when course facts say %s", (hours) => {
+    const req = programWith([{
+      id: "choose", label: "Choose one", notes: [],
+      kind: { type: "choose", count: 1, options: ["CY 2550", "CY 3740"].map((code) => ({ alternatives: [[key(code)]] })), ranges: [] },
+    }]);
+    req.totalHours = 4;
+    const ctx = input([semester("spring", ["CY 2550"])], { "CY 2550": fall, "CY 3740": spring }, req);
+    ctx.candidates = gatherCandidates(ctx.plan, req, ctx.attributes, new Map(), () => ({ minCredits: hours, maxCredits: hours }));
+    const delayed = propose(ctx);
+    expect(delayed.codes).toEqual([[], ["CY 2550"]]);
+    expect(delayed.proposed.terms[1].courses[0].credits).toBe(4);
+
+    req.totalHours = 1;
+    const accepted = propose(ctx);
+    if (hours == null) expect(accepted.codes).toEqual([[], ["CY 2550"]]);
+    else expect(accepted.proposed.terms[0].courses[0]).toMatchObject({ label: "CY 3740", credits: 1 });
   });
 
   it("keeps a satisfied hour minimum even when another requirement is still missing", () => {

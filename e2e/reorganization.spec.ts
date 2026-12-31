@@ -48,7 +48,10 @@ async function setup(page: Page, terms: DegreePlanTerm[], offered: Record<string
   });
   await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: {
     courses: Object.keys(offered).map((id) => ({
-      id, kind: "found", info: { prerequisites: id === "CS 4500" ? { s: "CS", n: "3500" } : null, corequisites: null },
+      id, kind: "found", info: {
+        prerequisites: id === "CS 4500" ? { s: "CS", n: "3500" } : null, corequisites: null,
+        minCredits: id === "CY 3740" ? 1 : 4, maxCredits: id === "CY 3740" ? 1 : 4,
+      },
     })),
   } }));
   await page.route("**/api/banner/offerings", (route) => {
@@ -154,7 +157,7 @@ test("loading an audit allows a replacement and restores the finish estimate", a
   await expect(page.getByRole("checkbox", { name: /Replace CY 2550 with CY 3740/ })).toBeChecked();
   await page.getByRole("button", { name: "Accept all" }).click();
   await expect(page.getByText("On track to finish after Spring 2031")).toBeVisible();
-  expect((await savedTerms(page))[0].courses[0].label).toBe("CY 3740");
+  expect((await savedTerms(page))[0].courses[0]).toMatchObject({ label: "CY 3740", credits: 1 });
 });
 
 test("missing history stays unknown and never asserts a conflict", async ({ page }) => {

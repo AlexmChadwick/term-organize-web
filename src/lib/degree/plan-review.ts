@@ -127,7 +127,7 @@ export function usePlanReview(
         if (!courses.has(id) || (!courses.get(id)?.detailsLoaded && course.detailsLoaded)) courses.set(id, course);
       }
     }
-    const candidates = gatherCandidates(plan, requirements, attributes, courses);
+    const candidates = gatherCandidates(plan, requirements, attributes, courses, facts.info);
     const codes = new Set([...plannedCodes, ...candidates.keys()]);
     const keys = [...codes].map(parseCourseKey).filter((k): k is CourseKey => !!k);
     const requisites: ReorganizationInput["requisites"] = new Map();

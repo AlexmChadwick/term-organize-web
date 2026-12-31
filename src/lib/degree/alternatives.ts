@@ -7,6 +7,7 @@
 
 import { planCourseRows } from "../degree-logic";
 import { courseKeyOf, keyId, type Course, type CourseKey } from "../models";
+import type { CatalogEntry } from "../plan-course-info";
 import { defaultChosenCredits } from "../variable-credits";
 import {
   applicableSections, listedCourses, rangeContains, ruleDisplayLabel, ruleTitle,
@@ -32,6 +33,7 @@ function sharedPath(wanted: ReturnType<typeof nuPathSet>, b: Iterable<string>): 
 /** Bound range and general elective lookups before requesting offering history. */
 export function gatherCandidates(
   plan: DegreePlan, requirements: ProgramRequirements | null, attributes: DegreeCourseAttributes, courses: Map<string, Course>,
+  info?: (key: CourseKey) => Pick<CatalogEntry, "minCredits" | "maxCredits"> | null,
 ): Map<string, Candidate> {
   const result = new Map<string, Candidate>();
   if (!requirements) return result;
@@ -43,11 +45,16 @@ export function gatherCandidates(
     const id = keyId(key);
     if (planned.has(id) || result.has(id)) return false;
     const course = courses.get(id);
+    const bounds = course ?? info?.(key);
+    const low = bounds?.minCredits;
+    const high = bounds?.maxCredits ?? low;
+    if (low == null || high == null || !Number.isFinite(low) || !Number.isFinite(high) || low < 0 || high < low) return false;
+    const credits = low === high ? low : defaultChosenCredits({ low, high, creditHours: course?.defaultCredits });
+    if (credits > high) return false;
     result.set(id, {
       key, title: course?.title || titles[id] || id,
-      // Match a hand-added row: Banner's default hours, else the low end of the range.
-      credits: course ? defaultChosenCredits({ low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits }) : 4,
-      ...(course && course.minCredits < course.maxCredits ? { creditLow: course.minCredits, creditHigh: course.maxCredits } : {}),
+      credits,
+      ...(low < high ? { creditLow: low, creditHigh: high } : {}),
       attributes: course?.attributes ?? [...(attributes.nupaths.get(id) ?? [])],
     });
     return true;
