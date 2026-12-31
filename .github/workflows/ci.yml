@@ -18,3 +18,12 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Verify desktop and mobile browser flows
+        if: github.event_name == 'pull_request'
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          node_modules/.bin/next start --hostname 127.0.0.1 --port 43123 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 --silent --show-error -o /dev/null http://127.0.0.1:43123
+          npm run e2e -- --workers=2 --reporter=list
