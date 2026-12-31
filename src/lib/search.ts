@@ -107,9 +107,9 @@ export function catalogQuery(raw: unknown, index?: SearchCatalog | null, target:
   return index?.courseCountBySubject.has(query.toUpperCase()) ? query : "";
 }
 
-/** History stores the catalog spelling. Never infer a course from a compact legacy entry. */
+/** Keep spaced legacy codes in their original case. Compact entries may be usernames. */
 export function storedQuery(raw: unknown): string {
-  if (typeof raw === "string" && raw && raw === courseCode(raw) && !privateText(raw)) return raw;
+  if (typeof raw === "string" && raw && raw.toUpperCase() === courseCode(raw) && !privateText(raw)) return raw;
   return catalogQuery(raw);
 }
 
