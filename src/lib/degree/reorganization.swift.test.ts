@@ -116,6 +116,30 @@ describe("DegreePlanReorganization", () => {
     expect(found.changes[1].reason).toBe("Spring 2027 lists prerequisites for CS 4500. Fall 2026 lists none.");
   });
 
+  it("explains a swap using the different prerequisites in the two semesters", () => {
+    const ctx = input([semester("fall", ["CS 9000"]), semester("spring", ["CS 4500"], 2028)],
+      { "CS 9000": spring, "CS 4500": both });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.requisites.set("CS 4500", {
+      byTerm: new Map([
+        ["202810", { prereqs: reqCourse(key("CS 1200")) }],
+        ["202830", { prereqs: reqCourse(key("CS 9000")) }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 4500"], ["CS 9000"]]);
+    expect(found.changes[1].reason).toBe("Spring 2028 and Fall 2027 list different prerequisites for CS 4500.");
+  });
+
+  it("explains the missing corequisite when the prerequisite is already met", () => {
+    const ctx = input([semester("fall", ["CS 1000"]), semester("spring", ["CS 3000"], 2028), semester("fall", ["CS 3001"], 2028)],
+      { "CS 1000": fall, "CS 3000": both, "CS 3001": fall });
+    ctx.requisites.set("CS 3000", { prereqs: reqCourse(key("CS 1000")), coreqs: reqCourse(key("CS 3001")) });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 1000"], [], ["CS 3001", "CS 3000"]]);
+    expect(found.changes[0].reason).toBe("CS 3000 needs its corequisites by Fall 2028.");
+  });
+
   it("rejects an offered destination with its own missing corequisite", () => {
     const ctx = input([semester("spring", ["CS 3500"]), semester("fall", ["CS 4100"])], { "CS 3500": fall, "CS 4100": fall });
     ctx.requisites.set("CS 3500", {
@@ -473,6 +497,42 @@ describe("DegreePlanReorganization", () => {
     const ctx = input([semester("spring", ["CS 3500"]), semester("summerB", [])], { "CS 3500": summer });
     ctx.catalogs.set("202740", new Map());
     expect(propose(ctx).changes[0].to.season).toBe("summerFull");
+  });
+
+  it.each([
+    { empty: [] }, { empty: [2028] }, { empty: [2027, 2028] },
+  ])("reaches two consecutive falls with empty fall semesters $empty", ({ empty }) => {
+    const terms = [semester("spring", ["CS 1000", "CS 1001"]), ...empty.map((y) => semester("fall", [], y))];
+    const ctx = input(terms, { "CS 1000": fall, "CS 1001": fall });
+    ctx.requisites.set("CS 1001", { prereqs: reqCourse(key("CS 1000")) });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["CS 1000"], ["CS 1001"]]);
+    expect(found.proposed.terms.map((t) => t.id)).toEqual(expect.arrayContaining(terms.map((t) => t.id)));
+    expect(found.changes.map((c) => [c.to.season, c.to.year])).toEqual([["fall", 2027], ["fall", 2028]]);
+  });
+
+  it.each([4, 5])("fits a chain of %i fall and spring courses into the eight new semesters", (length) => {
+    const codes = Array.from({ length }, (_, i) => `CS ${1000 + i}`);
+    const ctx = input([semester("spring", codes)], Object.fromEntries(codes.map((code) => [code, both])));
+    for (let i = 1; i < length; i++) ctx.requisites.set(codes[i], { prereqs: reqCourse(key(codes[i - 1])) });
+    const found = propose(ctx);
+    expect(found.codes).toEqual(codes.map((code) => [code]));
+    expect(found.proposed.terms.map(bannerCode)).toEqual(["202730", "202810", "202830", "202910", "202930"].slice(0, length));
+  });
+
+  it("includes full Summer alongside the eighth new semester when an existing fall extends the search", () => {
+    const ctx = input([semester("spring", ["CS 1000"]), semester("fall", [])], { "CS 1000": [] });
+    ctx.catalogs.set("202950", new Map([["CS 1000", [{ crn: "1", weekly: [] }]]]));
+    expect(propose(ctx).changes[0].to).toMatchObject({ season: "summerFull", year: 2029 });
+  });
+
+  it("skips a ninth new semester but still tries an existing later semester", () => {
+    const ctx = input([semester("spring", ["CS 1000"])], { "CS 1000": [] });
+    ctx.catalogs.set("202940", new Map([["CS 1000", [{ crn: "1", weekly: [] }]]]));
+    expect(reorganize(ctx).kind).toBe("unavailable");
+    ctx.plan.terms.push(semester("summerA", [], 2030));
+    ctx.catalogs.set("203040", new Map([["CS 1000", [{ crn: "2", weekly: [] }]]]));
+    expect(propose(ctx).changes[0].to.id).toBe("summerA-2030");
   });
 
   it("tries an absent spring semester inside the plan before proposing a delay", () => {
