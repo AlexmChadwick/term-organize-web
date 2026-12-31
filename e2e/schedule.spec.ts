@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectSavedProfile } from "./persistence";
 
 test.beforeEach(async ({ page }) => {
   // These meeting times and CRNs come from the bundled Spring 2027 snapshot.
@@ -36,6 +37,7 @@ test("apply an alternative generated week and keep the pinned section after relo
 
   await page.getByRole("button", { name: "Use this week" }).click();
   await expect(databases).toHaveValue(crn);
+  await expectSavedProfile(page, { plans: [{ selectedCRNs: expect.arrayContaining(["31308", crn]) }] });
   await page.reload();
   await expect(algorithms).toHaveValue("31308");
   await expect(databases).toHaveValue(crn);
@@ -61,6 +63,7 @@ test("show the overlap for conflicting pins and clear it when a section changes"
   await databases.selectOption("31060");
   await expect(warning).toHaveCount(0);
   await expect(overlap).toHaveCount(0);
+  await expectSavedProfile(page, { plans: [{ selectedCRNs: expect.arrayContaining(["33214", "31060"]) }] });
   await page.reload();
   await expect(databases).toHaveValue("31060");
   await expect(warning).toHaveCount(0);

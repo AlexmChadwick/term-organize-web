@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectSavedProfile } from "./persistence";
 
 test("View Plan preserves fractional planned hours after loading the catalog and reloading", async ({ page }) => {
   await page.goto("/degree");
@@ -11,6 +12,7 @@ test("View Plan preserves fractional planned hours after loading the catalog and
   const warning = page.getByText(/Kept 1\.5 imported credits.*1 to 4/);
   await expect(total).toBeVisible();
   await expect(warning).toBeVisible();
+  await expectSavedProfile(page, { degreePlans: [{ terms: [{ courses: [{ credits: 1.5 }] }] }] });
   await page.reload();
   await expect(warning).toBeVisible();
   await expect(total).toBeVisible();

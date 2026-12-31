@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectSavedProfile } from "./persistence";
 
 const header = "1 course appears more than once in this plan. Each copy still counts.";
 const added = "Already in Fall 2026. Adding it again keeps both copies.";
@@ -98,6 +99,7 @@ test("completed and planned copies keep independent credits and renumber after r
   await copyCredits.fill("3");
   await expect(page.getByText("4 completed · 3 planned · 7 total credits")).toBeVisible();
 
+  await expectSavedProfile(page, { degreePlans: [{ terms: [{ courses: [{ credits: 3, title: "Algorithms and Data" }] }] }] });
   await page.reload();
   await expect(copyCredits).toHaveValue("3");
   await expect(copyTitle).toHaveValue("Algorithms and Data");

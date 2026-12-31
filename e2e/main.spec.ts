@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { textFromPDF } from "../src/lib/pdf-text";
+import { expectSavedProfile } from "./persistence";
 
 const NOTICE = "Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
 
@@ -31,6 +32,7 @@ test("deep link to a section and the schedule builder", async ({ page }) => {
   await page.goto(`/section/202710/${code}`);
   await expect(page.getByRole("heading", { name: /CS 3000/ })).toBeVisible();
   await page.getByRole("button", { name: "Add course" }).click();
+  await expectSavedProfile(page, { plans: [{ courses: [{ key: { subject: "CS", number: "3000" } }] }] });
   await page.goto("/schedule");
   await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
   await expect(page.getByText("CS 3000").first()).toBeVisible();
@@ -251,8 +253,8 @@ test("private headers after a carriage return stay out of saved plans and downlo
     buffer: Buffer.from("Plan Name: Sample\rStudentID: ID-FIXTURE\u2028Student: TEST ONLY\nCompleted Courses:\nCS 4973 (1 Hour) Seminar"),
   });
   await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+  await expectSavedProfile(page, { degreePlans: [{ name: "Sample" }] });
   const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
-  expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample" }]);
   expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
   await checkPlanDownload(page, "PDF", "Sample", false);
   await checkPlanDownload(page, "text", "Sample", false);
@@ -292,8 +294,8 @@ for (const { label, gap } of [
     await file.setInputFiles(await columnPDF(label, gap));
     await expect(page.getByRole("status")).toHaveText("Imported Sample.");
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    await expectSavedProfile(page, { degreePlans: [{ name: "Sample", program: "CS" }] });
     const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
-    expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample", program: "CS" }]);
     expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
     await checkPlanDownload(page, "PDF", "Sample", false);
     await checkPlanDownload(page, "text", "Sample", false);
@@ -330,6 +332,7 @@ test("course lookups send only catalog keys and flags after opt-in, reload and u
   };
   await upload("4973");
   await checkLookup(1, "4973");
+  await expectSavedProfile(page, { degreePlans: [{ completed: [{ label: "CS 4973" }] }] });
   await page.reload();
   await checkLookup(2, "4973");
   await upload("3000");
@@ -417,11 +420,11 @@ test("a late program response keeps the latest imported courses and discarded st
   await expect(page.getByRole("link", { name: "CS 4500" })).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 3000" })).toHaveCount(0);
   await expect(consent).toHaveCount(0);
+  await expectSavedProfile(page, { degreePlans: [{
+    program: "CS", catalogProgramTitle: "Computer Science, BSCS", completed: [{ label: "CS 4500" }],
+  }] });
   const saved = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
   expect(saved).not.toMatch(/TEST ONLY|ID-FIXTURE/);
-  expect(JSON.parse(saved!).degreePlans).toMatchObject([{
-    program: "CS", catalogProgramTitle: "Computer Science, BSCS", completed: [{ label: "CS 4500" }],
-  }]);
 });
 
 test("the audit is scoped to the saved plan and catalog year", async ({ page }) => {
@@ -510,10 +513,7 @@ test("a typed course-wide substitution can be bound to an imported copy", async 
   await expect(saved).toBeVisible();
   const rule = page.getByRole("listitem").filter({ has: page.getByText("CS 4500", { exact: true }) });
   await expect(rule).toContainText("CS 4973 (2)");
-  await expect.poll(() => page.evaluate(() => {
-    const profile = JSON.parse(localStorage.getItem("term-organize.user.v1")!);
-    return profile.degreePlans[0]?.substitutions[0]?.change.rowID;
-  })).toBe(rowID);
+  await expectSavedProfile(page, { degreePlans: [{ substitutions: [{ change: { rowID } }] }] });
   await page.reload();
   await expect(saved).toBeVisible();
 });
@@ -540,6 +540,7 @@ test("a missing substitution row stays visible after reimport and reload without
   await page.getByRole("button", { name: "Update existing plan" }).click();
   const missing = page.getByText(/CS 4500.*CS 4973 \(row missing\)/);
   await expect(missing).toBeVisible();
+  await expectSavedProfile(page, { degreePlans: [{ terms: [{ courses: [{ label: "CS 4973" }] }] }] });
   await page.reload();
   await expect(missing).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Requirement" })).toHaveCount(0);
@@ -586,6 +587,10 @@ test("waivers and course substitutions update only the selected audit requiremen
   await expect(algorithms).toContainText("complete");
   await expect(algorithms).toContainText("CS 3200");
 
+  await expectSavedProfile(page, { degreePlans: [{ substitutions: [
+    { change: { type: "waive" }, note: "Waiver example" },
+    { change: { type: "countCourse", course: { subject: "CS", number: "3200" } }, note: "Substitution example" },
+  ] }] });
   await page.reload();
   await loadAudit();
   await expect(software).toContainText("waived");
