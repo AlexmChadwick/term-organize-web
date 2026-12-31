@@ -72,9 +72,23 @@ describe("natural language time bounds", () => {
     ["I can't take any classes after 5pm", "latestEnd", 1020],
     ["No courses before 9am", "earliestStart", 540],
     ["No sections before 9am", "earliestStart", 540],
+    ["I can't take online classes after 5pm", "latestEnd", 1020],
+    ["I can't attend in-person classes after 5pm", "latestEnd", 1020],
+    ["I can't do my classes before 9am", "earliestStart", 540],
+    ["I can't make classes before 9am", "earliestStart", 540],
+    ["I can't make any hybrid sections before 9am", "earliestStart", 540],
+    ["I can't take a remote course after 5pm", "latestEnd", 1020],
+    ["No classes earlier than 9am", "earliestStart", 540],
+    ["No classes later than 5pm", "latestEnd", 1020],
+    ["No classes starting before 9am", "earliestStart", 540],
+    ["No classes starting after 5pm", "latestEnd", 1020],
+    ["Starting before 5pm", "latestEnd", 1020],
+    ["Earlier than 5pm", "latestEnd", 1020],
+    ["Later than 9am", "earliestStart", 540],
   ] as const)("keeps only the intended bound in %s", (text, field, minutes) => {
     const { preferences, draft } = interpretPreferences(text);
-    expect(preferences[field]?.minutes).toBe(minutes);
+    expect(preferences[field]).toEqual({ minutes, strength: "required" });
+    expect(draft.format).toBeUndefined();
     const other = field === "earliestStart" ? "latestEnd" : "earliestStart";
     expect(preferences[other]).toBeFalsy();
     expect(draft[other]).toBeUndefined();
@@ -88,13 +102,19 @@ describe("natural language time bounds", () => {
     },
   );
 
-  it("reports a rejected global clock instead of dropping it silently", () => {
-    const { preferences, summary } = interpretPreferences("No classes before 9:345");
+  it.each([
+    "No classes before 9:345",
+    "No classes earlier than 9:345",
+    "No classes later than 9:345",
+    "No classes starting before 9:345",
+    "No classes starting after 9:345",
+  ])("reports the rejected global clock in %s", (text) => {
+    const { preferences, summary } = interpretPreferences(text);
     expect(preferences.earliestStart).toBeFalsy();
     expect(preferences.latestEnd).toBeFalsy();
     expect(preferences.daysOff).toBe(0);
     expect(preferences.blockedTimes).toEqual([]);
-    expect(summary.join(" ")).toContain("9:345");
+    expect(summary).toEqual(["Skipped invalid time 9:345."]);
   });
 
   it.each([
@@ -228,6 +248,7 @@ describe("days off", () => {
     "No classes on Fridays before 9am or after 3pm",
     "No classes before 9am or after 3pm on Fridays",
     "I can't have classes on Fridays before 9am, or after 3pm",
+    "I can't have classes before 9am, or after 3pm on Fridays",
   ])("keeps both restrictions local in %s", (text) => {
     const base = interpretPreferences("after 8am, done by 6pm").preferences;
     const { preferences, summary } = interpretPreferences(text, base);
@@ -272,7 +293,11 @@ describe("days off", () => {
   it.each([
     "No classes before 9am, and on Fridays after 3pm",
     "No classes before 9am, and Fridays after 3pm",
-  ])("keeps a comma-broken leading day list on its own clock in %s", (text) => {
+    "No classes before 9am, and after 3pm on Fridays",
+    "No classes on Fridays after 3pm, and before 9am",
+    "No classes before 9am, after 3pm on Fridays",
+    "No classes on Fridays after 3pm, before 9am",
+  ])("keeps weekday and global limits separate across a comma in %s", (text) => {
     const { preferences } = interpretPreferences(text);
     expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "required" });
     expect(preferences.latestEnd).toBeFalsy();
@@ -280,14 +305,59 @@ describe("days off", () => {
     expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start: 900, end: 1440 }]);
   });
 
-  it("stops trailing days at a following classes request", () => {
-    const { preferences } = interpretPreferences("No classes after 3pm on Fridays and Monday classes before 9am");
+  it.each([
+    "No classes after 3pm on Fridays and Monday classes before 9am",
+    "No classes after 3pm on Fridays and Monday sections before 9am",
+    "No classes after 3pm on Fridays and Monday courses before 9am",
+  ])("stops trailing days at a following weekday request in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
     expect(preferences.earliestStart).toBeFalsy();
     expect(preferences.latestEnd).toBeFalsy();
     expect(preferences.daysOff).toBe(0);
     expect(preferences.blockedTimes).toMatchObject([
       { days: Day.friday, start: 900, end: 1440 },
       { days: Day.monday, start: 0, end: 540 },
+    ]);
+  });
+
+  it.each([
+    ["No classes on Fridays after 3pm, Mondays before 9am, Wednesdays after 1pm", Day.wednesday, 780],
+    ["No classes on Fridays after 3pm, Mondays before 9am, and Tuesdays after 2pm", Day.tuesday, 840],
+    ["No classes after 3pm on Fridays, Monday classes before 9am, Tuesday classes after 5pm", Day.tuesday, 1020],
+    ["No classes after 3pm on Fridays and Monday courses before 9am and Tuesday sections after 5pm", Day.tuesday, 1020],
+  ] as const)("keeps all three limits on their own weekdays in %s", (text, thirdDay, thirdStart) => {
+    const { preferences, summary } = interpretPreferences(text);
+    expect(preferences).toEqual({
+      ...emptyPreferences(),
+      blockedTimes: [
+        expect.objectContaining({ days: Day.friday, start: 900, end: 1440, strength: "required" }),
+        expect.objectContaining({ days: Day.monday, start: 0, end: 540, strength: "required" }),
+        expect.objectContaining({ days: thirdDay, start: thirdStart, end: 1440, strength: "required" }),
+      ],
+    });
+    expect(summary).toEqual(["3 blocked times"]);
+  });
+
+  it("keeps only the first limit global before two weekday limits", () => {
+    const { preferences } = interpretPreferences("No classes before 9am, on Fridays after 3pm and Mondays before 10am");
+    expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "required" });
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.blockedTimes).toMatchObject([
+      { days: Day.friday, start: 900, end: 1440 },
+      { days: Day.monday, start: 0, end: 600 },
+    ]);
+  });
+
+  it("keeps weekday limits on both sides of a day off", () => {
+    const { preferences } = interpretPreferences("No classes on Fridays after 3pm, Mondays off, Wednesdays before 9am");
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(Day.monday);
+    expect(preferences.daysOffStrength).toBe("preferred");
+    expect(preferences.blockedTimes).toMatchObject([
+      { days: Day.friday, start: 900, end: 1440 },
+      { days: Day.wednesday, start: 0, end: 540 },
     ]);
   });
 
@@ -539,6 +609,12 @@ describe("blocked time feedback", () => {
     "I prefer Tuesdays from 6pm to 8pm",
     "I want classes on Tuesdays from 6pm to 8pm",
     "I'm open Tuesdays from 6pm to 8pm",
+    "I am open Tuesdays 6-8pm",
+    "My schedule is open Tuesdays 6-8pm",
+    "I'd like Tuesdays from 6pm to 8pm",
+    "I'd like classes on Tuesdays from 6pm to 8pm",
+    "I'd like Tuesdays 6-8pm",
+    "I’d like Tuesdays 6-8pm",
     "I am not busy Tuesdays from 6pm to 8pm",
   ])("leaves reworded availability unblocked in %s", (text) => {
     const base = interpretPreferences("Mondays off, prefer mornings, " + restriction).preferences;
@@ -548,6 +624,41 @@ describe("blocked time feedback", () => {
     expect(offers).toEqual([]);
     expect(summary.join(" ")).toMatch(/cannot.*availability/i);
     expect(preferenceRejectionBits(section("1", "CS", "3000", [2], 18, 20), preferences)).toBe(0);
+  });
+
+  it.each([
+    ["I'm available on Mondays and work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+    ["I'm available Tuesdays from 6pm to 8pm and work Wednesdays from 1pm to 5pm", "work", Day.wednesday, 780, 1020],
+    ["I'm available for CS 3000 Tuesdays 6-8pm and Robotics club Wednesdays 4-6pm", "Robotics club", Day.wednesday, 960, 1080],
+    ["I'm free for class Mondays 9-11am but work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+    ["I prefer mornings and work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+    ["I prefer classes after 10am and work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+    ["I want online classes and choir Tuesdays from 6pm to 8pm", "choir", Day.tuesday, 1080, 1200],
+    ["No classes before 10am and I want lunch and work Tuesdays 6pm to 8pm", "work", Day.tuesday, 1080, 1200],
+    ["I would like mornings and I work Tuesdays from 6pm to 8pm", "I work", Day.tuesday, 1080, 1200],
+    ["I would like lunch and choir Tuesdays 6-8pm", "choir", Day.tuesday, 1080, 1200],
+    ["Open seats only and work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+    ["Open lab Tuesdays from 2pm to 4pm", "Open lab", Day.tuesday, 840, 960],
+    ["My job at Open Table is Tuesdays from 5pm to 9pm", "job at Open Table", Day.tuesday, 1020, 1260],
+    ["I work the open shift Tuesdays 5-9pm", "I work the open shift", Day.tuesday, 1020, 1260],
+    ["I prefer mornings or choir Tuesdays 6-8pm", "choir", Day.tuesday, 1080, 1200],
+    ["I'm not free Mondays nor work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+    ["I'm available Mondays 9-11am work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+  ] as const)("keeps the named commitment in %s", (text, label, days, start, end) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences.blockedTimes).toMatchObject([{ label, days, start, end, strength: "required", isEnabled: true }]);
+  });
+
+  it.each([
+    "I prefer not to have classes on Tuesdays from 6pm to 8pm",
+    "I want to avoid Tuesdays from 6pm to 8pm",
+    "I am not open Tuesdays from 6pm to 8pm",
+  ])("treats %s as an exclusion", (text) => {
+    const { preferences, summary } = interpretPreferences(text);
+    expect(preferences.blockedTimes).toMatchObject([
+      { label: "No classes", days: Day.tuesday, start: 1080, end: 1200, strength: "required", isEnabled: true },
+    ]);
+    expect(summary).toEqual(["1 blocked time"]);
   });
 
   it("asks for clarification on an unlabeled range and still reads another wish", () => {
