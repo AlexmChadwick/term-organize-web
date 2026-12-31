@@ -61,6 +61,32 @@ test("Use this section replaces a generated lecture in the week and every export
   expect(await labels.jsonValue()).toEqual(["Lecture 04 · CRN 33214"]);
 });
 
+for (const exists of [true, false]) {
+  test(`Use this section confirms a reassigned CRN on a ${exists ? "saved" : "new"} course`, async ({ page }) => {
+    await expect(await addCourse(page, "CS 3200")).toBeVisible();
+    if (exists) await expect(await addCourse(page, "MATH 2331")).toBeVisible();
+    await page.evaluate(() => {
+      const key = "term-organize.user.v1";
+      const data = JSON.parse(localStorage.getItem(key)!);
+      data.plans[0].courses[0].pinnedCRN = "30257";
+      data.plans[0].selectedCRNs = ["30257"];
+      localStorage.setItem(key, JSON.stringify(data));
+    });
+    await page.goto("/section/202730/30257");
+    const use = page.getByRole("button", { name: "Use this section" });
+    const status = page.getByText("On your week", { exact: true });
+    await expect(use).toBeVisible();
+    await expect(status).toHaveCount(0);
+    await use.click();
+    await expect(status).toBeVisible();
+    await page.goto("/schedule");
+    await expect(page.locator('.week a[href="/section/202730/30257"]').first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove CRN 30257" })).toHaveCount(0);
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans[0]
+      .courses.map((row: { pinnedCRN?: string }) => row.pinnedCRN ?? null))).toEqual([null, "30257"]);
+  });
+}
+
 test("the grid, clipboard and downloads agree after a saved pin changes course", async ({ page, context }, testInfo) => {
   await addCourse(page, "CS 3000");
   const databases = await addCourse(page, "CS 3200");

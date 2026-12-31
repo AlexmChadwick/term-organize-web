@@ -181,7 +181,11 @@ describe("ScheduleSupportTests", () => {
   it("removeStaleCRNsPreservesFavoritesAndTheOriginalPlan", () => {
     const item = plan(["CS 3000", "MATH 2331"], ["A1", "B1", "99999"]);
     item.favoriteCombinations = [["A1", "99999"], ["B1"]];
-    const next = removeStaleCRNs(["99999"], item);
+    item.courses[0].pinnedCRN = "A1";
+    item.courses[1].pinnedCRN = "99999";
+    const next = removeStaleCRNs(["A1", "99999"], item, clashingIndex());
+    expect(next.courses.map((row) => row.pinnedCRN)).toEqual(["A1", undefined]);
+    expect(item.courses[1].pinnedCRN).toBe("99999");
     expect(next.selectedCRNs).toEqual(["A1", "B1"]);
     expect(next.favoriteCombinations).toEqual(item.favoriteCombinations);
     expect(item.selectedCRNs).toEqual(["A1", "B1", "99999"]);
@@ -194,7 +198,7 @@ describe("ScheduleSupportTests", () => {
     item.favoriteCombinations = [["A1", "99999"]];
     const notice = scheduleNotices(new ResolvedPlan(item, index), "Fall 2026", false).find((entry) => entry.id === "unlisted");
     expect(notice?.fix).toEqual({ kind: "removeSections", crns: ["99999"] });
-    const next = removeStaleCRNs(notice!.fix!.crns, item);
+    const next = removeStaleCRNs(notice!.fix!.crns, item, index);
     expect(next.selectedCRNs).toEqual(["A1"]);
     expect(next.favoriteCombinations).toEqual([["A1", "99999"]]);
   });
@@ -476,14 +480,17 @@ describe("registration export", () => {
     expect(registrationText(new ResolvedPlan(changed, index).selectedSections)).toBe("A1\nL1");
   });
 
-  it("exports the pinned lecture before its linked lab even when the lab was selected first", () => {
-    const lecture = section("12345", "CS", "3000", [1], 10, 11);
-    const lab = section("23456", "CS", "3000", [3], 14, 16, { classType: "Lab" });
+  it.each([undefined, "12345", "23456"])("uses the lecture first for credits and exports with pin %s", (pin) => {
+    const lecture = { ...section("12345", "CS", "3000", [1], 10, 11), creditHours: 4 };
+    const lab = { ...section("23456", "CS", "3000", [3], 14, 16, { classType: "Lab" }), creditHours: 0 };
     const index = indexOf([catalogCourse("CS", "3000")], [lecture, lab]);
     const item = plan(["CS 3000"], ["23456", "12345"]);
-    item.courses[0].pinnedCRN = "12345";
+    item.courses[0].pinnedCRN = pin;
     const resolved = new ResolvedPlan(item, index);
 
+    expect(resolved.entries[0].selected[0].crn).toBe("12345");
+    expect(resolved.entries[0].creditChoice?.credits).toBe(4);
+    expect(schedulePreferencesContext(item, index)).toMatchObject({ requiredCredits: 4, totalCredits: 4 });
     expect(registrationText(resolved.selectedSections)).toBe("12345\n23456");
     expect(resolved.orphanedCRNs).toEqual([]);
     const ics = sectionsToICS(resolved.selectedSections, item.name, "plan");
@@ -492,6 +499,20 @@ describe("registration export", () => {
     expect(image.rows.map((row) => row.lines[1])).toEqual(["Lecture 01 · CRN 12345", "Lab 01 · CRN 23456"]);
     expect(image.blocks.map((block) => block.day)).toEqual([1, 3]);
     expect(image.subtitle).toBe("Fall 2026 · 4 credits");
+  });
+
+  it.each([true, false])("confirms a reassigned pin from section detail (destination exists: %s)", (exists) => {
+    const index = clashingIndex();
+    const item = plan(exists ? ["CS 3000", "MATH 2331"] : ["CS 3000"], ["B1", "A1"]);
+    item.courses[0].pinnedCRN = "B1";
+    const math = parseCourseKey("MATH 2331")!;
+    const confirmed = pinSectionOnPlan(item, math, "B1", index.sectionsOf(math));
+    expect(confirmed.courses.map((row) => row.pinnedCRN)).toEqual([undefined, "B1"]);
+    expect(confirmed.selectedCRNs.filter((crn) => crn === "B1")).toHaveLength(1);
+    const resolved = new ResolvedPlan(confirmed, index);
+    expect(resolved.reassignedPins).toEqual([]);
+    expect(registrationText(resolved.selectedSections)).toBe("A1\nB1");
+    expect(pinSectionOnPlan(confirmed, math, "B1", index.sectionsOf(math))).toBe(confirmed);
   });
 
   it("rejects a reassigned pin and exports only the valid same-course selection", () => {

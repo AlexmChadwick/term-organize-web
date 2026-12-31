@@ -96,13 +96,17 @@ export function resolvePlanSections(
     if (!hasSibling || !selected.length) {
       for (const section of bySection.values()) {
         if (reserved.has(section.crn) || claimed.has(section.crn) || !sameKey(section, planCourse.key)) continue;
-        if (selected.some((other) => sectionComponent(other) === sectionComponent(section))) continue;
-        selected.push(section);
+        const component = sectionComponent(section);
+        if (selected.some((other) => sectionComponent(other) === component)) continue;
+        // The primary section leads the picker and exports, even when the lab is pinned.
+        if (component === "primary") selected.unshift(section);
+        else selected.push(section);
         claimed.add(section.crn);
       }
     }
     const course = index?.course(planCourse.key) ?? null;
-    const creditChoice = course ? scheduleCreditChoice(planCourse.credits, course, pinnedSection ?? selected[0]) : null;
+    const primary = selected.find((section) => sectionComponent(section) === "primary");
+    const creditChoice = course ? scheduleCreditChoice(planCourse.credits, course, primary ?? pinnedSection ?? selected[0]) : null;
     return { planCourse, course, selected, pinnedSection, creditChoice };
   });
   const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn));
@@ -166,13 +170,18 @@ export function selectSectionOnPlan(
 
 /** "Use this section": pin the open entry, or add another entry when the CRN is new. */
 export function pinSectionOnPlan(plan: SchedulePlan, key: CourseKey, crn: string, sectionsOfCourse: readonly CourseSection[]): SchedulePlan {
-  if (plan.courses.some((course) => course.pinnedCRN === crn)) return plan;
   const same = plan.courses.filter((course) => sameKey(course.key, key));
+  if (same.some((course) => course.pinnedCRN === crn)) return plan;
   if (same.length === 1 && !same[0]!.pinnedCRN) {
     const index = plan.courses.indexOf(same[0]!);
     return selectSectionOnPlan(plan, index, crn, sectionsOfCourse);
   }
-  return placePlanCourse(plan, key, crn);
+  const placed = placePlanCourse(plan, key, crn);
+  if (placed === plan) return plan;
+  const courses = placed.courses.map((course) =>
+    course.pinnedCRN === crn && !sameKey(course.key, key) ? { ...course, pinnedCRN: undefined } : course,
+  );
+  return { ...placed, courses };
 }
 
 export function removePlanEntry(

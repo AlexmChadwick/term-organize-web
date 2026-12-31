@@ -370,12 +370,12 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
 }
 
 /** Clear stale pins and selections, keeping favorites and any confirmed pin on the new course. */
-export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan, index?: CatalogIndex): SchedulePlan {
+export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan, index: CatalogIndex): SchedulePlan {
   const stale = new Set(crns);
   const confirmed = new Set<string>();
   const courses = plan.courses.map((course) => {
     if (!course.pinnedCRN || !stale.has(course.pinnedCRN)) return course;
-    const section = index?.sectionByCRN(course.pinnedCRN);
+    const section = index.sectionByCRN(course.pinnedCRN);
     if (!section || !sameKey(section, course.key)) return { ...course, pinnedCRN: undefined };
     confirmed.add(section.crn);
     return course;

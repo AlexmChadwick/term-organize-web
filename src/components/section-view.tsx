@@ -4,6 +4,7 @@ import { SeatText, courseHref } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { pinSectionOnPlan } from "@/lib/schedule/pins";
+import { ResolvedPlan } from "@/lib/schedule/plan-edits";
 import { finalExam, instructorDisplayName, instructorLabel, keyId, meetingAttendance, meetingTimeLabel, dayShortLabel, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel, weeklyMeetings } from "@/lib/models";
 import { sectionCpsNote } from "@/lib/restrictions";
 import Link from "next/link";
@@ -37,7 +38,7 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
   const key = { subject: section.subject, number: section.number };
   const exam = finalExam(section);
   const watched = isWatched(crn);
-  const selected = plan?.selectedCRNs.includes(crn);
+  const selected = plan && new ResolvedPlan(plan, index).selectedSections.some((item) => item.crn === crn);
 
   return (
     <div className="grid gap-4">
