@@ -4,11 +4,12 @@ import { TextInput } from "@/components/ui";
 import { useId, useState } from "react";
 
 /** A rejected draft belongs only to its editor. Other actions use the filtered plan. */
-export function PlannerTextInput({ label, hideLabel, className, placeholder, value, onSave }: {
+export function PlannerTextInput({ label, hideLabel, className, placeholder, suggestions, value, onSave }: {
   label: string;
   hideLabel?: boolean;
   className?: string;
   placeholder?: string;
+  suggestions?: readonly string[];
   value: string;
   onSave: (text: string) => string[];
 }) {
@@ -18,6 +19,12 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, val
   const warning = removed.length
     ? `We removed text that looked personal from the saved plan (${removed.join(", ")}). Edit this field to save a replacement.`
     : "";
+
+  function save(text: string) {
+    const fields = onSave(text);
+    setRemoved(fields);
+    setDraft(fields.length ? text : null);
+  }
 
   return (
     <div className={hideLabel ? "grid min-w-0 gap-1" : "label"}>
@@ -31,12 +38,18 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, val
         value={draft ?? value}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
-          if (draft === null) return;
-          const fields = onSave(draft);
-          setRemoved(fields);
-          if (!fields.length) setDraft(null);
+          if (draft !== null) save(draft);
         }}
       />
+      {suggestions && (
+        <div className="flex flex-wrap gap-1">
+          {suggestions.map((idea) => (
+            <button key={idea} className="chip" type="button" onClick={() => save(idea)}>
+              {idea}
+            </button>
+          ))}
+        </div>
+      )}
       {draft !== null && (
         <span id={`${id}-warning`} role="status" className="text-sm text-warn empty:sr-only">{warning}</span>
       )}

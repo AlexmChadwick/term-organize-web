@@ -405,7 +405,7 @@ export default function SchedulePage() {
               type="button"
               variant="ghost"
               disabled={!active || !canExport}
-              title={active && !canExport ? NOTHING_TO_EXPORT_NOTICE : undefined}
+              title={!canExport ? NOTHING_TO_EXPORT_NOTICE : undefined}
               onClick={() => {
                 if (!active || !canExport) return;
                 const name = calendarName(active.name, termName(index.catalog.term));
@@ -421,7 +421,7 @@ export default function SchedulePage() {
             >
               Export .ics
             </Button>
-            {active && !canExport ? <p className="self-center text-sm text-muted">{NOTHING_TO_EXPORT_NOTICE}</p> : null}
+            {!canExport ? <p className="self-center text-sm text-muted">{NOTHING_TO_EXPORT_NOTICE}</p> : null}
             <Button type="button" variant="ghost" onClick={() => void shareImage(selected, active?.name ?? "Schedule", colorFor, hours.start, hours.end, user.preferences.showWeekends, prefs.blockedTimes)}>
               Share image
             </Button>
@@ -768,14 +768,14 @@ function BlockedTimesEditor({ blocks, onChange }: { blocks: BlockedTime[]; onCha
       </div>
       {blocks.map((block) => (
         <div key={block.id} className="grid gap-2 rounded-xl border border-line p-3">
-          <PlannerTextInput label="Blocked time name" hideLabel value={block.label} placeholder="Name" onSave={(label) => patch(block.id, { label })} />
-          <div className="flex flex-wrap gap-1">
-            {NAME_IDEAS.map((idea) => (
-              <button key={idea} className="chip" type="button" onClick={() => patch(block.id, { label: idea })}>
-                {idea}
-              </button>
-            ))}
-          </div>
+          <PlannerTextInput
+            label="Blocked time name"
+            hideLabel
+            value={block.label}
+            placeholder="Name"
+            suggestions={NAME_IDEAS}
+            onSave={(label) => patch(block.id, { label })}
+          />
           <div className="flex flex-wrap gap-1">
             {DAY_SHORT.map((label, day) => {
               const on = (block.days & (1 << day)) !== 0;

@@ -422,6 +422,7 @@ test("a filtered course title stays editable with a warning until corrected", as
 
 test("schedule names and blocked time labels keep drafts until corrected", async ({ page }) => {
   await page.goto("/schedule");
+  await expect(page.getByText(/Nothing to export\. Choose a section/)).toBeVisible();
   const name = page.getByLabel("Plan name");
   await name.fill("");
   expect(await name.inputValue()).toBe("");
@@ -431,10 +432,19 @@ test("schedule names and blocked time labels keep drafts until corrected", async
   await label.pressSequentially("NUID 1234 meeting");
   await label.blur();
   expect(await label.inputValue()).toBe("NUID 1234 meeting");
-  await expect(page.getByRole("status").filter({ hasText: /We removed text that looked personal.*label/ })).toBeVisible();
+  const warning = page.getByRole("status").filter({ hasText: /We removed text that looked personal.*label/ });
+  await expect(warning).toBeVisible();
   await page.reload();
   await expect(name).toHaveValue("Morning");
   await expect(label).toHaveValue("");
+  await label.fill("NUID 1234");
+  await label.blur();
+  await expect(warning).toBeVisible();
+  await page.getByRole("button", { name: "Club meeting" }).click();
+  await expect(label).toHaveValue("Club meeting");
+  await expect(warning).toHaveCount(0);
+  await page.reload();
+  await expect(label).toHaveValue("Club meeting");
 });
 
 test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {
