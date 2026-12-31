@@ -368,7 +368,7 @@ test("View Plan keeps an ID row unlinked immediately and after reload", async ({
   await checkRow();
 });
 
-test("a degree plan name stays empty until the next keystroke or blur", async ({ page }) => {
+test("a degree plan name can be cleared and retyped one character at a time", async ({ page }) => {
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
   const name = page.getByLabel("Plan name");
@@ -380,9 +380,23 @@ test("a degree plan name stays empty until the next keystroke or blur", async ({
   await name.press("Tab");
   await page.reload();
   await expect(name).toHaveValue("Audit");
-  await name.fill("");
-  await name.blur();
-  await expect(name).toHaveValue("Degree Plan");
+});
+
+test("a cleared degree plan name stays blank across saves and has a readable plan button", async ({ page }) => {
+  await page.goto("/degree");
+  const create = page.getByRole("button", { name: "New plan" });
+  await create.click();
+  const name = page.getByLabel("Plan name");
+  await name.press("ControlOrMeta+a");
+  await name.press("Backspace");
+  await name.press("Tab");
+  expect(await name.inputValue()).toBe("");
+  await page.reload();
+  await expect(name).toHaveValue("");
+  await create.click();
+  await expect(name).toHaveValue("My degree plan");
+  await page.getByRole("button", { name: "Degree Plan", exact: true }).click();
+  await expect(name).toHaveValue("");
 });
 
 test("private plan names and program codes stay editable and out of saved data", async ({ page }) => {
@@ -416,8 +430,13 @@ test("a filtered course title stays editable with a warning until corrected", as
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).degreePlans[0].completed[0].title);
   const draft = "Workshop test@example.invalid notes";
   await title.press("End");
-  await title.pressSequentially(" test@example.invalid notes");
+  await title.pressSequentially(" test@example.in");
+  const notice = page.getByRole("status").filter({ hasText: "looks personal" });
+  await expect(notice).toBeVisible({ timeout: 3000 });
+  await title.pressSequentially("valid notes");
   expect(await title.inputValue()).toBe(draft);
+  await expect(notice).toBeVisible();
+  await expect(notice).not.toContainText("example.invalid");
   expect(await saved()).toBe("Workshop");
   await title.press("Tab");
   const warning = page.getByRole("status").filter({ hasText: /We removed text that looked personal.*course title/ });
