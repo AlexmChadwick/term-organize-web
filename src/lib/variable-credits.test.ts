@@ -8,7 +8,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
+import { clampChosenCredits, creditsCaption, defaultChosenCredits, scheduleCreditChoice } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -98,6 +98,29 @@ describe("variable credits", () => {
     const widened = setScheduleRowCredits(updated, schedule.id, 0, 7, { low: 1, high: 8 });
     expect(widened.plans[0].courses[0].credits).toBe(7);
     expect(widened.degreePlans[0].terms[0].courses[0].credits).toBe(7);
+  });
+
+  it.each([
+    [2.5, 2.75, 2.5],
+    [1.5, 1.75, 1.5],
+    [1.25, 1.75, 1.75],
+  ])("keeps a %s to %s section's %s credits on both rows through reload and refresh", (low, high, credits) => {
+    const plan = emptyPlan("Readings");
+    const catalog = { minCredits: 0, maxCredits: 8 };
+    const reading = { ...course("CS 8982", 8, "Readings"), crn: "12345", creditLow: 0, creditHigh: 8 };
+    plan.terms = [term("fall", "fall", 2026, [reading])];
+    const schedule = makeSchedule([{ ...row("8982", 8, [0, 8]), pinnedCRN: reading.crn }]);
+    schedule.selectedCRNs = [reading.crn];
+    const saved = setScheduleRowCredits(withData(plan, [schedule]), schedule.id, 0, credits, { low, high });
+    const loaded = mergeUserData(JSON.parse(JSON.stringify(saved)));
+    const refreshed = refreshCreditsFromCatalog(loaded, schedule.termCode, () => catalog);
+    for (const data of [saved, loaded, refreshed]) {
+      const scheduled = data.plans[0].courses[0];
+      const expected = { credits, creditLow: 0, creditHigh: 8 };
+      expect(scheduled).toMatchObject(expected);
+      expect(data.degreePlans[0].terms[0].courses[0]).toMatchObject(expected);
+      expect(scheduleCreditChoice(scheduled.credits, catalog, { creditLow: low, creditHigh: high }).credits).toBe(credits);
+    }
   });
 
   it("uses the chosen value for schedule totals and overload", () => {

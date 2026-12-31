@@ -480,6 +480,34 @@ describe("registration export", () => {
     expect(registrationText(new ResolvedPlan(changed, index).selectedSections)).toBe("A1\nL1");
   });
 
+  it.each(["Lab", "Recitation"])("keeps the selected lecture when applying a week with a pinned %s", (classType) => {
+    const lecture = { ...section("12345", "CS", "3000", [1], 10, 11), creditHours: 4 };
+    const companion = { ...section("23456", "CS", "3000", [3], 14, 16, { classType }), creditHours: 0 };
+    const index = indexOf([catalogCourse("CS", "3000")], [lecture, companion]);
+    const item = plan(["CS 3000"], [lecture.crn]);
+    item.manualPinsMigrated = true;
+    const pinned = selectSectionOnPlan(item, 0, companion.crn, index.catalog.sections);
+    expect(pinned.selectedCRNs).toEqual([lecture.crn, companion.crn]);
+    const generated = generateSchedules(courseInputsFor(pinned.courses, lookup(index)), pinned.filters);
+    const applied = applyGeneratedCRNs(pinned, generated.schedules[0].crns, (crn) => index.sectionByCRN(crn));
+    expect(applied.courses[0].pinnedCRN).toBe(companion.crn);
+    const resolved = new ResolvedPlan(applied, index);
+    expect(registrationText(resolved.selectedSections)).toBe("12345\n23456");
+    expect(resolved.credits).toEqual({ min: 4, max: 4 });
+  });
+
+  it("replaces a generated lecture, keeping its lab and dropping an omitted optional course", () => {
+    const lecture = section("A1", "CS", "3000", [1], 10, 11);
+    const lab = section("L1", "CS", "3000", [3], 14, 16, { classType: "Lab" });
+    const optional = section("B1", "MATH", "2331", [4], 9, 10);
+    const index = indexOf([], [lecture, { ...lecture, crn: "A2" }, lab, optional]);
+    const item = plan(["CS 3000", "MATH 2331"], ["A1", "L1", "B1"]);
+    item.courses[1].isRequired = false;
+    const applied = applyGeneratedCRNs(item, ["A2"], (crn) => index.sectionByCRN(crn));
+    expect(applied.selectedCRNs).toEqual(["A2", "L1"]);
+    expect(applied.courses[0].pinnedCRN).toBeUndefined();
+  });
+
   it.each([undefined, "12345", "23456"])("uses the lecture first for credits and exports with pin %s", (pin) => {
     const lecture = { ...section("12345", "CS", "3000", [1], 10, 11), creditHours: 4 };
     const lab = { ...section("23456", "CS", "3000", [3], 14, 16, { classType: "Lab" }), creditHours: 0 };

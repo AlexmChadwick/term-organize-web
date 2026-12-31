@@ -4,12 +4,16 @@ import { emptyPreferences } from "@/lib/preferences";
 import { section } from "@/lib/schedule/swift-fixtures";
 import { emptyPlanFilters } from "@/lib/user";
 
-async function openReadings(page: Page, start: "wide" | "unselected" | "generated" | "autofill") {
+async function openReadings(
+  page: Page,
+  start: "wide" | "unselected" | "generated" | "autofill",
+  narrowRange = { creditLow: 2, creditHigh: 4, creditHours: 3 },
+) {
   const key = { subject: "CS", number: "8982" };
-  const wide = { ...section("10001", "CS", "8982", [1], 9, 10), creditLow: 1, creditHigh: 8 };
-  const narrow = { ...wide, crn: "10002", creditLow: 2, creditHigh: 4, creditHours: 3 };
+  const wide = { ...section("10001", "CS", "8982", [1], 9, 10), creditLow: 1, creditHigh: 8, restrictions: [] };
+  const narrow = { ...wide, crn: "10002", ...narrowRange };
   const fractional = { ...wide, crn: "10003", creditLow: 1.25, creditHigh: 1.75 };
-  await page.route("**/api/catalog/202710", (route) => route.fulfill({ json: {
+  const catalog = {
     version: 1, term: { code: "202710", bannerDescription: "Fall 2026 Semester" },
     generatedAt: 1, sectionsUpdatedAt: 1, subjects: [], attributes: [], campuses: [],
     courses: [{
@@ -17,7 +21,8 @@ async function openReadings(page: Page, start: "wide" | "unselected" | "generate
       attributes: [], prereqs: null, coreqs: null, postreqs: [], specialTopics: false,
     }],
     sections: [wide, narrow, fractional],
-  } }));
+  };
+  await page.route("**/api/catalog/202710", (route) => route.fulfill({ json: catalog }));
   const withDegree = start === "generated" || start === "autofill";
   const initial = start === "generated" ? narrow : start === "wide" ? wide : null;
   const degree = emptyPlan("Readings");
@@ -39,7 +44,7 @@ async function openReadings(page: Page, start: "wide" | "unselected" | "generate
   } });
   await page.goto("/schedule");
   const picker = page.getByRole("combobox", { name: "Section", exact: true });
-  return { wide, narrow, fractional, picker };
+  return { wide, narrow, fractional, picker, catalog };
 }
 
 test("a fractional-only section offers both labeled credit choices by keyboard", async ({ page }) => {
@@ -59,6 +64,22 @@ test("a fractional-only section offers both labeled credit choices by keyboard",
   await expect(credits).toHaveValue("1.75");
   await expect(credits).toHaveAccessibleName("Credits: 1.75 (1.25 to 1.75)");
   expect(await credits.evaluate((field: HTMLSelectElement) => field.checkValidity())).toBe(true);
+});
+
+test("a saved 2.5-credit choice survives reload and a wider catalog on Schedule and Degree", async ({ page }) => {
+  const { catalog } = await openReadings(page, "generated", { creditLow: 2.5, creditHigh: 2.75, creditHours: 2.75 });
+  const credits = page.getByRole("combobox", { name: /^Credits: .* \(2\.5 to 2\.75\)$/ });
+  await expect(credits).toHaveValue("2.75");
+  await credits.selectOption("2.5");
+  await expect(credits).toHaveValue("2.5");
+  catalog.courses[0].minCredits = 0;
+  catalog.sectionsUpdatedAt++;
+  await page.reload();
+  await expect(credits).toHaveValue("2.5");
+  await page.getByRole("link", { name: "Degree", exact: true }).click();
+  const degree = page.getByRole("spinbutton", { name: "Credits: 2.5 (0 to 8) for CS 8982" });
+  await expect(degree).toHaveValue("2.5");
+  expect(await degree.evaluate((field: HTMLInputElement) => field.checkValidity())).toBe(true);
 });
 
 test("applying a generated section uses its credit limits without locking future weeks", async ({ page }) => {
