@@ -29,7 +29,7 @@ export const SOURCE_OFFER = `Term Organize is free software licensed under the G
 
 export const PRIVACY_NOTICE =
   "No accounts, no analytics, no tracking. This browser saves schedules and degree plans in localStorage and reads imported files locally. " +
-  "Degree plan checks send course codes to this app’s server. Catalog lookups also send flags for attributes and prerequisite evidence. " +
+  "Course checks send course codes to this app’s server. Catalog lookups also send flags for attributes and prerequisite evidence. " +
   "The browser compares titles and applies your declared equivalences locally. These requests exclude the file, filename, student name and ID, course titles, and notes. " +
   "View Plan imports skip student names and IDs unless you choose to save them for that import. Each PDF or text export includes saved student details only if you select them for that export. " +
   "Export JSON in Settings always includes any saved student names and IDs. Keep that backup private. " +
