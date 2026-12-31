@@ -149,6 +149,56 @@ it("keeps successful course facts and retries incomplete evidence before ranking
   }
 });
 
+it.each(["batch", "course"])("waits for a new title after a %s failure with two cached courses", async (failure) => {
+  const subject = failure === "batch" ? "WB" : "WC";
+  const plan = emptyPlan();
+  plan.completed = [course(`${subject} 1000`), course(`${subject} 2000`)];
+  const expanded = { ...plan, completed: [...plan.completed, course(`${subject} 3000`)] };
+  const [retired, similar, exact] = planCourseKeys(expanded);
+  const request = { keys: [retired, similar], attributes: true, suggest: true };
+  const title = "Human Computer Interaction";
+  const equivalent = { subject: "XX", number: "2000" };
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({
+      courses: [
+        { id: keyId(retired), kind: "found", info: { title, isRetired: true }, evidence: { suggestions: [], dependents: 0 } },
+        { id: keyId(similar), kind: "found", info: { title: "Human Computer Interaction Design" }, evidence: null },
+      ],
+      attributes: request.keys.map((key) => ({ id: keyId(key), type: "found", codes: ["EI"] })),
+      equivalences: [[similar, equivalent]],
+    }))
+    .mockResolvedValueOnce(failure === "batch"
+      ? new Response(null, { status: 502 })
+      : Response.json({
+        courses: [{ id: keyId(exact), kind: "failed" }],
+        attributes: [{ id: keyId(exact), type: "notFound" }],
+      }))
+    .mockResolvedValueOnce(Response.json({
+      courses: [{ id: keyId(exact), kind: "found", info: { title }, evidence: null }],
+      attributes: [{ id: keyId(exact), type: "notFound" }],
+    }));
+  vi.stubGlobal("fetch", fetch);
+
+  const initial = await loadCourseFacts(request);
+  expect(promptsForPlan({ plan, facts: initial, listed: [] }).forPlanCourses).toMatchObject([
+    { course: retired, countsAs: similar },
+  ]);
+  const all = { ...request, keys: planCourseKeys(expanded) };
+  const partial = await loadCourseFacts(all);
+  expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toEqual({ ...request, keys: [exact] });
+  expect(partial.state(exact)).toBe("failed");
+  expect(promptsForPlan({ plan: expanded, facts: partial, listed: [] }).forPlanCourses).toEqual([]);
+  expect(partial.attribute(similar)?.codes).toEqual(["EI"]);
+  expect(partial.equivalences.areEquivalent(similar, equivalent)).toBe(true);
+  expect(promptsForPlan({ plan, facts: partial, listed: [] }).forPlanCourse(retired)?.countsAs).toEqual(similar);
+
+  const recovered = await loadCourseFacts(all);
+  expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({ ...request, keys: [exact] });
+  expect(promptsForPlan({ plan: expanded, facts: recovered, listed: [] }).forPlanCourses).toMatchObject([
+    { course: retired, countsAs: exact },
+  ]);
+});
+
 it("withholds expired evidence and retries both batches after a failed refresh", async () => {
   const start = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(start);
@@ -248,23 +298,31 @@ Student ID: ID_MARKER
 Plan Name: PLAN_MARKER
 Program: PROGRAM_MARKER
 Completed Courses:
-IS 4300 (4 Hours) Human Computer Interaction
+IS 4301 (4 Hours) Human Computer Interaction
 Fall 2027 (4 Hours)
-CS 2484 (4 Hours) Principles of Human Computer Interaction`, "FILE_MARKER.txt", true);
+CS 2485 (4 Hours) Principles of Human Computer Interaction`, "FILE_MARKER.txt", true);
   const retired = { subject: "IS", number: "4200" };
   declareEquivalence(plan, plan.completed[0]!.key!, retired, "LOCAL-NOTE");
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({
-    courses: [{
-      id: keyId(retired), kind: "found", info: { title: "Human Computer Interaction" },
-      evidence: { suggestions: [], dependents: 2 },
-    }],
-  }));
+  const keys = planCourseKeys(plan);
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({
+      courses: [{
+        id: keyId(retired), kind: "found", info: { title: "Human Computer Interaction" },
+        evidence: { suggestions: [], dependents: 2 },
+      }],
+    }))
+    .mockResolvedValueOnce(Response.json({
+      courses: keys.map((key) => ({ id: keyId(key), kind: "notFound", evidence: null })),
+    }));
   vi.stubGlobal("fetch", fetch);
-  const facts = await loadCourseFacts({ keys: [retired], attributes: false, suggest: true });
-  expect(JSON.parse(String(fetch.mock.calls[0]![1]?.body))).toEqual({
-    keys: [retired], attributes: false, suggest: true,
-  });
+  const listed = await loadCourseFacts({ keys: [retired], attributes: false, suggest: true });
+  expect(promptsForPlan({ plan, facts: listed, listed: [retired] }).forListed(retired)).toBeNull();
+  const facts = await loadCourseFacts({ keys, attributes: true, suggest: true });
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+    { keys: [retired], attributes: false, suggest: true },
+    { keys, attributes: true, suggest: true },
+  ]);
   expect(promptsForPlan({ plan, facts, listed: [retired] }).forListed(retired)).toMatchObject({
-    course: { subject: "CS", number: "2484" }, countsAs: retired,
+    course: { subject: "CS", number: "2485" }, countsAs: retired,
   });
 });

@@ -114,6 +114,7 @@ export interface CourseFactsSnapshot {
   retiredNote(key: CourseKey): string | null;
   attribute(key: CourseKey): AttributeAnswer | null;
   equivalences: CourseEquivalences;
+  hasSuggestionAnswer(key: CourseKey): boolean;
   evidence(key: CourseKey): PrerequisiteEvidence | null;
   suggestionTitle(key: CourseKey): string | undefined;
   dismissed: ReadonlySet<string>;
@@ -161,6 +162,10 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
       return memory.attributes.get(keyId(key)) ?? null;
     },
     equivalences: memory.equivalences,
+    hasSuggestionAnswer(key) {
+      // A null answer rules out the course. Undefined means the lookup is incomplete.
+      return memory.courses.get(keyId(key))?.evidence !== undefined;
+    },
     evidence(key) {
       return memory.courses.get(keyId(key))?.evidence ?? null;
     },
@@ -233,13 +238,11 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
   notify();
   try {
     const batches: CourseCatalogLookup[] = [];
-    let complete = true;
     for (let i = 0; i < missing.length; i += COURSE_KEY_LIMIT) {
       const keys = missing.slice(i, i + COURSE_KEY_LIMIT);
       try {
         batches.push(await fetchCourseBatch({ ...request, keys }));
       } catch {
-        complete = false;
         batches.push({
           courses: keys.map((key) => ({ id: keyId(key), kind: "failed" })),
           attributes: [],
@@ -248,6 +251,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
       }
     }
 
+    const complete = batches.every((body) => body.courses?.every((course) => course.kind !== "failed"));
     const stamp = Date.now();
     for (const body of batches) {
       for (const course of body.courses ?? []) {
@@ -260,7 +264,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
         // A missing title can change every ranking. Keep successful facts, but
         // leave evidence undefined so the next suggestion lookup retries.
         let evidence = previous?.evidence;
-        if (request.suggest) evidence = complete ? course.evidence ?? null : undefined;
+        if (request.suggest) evidence = complete ? course.evidence : undefined;
         memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
         memory.at.set(course.id, stamp);
       }
@@ -333,6 +337,8 @@ export function promptsForPlan(options: {
 }): DegreeEquivalencePrompts {
   const { plan, facts, catalogTitles = {} } = options;
   const planKeys = planCourseKeys(plan);
+  // A new plan course can outrank a cached match for any retired course.
+  const titlesReady = planKeys.every(facts.hasSuggestionAnswer);
   const eligible = new Set([...planKeys, ...options.listed].map(keyId));
   const known = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
   const titles = new Map<string, string>();
@@ -346,6 +352,7 @@ export function promptsForPlan(options: {
     eligible,
     dismissed: facts.dismissed,
     suggestions(retired) {
+      if (!titlesReady) return [];
       const evidence = facts.evidence(retired);
       if (!evidence) return [];
       return rankEquivalenceSuggestions(evidence, {
