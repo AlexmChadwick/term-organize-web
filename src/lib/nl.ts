@@ -177,9 +177,9 @@ function dailyLimits(text: string) {
 const DAY = /\b(?:sun|mon|tue|wed|thu|fri|sat|tues|thurs?|(?:satur|sun|mon|tues|wednes|thurs|fri)days?|weekends?)\b/;
 const DAY_SEPARATOR = /(?:, *(?:(?:and|or|nor) )?| (?:and|or|nor|&) |\/| )/;
 const DAY_LIST = DAY.source + "(?:" + DAY_SEPARATOR.source + DAY.source + ")*";
-const BOUND_SIDE = new RegExp(BEFORE + "|" + AFTER);
+const BOUND_SIDE = BEFORE + "|" + AFTER;
 // Leave a following "Mondays off" or "Mondays and Wednesdays before 9" intact.
-const NEXT_DAY_REQUEST = DAY_LIST + " (?:class(?:es)? )?(?:off|free|" + BOUND_SIDE.source + ")\\b";
+const NEXT_DAY_REQUEST = DAY_LIST + " (?:" + CLASS_NOUN + " )?(?:off|free|" + BOUND_SIDE + ")\\b";
 const TRAILING_DAYS = DAY.source + "(?:" + DAY_SEPARATOR.source + "(?!" + NEXT_DAY_REQUEST + ")" + DAY.source + ")*";
 
 function dayNumbers(list: string): number[] {
@@ -242,61 +242,86 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
   });
 }
 
+interface Exclusion {
+  offset: number;
+  end: number;
+  days: number[];
+  side: string;
+  before: boolean;
+  time?: string;
+  period?: string;
+  words: string;
+}
+
 function extractExclusions(text: string, blocks: BlockMatch[], notes: string[]): string {
-  // Even a missing or malformed clock belongs to the partial day. Leaving the
-  // prefix in the text would turn "no classes on Friday after" into a day off.
-  const bound = "(?:(?:on )?(" + DAY_LIST + ") (?:class(?:es)? )?)?(" + BOUND_SIDE.source + ")\\b(?: (" + CLOCK_CANDIDATE.source + ")(?: (" + QUALIFIER.source + "))?)?(?: on (" + TRAILING_DAYS + "))?";
-  const pair = new RegExp("\\b(" + NEGATED + ") (" + bound + ")(?:(,? (?:and|or|nor) |, )(" + bound + "))?", "g");
-  const direction = (side: string) => (/earlier|before/.test(side) ? "before" : "after");
-  return text.replace(pair, (match, cue, first, lead1, side1, time1, period1, trail1, separator, second, lead2, side2, time2, period2, trail2, offset) => {
-    const parts = [
-      { words: first as string, side: side1 as string, time: time1 as string | undefined, period: period1 as string | undefined, days: dayNumbers([lead1, trail1].filter(Boolean).join(" ")), trailingOnly: !lead1 && !!trail1 },
-    ];
-    if (second) {
-      parts.push({ words: second as string, side: side2 as string, time: time2 as string | undefined, period: period2 as string | undefined, days: dayNumbers([lead2, trail2].filter(Boolean).join(" ")), trailingOnly: !lead2 && !!trail2 });
+  // A missing clock still belongs to the partial day. Otherwise "no classes
+  // on Friday after" would turn into a whole day off.
+  const leading = "(?:on )?(" + DAY_LIST + ") (?:" + CLASS_NOUN + " )?";
+  const bound = "(?:" + leading + ")?(" + BOUND_SIDE + ")\\b(?: " + BOUND_CLOCK + ")?(?: on (" + TRAILING_DAYS + "))?";
+  const off = DAY_LIST + " (?:off|free)\\b";
+  const segment = new RegExp("(?:\\b(" + NEGATED + ") |(,? (?:and|or|nor) |, *))(?:" + bound + "|" + off + ")", "g");
+  const parts: Exclusion[] = [];
+  let cue: string | undefined;
+  let end = 0;
+  for (const match of text.matchAll(segment)) {
+    const [words, negated, separator, lead, side, time, period, trail] = match;
+    if (negated || match.index !== end) cue = negated;
+    if (!cue) continue;
+    end = match.index + words.length;
+    if (!side) continue; // Leave "Mondays off" intact and resume with the next weekday.
+
+    const previous = parts.at(-1);
+    const connected = separator && previous?.end === match.index;
+    if (separator && !connected && !lead && !trail) {
+      cue = undefined;
+      continue;
     }
-    const withDays = parts.filter((part) => part.days.length);
-    if (!withDays.length) {
-      // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
-      if (parts.length === 1 || direction(parts[0].side) === direction(parts[1].side)) return match;
-      return parts.map((part) => cue + " " + part.words).join(" or ");
+    let days = dayNumbers([lead, trail].filter(Boolean).join(" "));
+    // A comma breaks sharing in either direction, except for an explicit
+    // alternative (", or" or ", nor"). Only trailing days can reach backward.
+    if (connected && (!separator.includes(",") || /(?:or|nor) /.test(separator))) {
+      if (!days.length) days = previous.days;
+      else if (!lead && !previous.days.length) previous.days = days;
     }
-    // Share one list with a dayless partner. A leading list belongs to its own
-    // clock; only trailing days carry backward, and never across a comma break.
-    let shared: number[] | undefined;
-    if (withDays.length === 1 && parts.length === 2) {
-      const owner = withDays[0];
-      if (owner === parts[0] || (owner.trailingOnly && !separator?.includes(","))) shared = owner.days;
+    const before = /earlier|before/.test(side);
+    // Keep opposite global limits together so "ideally" applies to both.
+    // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
+    let globalWords = words;
+    if (connected && (previous.days.length || previous.before !== before)) {
+      const join = previous.days.length ? separator : " or ";
+      globalWords = join + cue + " " + words.slice(separator.length);
     }
-    let kept = "";
-    for (const [index, part] of parts.entries()) {
-      const scope = part.days.length ? part.days : shared ?? [];
-      if (!scope.length) {
-        // No days of its own and none shared: leave the cue with this bound so
-        // extractBounds reads it as a global limit.
-        kept = cue + " " + part.words;
-        continue;
-      }
-      const clock = part.time && scheduleClock(part.time, part.period);
-      if (!clock) {
-        const names = scope.map((day) => DAY_SHORT[day]).join(", ");
-        const reason = part.time ? "invalid time " + part.time : "missing time after '" + part.side + "'";
-        notes.push(`Skipped ${names} restriction (${reason}).`);
-        continue;
-      }
-      const partOffset = index === 0 ? offset : offset + cue.length + 1 + parts[0].words.length + (separator?.length ?? 0);
-      blocks.push({
-        offset: partOffset,
-        block: {
-          label: "No classes",
-          days: scope,
-          start: direction(part.side) === "before" ? "00:00" : clock,
-          end: direction(part.side) === "before" ? clock : "midnight",
-        },
-      });
+    parts.push({ offset: match.index, end, days, side, time, period, before, words: globalWords });
+  }
+
+  let remaining = "";
+  let cursor = 0;
+  for (const part of parts) {
+    remaining += text.slice(cursor, part.offset);
+    cursor = part.end;
+    if (!part.days.length) {
+      remaining += part.words;
+      continue;
     }
-    return kept ? kept + ",".padEnd(match.length - kept.length) : ",";
-  });
+    remaining += ",";
+    const clock = part.time && scheduleClock(part.time, part.period);
+    if (!clock) {
+      const names = part.days.map((day) => DAY_SHORT[day]).join(", ");
+      const reason = part.time ? "invalid time " + part.time : "missing time after '" + part.side + "'";
+      notes.push(`Skipped ${names} restriction (${reason}).`);
+      continue;
+    }
+    blocks.push({
+      offset: part.offset,
+      block: {
+        label: "No classes",
+        days: part.days,
+        start: part.before ? "00:00" : clock,
+        end: part.before ? clock : "midnight",
+      },
+    });
+  }
+  return remaining + text.slice(cursor);
 }
 
 function requestedDaysOff(text: string): number[] {

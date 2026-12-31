@@ -79,6 +79,23 @@ test("workload inputs accept individual minutes and clamp edits to the supported
   }
 });
 
+test("a commitment and three weekday limits survive reload without changing global times", async ({ page }) => {
+  await readWish(page, "I'd like Thursdays 6-8pm but work Tuesdays 6-8pm");
+  const feedback = page.getByRole("status", { name: "Preference feedback" });
+  await expect(feedback).toContainText("Cannot set availability");
+  await expect(feedback).toContainText("1 blocked time");
+  await readWish(page, "No classes after 3pm on Fridays, Monday sections before 9am, Wednesday courses after 1pm");
+  await expect(feedback).toHaveText("3 blocked times");
+  await page.reload();
+  await expect(page.getByLabel("Blocked time name")).toHaveCount(4);
+  await expect(page.getByLabel("Blocked time name").first()).toHaveValue("work");
+  for (const day of ["Tue", "Fri", "Mon", "Wed"]) {
+    await expect(page.getByRole("button", { name: day + " blocked", exact: true })).toBeVisible();
+  }
+  await expect(page.getByLabel("No earlier than")).toHaveValue("");
+  await expect(page.getByLabel("Done by")).toHaveValue("");
+});
+
 test("a Friday afternoon restriction lasts until midnight without changing global limits", async ({ page }) => {
   await readWish(page, fridayRestriction);
   await expect(page.getByText("1 blocked time", { exact: true })).toBeVisible();

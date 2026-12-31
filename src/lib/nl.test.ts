@@ -192,6 +192,7 @@ describe("natural language time bounds", () => {
     ["If it's possible, after 10", "required"],
     ["I need to start after 10 if possible", "required"],
     ["prefer after 10 and ideally done by 5", "preferred"],
+    ["Ideally no classes before 9am and after 5pm", "preferred"],
     ["prefer after 10 but nothing after 5", "required"],
     ["Ideally after 10, done by 25:00", "preferred"],
     ["Ideally after 10, after 9", "preferred"],
@@ -359,6 +360,29 @@ describe("days off", () => {
       { days: Day.friday, start: 900, end: 1440 },
       { days: Day.wednesday, start: 0, end: 540 },
     ]);
+  });
+
+  it("keeps both global limits around a list of weekday exclusions", () => {
+    const { preferences } = interpretPreferences("No classes before 9am, Fridays after 3pm, Monday sections before 10am, and after 6pm");
+    expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "required" });
+    expect(preferences.latestEnd).toEqual({ minutes: 1080, strength: "required" });
+    expect(preferences.blockedTimes).toMatchObject([
+      { days: Day.friday, start: 900, end: 1440 },
+      { days: Day.monday, start: 0, end: 600 },
+    ]);
+  });
+
+  it("reports a malformed middle limit and keeps later weekdays local", () => {
+    const { preferences, summary } = interpretPreferences("No classes on Fridays after 3pm, Mondays before 9:345, Wednesdays after 1pm or before 9am");
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(0);
+    expect(preferences.blockedTimes).toMatchObject([
+      { days: Day.friday, start: 900, end: 1440 },
+      { days: Day.wednesday, start: 780, end: 1440 },
+      { days: Day.wednesday, start: 0, end: 540 },
+    ]);
+    expect(summary).toEqual(["Skipped Mon restriction (invalid time 9:345).", "3 blocked times"]);
   });
 
   it("reads a comma-separated weekday limit as its own block", () => {
