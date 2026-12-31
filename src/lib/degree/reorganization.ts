@@ -95,24 +95,27 @@ function newTerm(season: PlanSeason, year: number): DegreePlanTerm {
   return { id: stableTermID(`degree-plan-term-${season}-${year}`), season, year, courses: [] };
 }
 
-function searchCalendar(first: DegreePlanTerm, finish: DegreePlanTerm, now: number, taken: ReadonlySet<string>) {
+function searchCalendar(first: DegreePlanTerm, finish: DegreePlanTerm, now: number, active: DegreePlanTerm[]) {
   const gaps: DegreePlanTerm[] = [];
   const summers: DegreePlanTerm[] = [];
-  const limits = [termSortKey(finish)];
-  const maxLimits = 1 + 8; // Original finish plus eight later semesters.
-  const seasons: PlanSeason[] = ["winter", "spring", "summerA", "summerFull", "summerB", "fall"];
-  // Advance from the actual finish, even when the plan has later empty terms.
-  for (let year = first.year; year <= 9999 && limits.length < maxLimits; year++) {
+  const taken = new Set(active.map(bannerCode));
+  const later = active.filter((term) => chronological(term, finish) > 0);
+  const seasons: PlanSeason[] = ["spring", "summerA", "summerFull", "summerB", "fall"];
+  // Count only new semesters after the original finish. Full Summer shares Summer A's start.
+  let remaining = 8;
+  for (let year = first.year; year <= 9999 && remaining > 0; year++) {
     for (const season of seasons) {
+      if (!remaining && season !== "summerFull") break;
       const term = newTerm(season, year);
-      const existing = taken.has(bannerCode(term));
-      if (season === "winter" && !existing) continue;
-      if (chronological(term, first) < 0 || hasEnded(term, now) || hasStarted(term, now)) continue;
-      if (!existing) (season.startsWith("summer") ? summers : gaps).push(term);
-      if (chronological(term, finish) > 0) limits.push(termSortKey(term));
-      if (limits.length === maxLimits) break;
+      if (taken.has(bannerCode(term)) || chronological(term, first) < 0 || hasEnded(term, now) || hasStarted(term, now)) continue;
+      (season.startsWith("summer") ? summers : gaps).push(term);
+      if (chronological(term, finish) > 0) {
+        later.push(term);
+        if (season !== "summerFull") remaining--;
+      }
     }
   }
+  const limits = [finish, ...later.sort(chronological)].map(termSortKey);
   return { summers, limits, gaps };
 }
 
@@ -239,7 +242,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   // A fixed session can still be followed by an unplanned, joinable session.
   const first = upcoming[0]!;
   const last = active[active.length - 1]!;
-  const { summers, limits, gaps } = searchCalendar(first, originalFinish ?? last, now, codes);
+  const { summers, limits, gaps } = searchCalendar(first, originalFinish ?? last, now, active);
 
   function offered(row: DegreePlanCourse, term: DegreePlanTerm) {
     const catalog = catalogs.get(bannerCode(term));
