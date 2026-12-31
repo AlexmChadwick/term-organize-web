@@ -212,16 +212,18 @@ export function duplicateKeys(plan: DegreePlan): Set<string> {
   return warned;
 }
 
-/** Follow the audit's numbering. Only the first row can reserve a number without credit. */
+/** Number unkeyed labels in plan order and course attempts as the audit does. */
 export function courseCopyLabel(plan: DegreePlan, course: DegreePlanCourse): string {
-  if (!course.key) return course.label;
-  const id = keyId(course.key);
-  const copies = planCourseRows(plan).filter((item) => item.key && sameKey(item.key, course.key!));
+  const label = course.key ? keyId(course.key) : course.label;
+  const copies = planCourseRows(plan).filter((item) => course.key
+    ? item.key && sameKey(item.key, course.key)
+    : !item.key && item.label === label);
   const index = copies.findIndex((item) => item.id === course.id);
-  if (index <= 0) return id;
-  if (course.credits <= 0) return `${id} (row ${index + 1}, no credit)`;
+  if (index <= 0) return label;
+  if (!course.key) return `${label} (${index + 1})`;
+  if (course.credits <= 0) return `${label} (row ${index + 1}, no credit)`;
   const earlier = copies.slice(1, index).filter((row) => row.credits > 0);
-  return `${id} (${earlier.length + 2})`;
+  return `${label} (${earlier.length + 2})`;
 }
 
 function duplicateCreditSuffix(copies: readonly DegreePlanCourse[], current?: DegreePlanCourse): string {

@@ -7,18 +7,17 @@
 
 import { expect, it, vi } from "vitest";
 import { runDegreeAudit } from "@/lib/degree/audit";
-import { planCourseKeys } from "@/lib/degree/suggestions";
 import { course, emptyPlan, key, requirements, term } from "@/lib/degree/swift-fixtures";
-import { degreeAttributesForPlan, factsSignature, loadCourseFacts } from "@/lib/plan-course-info";
+import { degreeAttributesForPlan, degreeLookupKeys, factsSignature, loadCourseFacts, promptsForPlan } from "@/lib/plan-course-info";
 
-it("reuses course suggestions after moving, reordering or repeating the same courses", async () => {
+it("reuses catalog facts after moving, reordering, repeating or retitling the same courses", async () => {
   const plan = emptyPlan();
   const seminar = course("CS 4973", 4, "Seminar");
   const data = course("DS 3000", 4, "Data science");
   const fall = term("fall", "fall", 2026, [seminar, data]);
   const spring = term("spring", "spring", 2027);
   plan.terms = [fall, spring];
-  const request = () => ({ keys: planCourseKeys(plan), plan, attributes: true, suggest: true });
+  const request = () => ({ keys: degreeLookupKeys(plan), attributes: true, suggest: true });
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({
     courses: ["CS 4973", "DS 3000"].map((id) => ({ id, kind: "notFound" })),
     attributes: ["CS 4973", "DS 3000"].map((id) => ({ id, type: "notFound" })),
@@ -38,11 +37,7 @@ it("reuses course suggestions after moving, reordering or repeating the same cou
     expect(fetcher).toHaveBeenCalledTimes(1);
     plan.completed[0]!.title = "Directed study";
     await loadCourseFacts(request());
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(JSON.parse(String(fetcher.mock.calls[1]![1]?.body)).plan.terms).toEqual([
-      { courses: [{ key: data.key, title: "Data science" }] },
-      { courses: [{ key: seminar.key, title: "Directed study" }] },
-    ]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   } finally {
     fetcher.mockRestore();
   }
@@ -56,36 +51,38 @@ it("refreshes suggestions when a swap changes the first nonblank title for a cou
   const spring = term("spring", "spring", 2027, [course("CS 9999", 4, "Marine Biology")]);
   plan.completed = [course("CS 9999", 0, "  ")];
   plan.terms = [fall, spring];
-  const request = { keys: [retired], plan, attributes: false, suggest: true };
-  const courses = [{ id: "CS 9999", kind: "notFound" }];
-  const fetcher = vi.spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(Response.json({
-      courses,
-      suggestions: [{ id: "CS 9999", suggestions: [{ course: retired, candidate, together: 0, total: 0 }] }],
-    }))
-    .mockResolvedValueOnce(Response.json({ courses, suggestions: [] }));
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+    courses: [{ id: "CS 9999", kind: "notFound", evidence: { suggestions: [], dependents: 0 } }],
+  }));
   try {
-    expect((await loadCourseFacts(request)).suggestions(retired)).toMatchObject([{ candidate }]);
+    const prompts = async () => {
+      const facts = await loadCourseFacts({ keys: degreeLookupKeys(plan), attributes: false, suggest: true });
+      const catalogTitles = { "CS 4100": "Artificial Intelligence" };
+      return promptsForPlan({ plan, facts, listed: [candidate], catalogTitles }).forPlanCourses;
+    };
+    expect(await prompts()).toMatchObject([{ course: retired, countsAs: candidate }]);
     [fall.courses, spring.courses] = [spring.courses, fall.courses];
-    const updated = await loadCourseFacts(request);
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(updated.suggestions(retired)).toEqual([]);
+    expect(await prompts()).toEqual([]);
+    plan.completed[0]!.title = "Artificial Intelligence";
+    expect(await prompts()).toMatchObject([{ course: retired, countsAs: candidate }]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   } finally {
     fetcher.mockRestore();
   }
 });
 
-it("keys suggestions by distinct equivalence pairs regardless of declaration order", () => {
+it("looks up distinct equivalent keys regardless of declaration order", () => {
   const plan = emptyPlan();
   const writing = { id: "a", course: key("TRNS 1111"), countsAs: key("ENGW 1111"), note: "" };
   const math = { id: "b", course: key("TRNS 1234"), countsAs: key("MATH 1341"), note: "" };
+  plan.completed = [course("TRNS 1111"), course("TRNS 1234")];
   plan.courseEquivalences = [writing, math];
-  const request = { keys: [writing.course, math.course], plan, attributes: true, suggest: true };
-  const signature = factsSignature(request);
+  const request = () => ({ keys: degreeLookupKeys(plan), attributes: true, suggest: true });
+  const signature = factsSignature(request());
   plan.courseEquivalences = [math, writing, { ...math, id: "c" }];
-  expect(factsSignature(request)).toBe(signature);
+  expect(factsSignature(request())).toBe(signature);
   writing.countsAs = key("ENGW 3302");
-  expect(factsSignature(request)).not.toBe(signature);
+  expect(factsSignature(request())).not.toBe(signature);
 });
 
 it("requests attributes for an equivalent without sending plan headers, notes or unkeyed rows", async () => {
@@ -98,10 +95,10 @@ it("requests attributes for an equivalent without sending plan headers, notes or
   plan.terms = [term("fall", "fall", 2026, [course("CS 3000", 4, "Algorithms")])];
   const pair = { course: key("TRNS 1111"), countsAs: key("ENGW 1111") };
   plan.courseEquivalences = [{ ...pair, id: "eq", note: "Local note" }];
-  const request = { keys: planCourseKeys(plan), plan, attributes: true, suggest: true };
-  const signature = factsSignature(request);
+  const request = () => ({ keys: degreeLookupKeys(plan), attributes: true, suggest: true });
+  const signature = factsSignature(request());
   plan.courseEquivalences[0]!.note = "Revised note";
-  expect(factsSignature(request)).toBe(signature);
+  expect(factsSignature(request())).toBe(signature);
 
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
     attributes: [
@@ -112,21 +109,14 @@ it("requests attributes for an equivalent without sending plan headers, notes or
     equivalences: [],
   }));
   try {
-    const facts = await loadCourseFacts(request);
+    const facts = await loadCourseFacts(request());
     expect(fetcher).toHaveBeenCalledTimes(1);
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toBe("/api/banner/course-info");
     expect(JSON.parse(String(init?.body))).toEqual({
-      keys: [key("TRNS 1111"), key("CS 3000")],
+      keys: [key("ENGW 1111"), key("TRNS 1111"), key("CS 3000")],
       attributes: true,
       suggest: true,
-      plan: {
-        completed: [{ key: key("TRNS 1111"), title: "Transfer writing" }],
-        terms: [{ courses: [{ key: key("CS 3000"), title: "Algorithms" }] }],
-        courseEquivalences: [pair],
-      },
-      catalogTitles: {},
-      alsoComparing: [],
     });
     const req = requirements();
     req.sections[0]!.notes.push("Complete the NUpath requirements.");
