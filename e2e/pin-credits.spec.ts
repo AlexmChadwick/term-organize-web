@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { sectionsFromBanner, stubCourses, type BannerSection } from "../src/lib/banner";
 import { course, emptyPlan, term } from "../src/lib/degree/swift-fixtures";
@@ -31,6 +32,57 @@ async function seed(page: Page, plans: SchedulePlan[], degreePlans: DegreePlan[]
   await page.addInitScript((data) => {
     if (!localStorage.getItem("term-organize.user.v1")) localStorage.setItem("term-organize.user.v1", JSON.stringify(data));
   }, { version: 1, preferences: { selectedTermCode }, plans, degreePlans });
+}
+
+for (const saved of ["padded", "missing"]) {
+  test(`the week, exports and upcoming classes include a pin with a ${saved} selection`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-11-16T09:00:00-05:00"));
+    const meeting = { beginTime: "1000", endTime: "1100", startDate: "09/01/2026", endDate: "12/15/2026" };
+    await catalogFor(page, "202710", [
+      { ...base, courseReferenceNumber: "10001", creditHours: 1 },
+      { ...base, courseReferenceNumber: "10002", creditHours: 4, meetingsFaculty: [{ meetingTime: { ...meeting, monday: true } }] },
+      { ...base, courseNumber: "2500", courseReferenceNumber: "10003", meetingsFaculty: [{ meetingTime: { ...meeting, tuesday: true } }] },
+    ]);
+    const plan = schedule("202710", { pinnedCRN: "10001" });
+    plan.courses.push({ ...plan.courses[0]!, pinnedCRN: " 10002 ", colorIndex: 1 });
+    if (saved === "padded") plan.selectedCRNs.push(" 10002 ");
+    plan.selectedCRNs.push("10003"); // A selection without a course row stays visible until removed.
+    await seed(page, [plan]);
+    await page.goto("/schedule");
+    await expect(page.getByText("Schedule total · 5 credits")).toBeVisible();
+    const block = page.locator('.week a[href="/section/202710/10002"] .week-block');
+    await expect.soft(block).toHaveCSS("border-top-color", "rgb(255, 149, 0)", { timeout: 3000 });
+    await expect(page.locator('.week a[href="/section/202710/10003"] .week-block')).toBeVisible();
+
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (value: string) => { document.body.dataset.copied = value; },
+      } });
+      const draw = CanvasRenderingContext2D.prototype.fillText;
+      const labels: string[] = [];
+      CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+        if (text.startsWith("CS ")) {
+          labels.push(text);
+          document.body.dataset.drawn = labels.join(", ");
+        }
+        draw.call(this, text, x, y);
+      };
+    });
+    await page.getByRole("button", { name: "Copy CRNs" }).click();
+    await expect.soft(page.locator("body")).toHaveAttribute("data-copied", "10001, 10002, 10003", { timeout: 1000 });
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export .ics" }).click();
+    const file = await download;
+    const calendar = await readFile(await file.path(), "utf8");
+    expect.soft(calendar).toContain("CRN 10002");
+    expect(calendar).toContain("CRN 10003");
+    const image = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Share image" }).click();
+    expect((await image).suggestedFilename()).toMatch(/\.png$/);
+    await expect.soft(page.locator("body")).toHaveAttribute("data-drawn", "CS 8982, CS 2500", { timeout: 1000 });
+    await page.goto("/");
+    await expect(page.getByRole("link", { name: /CS 8982 · today/ })).toHaveAttribute("href", "/section/202710/10002", { timeout: 5000 });
+  });
 }
 
 test("changing and clearing a pin updates the credit stepper without reloading", async ({ page }) => {

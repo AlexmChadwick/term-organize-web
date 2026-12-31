@@ -137,6 +137,8 @@ export class ResolvedPlan {
   readonly unlistedCRNs: string[];
   readonly orphanedCRNs: string[];
   readonly selectedSections: CourseSection[];
+  /** The saved week includes orphaned selections until the user removes them. */
+  readonly weekSections: CourseSection[];
   readonly conflicts: ScheduleConflict[];
   /** Selected sections without a fixed weekly time (online / TBA). */
   readonly untimed: { entry: ResolvedEntry; section: CourseSection }[];
@@ -190,6 +192,8 @@ export class ResolvedPlan {
     this.orphanedCRNs = unclaimed.filter((crn) => sectionOf(crn));
     const sections = entries.flatMap((entry) => entry.selected);
     this.selectedSections = sections;
+    const orphans = this.orphanedCRNs.map(sectionOf).filter((section) => section != null);
+    this.weekSections = [...new Set([...sections, ...orphans])];
     this.conflicts = conflictsAmong(sections);
     this.untimed = entries.flatMap((entry) =>
       entry.selected.filter((section) => weeklyMeetings(section).length === 0).map((section) => ({ entry, section })),

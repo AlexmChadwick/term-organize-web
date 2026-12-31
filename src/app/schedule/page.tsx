@@ -57,17 +57,9 @@ export default function SchedulePage() {
     return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
   }, [index, query]);
 
-  const selected = useMemo(() => {
-    if (!index || !active) return [] as CourseSection[];
-    return active.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, active]);
-
-  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
-
   const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
+  const selected = useMemo(() => resolved?.weekSections ?? [], [resolved]);
+  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
 
   const notices = useMemo(() => {
     if (!resolved) return [];
@@ -86,8 +78,8 @@ export default function SchedulePage() {
 
   function colorFor(section: CourseSection) {
     const course =
-      active?.courses.find((item) => item.pinnedCRN === section.crn) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN) ??
+      active?.courses.find((item) => item.pinnedCRN?.trim() === section.crn) ??
+      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN?.trim()) ??
       active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number);
     return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
   }
