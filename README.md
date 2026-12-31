@@ -37,7 +37,7 @@ npm start
 
 `npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build`. Pull requests also run Playwright against the production build on desktop and mobile Chromium (see `.github/workflows/ci.yml`).
 
-`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
+By default, `npm run e2e` starts `npm run dev` when nothing is already listening on port 43123. To test the production build, set `PLAYWRIGHT_PRODUCTION=1` after running `npm run build` and leave that port free. Install Chromium before the first run.
 
 ```bash
 npx playwright install chromium
@@ -90,7 +90,9 @@ Settings stores appearance and a JSON export and import of schedules, plans, and
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
-Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. The server can reuse a live course result for one minute. If a prerequisite or corequisite read fails, the app keeps the known rule and the next refresh can retry immediately. The server caches academic catalog HTML for up to a week.
+Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. The server caches academic catalog HTML for up to a week. It can reuse a live course result for one minute. A successful rebuild discards older live results for that term in the same server process.
+
+If Banner cannot return a readable prerequisite or corequisite, the app keeps the last known rule. A live course refresh can retry immediately. After a manual rebuild, later detail passes retry failed reads for the course and its section prerequisites. A confirmed empty response clears the corresponding rule.
 
 See [PARITY.md](PARITY.md) for how this site lines up with the Swift app.
 

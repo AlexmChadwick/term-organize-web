@@ -63,6 +63,7 @@ interface AppContextValue {
   catalogStatus: "loading" | "building" | "ready" | "missing" | "error";
   catalogDetail: string | null;
   catalogError: string | null;
+  rebuildError: string | null;
   rebuildTerm: () => Promise<void>;
   plan: SchedulePlan | null;
   ensurePlan: () => SchedulePlan;
@@ -127,6 +128,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
   const catalogLoad = useRef(0);
   const [rebuilding, setRebuilding] = useState(false);
+  const [rebuildError, setRebuildError] = useState<string | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
   const [catalogDetail, setCatalogDetail] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -186,6 +188,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const load = ++catalogLoad.current;
     const cancelledCheck = () => load !== catalogLoad.current;
     setRebuilding(false);
+    setRebuildError(null);
     setCatalogStatus("loading");
     setCatalogDetail(null);
     setCatalogError(null);
@@ -288,7 +291,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const isCancelled = () => load !== catalogLoad.current;
     const beforeRebuild = liveByTerm.get(termCode);
     setRebuilding(true);
-    setCatalogError(null);
+    setRebuildError(null);
     try {
       const res = await fetch(`/api/catalog/${termCode}`, {
         method: "POST",
@@ -303,12 +306,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (isCancelled()) return;
       installCatalog(body, beforeRebuild);
       setCatalogStatus("ready");
+      setCatalogError(null);
       setCatalogDetail(null);
       if (missingDetails(body)) void fillDescriptions(termCode, isCancelled);
     } catch (error) {
       if (isCancelled()) return;
-      setCatalogStatus("error");
-      setCatalogError(error instanceof Error ? error.message : "Couldn't download that term.");
+      setRebuildError(error instanceof Error ? error.message : "Couldn't download that term.");
     } finally {
       if (!isCancelled()) setRebuilding(false);
     }
@@ -491,6 +494,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     catalogStatus: rebuilding ? "building" : catalogStatus,
     catalogDetail: rebuilding ? "Downloading every section of this term from Banner…" : catalogDetail,
     catalogError,
+    rebuildError,
     rebuildTerm,
     plan,
     ensurePlan,

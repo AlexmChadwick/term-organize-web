@@ -48,7 +48,7 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
   const rows = tableRows(html, { requireComplete: true });
   if (!rows?.length) {
     if (rows && /basePreqTable/i.test(html)) return null;
-    if (!html.trim() || /no prerequisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
+    if (!html.trim() || /^(?:catalog pre-?requisites?\s+)?no prerequisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
     return undefined;
   }
 
@@ -108,7 +108,7 @@ export function parseCorequisites(html: string, subjects: SubjectLookup): Requis
   const rows = tableRows(html, { requireComplete: true });
   if (!rows?.length) {
     if (rows && /basePreqTable/i.test(html)) return null;
-    if (!html.trim() || /no co-?requisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
+    if (!html.trim() || /^(?:catalog co-?requisites?\s+)?no co-?requisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
     return undefined;
   }
   const items: Requisite[] = [];

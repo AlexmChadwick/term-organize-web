@@ -390,6 +390,8 @@ export interface Course {
   college?: string | null;
   department?: string | null;
   detailsLoaded: boolean;
+  /** Failed reads from a partial detail pass, saved alongside the last known rules. */
+  pendingRequisites?: { prereqCRNs: string[]; coreqs: boolean };
 }
 
 export function courseKeyOf(course: Pick<Course, "subject" | "number">): CourseKey {
