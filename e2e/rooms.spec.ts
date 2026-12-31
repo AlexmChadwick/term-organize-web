@@ -38,12 +38,12 @@ function roomCatalog(): TermCatalog {
   };
 }
 
-async function openRooms(page: Page) {
-  await page.addInitScript(() => {
+async function openRooms(page: Page, preferredCampus: string | null = "Boston") {
+  await page.addInitScript((preferredCampus) => {
     localStorage.setItem("term-organize.user.v1", JSON.stringify({
-      version: 1, preferences: { selectedTermCode: "202710", preferredCampus: "Boston" },
+      version: 1, preferences: { selectedTermCode: "202710", preferredCampus },
     }));
-  });
+  }, preferredCampus);
   await page.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [] } }));
   await page.route("**/api/catalog/202710", (route) => route.fulfill({ json: roomCatalog() }));
   await page.goto("/rooms");
@@ -148,6 +148,40 @@ test("browse all rooms with campus filters, building totals and independent sort
   await expect(page.getByText(/No rooms match/)).toBeVisible();
   await expect(lake).toHaveCount(0);
 });
+
+test("All campuses at 9 AM Eastern warns only in the Oakland header", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-09-15T13:00:00Z"));
+  await openRooms(page, null);
+  const lake = page.getByRole("region", { name: "Lake Hall" }).locator("header");
+  const apple = page.getByRole("region", { name: "Apple Hall" }).locator("header");
+  const warning = /Outside regular class hours/;
+  await expect(lake).toContainText("Tuesday at 9:00 AM");
+  await expect(apple).toContainText("Tuesday at 6:00 AM");
+  await expect(lake).not.toContainText(warning);
+  await expect(page.getByText(warning)).toHaveCount(1);
+  await expect(apple).toContainText(warning);
+
+  // All matching rooms now share the warning, even with All campuses selected.
+  await page.getByRole("searchbox").fill("Apple");
+  await expect(page.getByText(warning)).toHaveCount(1);
+  await expect(apple).not.toContainText(warning);
+  await page.getByRole("searchbox").fill("NoSuchBuilding");
+  await expect(page.getByText(warning)).toHaveCount(0);
+});
+
+for (const [instant, outside, inside] of [
+  ["2026-09-09T04:30:00Z", "Apple Hall", "Lake Hall"],
+  ["2026-12-14T05:30:00Z", "Lake Hall", "Apple Hall"],
+]) {
+  test(`All campuses at ${instant} shows the class dates only in the ${outside} header`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(instant));
+    await openRooms(page, null);
+    const range = /Most classes meet from 2026-09-09 to 2026-12-13/;
+    await expect(page.getByText(range)).toHaveCount(1);
+    await expect(page.getByRole("region", { name: inside })).not.toContainText(range);
+    await expect(page.getByRole("region", { name: outside }).locator("header")).toContainText(range);
+  });
+}
 
 test("Oakland uses its own live clock and shares picked wall times with Boston", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-09-15T21:00:00Z"));

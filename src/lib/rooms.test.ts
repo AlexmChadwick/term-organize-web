@@ -60,11 +60,11 @@ describe("room time selection", () => {
     expect(freeRoomCounts(rooms)[3]).toBe(1);
   });
 
-  it("ranks openings by time remaining on each campus clock", () => {
-    const east = { ...hall, rooms: [room("1", { ...lecture, start: 660, end: 720 })] };
-    const west = { ...hall, campusCode: "OAK", rooms: [room("2", lecture)] };
+  it("breaks rest-of-day ties by building order and ranks timed openings by local minutes left", () => {
+    const east = { ...hall, rooms: [room("1", { ...lecture, start: 660, end: 720 }), room("3")] };
+    const west = { ...hall, name: "Hall 10", campusCode: "OAK", rooms: [room("2", lecture), room("4")] };
     const { items } = campusAvailability([east, west], "", { kind: "now" }, new Date("2026-09-15T14:00:00Z"));
-    expect(roomOverview(items, "", true).longest.map((e) => e.room.room)).toEqual(["2", "1"]);
+    expect(roomOverview(items, "", true).longest.map((e) => e.room.room)).toEqual(["3", "4", "2", "1"]);
   });
 
   it("uses Boston local minutes and defaults to the last quarter hour or midmorning", () => {
