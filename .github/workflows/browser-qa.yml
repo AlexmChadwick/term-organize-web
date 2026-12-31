@@ -1,0 +1,88 @@
+name: Browser QA for the draft branch tip
+
+on:
+  push:
+    branches: [feat/web-parity-next-4]
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: c825671b0235f1a4e44c41d842afb75bc3cdc35d
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Confirm the old ranking favors the later midnight
+        run: |
+          if npm test -- src/lib/rooms.test.ts -t 'breaks rest-of-day ties' --reporter=json --outputFile="$RUNNER_TEMP/order.json"; then
+            exit 1
+          fi
+          node <<'JS'
+          const result = require(process.env.RUNNER_TEMP + '/order.json');
+          const failed = result.testResults.flatMap(f => f.assertionResults).filter(t => t.status === 'failed');
+          const message = failed[0]?.failureMessages[0] ?? '';
+          console.log(message.split('\n')[0]);
+          if (failed.length !== 1 || !message.includes('deeply equal')) process.exit(1);
+          JS
+      - run: npx playwright install --with-deps --only-shell chromium
+      - name: Confirm the three missing header warnings on the reviewed implementation
+        run: |
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/warnings.json"
+          if npm run e2e -- e2e/rooms.spec.ts --grep 'All campuses at' --project=desktop --fully-parallel --workers=3 --timeout=120000 --reporter=json; then
+            exit 1
+          fi
+          node <<'JS'
+          const result = require(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME);
+          const specs = result.suites.flatMap(s => s.specs);
+          if (specs.length !== 3 || result.stats.unexpected !== 3) process.exit(1);
+          for (const spec of specs) {
+            const message = spec.tests[0].results[0].error?.message ?? '';
+            console.log(spec.title, message.split('\n').filter(line => /Expected|Received/.test(line)).join('\n'));
+            if (!message.includes('toContainText') || !message.includes('header') ||
+                !/Most classes meet|Outside regular class hours/.test(message)) process.exit(1);
+          }
+          JS
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Allow the follow-up push to remove this temporary workflow
+        run: sleep 30
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Verify the final branch tip has the tested source tree
+        run: |
+          git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+          git diff --exit-code --quiet b1e5270b460c0e489708dac6103e31ded13250dd HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run build
+      - name: Run desktop and mobile Chromium on the standalone server
+        run: |
+          cp -r .next/static .next/standalone/.next/
+          cp -r public data .next/standalone/
+          HOSTNAME=127.0.0.1 PORT=43123 node .next/standalone/server.js &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --fail --silent --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:43123/ > /dev/null
+          npm run e2e -- --workers=2 --reporter=list
