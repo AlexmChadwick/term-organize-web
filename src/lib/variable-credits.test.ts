@@ -16,7 +16,7 @@ import { emptyPreferences, schedulePreferencesContext } from "@/lib/preferences"
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditChoices, creditMark, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
+import { clampChosenCredits, creditChoices, creditMark, creditsCaption, defaultChosenCredits, importCreditWarning } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -643,11 +643,22 @@ describe("Swift CreditSpan", () => {
   });
 
   it.each([0.25, 0.75])("labels the stepper with its exact value %s", (credits) => {
+    expect(importCreditWarning({ ...course("CS 8982", credits), creditsFromImport: true, creditLow: 0.25, creditHigh: 0.75 })).toBeNull();
     const html = renderToStaticMarkup(createElement(CreditStepper, { credits, low: 0.25, high: 0.75, onChange: () => {} }));
     const label = `Credits: ${credits} (0.25 to 0.75)`;
     expect(html).toContain(`<span>${label}</span>`);
     expect(html).toContain(`aria-label="${label}"`);
     expect(html).toContain(`<option value="${credits}" selected="">${credits}</option>`);
+  });
+
+  it("shows an imported value between endpoints until the user picks a valid value", () => {
+    const imported = { ...course("CS 8982", 0.5), creditsFromImport: true, creditLow: 0.25, creditHigh: 0.75 };
+    expect(importCreditWarning(imported)).toContain("0.25 or 0.75 credits");
+    const html = renderToStaticMarkup(createElement(CreditStepper, {
+      credits: imported.credits, creditsFromImport: true, low: 0.25, high: 0.75, onChange: () => {},
+    }));
+    expect(html).toContain('aria-label="Credits: 0.5 (0.25 to 0.75)"');
+    expect(html).toContain('<option disabled="" value="0.5" selected="">0.5</option>');
   });
 
   it("clamps totals and generator inputs before refresh without writing the schedule", () => {

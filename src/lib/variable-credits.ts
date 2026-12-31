@@ -130,8 +130,8 @@ export function clampChosenCredits(value: number, low: number, high: number): nu
   return Math.min(max, Math.max(min, Math.round(value)));
 }
 
-export function creditsCaption(credits: number, low: number, high: number): string {
-  const chosen = clampChosenCredits(credits, low, high);
+export function creditsCaption(credits: number, low: number, high: number, creditsFromImport = false): string {
+  const chosen = creditsFromImport ? credits : clampChosenCredits(credits, low, high);
   return `Credits: ${chosen} (${Math.min(low, high)} to ${Math.max(low, high)})`;
 }
 
@@ -159,8 +159,9 @@ export function applyChosenCredits<T extends { credits?: number; creditLow?: num
 export function importCreditWarning(row: DegreePlanCourse): string | null {
   const { credits, creditLow: low, creditHigh: high } = row;
   if (!row.creditsFromImport || low == null || high == null) return null;
-  if (low === high ? credits === low : Number.isInteger(credits) && credits >= low && credits <= high) return null;
-  const expected = low === high ? `${low} credits` : `whole credits from ${low} to ${high}`;
+  if (credits === clampChosenCredits(credits, low, high)) return null;
+  const { min, max, step } = creditChoices(low, high);
+  const expected = min === max ? `${min} credits` : step === 1 ? `whole credits from ${min} to ${max}` : `${min} or ${max} credits`;
   return `Kept ${credits} imported credits. The catalog lists ${expected}. Review this row.`;
 }
 
