@@ -116,6 +116,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     dispatchCatalog({ type: "snapshot", catalog, plans: userRef.current.plans, beforeRebuild });
   }, []);
   const catalogLoad = useRef(0);
+  const [rebuilding, setRebuilding] = useState(false);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
   const [catalogDetail, setCatalogDetail] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
@@ -174,6 +175,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     const load = ++catalogLoad.current;
     const cancelledCheck = () => load !== catalogLoad.current;
+    setRebuilding(false);
     setCatalogStatus("loading");
     setCatalogDetail(null);
     setCatalogError(null);
@@ -273,11 +275,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const rebuildTerm = useCallback(async () => {
-    const load = ++catalogLoad.current;
+    let load = catalogLoad.current;
     const isCancelled = () => load !== catalogLoad.current;
     const beforeRebuild = liveByTerm.get(termCode);
-    setCatalogStatus("building");
-    setCatalogDetail("Downloading every section of this term from Banner…");
+    setRebuilding(true);
     setCatalogError(null);
     try {
       const res = await fetch(`/api/catalog/${termCode}`, {
@@ -288,6 +289,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const body = (await res.json().catch(() => ({}))) as TermCatalog & { error?: string };
       if (isCancelled()) return;
       if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
+      // Keep the current load and detail fill alive until a replacement is available.
+      load = ++catalogLoad.current;
       await idbSetCatalog(termCode, body);
       if (isCancelled()) return;
       installCatalog(body, beforeRebuild);
@@ -298,6 +301,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (isCancelled()) return;
       setCatalogStatus("error");
       setCatalogError(error instanceof Error ? error.message : "Couldn't download that term.");
+    } finally {
+      if (!isCancelled()) setRebuilding(false);
     }
   }, [termCode, liveByTerm, installCatalog]);
 
@@ -475,8 +480,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setTermCode,
     terms,
     index,
-    catalogStatus,
-    catalogDetail,
+    catalogStatus: rebuilding ? "building" : catalogStatus,
+    catalogDetail: rebuilding ? "Downloading every section of this term from Banner…" : catalogDetail,
     catalogError,
     rebuildTerm,
     plan,
