@@ -7,6 +7,7 @@ import { runDegreeAudit } from "./degree/audit";
 import { requirements } from "./degree/swift-fixtures";
 import { courseColorAt } from "./models";
 import { emptyPreferences } from "./preferences";
+import { importCreditWarning, refreshRowCredits } from "./variable-credits";
 import {
   emptyPlanFilters, emptyUserData, exportUserData, importUserData, loadUserData, mergeUserData,
   portableWatchlist, readRecentCourseUpdate, readUserStorage, saveUserData, type UserData,
@@ -110,7 +111,48 @@ describe("browser persistence", () => {
   });
 
   it.each([
-    { credits: 3_000_000_000 }, { credits: -1 }, { credits: 100 },
+    { credits: 128, start: 8, end: 21, expectedStart: 8, expectedEnd: 21 },
+    { credits: 4, start: 8.5, end: 20.2, expectedStart: 9, expectedEnd: 20 },
+    { credits: 100, start: 5, end: 1e20, expectedStart: 6, expectedEnd: 23 },
+    { credits: 3_000_000_000, start: 14, end: 15, expectedStart: 12, expectedEnd: 16 },
+  ])("keeps an older profile editable with $credits credits and a $start start hour", async ({
+    credits, start, end, expectedStart, expectedEnd,
+  }) => {
+    const user = fixture();
+    user.degreePlans[0]!.completed[0]!.credits = credits;
+    const raw = JSON.stringify({
+      ...user, preferences: { ...user.preferences, calendarStartHour: start, calendarEndHour: end },
+    });
+    install(raw);
+    user.preferences.calendarStartHour = expectedStart;
+    user.preferences.calendarEndHour = expectedEnd;
+    const loaded = readUserStorage();
+    expect(loaded.protected).toBe(false);
+    expect(loaded.data).toEqual(user);
+    expect(importUserData(raw)).toEqual(user);
+    const edited = { ...loaded.data, searchHistory: ["edit"] };
+    expect(await saveUserData(edited, loaded)).not.toBeNull();
+    const reloaded = readUserStorage();
+    expect(reloaded.protected).toBe(false);
+    expect(reloaded.data).toEqual(edited);
+    expect(importUserData(exportUserData(reloaded.data))).toEqual(edited);
+  });
+
+  it("preserves oversized saved credits in degree and schedule rows with catalog ranges", () => {
+    const user = fixture();
+    const degree = user.degreePlans[0]!.terms[0]!.courses[0]!;
+    const schedule = user.plans[0]!.courses[0]!;
+    degree.credits = schedule.credits = 128;
+    expect(importUserData(exportUserData(user))).toEqual(user);
+    expect(mergeUserData({ ...user, saved: [null, ...user.saved] })).toEqual(user);
+    expect(importCreditWarning(degree)).toContain("128");
+    for (const row of [degree, schedule]) {
+      expect(refreshRowCredits(row, { minCredits: 2, maxCredits: 6 }).credits).toBe(128);
+    }
+  });
+
+  it.each([
+    { credits: -1 }, { credits: "128" },
     { creditLow: -1, creditHigh: 4 }, { creditLow: 1, creditHigh: 100 },
     { creditLow: 4, creditHigh: 1 },
   ])("rejects unsafe elective credits and audits the surviving rows (%#)", async (patch) => {
@@ -133,7 +175,7 @@ describe("browser persistence", () => {
     expect(() => importUserData(JSON.stringify(schedule))).toThrow();
   });
 
-  it("skips oversized degree rows before they can block saves and exports", async () => {
+  it("skips oversized rows on a new View Plan import", async () => {
     install();
     const lines = ["Transfer Credit (99.0 Hours) Example", "Transfer Credit (100.0 Hours) Example", "Total (128.0 Hours)"];
     const { plan, skippedLines } = parseDegreePlanText(["Plan Name: Sample", ...lines].join("\n"));
@@ -344,10 +386,10 @@ describe("browser persistence", () => {
     }
   });
 
-  it("falls back on invalid preference types and unsafe calendar ranges", () => {
+  it("falls back on invalid preference types", () => {
     expect(mergeUserData({ preferences: { selectedTermCode: termCode, showWeekends: 1 } }).preferences)
       .toEqual({ ...emptyUserData().preferences, selectedTermCode: termCode });
-    for (const preferences of [{ selectedTermCode: {} }, { calendarEndHour: 1e20 }, { showWeekends: "false" }]) {
+    for (const preferences of [{ selectedTermCode: {} }, { calendarEndHour: "20" }, { showWeekends: "false" }]) {
       expect(mergeUserData({ preferences }).preferences).toEqual(emptyUserData().preferences);
     }
   });

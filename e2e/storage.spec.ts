@@ -187,7 +187,7 @@ test.describe("Settings backups", () => {
   const semester = { id: "term", year: 2027, season: "fall", courses: [row] };
   const duplicateTerms = { ...degree, terms: [semester, { ...semester, season: "spring", courses: [] }] };
   const duplicateRows = { ...degree, completed: [row], terms: [semester] };
-  const hugeElective = { ...row, key: { subject: "TEST", number: "1000" }, credits: 3_000_000_000 };
+  const negativeElective = { ...row, credits: -1 };
   for (const [scenario, json, message, confirmations] of [
     ["unreadable file", JSON.stringify(emptyUserData()), /Could not read.*Try again/, 0],
     ["invalid JSON", "{", /Invalid or unsupported/, 0],
@@ -196,7 +196,7 @@ test.describe("Settings backups", () => {
     ["duplicate degrees", JSON.stringify({ ...emptyUserData(), degreePlans: [degree, degree] }), /Invalid or unsupported/, 0],
     ["duplicate semesters", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateTerms] }), /Invalid or unsupported/, 0],
     ["duplicate rows", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateRows] }), /Invalid or unsupported/, 0],
-    ["excessive elective credits", JSON.stringify({ ...emptyUserData(), degreePlans: [{ ...degree, completed: [hugeElective] }] }), /Invalid or unsupported/, 0],
+    ["negative elective credits", JSON.stringify({ ...emptyUserData(), degreePlans: [{ ...degree, completed: [negativeElective] }] }), /Invalid or unsupported/, 0],
     ["cancellation", JSON.stringify(emptyUserData()), /Import canceled/, 1],
     ["failed replacement", JSON.stringify(emptyUserData()), /Could not save/, 1],
   ] as const) {
@@ -207,7 +207,10 @@ test.describe("Settings backups", () => {
       if (scenario === "failed replacement") await denyWrites(page);
       if (scenario === "unreadable file") {
         await page.evaluate(() => {
-          File.prototype.text = async () => { throw new DOMException("Read failed", "NotReadableError"); };
+          File.prototype.text = async () => {
+            await new Promise(requestAnimationFrame);
+            throw new DOMException("Read failed", "NotReadableError");
+          };
         });
       }
       let prompts = 0;
@@ -216,8 +219,12 @@ test.describe("Settings backups", () => {
         if (scenario === "failed replacement") await dialog.accept();
         else await dialog.dismiss();
       });
-      await page.locator('input[type="file"]').setInputFiles(backupFile(json));
+      const button = page.getByRole("button", { name: "Import JSON" });
+      const picker = page.waitForEvent("filechooser");
+      await button.press("Enter");
+      await (await picker).setFiles(backupFile(json));
       await expect(page.getByRole("status")).toHaveText(message);
+      await expect(button).toBeFocused({ timeout: 5_000 });
       expect(prompts).toBe(confirmations);
       await expect(page.getByLabel("Show Saturday")).toBeEnabled();
       await expect(page.getByLabel("Show Saturday")).toBeChecked();
@@ -255,6 +262,29 @@ for (const format of ["text", "PDF"]) {
   });
 }
 
+test("an older degree keeps 128 credits for review until the user corrects them", async ({ page }) => {
+  const row = { id: "row", label: "Transfer Credit", title: "Example", credits: 128 };
+  const raw = JSON.stringify({ ...emptyUserData(), degreePlans: [{ id: "degree", completed: [row] }] });
+  await page.addInitScript(({ key, raw }) => {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, raw);
+  }, { key: storageKey, raw });
+  await page.goto("/degree");
+  const credits = page.getByLabel("Credits for Transfer Credit");
+  await expect(credits).toHaveValue("128");
+  await expect(credits).toHaveAccessibleDescription(/128.*Review/);
+  await page.getByLabel("Plan name").fill("Updated");
+  const expected = [{ name: "Updated", completed: [row] }];
+  await expect.poll(async () => JSON.parse((await stored(page))!).degreePlans).toMatchObject(expected);
+  await page.reload();
+  await expect(credits).toHaveValue("128");
+  await page.locator('a[href="/settings"]:visible').click();
+  expect((await downloadBackup(page)).degreePlans).toMatchObject(expected);
+  await page.goto("/degree");
+  await credits.fill("4");
+  await expect(credits).toHaveAccessibleDescription("");
+  await expect.poll(async () => JSON.parse((await stored(page))!).degreePlans[0].completed[0].credits).toBe(4);
+});
+
 test("the degree editor rejects unsafe credits and saves a fractional edit", async ({ page }) => {
   const row = { id: "row", key: { subject: "TEST", number: "1000" }, label: "TEST 1000", title: "Example", credits: 4 };
   const raw = JSON.stringify({ ...emptyUserData(), degreePlans: [{ id: "degree", completed: [row] }] });
@@ -264,7 +294,7 @@ test("the degree editor rejects unsafe credits and saves a fractional edit", asy
   await page.goto("/degree");
   const credits = page.getByLabel("Credits for TEST 1000");
   await expect(credits).toHaveValue("4");
-  for (const invalid of ["3000000000", "-1"]) {
+  for (const invalid of ["100", "3000000000", "-1"]) {
     await credits.fill(invalid);
     await expect(credits).toHaveValue("4");
   }
@@ -302,6 +332,62 @@ async function seedWatchlist(page: Page, crns = ["12345", "12346"]) {
   await page.addInitScript(({ key, json }) => {
     if (localStorage.getItem(key) === null) localStorage.setItem(key, json);
   }, { key: storageKey, json: JSON.stringify(data) });
+}
+
+for (const failure of ["unsaved watchlist", "rejected upload", "network error"]) {
+  test(`failed alert setup after ${failure} leaves nothing to upload on the next save`, async ({ page }) => {
+    await seedWatchlist(page, ["12345"]);
+    await page.addInitScript(({ pause, key }) => {
+      Object.defineProperty(Notification, "permission", { value: "granted" });
+      let active = false;
+      const subscription = {
+        toJSON: () => ({ endpoint: "https://example.invalid/push" }),
+        unsubscribe: async () => { active = false; return true; },
+      };
+      Object.defineProperties(PushManager.prototype, {
+        getSubscription: { value: async () => {
+          if (!JSON.parse(localStorage.getItem(key)!).preferences.notificationsEnabled) {
+            sessionStorage.setItem("afterSave", active ? "subscribed" : "off");
+          }
+          return active ? subscription : null;
+        } },
+        subscribe: { value: async () => {
+          if (pause) {
+            sessionStorage.setItem("subscribing", "yes");
+            await new Promise<void>((resolve) => window.addEventListener("finishSubscribe", () => resolve(), { once: true }));
+          }
+          active = true;
+          return subscription;
+        } },
+      });
+    }, { pause: failure === "unsaved watchlist", key: storageKey });
+    let uploads = 0;
+    await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true, publicKey: "AQ" } }));
+    await page.route("**/api/push/subscribe", (route) => {
+      uploads++;
+      if (failure === "network error") return route.abort();
+      return route.fulfill({ status: 503, json: {} });
+    });
+    await page.goto("/watchlist");
+    const alerts = page.getByLabel("Also alert when this browser is closed");
+    await alerts.click();
+    if (failure === "unsaved watchlist") {
+      await expect.poll(() => page.evaluate(() => sessionStorage.getItem("subscribing"))).toBe("yes");
+      await denyWrites(page);
+      await page.getByRole("button", { name: "Remove" }).click();
+      await expect(page.getByRole("main").getByRole("alert")).toContainText("Changes are only in this tab");
+      await page.evaluate(() => window.dispatchEvent(new Event("finishSubscribe")));
+      await expect(page.getByText(/The watchlist changed/)).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event("restoreWrites")));
+    } else {
+      await expect(page.getByText("Could not save the push subscription.")).toBeVisible({ timeout: 10_000 });
+    }
+    await expect(alerts).not.toBeChecked();
+    await page.getByLabel("Browser notifications").uncheck();
+    await expect.poll(() => page.evaluate(() => sessionStorage.getItem("afterSave"))).not.toBeNull();
+    expect(await page.evaluate(() => sessionStorage.getItem("afterSave"))).toBe("off");
+    expect(uploads).toBe(failure === "unsaved watchlist" ? 0 : 1);
+  });
 }
 
 test("a subscribed browser pauses timers and uploads until the edited watchlist saves", async ({ page }) => {
