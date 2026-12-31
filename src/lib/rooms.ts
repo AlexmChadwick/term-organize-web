@@ -80,6 +80,7 @@ export function minutesRemaining(status: RoomStatus, minutes: number): number {
 
 export interface RoomEntry {
   room: RoomSchedule;
+  moment: RoomMoment;
   status: RoomStatus;
 }
 
@@ -95,7 +96,7 @@ export function availabilityOf(building: BuildingSummary, moment: RoomMoment): B
   const free: { entry: RoomEntry; order: number }[] = [];
   const busy: { entry: RoomEntry; order: number }[] = [];
   building.rooms.forEach((room, order) => {
-    const entry = { room, status: statusOfRoom(room, moment) };
+    const entry = { room, moment, status: statusOfRoom(room, moment) };
     if (entry.status.kind === "free") free.push({ entry, order });
     else busy.push({ entry, order });
   });
@@ -137,14 +138,11 @@ export function filterBuildings(items: BuildingAvailability[], query: string): B
   });
 }
 
-/** A clock the student picked, read as Northeastern's campus time (America/New_York). */
+/** A picked date and time have the same clock values at every campus. */
 export function momentFromCampusClock(date: string, time: string): RoomMoment {
-  const [hour, minute] = time.split(":").map((part) => Number(part));
-  const [year, month, day] = date.split("-").map((part) => Number(part));
-  const probe = new Date(Date.UTC(year!, (month ?? 1) - 1, day ?? 1, 16, 0, 0));
-  const weekdayName = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short" }).format(probe);
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(weekdayName);
-  return { weekday: weekday < 0 ? 0 : weekday, minutes: (hour || 0) * 60 + (minute || 0), date };
+  const [hour, minute] = time.split(":").map(Number);
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return { weekday, minutes: hour * 60 + minute, date };
 }
 
 /** A point in a typical week. Weekdays wrap, and minutes stay inside one day. */
@@ -188,14 +186,13 @@ export function freeStretches(day: RoomBooking[], start: number, end: number): [
 }
 
 /**
- * How many rooms have no class during each whole hour from 7 AM to 10 PM.
- * `result[0]` is 7–8 AM.
+ * Count rooms free for each whole hour from 7 AM to 10 PM on their local day.
  */
-export function freeRoomCounts(rooms: RoomSchedule[], weekday: number, date?: string): number[] {
+export function freeRoomCounts(rooms: Pick<RoomEntry, "room" | "moment">[]): number[] {
   const hours = (LAST_CLASS_MINUTE - FIRST_CLASS_MINUTE) / 60;
   const counts = Array.from({ length: hours }, () => 0);
-  for (const room of rooms) {
-    const day = bookingsOn(room, weekday, date);
+  for (const { room, moment } of rooms) {
+    const day = bookingsOn(room, moment.weekday, moment.date);
     for (let hour = 0; hour < hours; hour++) {
       const start = FIRST_CLASS_MINUTE + hour * 60;
       const end = start + 60;
@@ -203,6 +200,20 @@ export function freeRoomCounts(rooms: RoomSchedule[], weekday: number, date?: st
     }
   }
   return counts;
+}
+
+/** Other physical campuses in the bundled catalogs are in the eastern US. */
+export function campusTimeZone(code?: string | null): string {
+  switch (code) {
+    case "OAK":
+    case "SEA":
+    case "SFR":
+    case "SJO": return "America/Los_Angeles";
+    case "VAN": return "America/Vancouver";
+    case "TOR": return "America/Toronto";
+    case "LDN": return "Europe/London";
+    default: return "America/New_York";
+  }
 }
 
 export function momentFromDate(date: Date, timeZone = "America/New_York"): RoomMoment {
@@ -258,6 +269,23 @@ export function selectedMoment(selection: RoomSelection, now: RoomMoment): RoomM
   return roomMoment(selection.weekday, hour * 60 + minute);
 }
 
+/** Read a single instant once per zone. Only live availability varies by zone. */
+export function campusAvailability(buildings: BuildingSummary[], campus: string, selection: RoomSelection, instant: Date) {
+  const scope = buildings.filter((building) => !campus || building.campusCode === campus);
+  const clocks = new Map<string, RoomMoment>();
+  function clock(code?: string | null) {
+    const zone = campusTimeZone(code);
+    if (!clocks.has(zone)) clocks.set(zone, momentFromDate(instant, zone));
+    return clocks.get(zone)!;
+  }
+  const now = clock(scope[0]?.campusCode);
+  const moment = selectedMoment(selection, now);
+  const items = moment ? scope.map((building) =>
+    availabilityOf(building, selection.kind === "now" ? clock(building.campusCode) : moment),
+  ) : [];
+  return { items, now, moment, mixed: clocks.size > 1 };
+}
+
 /** Swift ClassDates uses the most common first and last days, breaking ties toward earlier dates. */
 export function roomClassDates(sections: CourseSection[]): { start: string; end: string } | null {
   const starts = new Map<string, number>();
@@ -295,13 +323,13 @@ export function roomRows(building: BuildingAvailability, freeOnly: boolean, byNu
 }
 
 /** Count all matching rooms for the hour chart, even when the list hides rooms in use. */
-export function roomOverview(items: BuildingAvailability[], query: string, mostFree: boolean, minutes: number) {
+export function roomOverview(items: BuildingAvailability[], query: string, mostFree: boolean) {
   const buildings = [...filterBuildings(items, query)].sort((a, b) =>
     (mostFree && b.freeCount - a.freeCount) || naturalOrder.compare(a.building.name, b.building.name),
   );
-  const rooms = buildings.flatMap((building) => roomRows(building, false, false).map((entry) => entry.room));
+  const rooms = buildings.flatMap((building) => roomRows(building, false, false));
   const free = buildings.flatMap((building) => building.free);
   // Stable ties preserve the building order and then the catalog's natural room order.
-  free.sort((a, b) => minutesRemaining(b.status, minutes) - minutesRemaining(a.status, minutes));
+  free.sort((a, b) => minutesRemaining(b.status, b.moment.minutes) - minutesRemaining(a.status, a.moment.minutes));
   return { buildings, rooms, freeCount: free.length, longest: free.slice(0, 6) };
 }

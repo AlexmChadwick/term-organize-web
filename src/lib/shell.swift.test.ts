@@ -252,7 +252,7 @@ describe("ShellSupportTests", () => {
     const busyMorning = room([booking("CS 3000", 9 * 60 + 50, 11 * 60 + 30)], "210", "RY");
     const busyAfternoon = room([booking("MATH 1341", 13 * 60, 14 * 60)], "300", "RY");
     const empty = room([], "400", "RY");
-    const counts = freeRoomCounts([busyMorning, busyAfternoon, empty], 2);
+    const counts = freeRoomCounts([busyMorning, busyAfternoon, empty].map((room) => ({ room, moment: roomMoment(2, 0) })));
     expect(counts).toHaveLength(15);
     expect(counts[0]).toBe(3);
     expect(counts[2]).toBe(2);
@@ -261,8 +261,8 @@ describe("ShellSupportTests", () => {
     expect(counts[5]).toBe(3);
     expect(counts[6]).toBe(2);
     expect(counts[7]).toBe(3);
-    expect(freeRoomCounts([], 2)).toEqual(Array.from({ length: 15 }, () => 0));
-    expect(freeRoomCounts([busyMorning], 0)).toEqual(Array.from({ length: 15 }, () => 1));
+    expect(freeRoomCounts([])).toEqual(Array.from({ length: 15 }, () => 0));
+    expect(freeRoomCounts([{ room: busyMorning, moment: roomMoment(0, 0) }])).toEqual(Array.from({ length: 15 }, () => 1));
   });
 
   it("searchMatchesBuildingsAndRoomsByTheirWords", () => {

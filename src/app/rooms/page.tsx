@@ -5,7 +5,7 @@ import { useApp } from "@/lib/app-state";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { DAY_FULL, termShortName } from "@/lib/models";
 import {
-  availabilityOf, isWithinClassHours, momentFromDate, momentLabel, roomCampuses, roomClassDates,
+  campusAvailability, isWithinClassHours, momentLabel, roomCampuses, roomClassDates,
   roomClock, roomOverview, selectedMoment, typicalTime, type RoomMoment, type RoomSelection,
 } from "@/lib/rooms";
 import { freeSummary } from "@/lib/shell-support";
@@ -32,7 +32,7 @@ export default function RoomsPage() {
       <header>
         <h1 className="text-3xl font-semibold tracking-tight">Free rooms</h1>
         <p className="text-muted">
-          {termShortName(index.catalog.term)} · New York time · Based on the catalog snapshot. Rooms may be locked or reserved.
+          {termShortName(index.catalog.term)} · Campus local time · Based on the catalog snapshot. Rooms may be locked or reserved.
         </p>
       </header>
       {index.buildings.length ? <RoomBrowser key={termCode} index={index} /> : (
@@ -43,14 +43,14 @@ export default function RoomsPage() {
 }
 
 function useCampusClock(live: boolean) {
-  const [now, setNow] = useState(() => momentFromDate(new Date()));
+  const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     if (!live) return;
     let timer: number;
     function tick() {
       window.clearTimeout(timer);
       const date = new Date();
-      setNow(momentFromDate(date));
+      setNow(date);
       timer = window.setTimeout(tick, 60_000 - date.getTime() % 60_000);
     }
     tick();
@@ -65,9 +65,10 @@ function useCampusClock(live: boolean) {
   return now;
 }
 
-function RoomTimePicker({ selection, now, onChange }: {
+function RoomTimePicker({ selection, now, mixed, onChange }: {
   selection: RoomSelection;
   now: RoomMoment;
+  mixed: boolean;
   onChange: (selection: RoomSelection) => void;
 }) {
   const live = selection.kind === "now";
@@ -85,7 +86,7 @@ function RoomTimePicker({ selection, now, onChange }: {
           Typical week
         </Button>
       </div>
-      <div className="grid w-full grid-cols-[1.2fr_1fr] gap-2 sm:w-auto">
+      {!mixed && <div className="grid w-full grid-cols-[1.2fr_1fr] gap-2 sm:w-auto">
         {selection.kind === "week" ? (
           <label className="label">
             Weekday
@@ -105,7 +106,7 @@ function RoomTimePicker({ selection, now, onChange }: {
             ? { ...selection, time: event.target.value }
             : { kind: "date", date, time: event.target.value })} />
         </label>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -114,8 +115,7 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
   const { user } = useApp();
   const [selection, setSelection] = useState<RoomSelection>({ kind: "now" });
   const live = selection.kind === "now";
-  const now = useCampusClock(live);
-  const moment = useMemo(() => selectedMoment(selection, now), [selection, now]);
+  const instant = useCampusClock(live);
   const [query, setQuery] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
   const [byNumber, setByNumber] = useState(false);
@@ -128,15 +128,18 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
   const campuses = useMemo(() => roomCampuses(index.buildings, index.catalog.campuses), [index]);
   const campusCode = campuses.find((item) => campus === undefined
     ? item.name === user.preferences.preferredCampus : item.code === campus)?.code ?? "";
-  const items = useMemo(() => !moment ? [] : index.buildings
-    .filter((building) => !campusCode || building.campusCode === campusCode)
-    .map((building) => availabilityOf(building, moment)), [index, campusCode, moment]);
-  const overview = useMemo(() => roomOverview(items, query, mostFree, moment?.minutes ?? 0), [items, query, mostFree, moment]);
-  const when = moment ? `${live ? "Right now · " : moment.date ? `${moment.date} · ` : "Typical week · "}${momentLabel(moment)}` : "";
-  const warning = moment?.date && dates && (moment.date < dates.start || moment.date > dates.end)
-    ? `Most classes meet from ${dates.start} to ${dates.end}.` : null;
+  const { items, now, moment, mixed } = useMemo(() => campusAvailability(index.buildings, campusCode, selection, instant),
+    [index, campusCode, selection, instant]);
+  const overview = useMemo(() => roomOverview(items, query, mostFree), [items, query, mostFree]);
+  function when(local: RoomMoment) {
+    return `${live ? "Right now" : local.date ?? "Typical week"} · ${momentLabel(local)}`;
+  }
+  const range = dates && `Most classes meet from ${dates.start} to ${dates.end}.`;
+  const outsideDates = ({ date }: RoomMoment) => date && dates && (date < dates.start || date > dates.end);
+  const showRange = overview.rooms.some(({ moment }) => outsideDates(moment));
+  const outsideHours = overview.rooms.some(({ moment }) => !isWithinClassHours(moment));
   // Keep following the same room across the minute it drops out of Free only.
-  const selected = roomID ? overview.rooms.find((room) => room.id === roomID) : undefined;
+  const selected = roomID ? overview.rooms.find(({ room }) => room.id === roomID) : undefined;
 
   function inspect(id: string, button: HTMLButtonElement) {
     opener.current = button;
@@ -145,7 +148,7 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
 
   return (
     <>
-      <RoomTimePicker selection={selection} now={now} onChange={setSelection} />
+      <RoomTimePicker selection={selection} now={now} mixed={mixed} onChange={setSelection} />
       <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-[2fr_1.5fr_1fr_1fr_auto]">
         <label className="label">
           Building or room
@@ -181,20 +184,22 @@ function RoomBrowser({ index }: { index: CatalogIndex }) {
         <>
           <div>
             <p className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted">
-              <strong role="status" className="text-xl text-ink">{freeSummary(overview.freeCount, overview.rooms.length)}</strong> {when}
+              <strong role="status" className="text-xl text-ink">{freeSummary(overview.freeCount, overview.rooms.length)}</strong>
+              {mixed ? "Right now · Local times by building" : when(moment)}
             </p>
-            {warning && <p className="mt-1 text-sm text-warn">{warning} Choose Typical week to see the regular schedule.</p>}
+            {showRange && <p className="mt-1 text-sm text-warn">{range} Choose Typical week to see the regular schedule.</p>}
             {!moment.date && <p className="mt-1 text-sm text-muted">A typical week excludes sessions shorter than three weeks.</p>}
-            {!isWithinClassHours(moment) && <p className="mt-1 text-sm text-warn">Outside regular class hours (7 AM to 10 PM), most buildings are locked.</p>}
+            {outsideHours && <p className="mt-1 text-sm text-warn">Outside regular class hours (7 AM to 10 PM), most buildings are locked.</p>}
           </div>
           {overview.rooms.length > 0 ? (
             <>
-              <RoomHighlights overview={overview} moment={moment} inspect={inspect} />
-              <BuildingList overview={overview} moment={moment} inspect={inspect} freeOnly={freeOnly} byNumber={byNumber} />
+              <RoomHighlights overview={overview} mixed={mixed} inspect={inspect} />
+              <BuildingList overview={overview} mixed={mixed} inspect={inspect} freeOnly={freeOnly} byNumber={byNumber} />
             </>
           ) : <p className="state text-muted">No rooms match. Try another campus or clear the building filter.</p>}
           {selected && (
-            <RoomDetails room={selected} moment={moment} live={live} when={when} warning={warning}
+            <RoomDetails room={selected.room} moment={selected.moment} live={live} when={when(selected.moment)}
+              warning={outsideDates(selected.moment) ? range : null}
               close={() => setRoomID(undefined)}
               restoreFocus={() => (opener.current?.isConnected ? opener.current : search.current)?.focus()} />
           )}

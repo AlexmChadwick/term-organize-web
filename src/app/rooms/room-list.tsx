@@ -4,7 +4,7 @@ import type { RoomBooking } from "@/lib/catalog-index";
 import { hourAxisLabel, keyId, timeLabel } from "@/lib/models";
 import {
   bookingsOn, FIRST_CLASS_MINUTE, freeRoomCounts, freeStretches, isFreeOnlyBriefly, isWithinClassHours,
-  LAST_CLASS_MINUTE, minutesRemaining, roomRows, roomStatusSummary, type RoomMoment, type RoomStatus, type roomOverview,
+  LAST_CLASS_MINUTE, minutesRemaining, momentLabel, roomRows, roomStatusSummary, type RoomMoment, type RoomStatus, type roomOverview,
 } from "@/lib/rooms";
 import { freeSummary, hourLabel } from "@/lib/shell-support";
 import Link from "next/link";
@@ -12,7 +12,7 @@ import { useMemo } from "react";
 
 interface ListProps {
   overview: ReturnType<typeof roomOverview>;
-  moment: RoomMoment;
+  mixed: boolean;
   inspect: (id: string, button: HTMLButtonElement) => void;
 }
 
@@ -29,19 +29,20 @@ function duration(status: RoomStatus, minutes: number) {
   return [hours && `${hours} hr`, rest && `${rest} min`].filter(Boolean).join(" ");
 }
 
-export function RoomHighlights({ overview, moment, inspect }: ListProps) {
+export function RoomHighlights({ overview, mixed, inspect }: ListProps) {
   const { rooms, longest } = overview;
-  const counts = useMemo(() => freeRoomCounts(rooms, moment.weekday, moment.date), [rooms, moment.weekday, moment.date]);
+  const counts = useMemo(() => freeRoomCounts(rooms), [rooms]);
+  const currentHour = mixed ? null : Math.floor(rooms[0].moment.minutes / 60);
   const peak = Math.max(1, ...counts);
   return (
     <div className={longest.length ? "grid gap-3 lg:grid-cols-[1.3fr_1fr]" : ""}>
       <section className="card p-3 sm:p-4" aria-label="Free rooms by hour">
         <h2 className="font-semibold">Free rooms by hour</h2>
-        <p className="text-xs text-muted">Matching rooms with no class for the whole hour</p>
+        <p className="text-xs text-muted">Matching rooms with no class for the whole hour in campus local time</p>
         <ol className="mt-3 grid grid-cols-8 gap-x-1 gap-y-2 text-center text-[11px] min-[420px]:flex min-[420px]:gap-0.5 tabular-nums sm:gap-1 sm:text-xs">
           {counts.map((count, slot) => {
             const hour = FIRST_CLASS_MINUTE / 60 + slot;
-            const current = Math.floor(moment.minutes / 60) === hour;
+            const current = currentHour === hour;
             const label = `${hourLabel(hour)} to ${hourLabel(hour + 1)}, ${freeSummary(count, rooms.length)}`;
             return (
               <li className="min-w-0 flex-1" key={hour} title={label} aria-current={current ? "true" : undefined}>
@@ -62,7 +63,7 @@ export function RoomHighlights({ overview, moment, inspect }: ListProps) {
         <section className="card p-3 sm:p-4" aria-label="Free the longest">
           <h2 className="font-semibold">Free the longest</h2>
           <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {longest.map(({ room, status }) => (
+            {longest.map(({ room, status, moment }) => (
               <li key={room.id}>
                 <button className="h-full w-full cursor-pointer rounded-xl bg-surface-2 px-2 py-1.5 text-left hover:ring-1 hover:ring-accent"
                   aria-haspopup="dialog" onClick={(event) => inspect(room.id, event.currentTarget)}>
@@ -108,7 +109,7 @@ export function RoomTrack({ bookings, moment }: { bookings: RoomBooking[]; momen
   );
 }
 
-export function BuildingList({ overview, moment, inspect, freeOnly, byNumber }: ListProps & { freeOnly: boolean; byNumber: boolean }) {
+export function BuildingList({ overview, mixed, inspect, freeOnly, byNumber }: ListProps & { freeOnly: boolean; byNumber: boolean }) {
   const { index, termCode } = useApp();
   if (freeOnly && !overview.freeCount) return <p className="state">All matching rooms are in use. Clear Free only to see their schedules.</p>;
   return (
@@ -122,12 +123,14 @@ export function BuildingList({ overview, moment, inspect, freeOnly, byNumber }: 
         return (
           <section key={code} aria-label={name} className="card p-4">
             <header className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-semibold">{name} <span className="text-sm font-normal text-muted">{code}{campus && ` · ${campus}`}</span></h2>
+              <h2 className="font-semibold">{name} <span className="text-sm font-normal text-muted">
+                {code}{campus && ` · ${campus}`}{mixed && ` · ${momentLabel(rows[0].moment)}`}
+              </span></h2>
               <span className="text-sm text-muted">{freeSummary(building.freeCount, building.roomCount)} in building</span>
             </header>
             <div className="mt-2 px-1 sm:ml-[21rem]"><TimeAxis /></div>
             <ul className="divide-y divide-line">
-              {rows.map(({ room, status }) => (
+              {rows.map(({ room, status, moment }) => (
                 <li key={room.id} className="relative grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-1 rounded-lg px-1 py-2 hover:bg-surface-2 sm:grid-cols-[14rem_6rem_1fr]">
                   <button aria-haspopup="dialog" onClick={(event) => inspect(room.id, event.currentTarget)}
                     className="cursor-pointer text-left after:absolute after:inset-0">

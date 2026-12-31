@@ -21,7 +21,9 @@ function roomCatalog(): TermCatalog {
   add("Short workshop", { start: 600, end: 660, startDate: tuesday, endDate: tuesday });
   add("Regular lecture", {}, { days: 64, start: 1120, end: 1200 }, { room: "102", days: 2 });
   add("Afternoon lecture", { start: 780, end: 840 });
-  add("Another campus", { building: "Apple Hall", buildingCode: "AH", campusCode: "OAK" });
+  const oakland = { building: "Apple Hall", buildingCode: "AH", campusCode: "OAK" };
+  add("Oakland lecture", oakland, { ...oakland, start: 745, end: 845 });
+  add("Evening workshop", { ...oakland, start: 1260, end: 1315, startDate: tuesday, endDate: tuesday });
   // More free and busy rooms than the old preview limits. Exercise numeric room ordering.
   for (let n = 2; n <= 24; n++) add("Practice", { room: String(n), start: 540, end: 630, days: n < 11 ? 4 : 2 });
   return {
@@ -49,9 +51,9 @@ async function openRooms(page: Page) {
 }
 
 test("the room stays open through a live class start even when Free only hides its row", async ({ page }) => {
-  await page.clock.install({ time: new Date("2026-09-15T13:58:00Z") });
-  await page.clock.pauseAt(new Date("2026-09-15T13:58:55Z"));
+  await page.clock.install({ time: new Date("2026-09-15T13:57:00Z") });
   await openRooms(page);
+  await page.clock.pauseAt(new Date("2026-09-15T13:58:55Z"));
   const search = page.getByRole("searchbox");
   await search.fill("LH 101");
   await page.getByLabel("Free only").check();
@@ -136,12 +138,68 @@ test("browse all rooms with campus filters, building totals and independent sort
   await expect(buildings.first()).toContainText("Lake Hall");
   await page.getByLabel("Sort buildings").selectOption("name");
   await expect(buildings.first()).toContainText("Apple Hall");
+  await page.getByRole("searchbox").fill("AH 101");
+  await expect(page.getByRole("region", { name: "Free the longest" }).getByRole("button"))
+    .toHaveAccessibleName("AH 101 Apple Hall. Free until 11:00 AM. 3 hr 51 min");
   await page.getByRole("searchbox").fill("LH 102");
   await expect(page.getByRole("status")).toContainText("1 of 1 room free");
   await expect(lake).toContainText("15 of 25 rooms free in building");
   await campus.selectOption("OAK");
   await expect(page.getByText(/No rooms match/)).toBeVisible();
   await expect(lake).toHaveCount(0);
+});
+
+test("Oakland uses its own live clock and shares picked wall times with Boston", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-09-15T21:00:00Z"));
+  await openRooms(page);
+  const campus = page.getByRole("combobox", { name: "Campus", exact: true });
+  const chart = page.getByRole("region", { name: "Free rooms by hour" });
+  const time = page.getByLabel("Time", { exact: true });
+  await campus.selectOption("");
+  await expect(page.getByRole("status")).toHaveText("25 of 26 rooms free");
+  await expect(time).toHaveCount(0);
+  await expect(chart.locator("[aria-current]")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /Lake Hall/ })).toContainText("Tuesday at 5:00 PM");
+  await expect(page.getByRole("heading", { name: /Apple Hall/ })).toContainText("Tuesday at 2:00 PM");
+  await page.getByRole("button", { name: "AH 101 In use until 2:05 PM" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleDescription("Apple Hall · Right now · Tuesday at 2:00 PM");
+  await expect(dialog.getByRole("link", { name: /Oakland lecture.*In progress/ })).toBeVisible();
+  await expect(dialog).toContainText("Campus local time");
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await campus.selectOption("OAK");
+  await expect(time).toHaveValue("14:00");
+  await expect(chart.locator("[aria-current]")).toHaveAttribute("title", "2 PM to 3 PM, 0 of 1 room free");
+  await expect(page.getByRole("status")).toHaveText("0 of 1 room free");
+  await page.getByRole("button", { name: "Pick a date" }).click();
+  await time.fill("11:30");
+  await campus.selectOption("");
+  await page.getByRole("searchbox").fill("101");
+  await expect(page.getByRole("status")).toHaveText("0 of 2 rooms free");
+  await page.getByRole("button", { name: "Typical week" }).click();
+  await expect(time).toHaveValue("11:30");
+  await expect(page.getByRole("status")).toHaveText("0 of 2 rooms free");
+});
+
+test("after Boston midnight the chart and Oakland dialog still use Tuesday", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-09-16T04:30:00Z"));
+  await openRooms(page);
+  const campus = page.getByRole("combobox", { name: "Campus", exact: true });
+  const date = page.getByLabel("Date", { exact: true });
+  await expect(date).toHaveValue("2026-09-16");
+  await campus.selectOption("");
+  await page.getByRole("searchbox").fill("101");
+  await expect(page.getByRole("status")).toHaveText("1 of 2 rooms free");
+  await expect(page.getByRole("heading", { name: /Lake Hall/ })).toContainText("Wednesday at 12:30 AM");
+  await expect(page.getByRole("heading", { name: /Apple Hall/ })).toContainText("Tuesday at 9:30 PM");
+  await expect(page.getByText("11 AM to 12 PM, 1 of 2 rooms free")).toBeAttached();
+  await campus.selectOption("OAK");
+  await expect(date).toHaveValue(tuesday);
+  await expect(page.getByText(/Outside regular class hours/)).toHaveCount(0);
+  await page.getByRole("button", { name: "AH 101 In use until 9:55 PM" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("region", { name: "Tuesday" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: /Evening workshop/ })).toContainText("In progress");
 });
 
 test("incomplete inputs and missing term locations never imply an available room", async ({ page }) => {

@@ -83,7 +83,7 @@ export function RoomDetails({ room, moment, live, when, warning, close, restoreF
                 </section>
               </>
             )}
-            <p className="text-xs text-muted">New York time · Based on scheduled classes only. Rooms may be locked or reserved.</p>
+            <p className="text-xs text-muted">Campus local time · Based on scheduled classes only. Rooms may be locked or reserved.</p>
           </div>
         </Dialog.Content>
       </Dialog.Portal>
