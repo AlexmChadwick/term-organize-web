@@ -127,7 +127,9 @@ export default function WatchlistPage() {
       {alertSync ? (
         <RequestNotice
           pending={alertSync === "retrying"}
-          message={alertSync === "retrying" ? "Updating closed-browser alerts..." : "Could not update closed-browser alerts. You may still get alerts for removed sections."}
+          message={alertSync === "retrying"
+            ? "Updating closed-browser alerts..."
+            : "Could not update closed-browser alerts. The server may still have an older watchlist, seat counts or check interval."}
           label="Retry alert sync"
           retry={retryAlertSync}
         />
