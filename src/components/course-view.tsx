@@ -6,7 +6,7 @@ import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseInfoCreditsLabel } from "@/lib/degree-logic";
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
-import { courseKeyOf, creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, sameKey, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
+import { courseKeyOf, creditsLabel, instructorLabel, keyId, needsRestrictions, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, sameKey, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
 import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-course-info";
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
 import { sortedSections as sortSections, type CatalogIndex } from "@/lib/catalog-index";
@@ -47,7 +47,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   // Detail passes can finish restriction reads after the live seats arrive.
   const sections = sortSections(live?.sections.map((section) => {
     const merged = indexMatches ? index.sectionByCRN(section.crn) : undefined;
-    if (!merged || !sameKey(merged, key) || merged.restrictions == null) return section;
+    if (!merged || !sameKey(merged, key) || merged.restrictions == null || (merged.restrictionsPending && !needsRestrictions(section))) return section;
     return { ...section, restrictions: merged.restrictions, restrictionsPending: merged.restrictionsPending };
   }) ?? catalogSections);
   const emptyRefresh = status === "empty" && sections.length > 0;
