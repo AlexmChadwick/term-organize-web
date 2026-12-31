@@ -258,8 +258,7 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
     const watch = decodeWatchItem(item);
     return watch ? [storedFields(watch, stored.watch, privacy)] : [];
   });
-  const subjects = new Map(base.plans.flatMap((plan) => plan.courses.map(({ key }) => [key.subject, 1] as const)));
-  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item, subjects)).filter(Boolean).slice(0, 12);
+  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item)).filter(Boolean).slice(0, 12);
   base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan, privacy);
     return decoded ? [decoded] : [];
