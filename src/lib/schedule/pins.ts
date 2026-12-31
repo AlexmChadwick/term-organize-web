@@ -16,7 +16,7 @@ export function sectionIdentity(termCode: string, crn: string): string {
 }
 
 /** A second copy of a course number is allowed only when every copy has its own CRN. */
-export function canPlacePlanCourse(courses: readonly PlanCourse[], key: CourseKey, pinnedCRN?: string | null): boolean {
+export function canPlacePlanCourse(courses: readonly Pick<PlanCourse, "key" | "pinnedCRN">[], key: CourseKey, pinnedCRN?: string | null): boolean {
   const same = courses.filter((course) => sameKey(course.key, key));
   if (same.length === 0) return true;
   if (!pinnedCRN) return false;

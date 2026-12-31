@@ -4,11 +4,12 @@ import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type Calenda
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { rowIsVariable } from "@/lib/variable-credits";
+import { ScheduleAutofill } from "@/components/schedule-autofill";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
-import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
+import { planTermMatches } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
@@ -18,8 +19,8 @@ import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
 import { generateOffThread } from "@/lib/schedule/generate-client";
 import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
-import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
-import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
+import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
+import { placeCatalogCourse, ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { newId } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
@@ -38,19 +39,8 @@ export default function SchedulePage() {
   const [picked, setPicked] = useState(0);
   const [generating, setGenerating] = useState(false);
   const generation = useRef(0);
+  const courseHeading = useRef<HTMLHeadingElement>(null);
   const active = plan;
-
-  const suggestions = useMemo(() => {
-    if (!index) return [];
-    return scheduleSuggestions({
-      term: index.catalog.term,
-      degreePlans: user.degreePlans,
-      schedulePlans: user.plans,
-      excludingPlanID: active?.id,
-      alreadyInPlan: new Set((active?.courses ?? []).map((course) => keyId(course.key))),
-      index,
-    });
-  }, [index, user.degreePlans, user.plans, active]);
 
   const hits = useMemo(() => {
     if (!index || query.trim().length < 2) return [];
@@ -92,18 +82,19 @@ export default function SchedulePage() {
     return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
   }
 
-  function add(key: CourseKey, pinnedCRN?: string | null) {
+  function add(key: CourseKey) {
+    if (!index) return;
     const target = current();
-    const listed = index?.course(key);
-    const chosen =
-      listed && isVariableCredit(listed.minCredits, listed.maxCredits)
-        ? {
-            credits: defaultChosenCredits({ low: listed.minCredits, high: listed.maxCredits, creditHours: listed.defaultCredits }),
-            creditLow: listed.minCredits,
-            creditHigh: listed.maxCredits,
-          }
-        : undefined;
-    updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
+    updatePlan(target.id, (item) => placeCatalogCourse(item, key, index));
+    setQuery("");
+  }
+
+  function afterAutofill() {
+    generation.current++;
+    setGenerating(false);
+    setResults(null);
+    setEmptyHelp(null);
+    setMessage(null);
     setQuery("");
   }
 
@@ -264,23 +255,14 @@ export default function SchedulePage() {
                 ))}
               </ul>
             ) : null}
-            {suggestions[0] ? (
-              <button
-                className="btn soft mt-3 w-full"
-                type="button"
-                onClick={() => {
-                  const target = current();
-                  suggestions[0]!.courses.forEach((key, index) => add(key, suggestions[0]!.crns?.[index]));
-                  updatePlan(target.id, (item) => item);
-                }}
-              >
-                Autofill {suggestions[0].title}
-              </button>
-            ) : null}
           </section>
 
+          {index.catalog.term.code === termCode ? (
+            <ScheduleAutofill key={termCode} index={index} onEdit={afterAutofill} courseHeading={courseHeading} />
+          ) : null}
+
           <section className="card p-4">
-            <h2 className="font-semibold">Courses</h2>
+            <h2 ref={courseHeading} tabIndex={-1} className="scroll-mt-24 font-semibold">Courses</h2>
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
               {(active?.courses ?? []).map((course, courseIndex) => {

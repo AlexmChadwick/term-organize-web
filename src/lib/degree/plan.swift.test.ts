@@ -276,7 +276,7 @@ describe("DegreePlanTests", () => {
       term: spring,
       degreePlans: [plan],
       schedulePlans: [],
-      alreadyInPlan: new Set(["CS 3650"]),
+      targetCourses: [{ key: { subject: "CS", number: "3650" } }],
       index: null,
     });
     expect(partial[0]?.courses).toHaveLength(2);

@@ -97,6 +97,8 @@ export interface AppPreferences {
   notificationsEnabled: boolean;
   /** Search level band. Omitted means all courses. */
   searchLevel?: LevelBand;
+  /** Most recent schedule and semester pairs dismissed in the builder. */
+  dismissedAutofill?: string;
 }
 
 export interface UserData {
