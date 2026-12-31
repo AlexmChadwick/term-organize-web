@@ -112,6 +112,40 @@ it("discards a queued membership edit superseded in another tab", async () => {
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("checks locally and skips watch sync without an enrollment when the worker is blocked", async () => {
+  storage.set(STORAGE_KEY, JSON.stringify({ watchRevision: 1, watchlist: [watch] }));
+  vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => undefined } });
+  expect(await readPushState()).toEqual({ status: "local" });
+  expect(await syncClosedAlerts(1)).toBe("inactive");
+});
+
+it.each([true, false])("defers if the worker disappears after enrollment was attempted (saved: %s)", async saved => {
+  vi.stubGlobal("Notification", { permission: "granted" });
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ configured: true, publicKey: "test" }))
+    .mockResolvedValueOnce(Response.json({ missing: true }, { status: 404 }))
+    .mockResolvedValueOnce(saved ? Response.json({ ok: true, watchlist: [] }) : new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ ok: true })));
+  expect(await enableClosedAlerts()).toBe(saved ? null : "Could not save the push subscription.");
+  getSubscription.mockRejectedValueOnce(new Error("Blocked"));
+  expect(await readPushState()).toEqual({ status: "unavailable" });
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: true, serverRemoved: true });
+  getSubscription.mockRejectedValueOnce(new Error("Blocked"));
+  expect(await readPushState()).toEqual({ status: "local" });
+});
+
+it("reconciles while browser removal is unconfirmed and compares locally once it is gone", async () => {
+  const snapshot = { revision: 1, watchlist: [], accepted: [] };
+  storage.set("term-organize.pending-unsubscribe", endpoint);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(snapshot)));
+  expect(await readPushState()).toEqual({ status: "shared", snapshot });
+  getSubscription.mockRejectedValueOnce(new Error("Blocked"));
+  expect(await readPushState()).toEqual({ status: "unavailable" });
+  getSubscription.mockResolvedValueOnce(null);
+  expect(await readPushState()).toEqual({ status: "local" });
+  expect(pendingRemoval()).toBe(endpoint);
+});
+
 it.each([
   { browser: "reject", status: 503, browserRemoved: false, serverRemoved: false },
   { browser: "false", status: 200, browserRemoved: false, serverRemoved: true },

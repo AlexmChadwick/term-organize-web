@@ -17,12 +17,13 @@ for (const worker of ["unregistered", "rejects display"]) {
       localStorage.setItem("term-organize.user.v1", JSON.stringify({
         preferences: {
           selectedTermCode: watch.termCode, autoRefreshSeats: false,
-          notificationsEnabled: true, backgroundRefreshEnabled: false,
+          notificationsEnabled: true,
         },
         watchlist: [watch, { ...watch, termCode: "202710" }],
       }));
       const registration = {
         active: {},
+        pushManager: { getSubscription: async () => null },
         showNotification: async () => {
           sessionStorage.setItem("display", "worker");
           throw new Error("Display failed");
@@ -33,6 +34,7 @@ for (const worker of ["unregistered", "rejects display"]) {
         register: async () => { throw new Error("Registration failed"); },
         getRegistration: async () => worker === "unregistered" ? undefined : registration,
       } });
+      Object.defineProperty(window, "PushManager", { value: {} });
       window.Notification = class {
         static permission = "granted";
         onclick?: () => void;
@@ -60,6 +62,8 @@ for (const worker of ["unregistered", "rejects display"]) {
     await expect(status).toBeEmpty();
     const check = page.getByRole("button", { name: "Check now" });
     await check.click();
+    await expect.poll(() => checks).toBe(1);
+    await expect(page.getByText("1 of 20 open")).toBeVisible();
     await expect(status).toHaveText("1 seat alert. Could not check 202710. Try again later.");
     await expect.poll(() => page.evaluate(() => sessionStorage.getItem("display")))
       .toBe(worker === "unregistered" ? "fallback" : "worker");
@@ -67,6 +71,11 @@ for (const worker of ["unregistered", "rejects display"]) {
     await expect(status).toHaveText("Could not check 202710. Try again later.");
     expect(checks).toBe(2);
     if (worker === "unregistered") {
+      await expect(page.getByRole("button", { name: "Retry enrollment" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Remove subscription" })).toHaveCount(0);
+      await page.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect(page.getByText("1 of 20 open")).toHaveCount(0);
+      await expect(page.getByText(/Removed sections may still send alerts/)).toHaveCount(0);
       await page.evaluate(() => window.dispatchEvent(new Event("notification-click")));
       await expect(page).toHaveURL(/\/section\/202730\/12345$/);
     }
@@ -220,7 +229,17 @@ test("a second tab cannot restore a removed watch during a check or after reload
 });
 
 test("closed-browser removal stays retryable after a server failure and reload", async ({ page }) => {
-  await page.addInitScript(() => {
+  // Exercise the manual retry without racing the automatic backoff.
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 1_000);
+  await page.addInitScript(watch => {
+    if (!localStorage.getItem("term-organize.user.v1")) {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({
+        preferences: { selectedTermCode: watch.termCode, autoRefreshSeats: false },
+        watchlist: [watch],
+      }));
+    }
     const subscription = {
       endpoint: "https://push.example/retry",
       toJSON: () => ({ endpoint: "https://push.example/retry" }),
@@ -237,13 +256,16 @@ test("closed-browser removal stays retryable after a server failure and reload",
       register: async () => registration, getRegistration: async () => registration,
     } });
     Object.defineProperty(window, "PushManager", { value: {} });
-  });
+  }, watch);
+  let seatsRemaining = 1;
+  await page.route("**/api/banner/watch", route => route.fulfill({ json: { sections: [{ ...section, seatsRemaining }] } }));
   const attempts: string[] = [];
+  let available = false;
   await page.route("**/api/push/check", route => route.fulfill({ json: { revision: 1, watchlist: [], accepted: [] } }));
   await page.route("**/api/push/vapid", route => route.fulfill({ json: { configured: true } }));
   await page.route("**/api/push/unsubscribe", route => {
     attempts.push(route.request().postDataJSON().endpoint);
-    return attempts.length === 1
+    return !available
       ? route.fulfill({ status: 503, json: { error: "Unavailable" } })
       : route.fulfill({ json: { ok: true } });
   });
@@ -255,13 +277,51 @@ test("closed-browser removal stays retryable after a server failure and reload",
   await expect(retry).toBeVisible();
   await expect(toggle).toBeChecked();
   await expect(page.getByText("Closed-browser alerts are off.")).toHaveCount(0);
+  const check = page.getByRole("button", { name: "Check now" });
+  await check.click();
+  await expect(page.getByText("1 of 20 open")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("1 seat alert.");
+  seatsRemaining = 0;
+  await check.click();
+  await expect(page.getByText("Full", { exact: true })).toBeVisible();
   await page.reload();
   await expect(retry).toBeVisible();
+  seatsRemaining = 2;
+  await check.click();
+  await expect(page.getByText("2 of 20 open")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("1 seat alert.");
+  available = true;
   await retry.click();
   await expect(toggle).not.toBeChecked();
   await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
   await expect(retry).toHaveCount(0);
   expect(attempts).toEqual(["https://push.example/retry", "https://push.example/retry"]);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).preferences.backgroundRefreshEnabled)).toBe(false);
+});
+
+test("pending removal retries automatically outside the watchlist and stops on success", async ({ page }) => {
+  await page.clock.install();
+  await page.addInitScript(() => {
+    localStorage.setItem("term-organize.pending-unsubscribe", "https://push.example/retry");
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({ preferences: { watchlistIntervalMinutes: 7 } }));
+    const registration = { active: {}, pushManager: { getSubscription: async () => null } };
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => registration, getRegistration: async () => registration,
+    } });
+    Object.defineProperty(window, "PushManager", { value: {} });
+  });
+  let attempts = 0;
+  await page.route("**/api/push/unsubscribe", route => {
+    expect(route.request().postDataJSON().endpoint).toBe("https://push.example/retry");
+    attempts++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto("/settings");
+  await expect(page.getByRole("spinbutton", { name: "Minutes between seat checks" })).toHaveValue("7");
+  await page.clock.fastForward(3_000);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("term-organize.pending-unsubscribe"))).toBeNull();
+  await page.clock.fastForward(120_000);
+  expect(attempts).toBe(1);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).preferences.backgroundRefreshEnabled)).toBe(false);
 });
 

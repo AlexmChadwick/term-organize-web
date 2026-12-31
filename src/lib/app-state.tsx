@@ -24,7 +24,9 @@ import {
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
-import { nextRevision, readPushState, retryUntilConfirmed, syncClosedAlerts } from "@/lib/push-client";
+import {
+  disableClosedAlerts, nextRevision, pendingRemoval, readPushState, removalKey, retryUntilConfirmed, syncClosedAlerts,
+} from "@/lib/push-client";
 import { compareCurrentWatches, fetchWatchlist, sameWatchBaseline } from "@/lib/watch-refresh";
 import { newWatchItem, withWatchCheck } from "@/lib/watchlist";
 import { deliverOpenings, type ForegroundAlert } from "./watch-foreground";
@@ -72,6 +74,8 @@ interface AppContextValue {
   refreshWatchlist: () => Promise<boolean>;
   watchCheckStatus: string;
   checkingWatches: boolean;
+  retryRemoval: boolean;
+  removeClosedAlerts: () => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -104,6 +108,7 @@ function applyTheme(theme: ThemeChoice) {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [user, setUserState] = useState<UserData>(emptyUserData());
+  const [retryRemoval, setRetryRemoval] = useState(false);
   // Use the shared snapshot at the point of the edit. React may replay state
   // updaters, so keep storage and revision allocation outside those callbacks.
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData), source: "edit" | "check" = "edit") => {
@@ -131,8 +136,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const stored = loadUserData();
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
     setUserState(stored);
+    setRetryRemoval(!!pendingRemoval());
     const onStorage = (event: StorageEvent) => {
       if (event.key === STORAGE_KEY || event.key === null) setUserState(loadUserData());
+      if (event.key === removalKey || event.key === null) setRetryRemoval(!!pendingRemoval());
     };
     window.addEventListener("storage", onStorage);
     const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) ?? "system";
@@ -426,6 +433,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const removing = useRef<Promise<boolean> | null>(null);
+  const removeClosedAlerts = useCallback(() => {
+    if (removing.current) return removing.current;
+    removing.current = disableClosedAlerts().then(({ browserRemoved, serverRemoved }) => {
+      const confirmed = browserRemoved && serverRemoved;
+      setRetryRemoval(!confirmed);
+      if (confirmed) {
+        setUser(prev => ({ ...prev, watchSyncPending: undefined, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+      }
+      return confirmed;
+    }).finally(() => { removing.current = null; });
+    return removing.current;
+  }, [setUser]);
+
+  useEffect(() => {
+    if (retryRemoval) return retryUntilConfirmed(async () => !pendingRemoval() || removeClosedAlerts(), false);
+  }, [retryRemoval, removeClosedAlerts]);
+
   const [watchCheckStatus, setWatchCheckStatus] = useState("");
   const [checkingWatches, setCheckingWatches] = useState(false);
   const [retryCheck, setRetryCheck] = useState(false);
@@ -439,7 +464,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setRetryCheck(true);
         return false;
       };
-      const push = preferences.backgroundRefreshEnabled && start.length ? await readPushState() : null;
+      const push = start.length && (preferences.backgroundRefreshEnabled || pendingRemoval()) ? await readPushState() : null;
       if (push?.status === "unavailable") return defer();
       const snapshot = push?.status === "shared" ? push.snapshot : null;
       const { live, failedTerms } = await fetchWatchlist(start, async (term, courses) => {
@@ -591,6 +616,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     refreshWatchlist,
     watchCheckStatus,
     checkingWatches,
+    retryRemoval,
+    removeClosedAlerts,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

@@ -63,12 +63,25 @@ async function activeRegistration() {
   return registration?.active ? registration : null;
 }
 
-async function currentSubscription(): Promise<PushSubscription | null> {
-  if (!navigator.serviceWorker || !("PushManager" in window)) return null;
+// The default refresh preference is also true on browsers that never enrolled.
+// Keep evidence of a possible server subscription out of portable backups.
+const enrollmentKey = "term-organize.push-enrollment";
+
+export function hasPushEnrollment() {
+  return !!localStorage.getItem(enrollmentKey) || !!pendingRemoval();
+}
+
+async function lookupSubscription() {
+  if (!("PushManager" in window)) return null;
   const registration = await activeRegistration();
-  const lookup = registration && await bounded(registration.pushManager.getSubscription().then(subscription => ({ subscription })));
-  if (!lookup) throw new Error("Could not confirm browser subscription.");
-  return lookup.subscription;
+  if (!registration) return null;
+  return { subscription: await registration.pushManager.getSubscription() };
+}
+
+async function currentSubscription(): Promise<PushSubscription | null> {
+  const lookup = await bounded(lookupSubscription()).catch(() => null);
+  if (!lookup && hasPushEnrollment()) throw new Error("Could not confirm browser subscription.");
+  return lookup?.subscription ?? null;
 }
 
 // The site has one worker subscription. Queue before even looking it up, since
@@ -138,6 +151,10 @@ function issuedWatchlist(value: unknown): value is WatchItem[] {
 }
 
 async function requestChecks(subscription: PushSubscription, checks?: WatchItem[], receipts?: DeliveryReceipt[]): Promise<PushChecks | null> {
+  // This also covers subscriptions created before enrollment tracking, and a
+  // first save whose response never reaches the browser.
+  const readingEnrollment = !checks && !receipts;
+  if (readingEnrollment && !localStorage.getItem(enrollmentKey)) localStorage.setItem(enrollmentKey, "attempted");
   const res = await fetch("/api/push/check", {
     method: "POST",
     signal: AbortSignal.timeout(syncTimeout),
@@ -155,6 +172,7 @@ async function requestChecks(subscription: PushSubscription, checks?: WatchItem[
         !Object.entries(body.tokens).every(([id, token]) => isReceipt({ id, token, delivered: false }))))) {
     throw new Error("Invalid seat check response.");
   }
+  if (readingEnrollment) localStorage.setItem(enrollmentKey, "confirmed");
   return body;
 }
 
@@ -165,13 +183,12 @@ type PushState =
 /** A browser subscription alone cannot confirm enrollment on this server. */
 export async function readPushState(checks?: WatchItem[], receipts?: DeliveryReceipt[]): Promise<PushState> {
   const result = await bounded(queueUpdate(async (): Promise<PushState> => {
-    if (pendingRemoval()) return { status: "unavailable" };
     const subscription = await currentSubscription();
     if (!subscription) return { status: "local" };
     const snapshot = await requestChecks(subscription, checks, receipts);
     return snapshot ? { status: "shared", snapshot } : { status: "missing" };
   })).catch(() => null);
-  return result ?? { status: "unavailable" };
+  return result ?? { status: hasPushEnrollment() ? "unavailable" : "local" };
 }
 
 function sameMembership(local: WatchItem[], saved: WatchItem[]) {
@@ -224,7 +241,7 @@ export function retryUntilConfirmed(attempt: () => Promise<boolean>, immediate =
   return stop;
 }
 
-const removalKey = "term-organize.pending-unsubscribe";
+export const removalKey = "term-organize.pending-unsubscribe";
 const disabledKey = "term-organize.push-disabled-revision";
 
 export function pendingRemoval(): string | null {
@@ -251,11 +268,8 @@ export async function disableClosedAlerts(): Promise<RemovalResult> {
   const revision = nextRevision();
   localStorage.setItem(disabledKey, String(revision));
   return queueUpdate(async () => {
-    const registration = await activeRegistration();
     // A timeout or failed lookup cannot confirm that the browser is unsubscribed.
-    const lookup = registration
-      ? await bounded(registration.pushManager.getSubscription().then(subscription => ({ subscription }))).catch(() => null)
-      : null;
+    const lookup = await bounded(lookupSubscription()).catch(() => null);
     const subscription = lookup?.subscription;
     const endpoint = pendingRemoval() ?? subscription?.endpoint;
     if (!endpoint) return { browserRemoved: subscription === null, serverRemoved: false };
@@ -270,6 +284,7 @@ export async function disableClosedAlerts(): Promise<RemovalResult> {
     ]);
     if (serverRemoved && (browserRemoved || (subscription && subscription.endpoint !== endpoint))) {
       localStorage.removeItem(removalKey);
+      if (browserRemoved) localStorage.removeItem(enrollmentKey);
     }
     return { browserRemoved, serverRemoved };
   }).catch(() => ({ browserRemoved: false, serverRemoved: false }));
@@ -284,6 +299,7 @@ async function syncSubscription(subscription: PushSubscription, watchlist: Watch
   });
   if (!res.ok) return null;
   const body = await res.json();
-  return body?.ok === true && issuedWatchlist(body.watchlist) &&
-    sameMembership(watchlist, body.watchlist) ? body.watchlist : null;
+  if (body?.ok !== true || !issuedWatchlist(body.watchlist) || !sameMembership(watchlist, body.watchlist)) return null;
+  localStorage.setItem(enrollmentKey, "confirmed");
+  return body.watchlist;
 }

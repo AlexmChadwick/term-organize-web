@@ -4,32 +4,36 @@ import { courseHref, sectionHref } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
-import { disableClosedAlerts, enableClosedAlerts, pendingRemoval, pushConfigured, readPushState } from "@/lib/push-client";
+import { enableClosedAlerts, hasPushEnrollment, pendingRemoval, pushConfigured, readPushState } from "@/lib/push-client";
 import { watchlistDetail, watchlistStatus } from "@/lib/watchlist";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 export default function WatchlistPage() {
-  const { user, updateUser, unwatch, refreshWatchlist, watchCheckStatus, checkingWatches, termCode } = useApp();
+  const { user, updateUser, unwatch, refreshWatchlist, watchCheckStatus, checkingWatches, termCode, retryRemoval, removeClosedAlerts } = useApp();
   const [status, setStatus] = useState<string | null>(null);
   const [pushReady, setPushReady] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(true);
-  const [retryRemoval, setRetryRemoval] = useState(false);
   const [retryEnrollment, setRetryEnrollment] = useState(false);
   useEffect(() => {
-    let cancelled = false;
     void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
+  }, []);
+  useEffect(() => {
+    if (retryRemoval) {
+      setRetryEnrollment(false);
+      setPushBusy(false);
+      return;
+    }
+    let cancelled = false;
     void readPushState().then(result => {
       if (cancelled) return;
-      const pending = !!pendingRemoval();
       setSubscribed(result.status === "shared");
-      setRetryEnrollment(!pending && (result.status === "missing" || result.status === "unavailable"));
-      setRetryRemoval(pending);
+      setRetryEnrollment(result.status === "missing" || result.status === "unavailable");
       setPushBusy(false);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [retryRemoval]);
 
   async function changeClosedAlerts(enabled: boolean) {
     setPushBusy(true);
@@ -37,15 +41,11 @@ export default function WatchlistPage() {
       if (!enabled) {
         setRetryEnrollment(false);
         setStatus("Turning off closed-browser alerts…");
-        const { browserRemoved, serverRemoved } = await disableClosedAlerts();
-        if (!browserRemoved || !serverRemoved) {
+        if (!await removeClosedAlerts()) {
           setStatus(null);
-          setRetryRemoval(true);
           return;
         }
-        setRetryRemoval(false);
         setSubscribed(false);
-        updateUser(prev => ({ ...prev, watchSyncPending: undefined, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
         setStatus("Closed-browser alerts are off.");
         return;
       }
@@ -53,7 +53,7 @@ export default function WatchlistPage() {
       const error = await enableClosedAlerts();
       if (error) {
         setStatus(error);
-        setRetryEnrollment(!pendingRemoval());
+        setRetryEnrollment(hasPushEnrollment() && !pendingRemoval());
         return;
       }
       setRetryEnrollment(false);
@@ -112,7 +112,7 @@ export default function WatchlistPage() {
         Also alert when this browser is closed
       </label>
       <p aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{status}</p>
-      {user.watchSyncPending && user.preferences.backgroundRefreshEnabled && !retryRemoval ? (
+      {user.watchSyncPending && user.preferences.backgroundRefreshEnabled && (subscribed || retryEnrollment) && !retryRemoval ? (
         <p role="alert" className="text-sm">Watchlist changes are pending. Removed sections may still send alerts until the server confirms the update. This tab will retry automatically.</p>
       ) : null}
       {retryEnrollment ? (
