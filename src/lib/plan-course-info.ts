@@ -181,7 +181,7 @@ export function retryCourseFacts(request: CourseFactsRequest): Promise<CourseFac
   inflight.delete(signature);
   for (const key of request.keys) {
     const id = keyId(key);
-    if (memory.attributes.get(id)?.type === "failed") memory.attributes.delete(id);
+    if (request.attributes && memory.attributes.get(id)?.type === "failed") memory.attributes.delete(id);
     if (memory.courses.get(id)?.kind === "failed") {
       memory.courses.delete(id);
       memory.at.delete(id);
@@ -238,7 +238,11 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSig
       memory.at.set(course.id, stamp);
     }
     if (request.attributes && Array.isArray(body.attributes)) {
-      for (const attribute of body.attributes) if (attribute) memory.attributes.set(attribute.id, attribute);
+      for (const attribute of body.attributes) {
+        if (!attribute || !["found", "notFound", "failed"].includes(attribute.type)) continue;
+        if (attribute.type === "found" && !Array.isArray(attribute.codes)) continue;
+        memory.attributes.set(attribute.id, attribute);
+      }
     }
   }
   const groups = batches.flatMap((batch) => batch.equivalences ?? []);
@@ -246,6 +250,8 @@ async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSig
   for (const key of missing) {
     const id = keyId(key);
     loadingIds.delete(id);
+    // A cached course can still be waiting for its first usable NUpath answer.
+    if (request.attributes && !memory.attributes.has(id)) memory.attributes.set(id, { type: "failed" });
     if (answered.has(id)) continue;
     // Keep stale answers and their original timestamps only when the whole batch failed.
     const cached = memory.courses.get(id);

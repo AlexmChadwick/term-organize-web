@@ -70,7 +70,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {children}
       </main>
       <p className="footer-note">
-        Unofficial. {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
+        {UNOFFICIAL_NOTICE} Course data from Northeastern University’s public registration system
         {index ? ` · ${index.courses.length.toLocaleString()} courses in this snapshot` : ""}.{" "}
         <Link href="/legal" className="underline">
           About and license
@@ -122,7 +122,7 @@ function CatalogNotices({ showDetails }: { showDetails: boolean }) {
 
   return (
     <>
-      {message && (showDetails || catalogStatus !== "details") ? (
+      {message && (showDetails || catalogStatus !== "details" || details?.retrying) ? (
         <RequestNotice
           message={message + (failed ? snapshot : "")}
           pending={!failed}

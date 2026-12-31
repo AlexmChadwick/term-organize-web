@@ -144,3 +144,31 @@ it("retains successful batches and retries only the failed part of a long lookup
   expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body)).keys).toEqual([keys[80]]);
   expect(retried.state(keys[80]!)).toBe("notFound");
 });
+
+it("keeps a found course and retries its failed NUpath answer after a 502", async () => {
+  const key = { subject: "CS", number: "9005" };
+  const request = { keys: [key], attributes: true, suggest: true };
+  const id = "CS 9005";
+  const info = { key, title: "Example", prerequisites: { s: "CS", n: "1000" } };
+  const courses = [{ id, kind: "found", info }];
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ courses, attributes: [{ id, type: "failed" }] }))
+    .mockResolvedValueOnce(new Response(null, { status: 502 }))
+    .mockResolvedValueOnce(Response.json({ courses, attributes: [{ id, type: "found", codes: ["AD"] }] }));
+  vi.stubGlobal("fetch", fetcher);
+  expect((await loadCourseFacts(request)).attribute(key)?.type).toBe("failed");
+  const failed = await retryCourseFacts(request);
+  expect(failed.info(key)).toEqual(info);
+  expect(failed.attribute(key)?.type).toBe("failed");
+  expect((await retryCourseFacts(request)).attribute(key)?.codes).toEqual(["AD"]);
+});
+
+it("reports an omitted attribute even if the course answer is present", async () => {
+  const key = { subject: "CS", number: "9006" };
+  const request = { keys: [key], attributes: true, suggest: false };
+  const courses = [{ id: "CS 9006", kind: "found", info: { key } }];
+  vi.stubGlobal("fetch", async () => Response.json({ courses, attributes: [] }));
+  const result = await loadCourseFacts(request);
+  expect(result.state(key)).toBe("found");
+  expect(result.attribute(key)?.type).toBe("failed");
+});

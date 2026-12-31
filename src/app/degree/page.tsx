@@ -238,7 +238,7 @@ export default function DegreePage() {
   const factsFailed = lookups.some((item) => item.keys.some((key) =>
     core.state(key) === "failed" || (item.attributes && core.attribute(key)?.type === "failed")));
   const factsLoading = lookups.some((item) => item.keys.some((key) =>
-    core.state(key) === "unknown" || core.state(key) === "loading"));
+    core.state(key) === "unknown" || core.state(key) === "loading" || (item.attributes && !core.attribute(key))));
   const prompts = useMemo(() => plan ? promptsForPlan({
     plan, listed, facts: core, catalogTitles: requirements?.courseTitles,
   }) : null, [plan, listed, core, requirements]);
@@ -1086,8 +1086,7 @@ function attributesFor(plan: DegreePlan, index: CatalogIndex | null, facts: Cour
       table[id] = index.course(key)?.attributes ?? [];
       continue;
     }
-    const infoState = facts.state(key);
-    if (planIds.has(id) && (infoState === "loading" || infoState === "unknown")) loading.push(id);
+    if (planIds.has(id) && !remote) loading.push(id);
   }
   return courseAttributes(table, loading);
 }

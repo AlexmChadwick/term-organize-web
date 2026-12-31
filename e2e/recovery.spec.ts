@@ -395,6 +395,28 @@ test.describe("individual requests", () => {
     await expect(page.getByRole("button", { name: "Retry seat check" })).toHaveCount(0);
   });
 
+  test("Schedule keeps keyboard focus through a second details failure", async ({ page }) => {
+    const details = "**/api/catalog/202730/details";
+    const second = Promise.withResolvers<Route>();
+    await page.route(details, (route) => second.resolve(route), { times: 1 });
+    await page.route(details, (route) => route.fulfill({ status: 502 }), { times: 1 });
+    await page.goto("/schedule");
+    const warning = page.getByRole("alert").filter({ hasText: "descriptions and restrictions" });
+    await expect(warning).toBeVisible();
+    const retry = page.getByRole("button", { name: "Retry catalog" });
+    await retry.press("Enter");
+    const pending = await second.promise;
+    await expect(page.getByRole("status").filter({ hasText: "descriptions and restrictions" })).toBeVisible();
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeDisabled();
+    await pending.fulfill({ status: 502 });
+    await expect(warning).toBeVisible();
+    await expect(retry).toBeFocused();
+    await expect(retry).toBeEnabled();
+    await retry.press("Enter");
+    await expect(retry).toHaveCount(0);
+  });
+
   test("a seat check updates only surviving watches from dispatch after client navigation", async ({ page }) => {
     const watched = ["11111", "22222"].map((crn, i) => ({
       ...catalog.sections[0], crn, number: String(2000 + i), seatsRemaining: 0,
@@ -419,6 +441,79 @@ test.describe("individual requests", () => {
     expect(added.crn).toBe("12345");
     await response.fulfill({ json: { sections: watched.map((section) => ({ ...section, seatsRemaining: 3 })) } });
     await expect.poll(watches).toEqual([added, expect.objectContaining({ crn: "22222", lastSeatsRemaining: 3 })]);
+  });
+
+  test("a failed NUpath retry keeps the warning until codes update the audit", async ({ page }) => {
+    await page.route("**/api/catalog-site?*", (route) => {
+      const url = new URL(route.request().url()).searchParams.get("url")!;
+      const body = url.includes("azindex") ? '<a href="/undergraduate/example/">Example, BS</a>' : `
+        <h2>NUpath Requirements</h2><p>Complete the NUpath requirements.</p>
+        <h2>Major Requirements</h2>
+        <table class="sc_courselist"><tbody><tr><td class="codecol">CS 3000</td>
+          <td>Example course</td><td class="hourscol">4</td></tr></tbody></table>`;
+      return route.fulfill({ contentType: "text/plain", body });
+    });
+    const attempts: Route[] = [];
+    await page.route("**/api/banner/course-info", (route) => { attempts.push(route); });
+    await page.goto("/degree");
+    await page.getByRole("button", { name: "New plan" }).click();
+    await page.getByPlaceholder("CS 2500").fill("CS 3000");
+    await page.getByRole("button", { name: "Add completed" }).click();
+    await page.getByRole("button", { name: "Load programs" }).click();
+    await page.getByRole("button", { name: "Example, BS" }).click();
+    const id = "CS 3000";
+    const courses = [{ id, kind: "found", info: { title: "Algorithms", prerequisites: null } }];
+    await expect.poll(() => attempts.length).toBe(1);
+    await attempts[0].fulfill({ json: { courses, attributes: [{ id, type: "failed" }] } });
+    const warning = page.getByRole("alert").filter({ hasText: "degree requirements may be incomplete" });
+    const retry = page.getByRole("button", { name: "Retry plan courses" });
+    await expect(warning).toBeVisible();
+    await retry.click();
+    await expect.poll(() => attempts.length).toBe(2);
+    await attempts[1].fulfill({ status: 502 });
+    await expect(warning).toBeVisible();
+    await expect(retry).toBeEnabled();
+    await retry.click();
+    await expect.poll(() => attempts.length).toBe(3);
+    await expect(retry).toBeDisabled();
+    await attempts[2].fulfill({ json: { courses, attributes: [{ id, type: "found", codes: ["AD"] }] } });
+    await expect(page.getByRole("listitem").filter({ hasText: "NUpath requirements" })).toContainText("1 of 13 met");
+    await expect(retry).toHaveCount(0);
+  });
+
+  test("a failed second offering lookup can be retried to recompute semester swaps", async ({ page }) => {
+    const later = ["CS 2001", "CS 2002", "CS 2003", "CS 2004", "CS 2005"];
+    const requests: string[][] = [];
+    await page.route("**/api/banner/course-info", (route) => {
+      const ids = ["CS 4000", ...later];
+      return route.fulfill({ json: {
+        courses: ids.map((id) => ({ id, kind: "found", info: { prerequisites: null } })),
+        attributes: ids.map((id) => ({ id, type: "notFound" })),
+      } });
+    });
+    await page.route("**/api/banner/offerings", (route) => {
+      const { keys } = route.request().postDataJSON();
+      requests.push(keys);
+      if (requests.length === 2) return route.fulfill({ status: 502 });
+      return route.fulfill({ json: {
+        checkedTerms: ["202710", "202630"], checkedKeys: keys,
+        offered: keys.length === 1 ? { "CS 4000": ["202710"] } : { "CS 2003": ["202630"] },
+      } });
+    });
+    await page.goto("/degree");
+    await expect(page.getByText(/courses in this snapshot/)).toBeVisible();
+    await page.getByLabel("Import PDF or text").setInputFiles({
+      name: "swap.txt", mimeType: "text/plain",
+      buffer: Buffer.from(["Plan Name: Swap", "Spring 2027 (4 Hours)", "CS 4000 (4 Hours) Advanced",
+        "Fall 2027 (20 Hours)", ...later.map((code) => `${code} (4 Hours) Elective`)].join("\n")),
+    });
+    const moves = page.getByRole("region", { name: "Rearrange your degree plan" });
+    await expect.poll(() => requests).toEqual([["CS 4000"], later]);
+    await expect(moves.getByRole("alert")).toContainText("Suggestions may be incomplete");
+    await moves.getByRole("button", { name: "Retry offering history" }).click();
+    await expect(moves.locator("strong")).toHaveText(["Move CS 4000 to Fall 2027 and CS 2003 to Spring 2027"]);
+    await expect(moves.getByRole("button", { name: "Retry offering history" })).toHaveCount(0);
+    expect(requests).toEqual([["CS 4000"], later, later]);
   });
 
   test("a missing universitywide page still saves the program and displays its requirements", async ({ page }) => {

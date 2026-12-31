@@ -52,7 +52,7 @@ export async function fetchOfferingHistory(keys: readonly CourseKey[], signal?: 
     });
     if (!res.ok) return OfferingHistory.empty();
     const history = OfferingHistory.fromJSON(await res.json());
-    if (history.checkedTerms.length) historyCache.set(cacheKey, { at: Date.now(), history });
+    if (keys.every((key) => history.isChecked(key))) historyCache.set(cacheKey, { at: Date.now(), history });
     return history;
   } catch {
     return OfferingHistory.empty();
@@ -112,7 +112,7 @@ export async function loadSemesterMoves(options: {
     Promise.resolve(options.equivalences ?? CourseEquivalences.none()),
     historyPromise,
   ]);
-  let history = historyStart;
+  let historyKnown = candidates.every((key) => historyStart.isChecked(key));
   const later = plan.terms.slice(originIndex + 1).flatMap((term) => term.courses.flatMap((course) => (course.key ? [course.key] : [])));
   const ask = (known: OfferingHistory) =>
     reorderSuggestions({
@@ -123,13 +123,16 @@ export async function loadSemesterMoves(options: {
       prerequisites,
       equivalences,
     });
-  let found = ask(history);
+  let found = ask(historyStart);
   if (found.some((suggestion) => suggestion.moves.length === 1)) found = found.filter((suggestion) => suggestion.moves.length === 1);
   else if (later.length) {
-    history = history.merging(await fetchOfferingHistory(later, options.signal));
-    found = ask(history);
+    const laterHistory = await fetchOfferingHistory(later, options.signal);
+    historyKnown = historyKnown && later.every((key) => laterHistory.isChecked(key));
+    if (laterHistory.checkedTerms.length) {
+      found = ask(historyStart.checkedTerms.length ? historyStart.merging(laterHistory) : laterHistory);
+    }
   }
-  return { options: found.map((suggestion) => optionFrom(suggestion, origin.id)), historyKnown: history.checkedTerms.length > 0 };
+  return { options: found.map((suggestion) => optionFrom(suggestion, origin.id)), historyKnown };
 }
 
 export function applyMoveToPlan(suggestion: ReorderSuggestion, plan: DegreePlan): DegreePlan {

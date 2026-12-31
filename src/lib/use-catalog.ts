@@ -44,7 +44,7 @@ export function useCatalog(ready: boolean, termCode: string) {
   const [snapshot, setIndex] = useState<CatalogIndex | null>(null);
   const index = snapshot?.catalog.term.code === termCode ? snapshot : null;
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>("loading");
-  const [details, setDetails] = useState<{ remaining?: number } | null>(null);
+  const [details, setDetails] = useState<{ retrying: boolean; remaining?: number } | null>(null);
   const [catalogError, setCatalogError] = useState("");
   const [terms, setTerms] = useState(bundledTermOptions);
   const [termsStatus, setTermsStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -74,7 +74,7 @@ export function useCatalog(ready: boolean, termCode: string) {
     return () => controller.abort();
   }, [ready, termAttempt]);
 
-  const load = useCallback(async (existing: CatalogIndex | null, forceBuild: boolean) => {
+  const load = useCallback(async (existing: CatalogIndex | null, forceBuild: boolean, retrying = false) => {
     current.current?.abort();
     const controller = new AbortController();
     current.current = controller;
@@ -130,7 +130,7 @@ export function useCatalog(ready: boolean, termCode: string) {
       }
       rebuild.current = false;
       if (shown && missingDetails(shown)) {
-        setDetails({});
+        setDetails({ retrying });
         setCatalogStatus("details");
         failure = "Banner couldn't finish loading course descriptions and restrictions.";
         let previous = Infinity;
@@ -147,7 +147,7 @@ export function useCatalog(ready: boolean, termCode: string) {
           if (body.remaining === 0) break;
           if (!(body.remaining < previous) || batch === 399) throw new Error("Details stalled");
           previous = body.remaining;
-          setDetails({ remaining: body.remaining });
+          setDetails({ retrying, remaining: body.remaining });
         }
       }
       setDetails(null);
@@ -180,7 +180,7 @@ export function useCatalog(ready: boolean, termCode: string) {
   }, []);
 
   function retryCatalog() {
-    void load(index, rebuild.current);
+    void load(index, rebuild.current, true);
   }
 
   return {
