@@ -36,6 +36,17 @@ describe("web backups", () => {
     expect(plan.terms[0].courses[0].title).toBe("Workshop test@example.invalid notes");
   });
 
+  it("drops rejected instructor names instead of keeping blank entries", () => {
+    const data = populatedBackup();
+    data.plans[0].preferences = emptyPreferences();
+    data.plans[0].preferences.preferredInstructors = ["Smith, Alex", "jane.doe@northeastern.edu", ""];
+    data.plans[0].preferences.avoidedInstructors = ["NUID 1234"];
+    const saved = saveUserData(data);
+    expect(saved.plans[0].preferences?.preferredInstructors).toEqual(["Smith, Alex"]);
+    expect(saved.plans[0].preferences?.avoidedInstructors).toEqual([]);
+    expect(serializeUserData(data)).not.toMatch(/northeastern\.edu|NUID 1234/);
+  });
+
   it("retains catalog searches without a schedule and drops unknown subjects on save and reload", () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
