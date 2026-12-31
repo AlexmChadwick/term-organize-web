@@ -120,7 +120,7 @@ test("import keeps 41 watches locally and warns which section misses push covera
   await page.getByRole("button", { name: "Keep current watchlist" }).click();
   await expect(page.getByRole("status")).toContainText(/first 40 sections on your watchlist.*CRN 10040/);
   await page.goto("/watchlist");
-  await expect(page.getByRole("status")).toContainText("first 40 of your 41");
+  await expect(page.getByRole("status", { name: "Closed-browser alert coverage" })).toContainText("first 40 of your 41");
   await expect(page.getByRole("listitem").filter({ hasText: "Outside the closed-browser alert limit" })).toHaveCount(1);
   await expect(page.getByRole("listitem").filter({ hasText: "CRN 10040" })).toContainText("Outside the closed-browser alert limit");
 });
@@ -438,10 +438,11 @@ test("a completed check respects a notification opt-out during the request", asy
   });
   await page.getByRole("button", { name: "Check now" }).click();
   await started.promise;
-  await expect(page.getByRole("status")).toHaveText("Checking Banner…");
+  const status = page.getByRole("status", { name: "Seat check" });
+  await expect(status).toHaveText("Checking Banner…");
   await page.getByLabel("Browser notifications").uncheck();
   pending.resolve();
-  await expect(page.getByRole("status")).toHaveText("1 seat alert.");
+  await expect(status).toHaveText("1 seat alert.");
   expect(await page.evaluate(() => sessionStorage.getItem("seatAlert"))).toBeNull();
   expect((await stored(page)).preferences.notificationsEnabled).toBe(false);
 });

@@ -89,7 +89,7 @@ export default function WatchlistPage() {
           Check now
         </Button>
       </header>
-      <p role="status" className="text-sm text-muted empty:sr-only">{status}</p>
+      <p role="status" aria-label="Seat check" className="text-sm text-muted empty:sr-only">{status}</p>
       <label className="label flex-row items-center gap-2">
         <input
           type="checkbox"
@@ -124,7 +124,7 @@ export default function WatchlistPage() {
         </div>
       ) : null}
       {user.watchlist.length > PUSH_WATCH_LIMIT ? (
-        <p className="text-sm text-warn" role="status">
+        <p className="text-sm text-warn" role="status" aria-label="Closed-browser alert coverage">
           Closed-browser alerts cover only the first {PUSH_WATCH_LIMIT} of your {user.watchlist.length} watched sections across all terms.
         </p>
       ) : null}
