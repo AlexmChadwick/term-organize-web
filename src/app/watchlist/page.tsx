@@ -7,16 +7,21 @@ import { keyId } from "@/lib/models";
 import { disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export default function WatchlistPage() {
-  const { user, updateUser, unwatch, refreshWatchlist, termCode } = useApp();
+  const { user, currentUser, updateUser, unwatch, refreshWatchlist, termCode } = useApp();
   const [status, setStatus] = useState<string | null>(null);
   const [pushReady, setPushReady] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
   const [pushStatus, setPushStatus] = useState("");
   const [removalError, setRemovalError] = useState("");
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
     if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
@@ -31,7 +36,13 @@ export default function WatchlistPage() {
     setRemovalError("");
     if (enabled) {
       setPushStatus("Asking this browser for push…");
-      const error = await enableClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes)
+      const { watchlistIntervalMinutes, backgroundRefreshEnabled } = user.preferences;
+      const error = await enableClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
+        const current = currentUser();
+        return mounted.current && current.watchlist === user.watchlist &&
+          current.preferences.backgroundRefreshEnabled === backgroundRefreshEnabled &&
+          current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes;
+      })
         .catch(() => "Could not enable closed-browser alerts. Try again.");
       if (error) setPushStatus(error);
       else {

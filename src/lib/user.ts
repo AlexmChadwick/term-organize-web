@@ -15,7 +15,7 @@ import type { SchedulePreferences } from "./preferences";
 import { decodeWatchItem } from "./watch-data";
 import type { DegreePlan } from "./requirements";
 import { studentIdentities, type PlannerPrivacy } from "./privacy";
-import { catalogQuery } from "./search";
+import { storedQuery } from "./search";
 import { stored, storedFields } from "./user-fields";
 
 export interface SavedCourse {
@@ -163,7 +163,7 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
   return `${item.termCode}|${keyId(item.key)}`;
 }
 
-const STORAGE_KEY = "term-organize.user.v1";
+export const STORAGE_KEY = "term-organize.user.v1";
 
 /** Reading is side-effect free so the app can show omissions before saving the filtered copy. */
 export function loadUserData(removed?: Set<string>): UserData {
@@ -210,7 +210,7 @@ export function decodeDegreePlan(raw: unknown, privacy: PlannerPrivacy = {}): De
   if (!Array.isArray(plan.substitutions)) plan.substitutions = [];
   if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
   const rows = (courses: DegreePlan["completed"]) => courses.map((course) =>
-    migrateDegreeCourse({ ...course, id: course.id || newId(), title: course.title ?? "", label: course.label || "Course" }),
+    migrateDegreeCourse({ ...course, key: course.key ?? null, id: course.id || newId(), title: course.title ?? "", label: course.label || "Course" }),
   );
   plan.completed = rows(plan.completed);
   plan.terms = plan.terms.filter((term) => term.season && Array.isArray(term.courses))
@@ -258,7 +258,7 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
     const watch = decodeWatchItem(item);
     return watch ? [storedFields(watch, stored.watch, privacy)] : [];
   });
-  base.searchHistory = arrayOf(o.searchHistory).map((item) => catalogQuery(item)).filter(Boolean).slice(0, 12);
+  base.searchHistory = arrayOf(o.searchHistory).map(storedQuery).filter(Boolean).slice(0, 12);
   base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan, privacy);
     return decoded ? [decoded] : [];

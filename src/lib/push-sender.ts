@@ -49,15 +49,20 @@ export async function sendDuePushes(now = Date.now()): Promise<number> {
   return sent;
 }
 
+async function stillSubscribed(endpoint: string, revision: string) {
+  return (await loadPushSubscriptions()).some((item) => item.endpoint === endpoint && item.revision === revision);
+}
+
 async function pushOne(record: StoredSubscription, now: number): Promise<number> {
   const live: Record<string, Record<string, CourseSection[]>> = {};
   try {
     for (const { term, courses } of watchBatches(record.watchlist)) {
+      if (!await stillSubscribed(record.endpoint, record.revision)) return 0;
       const sections = await refreshWatched(term, courses);
       const byCourse = live[term] ??= {};
       for (const section of sections) {
         const id = keyId(courseKeyOf(section));
-        byCourse[id] = [...(byCourse[id] ?? []), section];
+        (byCourse[id] ??= []).push(section);
       }
     }
   } catch {
@@ -69,6 +74,7 @@ async function pushOne(record: StoredSubscription, now: number): Promise<number>
   if (!revision) return 0;
   let sent = 0;
   for (const alert of outcome.alerts) {
+    if (!await stillSubscribed(record.endpoint, revision)) break;
     const payload = pushPayload(alert);
     try {
       await webpush.sendNotification(

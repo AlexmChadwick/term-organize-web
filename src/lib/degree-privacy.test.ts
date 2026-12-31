@@ -55,3 +55,19 @@ describe("degree plan privacy", () => {
     }
   });
 });
+
+it("does not request offering history for free-form or ID-like rows", async () => {
+  const { fetchOfferingHistory } = await import("./semester-moves");
+  const fetcher = vi.fn(async () => Response.json({}));
+  vi.stubGlobal("fetch", fetcher);
+  await fetchOfferingHistory([{ subject: "STUDENT", number: "123456789" }]);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("retains a non-course label and credits without looking it up", () => {
+  const lookup = vi.fn(() => null);
+  expect(planCourseFromDraft("Independent Project", lookup)).toMatchObject({
+    key: null, label: "Independent Project", title: "Independent Project", credits: 4,
+  });
+  expect(lookup).not.toHaveBeenCalled();
+});

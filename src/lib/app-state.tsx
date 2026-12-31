@@ -19,14 +19,15 @@ import {
   newId,
   nextColorIndex,
   saveUserData,
+  STORAGE_KEY,
   type SchedulePlan,
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
 import { decodeDismissed, DISMISSED_EQUIVALENCE_KEY } from "./degree/suggestions";
 import { catalogQuery } from "./search";
-import { syncClosedAlerts } from "@/lib/push-client";
 import { watchBatches } from "@/lib/watch-data";
+import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
@@ -48,8 +49,9 @@ declare global {
 interface AppContextValue {
   ready: boolean;
   user: UserData;
+  currentUser: () => UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
-  replaceUser: (data: UserData, removed?: Set<string>) => void;
+  replaceUser: (data: UserData, removed?: Set<string>) => boolean;
   removedFields: string;
   dismissRemoval: () => void;
   unsavedFields: string;
@@ -112,9 +114,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Keep only the current free-text search across in-app navigation, outside UserData.
   const freeTextSearch = useRef(typeof window === "undefined" ? "" : window.__termOrganizeQuery ?? "");
   const [ready, setReady] = useState(false);
-  const [user, setUser] = useState<UserData>(emptyUserData);
   const [removedFields, setRemovedFields] = useState("");
   const [unsavedFields, setUnsavedFields] = useState("");
+  const readyRef = useRef(false);
+  const [user, setUserState] = useState<UserData>(emptyUserData);
+  // Keep a synchronous source of truth for continuations that resume before React renders.
+  const userRef = useRef(user);
+  const currentUser = useCallback(() => userRef.current, []);
+  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
+    const next = typeof updater === "function" ? updater(userRef.current) : updater;
+    if (next === userRef.current) return;
+    if (readyRef.current) setUnsavedFields(saveUserData(next).join(", "));
+    userRef.current = next;
+    setUserState(next);
+  }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
@@ -152,13 +165,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
-  }, [informationOnly, ready]);
+  }, [informationOnly, ready, setUser]);
 
   useEffect(() => {
     if (!ready) return;
-    // The notice for a loaded session or backup is in the DOM before this first write.
-    setUnsavedFields(saveUserData(user).join(", "));
-  }, [user, ready]);
+    function onStorage(event: StorageEvent) {
+      if (event.key !== null && event.key !== STORAGE_KEY) return;
+      userRef.current = loadUserData();
+      setUserState(userRef.current);
+    }
+    window.addEventListener("storage", onStorage);
+    // Show omissions before the first write of a migrated browser session.
+    readyRef.current = true;
+    setUnsavedFields(saveUserData(userRef.current).join(", "));
+    return () => {
+      readyRef.current = false;
+      window.removeEventListener("storage", onStorage);
+    };
+  }, [ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -297,15 +321,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateUser = useCallback((fn: (user: UserData) => UserData) => {
     setUser((prev) => fn(prev));
-  }, []);
+  }, [setUser]);
 
-  const watchRevision = useRef(0);
   const replaceUser = useCallback((data: UserData, removed = new Set<string>()) => {
-    watchRevision.current++;
+    if (!readyRef.current) return false;
+    // setUser writes synchronously before publishing to React or the seat checker.
+    try {
+      setUser(data);
+    } catch {
+      return false;
+    }
     freeTextSearch.current = "";
-    setUser(data);
     setRemovedFields([...removed].join(", "));
-  }, []);
+    return true;
+  }, [setUser]);
 
   const setTheme = useCallback((next: ThemeChoice) => {
     setThemeState(next);
@@ -315,7 +344,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setTermCode = useCallback((code: string) => {
     setUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
-  }, []);
+  }, [setUser]);
 
   const rebuildTerm = useCallback(async () => {
     setDetailsTerm(null);
@@ -359,14 +388,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return { ...prev, plans: keepOnePrimaryPlan([...prev.plans, fresh], termCode, fresh.id) };
     });
     return created ?? makePlan(termCode);
-  }, [termCode]);
+  }, [termCode, setUser]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
     setUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
-  }, []);
+  }, [setUser]);
 
   const addCourseToPlan = useCallback(
     (key: CourseKey, planId?: string) => {
@@ -386,7 +415,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ...prev, plans: plans.map((item) => (item.id === target!.id ? next : item)) };
       });
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const toggleSaved = useCallback(
@@ -400,7 +429,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       });
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const isSaved = useCallback(
@@ -415,39 +444,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ...prev, recents: [{ termCode, key, viewedAt: Date.now() }, ...rest].slice(0, 24) };
       });
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const rememberSearch = useCallback((query: string) => {
-    const text = catalogQuery(query);
+    const text = catalogQuery(query, index, "history");
     if (text.length < 2) return;
     setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
-  }, []);
+  }, [index, setUser]);
 
   const watchSection = useCallback((section: CourseSection) => {
-    watchRevision.current++;
     const item = newWatchItem(section, termCode, Date.now());
     setUser((prev) => {
       const rest = prev.watchlist.filter((watched) => !(watched.termCode === termCode && watched.crn === section.crn));
       return { ...prev, watchlist: [item, ...rest] };
     });
-  }, [termCode]);
+  }, [termCode, setUser]);
 
   const unwatch = useCallback(
     (crn: string) => {
-      watchRevision.current++;
       setUser((prev) => ({ ...prev, watchlist: prev.watchlist.filter((item) => !(item.termCode === termCode && item.crn === crn)) }));
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const isWatched = useCallback(
     (crn: string) => user.watchlist.some((item) => item.termCode === termCode && item.crn === crn),
     [user.watchlist, termCode],
   );
-
-  const userRef = useRef(user);
-  userRef.current = user;
 
   const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
     setIndex((prev) => {
@@ -468,11 +492,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const refreshWatchlist = useCallback(async () => {
+  const refreshWatchlist = useCallback(async (automatic = false) => {
     const watches = userRef.current.watchlist;
     if (!watches.length) return null;
-    const revision = watchRevision.current;
-    const stale = () => revision !== watchRevision.current;
+    // A watchlist is immutable. Its identity changes on every edit, import or successful check.
+    const stale = () => !readyRef.current || userRef.current.watchlist !== watches ||
+      (automatic && !userRef.current.preferences.autoRefreshSeats);
     const cancelled = "Watchlist changed. Check again for current seats.";
     const live: Record<string, Record<string, CourseSection[]>> = {};
     let failed = false;
@@ -494,16 +519,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         failed = true;
       }
     }
-    if (stale() || userRef.current.watchlist !== watches) return cancelled;
+    if (stale()) return cancelled;
     const outcome = compareWatchlist(watches, live);
-    // Supersede overlapping checks on this same snapshot as soon as one finishes.
-    const committed = ++watchRevision.current;
-    const changed = () => watchRevision.current !== committed;
-    setUser((prev) => prev.watchlist === watches ? { ...prev, watchlist: outcome.items } : prev);
+    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
+    const changed = () => !readyRef.current || userRef.current.watchlist !== outcome.items;
     if (outcome.alerts.length && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {
-        if (changed() || !userRef.current.preferences.notificationsEnabled) break;
+        if (changed() || !userRef.current.preferences.notificationsEnabled || Notification.permission !== "granted") break;
         if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
         else new Notification(alert.title, { body: alert.body });
       }
@@ -513,25 +536,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const alerts = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "";
     const incomplete = failed || outcome.missingIDs.length ? "Some sections could not be checked. Try again." : "";
     return [alerts, incomplete].filter(Boolean).join(" ") || null;
-  }, []);
+  }, [setUser]);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
     const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
     const id = window.setInterval(() => {
-      void refreshWatchlist();
+      void refreshWatchlist(true);
     }, minutes * 60_000);
     return () => window.clearInterval(id);
   }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
     if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+    const watchlistIntervalMinutes = user.preferences.watchlistIntervalMinutes;
+    void syncClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
+      const current = currentUser();
+      return readyRef.current && current.preferences.backgroundRefreshEnabled &&
+        current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes && current.watchlist === user.watchlist;
+    });
+  }, [currentUser, ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
 
   const value: AppContextValue = {
     ready,
     user,
+    currentUser,
     updateUser,
     replaceUser,
     removedFields,

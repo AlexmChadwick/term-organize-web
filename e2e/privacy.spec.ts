@@ -135,6 +135,15 @@ test("schedule exports use catalog data and keep private plan labels out of file
   expect(calendar).toContain("BEGIN:VEVENT\r\n");
   expect(calendar).toContain("SUMMARY:CS 3000");
   expect(calendar).not.toMatch(sensitive);
+  for (const name of [
+    "Plan (/home/PathFixture/audit.pdf)", "C:\\Users\\PathFixture\\plan.txt", "Draft: file:///Users/PathFixture/plan.txt",
+  ]) {
+    await page.getByLabel("Plan name").fill(name);
+    const unfolded = (await downloadText(page, "Export .ics")).replace(/\r\n[ \t]/g, "");
+    expect(unfolded).toContain("X-WR-CALNAME:Spring 2027\r\n");
+    expect(unfolded).not.toMatch(/PathFixture|audit\.pdf|plan\.txt|file:/i);
+  }
+  await page.getByLabel("Plan name").fill("privacyfixture@example.invalid");
   const drawn = await page.evaluateHandle(() => {
     const labels: string[] = [];
     const original = CanvasRenderingContext2D.prototype.fillText;
@@ -200,7 +209,7 @@ test("a name found only on a legacy watch is removed before the first save and J
 test("the first legacy write and JSON import keep both fall plans and report private text", async ({ page }) => {
   const terms = ["Algorithms", "Linear Algebra"].map((title, i) => ({
     id: `fall-${i}`, season: "fall", year: 2026 + i,
-    courses: [{ id: `row-${i}`, label: `Course ${i}`, title, credits: 4 }],
+    courses: [{ id: `row-${i}`, key: null, label: `Course ${i}`, title, credits: 4 }],
   }));
   await page.addInitScript(({ key, terms }) => {
     localStorage.setItem(key, JSON.stringify({
@@ -307,4 +316,56 @@ test("opening Settings removes legacy identity fields before the first export", 
     expect(JSON.parse(data).degreePlans[0].name).toBe("Year two");
     expect(JSON.parse(data).searchHistory).toEqual(["CS 3000"]);
   }
+});
+
+test("pausing inside an email keeps the username out of search links and history", async ({ page }) => {
+  const observed = observe(page);
+  const navigations: string[] = [];
+  page.on("framenavigated", (frame) => navigations.push(frame.url()));
+  await page.goto("/search");
+  const input = page.getByPlaceholder("fundies, orgo, CS 3000, 12345");
+  await expect(page.getByRole("button", { name: "Filters" })).toBeEnabled();
+  await input.fill("alex1234");
+  // Pause beyond the 250 ms URL and history debounce before typing the domain.
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/\/search$/, { timeout: 1500 });
+  await input.pressSequentially("@example.invalid");
+  await expect(input).toHaveValue("alex1234@example.invalid");
+  await input.fill("CS3000");
+  await expect(page).toHaveURL(/\/search\?q=CS3000$/);
+  const history = async () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).searchHistory, storageKey);
+  expect(await history()).toEqual(["CS 3000"]);
+  await page.goto("/");
+  await page.getByLabel("Search courses").fill("alex1234");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(input).toHaveValue("alex1234");
+  await expect(page).toHaveURL(/\/search$/);
+  expect([...navigations, ...observed].join("\n")).not.toMatch(/alex1234/i);
+  expect(await page.evaluate(() => JSON.stringify([window.history.state, localStorage, sessionStorage]))).not.toMatch(/alex1234/i);
+  await page.reload();
+  await expect(input).toHaveValue("");
+  await expect.poll(history).toEqual(["CS 3000"]);
+});
+
+test("a course stays in memory until the active catalog confirms the exact key", async ({ page }) => {
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/catalog/202730", async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  await page.goto("/");
+  await page.waitForFunction((key) => localStorage.getItem(key) != null, storageKey);
+  await page.getByLabel("Search courses").fill("CS3000");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  const input = page.getByPlaceholder("fundies, orgo, CS 3000, 12345");
+  await expect(input).toHaveValue("CS3000");
+  try {
+    await page.waitForTimeout(500);
+    expect(new URL(page.url()).search).toBe("");
+    expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key)!).searchHistory, storageKey)).toEqual([]);
+  } finally {
+    release.resolve();
+  }
+  await expect(page).toHaveURL(/\/search\?q=CS3000$/);
+  await expect(page.getByRole("grid", { name: "Search results" })).toContainText("CS 3000");
 });

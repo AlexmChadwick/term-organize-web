@@ -1,7 +1,7 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { disableClosedAlerts, syncClosedAlerts } from "./push-client";
+import { disableClosedAlerts, enableClosedAlerts, syncClosedAlerts } from "./push-client";
 
 const unsubscribe = vi.fn(async () => true);
 const subscription = { endpoint: "https://example.invalid/push", toJSON: () => ({}), unsubscribe };
@@ -58,4 +58,40 @@ it("waits for an outstanding upload and discards queued syncs before removal", a
   await Promise.all([first, queued]);
   expect(await removal).toBeNull();
   expect(fetcher.mock.calls.map(([path]) => path)).toEqual(["/api/push/subscribe", "/api/push/unsubscribe"]);
+});
+
+it("does not send an outdated list when consent changes during subscription lookup", async () => {
+  const started = Promise.withResolvers<void>();
+  const lookup = Promise.withResolvers<typeof subscription>();
+  getSubscription.mockImplementationOnce(() => {
+    started.resolve();
+    return lookup.promise;
+  });
+  fetcher.mockResolvedValueOnce(Response.json({ ok: true }));
+  let consent = true;
+  const sync = syncClosedAlerts([], 15, () => consent);
+  await started.promise;
+  consent = false;
+  lookup.resolve(subscription);
+  await sync;
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("cancels enrollment when the requested watches change during permission setup", async () => {
+  vi.stubGlobal("Notification", { permission: "granted" });
+  const started = Promise.withResolvers<void>();
+  const lookup = Promise.withResolvers<typeof subscription>();
+  getSubscription.mockImplementationOnce(() => {
+    started.resolve();
+    return lookup.promise;
+  });
+  fetcher.mockResolvedValueOnce(Response.json({ configured: true, publicKey: "abc" }))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  let current = true;
+  const enable = enableClosedAlerts([], 15, () => current);
+  await started.promise;
+  current = false;
+  lookup.resolve(subscription);
+  expect(await enable).toMatch(/changed/);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

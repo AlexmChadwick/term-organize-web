@@ -80,6 +80,6 @@ Open http://127.0.0.1:3000. Set HOSTNAME and PORT for your host. Use HTTPS for r
 
 The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. Allow one long-running process to write to a private, persistent \`data/built/\` directory for catalogs, cached course lookup results and optional subscriptions. Keep that directory out of the web root.
 
-Closed-browser seat alerts require \`VAPID_PUBLIC_KEY\` and \`VAPID_PRIVATE_KEY\` at runtime. Set \`VAPID_SUBJECT\` to a contact URI for the host. An active subscription covers up to 40 watched sections across all terms.
+Closed-browser seat alerts require \`VAPID_PUBLIC_KEY\` and \`VAPID_PRIVATE_KEY\` at runtime. Set \`VAPID_SUBJECT\` to a contact URI for the host. Open the planner after each server restart to start the sender. Each browser must subscribe and can cover up to 40 watched sections across all terms.
 `;
 }

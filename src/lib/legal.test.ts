@@ -13,6 +13,7 @@ it("lists each locked Web dependency and packages its license", async () => {
   const notice = await readFile("NOTICE.md", "utf8");
   const inventory = notice.split("## Upstream Apple app notice")[0];
   const licenses = await webLicenses(".next/standalone");
+  expect(SOURCE_URL).toBe("https://github.com/AlexmChadwick/term-organize-web");
   expect(inventory).toContain(SOURCE_URL);
   expect(SOURCE_OFFER).toContain(SOURCE_URL);
   expect(inventory.match(/^\| `/gm)).toHaveLength(Object.keys(dependencies).length);
@@ -23,6 +24,9 @@ it("lists each locked Web dependency and packages its license", async () => {
   }
   for (const file of ["notices/Geist-OFL.txt", "public/standard_fonts/LICENSE_FOXIT", "public/standard_fonts/LICENSE_LIBERATION"]) {
     expect(licenses).toContain((await readFile(file, "utf8")).trimEnd());
+  }
+  for (const file of ["next/license.md", "react/LICENSE", "react-dom/LICENSE"]) {
+    expect(licenses).toContain((await readFile(path.join("node_modules", file), "utf8")).trimEnd());
   }
   for (const notice of [
     "2026 Lucide Icons and Contributors", "2013-present Cole Bemis", "2019 Andrew Dillon",
@@ -79,4 +83,20 @@ describe("privacy notice", () => {
     expect(UNOFFICIAL_NOTICE).toContain("unofficial");
     expect(UNOFFICIAL_NOTICE).toContain("Northeastern University or Sandbox");
   });
+});
+
+it("strips the build directory from generated manifests and PDF chunks", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "web-package-"));
+  try {
+    const { stripBuildPaths } = await import("../../scripts/standalone-paths.mjs");
+    const chunk = path.join(root, "chunk.js");
+    const manifest = path.join(root, "manifest.json");
+    await writeFile(chunk, `createRequire("file://${process.cwd()}/pdf.mjs")`);
+    await writeFile(manifest, JSON.stringify({ module: process.cwd() + "/layout.tsx" }));
+    await stripBuildPaths(root);
+    expect(await readFile(chunk, "utf8")).toBe('createRequire("file:///app/pdf.mjs")');
+    expect(JSON.parse(await readFile(manifest, "utf8"))).toEqual({ module: "/app/layout.tsx" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

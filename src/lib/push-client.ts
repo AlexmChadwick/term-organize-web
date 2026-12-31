@@ -26,8 +26,12 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 }
 
 /** Turns on Web Push and stores the watched sections on this server. Returns an error string, or null. */
-export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, current: () => boolean): Promise<string | null> {
+  const revision = ++syncRevision;
+  const cancelled = "Your alert settings or watchlist changed. Try again.";
+  const stale = () => revision !== syncRevision || !current();
   const res = await fetch("/api/push/vapid");
+  if (stale()) return cancelled;
   const body = (await res.json().catch(() => null)) as { configured?: boolean; publicKey?: string | null } | null;
   if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
   if (typeof Notification === "undefined") return "This browser cannot show notifications.";
@@ -35,25 +39,29 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
   if (permission !== "granted") return "Notifications are blocked in this browser.";
   const registration = await navigator.serviceWorker.ready;
   const existing = await registration.pushManager.getSubscription();
+  if (stale()) return cancelled;
   const subscription =
     existing ??
     (await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     }));
-  return syncSubscription(subscription, watchlist, intervalMinutes);
+  const write = pendingSync.then(() => stale() ? cancelled : syncSubscription(subscription, watchlist, intervalMinutes));
+  pendingSync = write.then(() => undefined, () => undefined);
+  const result = await write;
+  return stale() ? cancelled : result;
 }
 
 // Keep writes in order. A removal waits for any POST already sent and cancels queued syncs.
 let pendingSync = Promise.resolve();
 let syncRevision = 0;
 
-export function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
+export function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, current: () => boolean = () => true): Promise<void> {
   const revision = ++syncRevision;
   pendingSync = pendingSync.then(async () => {
     if (revision !== syncRevision) return;
     const subscription = await currentSubscription();
-    if (subscription && revision === syncRevision) await syncSubscription(subscription, watchlist, intervalMinutes);
+    if (subscription && revision === syncRevision && current()) await syncSubscription(subscription, watchlist, intervalMinutes);
   }).catch(() => undefined);
   return pendingSync;
 }

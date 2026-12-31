@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 import { decodeBackup } from "./backup";
+import { decodeBackup as stage } from "./backup-import";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
@@ -24,7 +25,7 @@ describe("web backups", () => {
   it("round trips a complete export with or without saved plans", () => {
     for (const data of [emptyUserData(), populatedBackup()]) {
       const exported = JSON.parse(JSON.stringify(data));
-      expect(decodeBackup(exported)).toEqual({ data: exported, removed: new Set() });
+      expect(decodeBackup(exported)).toEqual(exported);
     }
   });
 
@@ -32,7 +33,7 @@ describe("web backups", () => {
     const schedule = { name: "Fall @ Oakland", termCode: "202730", courses: [] };
     const loaded = mergeUserData({ plans: [schedule] });
     const exported = JSON.parse(serializeUserData(loaded));
-    expect(decodeBackup(exported)?.data.plans).toEqual(loaded.plans);
+    expect(decodeBackup(exported)?.plans).toEqual(loaded.plans);
     expect(loaded.plans[0]).toMatchObject(schedule);
     expect(decodeBackup({ ...exported, plans: [schedule] })).toBeNull();
   });
@@ -63,4 +64,93 @@ describe("web backups", () => {
       { degreePlans: [{ ...degree, courseEquivalences: "test" }] },
     ]) expect(decodeBackup({ ...data, ...broken })).toBeNull();
   });
+});
+
+it("downgrades old free-form degree keys without dropping the row or accepting bad schedule keys", () => {
+  const data = populatedBackup();
+  const rows = data.degreePlans[0].terms[0].courses;
+  const key = { subject: "STUDENT", number: "123456789" };
+  const local = { ...rows[0], id: "local", key, label: "Project placeholder" };
+  rows.push(local);
+  expect(decodeBackup(data)?.degreePlans[0].terms[0].courses).toEqual([rows[0], { ...local, key: null }]);
+  data.plans[0].courses[0].key = key;
+  expect(decodeBackup(data)).toBeNull();
+});
+
+it("removes legacy identity fields, file metadata and paths before saving a backup", () => {
+  const data = populatedBackup();
+  const degree = data.degreePlans[0];
+  Object.assign(degree, { studentName: "Synthetic Student", studentID: "000000000", importedFrom: "fixture.pdf" });
+  Object.assign(degree.terms[0].courses[0], { title: "file:///private/example.pdf", extra: "ignore" });
+  const decoded = decodeBackup(data);
+  expect(decoded?.degreePlans[0].terms[0].courses[0].key).toEqual({ subject: "ARTD", number: "3000" });
+  expect(JSON.stringify(decoded)).not.toMatch(/student|000000000|fixture\.pdf|file:|example\.pdf|ignore/i);
+});
+
+it("rejects ID labels even when the number looks like a course", () => {
+  const data = populatedBackup();
+  data.watchlist = [{
+    termCode: "202730", crn: "12345", courseKey: { subject: "NUID", number: "1234" },
+    sectionLabel: "Lecture", courseTitle: "Test", addedAt: 1, lastSeatsRemaining: 0,
+    lastWaitlistRemaining: 0, seatCapacity: 20, notifyOnWaitlist: false,
+  }];
+  expect(decodeBackup(data)).toBeNull();
+});
+
+describe("backup replacement", () => {
+  it("rejects duplicate identifiers in every editable collection before migration", () => {
+    const data = populatedBackup();
+    const schedule = data.plans[0];
+    const plan = data.degreePlans[0];
+    const term = plan.terms[0];
+    const row = term.courses[0];
+    const key = row.key!;
+    const block = { id: "block", label: "Study", days: 2, start: 540, end: 600, strength: "required", isEnabled: true };
+    const sub = { id: "sub", ruleID: "r", ruleTitle: "Core", note: "", createdAt: 1, change: { type: "waive" } };
+    const pair = { id: "pair", course: key, countsAs: { subject: "CS", number: "3000" }, note: "" };
+    const watch = {
+      termCode: "202730", crn: "12345", courseKey: key, addedAt: 1, seatCapacity: 10, notifyOnWaitlist: true,
+      lastSeatsRemaining: 0, lastWaitlistRemaining: 0, courseTitle: "Studio", sectionLabel: "Lecture",
+    };
+    for (const duplicate of [
+      { plans: [schedule, { ...schedule, termCode: "202710" }] },
+      { plans: [{ ...schedule, preferences: { ...schedule.preferences, blockedTimes: [block, block] } }] },
+      { degreePlans: [plan, { ...plan, name: "Another" }] },
+      { degreePlans: [{ ...plan, terms: [term, { ...term, courses: [] }] }] },
+      { degreePlans: [{ ...plan, terms: [term, { ...term, id: "other" }] }] },
+      { degreePlans: [{ ...plan, completed: [row] }] },
+      { degreePlans: [{ ...plan, terms: [], completed: [row, row] }] },
+      { degreePlans: [{ ...plan, substitutions: [sub, sub] }] },
+      { degreePlans: [{ ...plan, courseEquivalences: [pair, pair] }] },
+      { saved: [...data.saved, ...data.saved] }, { recents: [...data.recents, ...data.recents] },
+      { watchlist: [watch, watch] },
+    ]) {
+      const file = { ...data, ...duplicate };
+      expect.soft(stage(file)).toBeNull();
+    }
+    const other = { ...plan, id: "other", completed: [{ ...row, id: "new-row" }] };
+    const valid = { ...data, degreePlans: [plan, other], watchlist: [watch, { ...watch, termCode: "202710" }] };
+    expect(stage(valid)?.data).toEqual(valid);
+  });
+});
+
+it.each([
+  "Audit (/Users/PathFixture/Downloads/plan.pdf)",
+  "See: C:\\Users\\PathFixture\\plan.pdf",
+  'Read "C:/Users/PathFixture/plan.pdf"',
+  "Draft (file:///home/PathFixture/plan.pdf)",
+  "Read:~/Documents/PathFixture/plan.pdf",
+  "Notes [\\\\server\\PathFixture\\plan.pdf]",
+  "Saved in /root/PathFixture/plan.pdf",
+  "file:///private/tmp/PathFixture/plan.pdf",
+])("removes local paths embedded in planner prose but preserves the catalog path (%s)", (label) => {
+  const data = populatedBackup();
+  const path = "undergraduate/computer-information-science/computer-science/bscs/";
+  data.degreePlans[0].catalogProgramPath = path;
+  data.degreePlans[0].program = label;
+  data.plans[0].name = label;
+  const cleaned = stage(data)!;
+  expect(cleaned.data.degreePlans[0].catalogProgramPath).toBe(path);
+  expect(cleaned.removed).toEqual(new Set(["plan name", "program"]));
+  expect(serializeUserData(data)).not.toMatch(/PathFixture|plan\.pdf/i);
 });

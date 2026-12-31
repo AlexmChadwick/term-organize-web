@@ -1,6 +1,6 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -61,7 +61,7 @@ it("keeps an unsubscribe, a replacement and a new subscription while Banner is p
   const removed = subscription("removed");
   const edited = subscription("edited");
   const unchanged = subscription("unchanged");
-  await Promise.all([removed, edited, unchanged].map(upsertPushSubscription));
+  for (const item of [removed, edited, unchanged]) await upsertPushSubscription(item);
   const started = Promise.withResolvers<void>();
   const delayed = Promise.withResolvers<CourseSection[]>();
   vi.mocked(refreshWatched).mockImplementationOnce(() => {
@@ -111,4 +111,46 @@ it("does not delete a new enrollment when the old endpoint returns gone", async 
   expect(await run).toBe(0);
   expect(await loadPushSubscriptions()).toEqual(current);
   expect(current).toMatchObject([old]);
+});
+
+it("normalizes legacy records and nested keys on read", async () => {
+  const record = { ...subscription("legacy"), lastRunAt: 123, intervalMinutes: 7 };
+  const item = record.watchlist[0];
+  await writeFile("push-subscriptions.json", JSON.stringify({ subscriptions: [{
+    ...record, extra: "discard", keys: { ...record.keys, extra: "discard" },
+    watchlist: [{ ...item, courseTitle: "discard", courseKey: { ...item.courseKey, extra: "discard" } }],
+  }] }));
+  expect(await loadPushSubscriptions()).toEqual([{ ...record, revision: "legacy" }]);
+});
+
+it("strips comparison capacity and timestamps when writing seat changes", async () => {
+  const record = { ...subscription("fresh"), intervalMinutes: 7 };
+  await upsertPushSubscription(record);
+  expect(await sendDuePushes(now)).toBe(1);
+  expect(JSON.parse(await readFile("push-subscriptions.json", "utf8"))).toEqual({
+    subscriptions: [{
+      ...record, revision: expect.any(String), lastRunAt: now,
+      watchlist: [{ ...record.watchlist[0], lastSeatsRemaining: 3 }],
+    }],
+  });
+});
+
+it("stops delivering alerts after removal during the first delivery", async () => {
+  const record = subscription("multiple");
+  record.watchlist.push({ ...record.watchlist[0], crn: "12346" });
+  await upsertPushSubscription(record);
+  vi.mocked(refreshWatched).mockResolvedValue([open, { ...open, crn: "12346" }]);
+  vi.mocked(webpush.sendNotification).mockImplementationOnce(async () => {
+    await removePushSubscription(record.endpoint);
+    return { statusCode: 201, body: "", headers: {} };
+  });
+  expect(await sendDuePushes(now)).toBe(1);
+  expect(webpush.sendNotification).toHaveBeenCalledOnce();
+  expect(await loadPushSubscriptions()).toEqual([]);
+});
+
+it("serializes independent enrollments without dropping records", async () => {
+  const records = Array.from({ length: 8 }, (_, index) => subscription(String(index)));
+  await Promise.all(records.map(upsertPushSubscription));
+  expect(await loadPushSubscriptions()).toMatchObject(records);
 });

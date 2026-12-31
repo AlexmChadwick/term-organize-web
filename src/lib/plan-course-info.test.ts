@@ -9,6 +9,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 it("sends only catalog keys and flags, then compares plan titles and declarations locally", async () => {
   const plan = emptyPlan("Private plan");
+  Object.assign(plan, { studentName: "TEST ONLY", studentID: "ID-FIXTURE" });
   const retired = course("IS 4300", 4, "Human Computer Interaction");
   const current = course("CS 2484", 4, "Principles of Human-Computer Interaction");
   plan.completed = [retired, current];

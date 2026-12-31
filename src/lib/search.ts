@@ -85,14 +85,32 @@ const ALIASES: Record<string, string> = {
   lab: "lab",
 };
 
-/** Only share catalog codes, CRNs and built-in shorthand. Other searches stay in memory. */
-export function catalogQuery(raw: unknown, subjects?: ReadonlyMap<string, number>): string {
+type SearchCatalog = {
+  coursesByKey: ReadonlyMap<string, unknown>;
+  courseCountBySubject: ReadonlyMap<string, number>;
+};
+
+function courseCode(query: string): string {
+  const match = /^([a-z]{2,5})[ -]?(\d{3,4}[a-z]?)$/i.exec(query);
+  return match ? (match[1] + " " + match[2]).toUpperCase() : "";
+}
+
+/** A username can look like a course. Wait for an exact match in the loaded term. */
+export function catalogQuery(raw: unknown, index?: SearchCatalog | null, target: "link" | "history" = "link"): string {
   if (typeof raw !== "string") return "";
   const query = raw.trim();
   if (!query || privateText(query)) return "";
   if (isCRN(query) || Object.hasOwn(ALIASES, query.toLowerCase())) return query;
-  if (/^[a-z]{2,5}[ -]?\d{3,4}[a-z]?$/i.test(query)) return query;
-  return /^[a-z]{2,5}$/i.test(query) && subjects?.has(query.toUpperCase()) ? query : "";
+  const code = courseCode(query);
+  if (code && index?.coursesByKey.has(code)) return target === "link" ? query : code;
+  if (target === "history" || !/^[a-z]{2,5}$/i.test(query)) return "";
+  return index?.courseCountBySubject.has(query.toUpperCase()) ? query : "";
+}
+
+/** Keep spaced legacy codes in their original case. Compact entries may be usernames. */
+export function storedQuery(raw: unknown): string {
+  if (typeof raw === "string" && raw && raw.toUpperCase() === courseCode(raw) && !privateText(raw)) return raw;
+  return catalogQuery(raw);
 }
 
 export function normalizeSearch(s: string): string {
