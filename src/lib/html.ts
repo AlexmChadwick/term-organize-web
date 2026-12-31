@@ -14,8 +14,8 @@ const NAMED: Record<string, string> = {
   quot: '"',
   apos: "'",
   nbsp: " ",
-  ndash: "–",
-  mdash: "—",
+  ndash: "\u2013",
+  mdash: "\u2014",
   rsquo: "’",
   lsquo: "‘",
   rdquo: "”",
@@ -44,38 +44,15 @@ const NAMED: Record<string, string> = {
 
 export function decodeEntities(input: string): string {
   if (!input.includes("&")) return input;
-  let output = "";
-  for (let i = 0; i < input.length; i++) {
-    const ch = input[i]!;
-    if (ch !== "&") {
-      output += ch;
-      continue;
-    }
-    const window = input.slice(i, Math.min(input.length, i + 12));
-    const semi = window.indexOf(";");
-    if (semi < 0) {
-      output += ch;
-      continue;
-    }
-    const entity = input.slice(i + 1, i + semi);
-    let replacement: string | undefined;
-    if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      const v = Number.parseInt(entity.slice(2), 16);
-      if (Number.isFinite(v)) replacement = String.fromCodePoint(v);
-    } else if (entity.startsWith("#")) {
-      const v = Number.parseInt(entity.slice(1), 10);
-      if (Number.isFinite(v)) replacement = String.fromCodePoint(v);
-    } else {
-      replacement = NAMED[entity.toLowerCase()];
-    }
-    if (replacement != null) {
-      output += replacement;
-      i += semi;
-    } else {
-      output += ch;
-    }
-  }
-  return output;
+  // Match a complete reference within Swift's 12-character window. Unknown
+  // names and invalid Unicode scalars must survive both decoding passes.
+  return input.replace(/&([a-z0-9]{1,10}|#\d{1,9}|#x[\da-f]{1,8});/gi, (raw, entity: string) => {
+    const key = entity.toLowerCase();
+    if (!key.startsWith("#")) return Object.hasOwn(NAMED, key) ? NAMED[key]! : raw;
+    const value = key.startsWith("#x") ? Number.parseInt(key.slice(2), 16) : Number(key.slice(1));
+    if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return raw;
+    return String.fromCodePoint(value);
+  });
 }
 
 export function plainText(html: string): string {
@@ -85,7 +62,7 @@ export function plainText(html: string): string {
   s = s.replace(/<\/p>/gi, "\n");
   s = s.replace(/<[^>]*>/g, "");
   s = decodeEntities(decodeEntities(s));
-  const lines = s.split(/\r?\n/).map((line) => line.replace(/[ \t\u00A0]+/g, " ").trim());
+  const lines = s.split(/\r\n|[\r\n\u0085\u2028\u2029]/).map((line) => line.replace(/[ \t\u00A0]+/g, " ").trim());
   const result: string[] = [];
   for (const line of lines) {
     if (line === "" && (result.length === 0 || result[result.length - 1] === "")) continue;

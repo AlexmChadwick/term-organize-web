@@ -5,7 +5,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  *
  * Banner reports a range (`creditHourLow`/`creditHourHigh`) and a `creditHours`
- * default. The student picks a whole number in that range on each row.
+ * default. Each row offers whole numbers in the range, or the two endpoints
+ * when the range contains no whole number.
  */
 
 import type { CourseKey } from "@/lib/models";
@@ -24,6 +25,10 @@ export function isVariableCredit(low: number, high: number): boolean {
   return Number.isFinite(low) && Number.isFinite(high) && high !== low;
 }
 
+export function orderedCreditBounds(a: number, b: number) {
+  return { low: Math.min(a, b), high: Math.max(a, b) };
+}
+
 /** Low and high from one Banner section. A missing high means the section is fixed at low. */
 export function bannerCreditBounds(section: {
   creditHourLow?: number | null;
@@ -32,27 +37,29 @@ export function bannerCreditBounds(section: {
 }): CreditBounds {
   const low = section.creditHourLow ?? section.creditHours ?? 0;
   const high = section.creditHourHigh ?? low;
-  return { low, high, creditHours: section.creditHours ?? null };
+  return { ...orderedCreditBounds(low, high), creditHours: section.creditHours ?? null };
 }
 
-/** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
+/** Clamp the in-range Banner default or the lower bound to an available choice. */
 export function defaultChosenCredits(bounds: CreditBounds): number {
   const hours = bounds.creditHours;
-  if (hours != null && hours >= bounds.low && hours <= bounds.high) return clampChosenCredits(hours, bounds.low, bounds.high);
-  return clampChosenCredits(bounds.low, bounds.low, bounds.high);
+  const { low, high } = orderedCreditBounds(bounds.low, bounds.high);
+  return clampChosenCredits(hours != null && hours >= low && hours <= high ? hours : low, low, high);
 }
 
-/** Whole number inside low through high. */
+/** Swift CreditSpan.clamp uses the nearer endpoint if there is no whole number. */
 export function clampChosenCredits(value: number, low: number, high: number): number {
-  const least = Math.ceil(low);
-  const most = Math.floor(high);
-  const fallback = Number.isFinite(least) ? least : 0;
-  if (!Number.isFinite(value)) return fallback;
-  if (most < least) return least;
+  if (!Number.isFinite(low) || !Number.isFinite(high)) return 0;
+  const { low: lower, high: upper } = orderedCreditBounds(low, high);
+  const least = Math.ceil(lower);
+  const most = Math.floor(upper);
+  if (!Number.isFinite(value)) value = lower;
+  if (most < least) return Math.abs(value - lower) <= Math.abs(upper - value) ? lower : upper;
   return Math.min(most, Math.max(least, Math.round(value)));
 }
 
-export function creditsCaption(credits: number, low: number, high: number): string {
+export function creditsCaption(credits: number, a: number, b: number): string {
+  const { low, high } = orderedCreditBounds(a, b);
   return `Credits: ${credits} (${low} to ${high})`;
 }
 
@@ -77,14 +84,18 @@ export function applyChosenCredits<T extends { credits?: number; creditLow?: num
     return { ...row, credits, creditLow: undefined, creditHigh: undefined };
   }
   const credits = had ? clampChosenCredits(row.credits as number, bounds.low, bounds.high) : options?.fillMissing ? defaultChosenCredits(bounds) : row.credits;
-  return { ...row, credits, creditLow: bounds.low, creditHigh: bounds.high };
+  const { low, high } = orderedCreditBounds(bounds.low, bounds.high);
+  return { ...row, credits, creditLow: low, creditHigh: high };
 }
 
 export function importCreditWarning(row: DegreePlanCourse): string | null {
-  const { credits, creditLow: low, creditHigh: high } = row;
-  if (!row.creditsFromImport || low == null || high == null) return null;
-  if (low === high ? credits === low : Number.isInteger(credits) && credits >= low && credits <= high) return null;
-  const expected = low === high ? `${low} credits` : `whole credits from ${low} to ${high}`;
+  const { credits, creditLow, creditHigh } = row;
+  if (!row.creditsFromImport || creditLow == null || creditHigh == null) return null;
+  const { low, high } = orderedCreditBounds(creditLow, creditHigh);
+  if (credits === clampChosenCredits(credits, low, high)) return null;
+  const expected = low === high ? `${low} credits`
+    : Math.ceil(low) > Math.floor(high) ? `${low} or ${high} credits`
+    : `whole credits from ${low} to ${high}`;
   return `Kept ${credits} imported credits. The catalog lists ${expected}. Review this row.`;
 }
 
@@ -168,13 +179,10 @@ export function pushCreditsToDegree(degreeCourses: DegreePlanCourse[], scheduleC
 export function migrateDegreeCourse(course: DegreePlanCourse): DegreePlanCourse {
   const credits = Number.isFinite(course.credits) ? course.credits : 4;
   if (course.creditsFromImport || course.creditLow == null || course.creditHigh == null) return { ...course, credits };
-  return { ...course, credits: clampChosenCredits(credits, course.creditLow, course.creditHigh) };
+  return applyChosenCredits({ ...course, credits }, { low: course.creditLow, high: course.creditHigh });
 }
 
 export function migratePlanCourse(course: PlanCourse): PlanCourse {
   if (course.creditLow == null || course.creditHigh == null) return course;
-  if (typeof course.credits === "number" && Number.isFinite(course.credits)) {
-    return { ...course, credits: clampChosenCredits(course.credits, course.creditLow, course.creditHigh) };
-  }
-  return { ...course, credits: defaultChosenCredits({ low: course.creditLow, high: course.creditHigh, creditHours: null }) };
+  return applyChosenCredits(course, { low: course.creditLow, high: course.creditHigh }, { fillMissing: true });
 }

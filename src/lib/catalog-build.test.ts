@@ -160,3 +160,63 @@ describe("mergeCatalog", () => {
     expect(again.sections.find((item) => item.crn === "10002")?.restrictions).toBeUndefined();
   });
 });
+
+describe("Banner section and course credits", () => {
+  const term = { code: "202735", bannerDescription: "Spring 2027 CPS Quarter" };
+  const base = { subject: "ITC", courseNumber: "1000", courseReferenceNumber: "10001" };
+
+  it.each([
+    { wire: {}, bounds: [0, 0, null] },
+    { wire: { creditHourLow: null, creditHourHigh: null, creditHours: null }, bounds: [0, 0, null] },
+    { wire: { creditHours: 0 }, bounds: [0, 0, 0] },
+    { wire: { creditHourLow: 0, creditHourHigh: 0, creditHours: 4 }, bounds: [0, 0, 4] },
+    { wire: { creditHourLow: 0, creditHourHigh: 6, creditHours: 0, creditHourIndicator: "TO" }, bounds: [0, 6, 0] },
+    { wire: { creditHours: 2.5, creditHourLow: null }, bounds: [2.5, 2.5, 2.5] },
+    { wire: { creditHourLow: 1, creditHours: 4 }, bounds: [1, 1, 4] },
+    { wire: { creditHourHigh: 8 }, bounds: [0, 8, null] },
+  ])("preserves the section fields and derives the Swift course span for $wire", ({ wire, bounds }) => {
+    const input: BannerSection = { ...base, ...wire };
+    const catalog = mergeCatalog({ term, fresh: [input] });
+    const section = catalog.sections[0]!;
+    const course = catalog.courses[0]!;
+    expect([section.creditLow, section.creditHigh, section.creditHours, section.creditHourIndicator]).toStrictEqual([
+      input.creditHourLow, input.creditHourHigh, input.creditHours, input.creditHourIndicator,
+    ]);
+    expect([course.minCredits, course.maxCredits, course.defaultCredits]).toStrictEqual(bounds);
+    expect(JSON.parse(JSON.stringify(section)).creditHours).toBe(input.creditHours);
+  });
+
+  it("takes the first non-null default including zero and clears it when Banner removes it", () => {
+    const fresh = [
+      { ...base, creditHourLow: 2, creditHours: null },
+      { ...base, courseReferenceNumber: "10002", creditHourLow: 0, creditHours: 0 },
+      { ...base, courseReferenceNumber: "10003", creditHourLow: 1, creditHourHigh: 8, creditHours: 4 },
+    ];
+    const existing = mergeCatalog({ term, fresh });
+    expect(existing.courses[0]).toMatchObject({ minCredits: 0, maxCredits: 8, defaultCredits: 0 });
+    const updated = [{ ...base, creditHourLow: 1, creditHourHigh: 5, creditHours: null }];
+    const knowledge = new Map([["ITC 1000", existing.courses[0]!]]);
+    for (const source of [{ existing }, { knowledge }]) {
+      expect(mergeCatalog({ ...source, term, fresh: updated }).courses[0])
+        .toMatchObject({ minCredits: 1, maxCredits: 5, defaultCredits: null });
+    }
+    expect(existing.courses[0]?.defaultCredits).toBe(0);
+  });
+
+  it("never transfers instructor or restriction data to a reused CRN across courses or terms", () => {
+    const existing = mergeCatalog({
+      term, fresh: [{ ...base, meetingsFaculty: [{ faculty: [{ displayName: "Instructor" }] }] }],
+      subjects: [{ code: "ITC", name: "IT" }], campuses: [{ code: "CPS", name: "Professional Studies" }], now: 1,
+    });
+    existing.sections[0]!.restrictions = [];
+    existing.courses[0]!.description = "Old description";
+    const changed = mergeCatalog({ term, existing, fresh: [{ ...base, courseNumber: "2000" }] });
+    const switched = mergeCatalog({ term: { code: "202730", bannerDescription: "Spring" }, existing, fresh: [base], now: 2 });
+    for (const catalog of [changed, switched]) {
+      expect(catalog.sections[0]?.restrictions).toBeUndefined();
+      expect(catalog.sections[0]?.instructors).toBeNull();
+      expect(catalog.courses[0]?.description).toBe("");
+    }
+    expect(switched).toMatchObject({ generatedAt: 2, subjects: [], campuses: [] });
+  });
+});

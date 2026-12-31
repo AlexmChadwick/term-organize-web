@@ -60,11 +60,32 @@ describe("BannerParserTests", () => {
     expect.soft(parsePrerequisites(html, subjects)).toBeNull();
   });
 
+  it("rejects a truncated requisite table even after a complete row", () => {
+    const course = row("", false, "", "", "Computer Science", "2100");
+    for (const html of [
+      table([course]).replace("</table>", ""),
+      table([course, "<tr><td>Or</td>"]),
+      table([course, row("And", true, "", "", "Mathematics", "1341")]),
+    ]) {
+      expect(() => parsePrerequisites(html, subjects)).toThrow(/prerequisite/);
+    }
+    const partial = table(["<tr><td>CS</td><td>3001</td><td>Lab</td></tr>", "<tr><td>CS</td></tr>"]);
+    expect(() => parseCorequisites(partial, subjects)).toThrow(/corequisite/);
+  });
+
   it("parsesCorequisites", () => {
     const html = `<section><table class="basePreqTable"><thead><tr><th>Subject</th></tr></thead><tbody>
         <tr><td>Computer Science</td><td>3001</td><td>Recitation for CS 3000</td></tr>
         </tbody></table></section>`;
     expect.soft(parseCorequisites(html, subjects)).toEqual(reqCourse({ subject: "CS", number: "3001" }));
+  });
+
+  it.each([
+    "<section>No course description is available.</section>",
+    "<section>No course description has been provided for this term.</section>",
+    "<p>Course description: No information available at this time.</p>",
+  ])("treats a no-data description as empty: %s", (html) => {
+    expect(parseDescription(html)).toBe("");
   });
 
   it("parsesDescriptionAndCatalogDetails", () => {

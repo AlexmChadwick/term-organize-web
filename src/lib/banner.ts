@@ -11,6 +11,7 @@
  * to TypeScript for the web app.
  */
 
+import { normalizeMeeting } from "./catalog-normalize";
 import { decodeEntities, plainText, tableRows } from "./html";
 import { publishedInstructorEmail } from "./instructor-email";
 import type { AttributeInfo, Campus, Course, CourseKey, CourseSection, Instructor, Meeting, Requisite, Subject, Term, TermCatalog } from "./models";
@@ -43,9 +44,25 @@ export function subjectLookup(subjects: { code: string; name: string }[]): Subje
   };
 }
 
-export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null {
+/** A missing or partial table is a failed read. Only Banner's explicit
+ * no-data message can clear a previously known requisite. */
+function requisiteRows(html: string, kind: "prerequisite" | "corequisite"): string[][] | null {
+  const message = plainText(html.replace(/<h[1-6]\b[^>]*>[\s\S]*?<\/h[1-6]>/gi, "")).toLowerCase().replace(/\.$/, "");
+  const noData = message === "no information available" || message === `no ${kind} information available` ||
+    (kind === "corequisite" && message === "no corequisite course information available");
+  if (noData && !/<table\b/i.test(html)) return null;
   const rows = tableRows(html);
-  if (!rows || rows.length === 0) return null;
+  const body = html.match(/<table\b[^>]*>[\s\S]*?<tbody\b[^>]*>([\s\S]*?)<\/tbody>[\s\S]*?<\/table>/i)?.[1];
+  if (!body || !rows?.length || rows.length !== body.match(/<tr\b/gi)?.length ||
+      rows.reduce((sum, row) => sum + row.length, 0) !== body.match(/<td\b/gi)?.length) {
+    throw new Error("Banner returned an incomplete " + kind + " table.");
+  }
+  return rows;
+}
+
+export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null {
+  const rows = requisiteRows(html, "prerequisite");
+  if (!rows) return null;
 
   type Item = { leaf: Requisite } | { node: Condition };
   type Condition = { isAnd: boolean; items: Item[] };
@@ -68,8 +85,12 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
 
   for (const cells of rows) {
     const cell = (i: number) => (i < cells.length ? cells[i]!.trim() : "");
-    if (cells.length < 6) continue;
     const andOr = cell(0).toLowerCase();
+    if (cells.length < 9 || (andOr && andOr !== "and" && andOr !== "or") ||
+        (cell(1) && cell(1) !== "(") || (cell(8) && cell(8) !== ")") ||
+        Boolean(cell(4)) !== Boolean(cell(5)) || !(cell(1) || cell(2) || cell(4) || cell(8))) {
+      throw new Error("Banner returned an invalid prerequisite row.");
+    }
     if (andOr === "and") current.isAnd = true;
     else if (andOr === "or") current.isAnd = false;
     if (cell(1)) {
@@ -88,17 +109,19 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
     if (subjectName && number) {
       current.items.push({ leaf: reqCourse({ subject: subjects.code(subjectName), number }) });
     }
-    if (cell(8) && stack.length > 1) {
+    if (cell(8)) {
+      if (stack.length === 1 || !current.items.length) throw new Error("Banner returned an invalid prerequisite group.");
       stack.pop();
       current = stack[stack.length - 1]!;
     }
   }
   const built = build(root);
-  return built ? simplifyRequisite(built) : null;
+  if (!built || stack.length !== 1) throw new Error("Banner returned incomplete prerequisites.");
+  return simplifyRequisite(built);
 }
 
 export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null {
-  const rows = tableRows(html);
+  const rows = requisiteRows(html, "corequisite");
   if (!rows) return null;
   const items: Requisite[] = [];
   for (const cells of rows) {
@@ -110,11 +133,10 @@ export function parseCorequisites(html: string, subjects: SubjectLookup): Requis
     } else if (cells.length >= 4) {
       subjectName = cells[1] ?? "";
       number = cells[2] ?? "";
-    } else continue;
-    if (!subjectName || !number) continue;
+    }
+    if (!subjectName || !isCourseNumber(number)) throw new Error("Banner returned an invalid corequisite row.");
     items.push(reqCourse({ subject: subjects.code(subjectName), number }));
   }
-  if (items.length === 0) return null;
   if (items.length === 1) return items[0]!;
   return reqAnd(items);
 }
@@ -123,6 +145,10 @@ export function parseDescription(html: string): string {
   const text = plainText(html);
   const lowered = text.toLowerCase();
   if (lowered.startsWith("no course description") || lowered.includes("no information available")) return "";
+  if (!text || (/</.test(html) && !/<section\b[^>]*>[\s\S]*?<\/section>/i.test(html)) ||
+      /^(?:your )?session (?:has )?expired\b/i.test(text)) {
+    throw new Error("Banner returned an invalid course description.");
+  }
   return text;
 }
 
@@ -188,13 +214,17 @@ export function parseCatalogDetails(html: string): CatalogDetails {
     return parts.join(" ");
   };
   const credits = value("Credit Hours:") ? creditRange(value("Credit Hours:")!) : null;
-  return {
+  const details = {
     title: value("Title:"),
     college: expandCollegeName(strip(value("College:")) ?? "") || undefined,
     department: expandCollegeName(strip(value("Department:")) ?? "") || undefined,
     minCredits: credits?.low,
     maxCredits: credits?.high,
   };
+  if (!Object.values(details).some((field) => field != null) && !/^no (?:catalog )?information available\.?$/i.test(lines.join(" "))) {
+    throw new Error("Banner returned invalid catalog details.");
+  }
+  return details;
 }
 
 function isCourseNumber(text: string): boolean {
@@ -262,6 +292,7 @@ export function catalogCodesContain(items: { code: string }[], course: CourseKey
 // MARK: - Wire format
 
 export interface BannerSection {
+  term?: string | null;
   courseReferenceNumber: string;
   partOfTerm?: string | null;
   courseNumber: string;
@@ -319,46 +350,38 @@ function blank(s?: string | null): string | undefined {
 }
 
 export function bannerDateISO(banner: string): string | null {
-  const parts = banner.split("/");
-  if (parts.length !== 3) return null;
-  const m = Number(parts[0]);
-  const d = Number(parts[1]);
-  const y = Number(parts[2]);
-  if (!m || !d || !y) return null;
-  return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  if (typeof banner !== "string" || !/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(banner)) return null;
+  const [month, day, year] = banner.split("/").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date.toISOString().slice(0, 10);
 }
+
+function bannerMinutes(value?: string | null): number | null {
+  if (typeof value !== "string" || !/^\d{1,4}$/.test(value)) return null;
+  const hhmm = Number(value);
+  return hhmm < 2400 && hhmm % 100 < 60 ? minutesFromHHMM(hhmm) : null;
+}
+
+const weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
 
 export function meetingFromBanner(mt: BannerMeeting): Meeting {
-  const start = mt.beginTime != null && mt.beginTime !== "" ? minutesFromHHMM(Number(mt.beginTime)) : null;
-  const end = mt.endTime != null && mt.endTime !== "" ? minutesFromHHMM(Number(mt.endTime)) : null;
-  const roomRaw = mt.room?.trim();
-  const room = roomRaw && roomRaw.toUpperCase() !== "ROOM" ? roomRaw : undefined;
-  const kind = mt.meetingType === "FNEX" ? "Final Exam" : decodeEntities(mt.meetingTypeDescription ?? "Class");
-  let days = 0;
-  if (mt.sunday) days |= 1 << 0;
-  if (mt.monday) days |= 1 << 1;
-  if (mt.tuesday) days |= 1 << 2;
-  if (mt.wednesday) days |= 1 << 3;
-  if (mt.thursday) days |= 1 << 4;
-  if (mt.friday) days |= 1 << 5;
-  if (mt.saturday) days |= 1 << 6;
-  return {
-    days: days & 0x7f,
-    start: Number.isFinite(start as number) ? start : null,
-    end: Number.isFinite(end as number) ? end : null,
-    buildingCode: blank(mt.building) ?? null,
-    building: blank(mt.buildingDescription ? decodeEntities(mt.buildingDescription) : undefined) ?? null,
-    room: room ?? null,
-    campusCode: blank(mt.campus) ?? null,
-    kind,
+  const days = weekdays.reduce((mask, day, i) => mt[day] === true ? mask | (1 << i) : mask, 0);
+  return normalizeMeeting({
+    days,
+    start: bannerMinutes(mt.beginTime),
+    end: bannerMinutes(mt.endTime),
+    buildingCode: mt.building,
+    building: typeof mt.buildingDescription === "string" ? decodeEntities(mt.buildingDescription) : null,
+    room: mt.room,
+    campusCode: mt.campus,
+    kind: mt.meetingType === "FNEX" ? "Final Exam" : decodeEntities(mt.meetingTypeDescription ?? "Class"),
     startDate: mt.startDate ? bannerDateISO(mt.startDate) : null,
     endDate: mt.endDate ? bannerDateISO(mt.endDate) : null,
-  };
+  });
 }
 
-// Fix dayMask misuse: I passed a bitmask not indices. Correct below in a helper.
-
-function facultyToInstructor(f: {
+export function facultyToInstructor(f: {
   displayName?: string | null;
   emailAddress?: string | null;
   primaryIndicator?: boolean | null;
@@ -387,8 +410,8 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       .flatMap((m) => m.faculty ?? [])
       .map(facultyToInstructor)
       .filter((i): i is Instructor => i != null);
-    const prior = previous.get(s.courseReferenceNumber);
-    const credits = bannerCreditBounds(s);
+    const candidate = previous.get(s.courseReferenceNumber);
+    const prior = candidate?.subject === s.subject && candidate.number === s.courseNumber ? candidate : undefined;
     const group = blank(s.crossList);
     const crossList = (group ? crossLists.get(group) ?? [] : []).filter((crn) => crn !== s.courseReferenceNumber);
     return {
@@ -415,10 +438,14 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       description: prior?.description ?? null,
       prereqs: prior?.prereqs ?? null,
       coreqs: prior?.coreqs ?? null,
-      creditLow: credits.low,
-      creditHigh: credits.high,
-      creditHours: credits.creditHours,
+      // Keep Banner's optional fields. Only course stubs need concrete bounds.
+      creditLow: s.creditHourLow,
+      creditHigh: s.creditHourHigh,
+      creditHours: s.creditHours,
+      creditHourIndicator: s.creditHourIndicator,
       restrictions: prior?.restrictions,
+      ...(prior?.restrictionsPending && { restrictionsPending: true }),
+      ...(prior?.pendingDetails && { pendingDetails: prior.pendingDetails }),
     };
   });
 }
@@ -489,34 +516,22 @@ export function mergeCatalog(options: {
   now?: number;
 }): TermCatalog {
   const now = options.now ?? Date.now() / 1000;
-  const existing = options.existing ?? null;
+  const existing = options.existing?.term.code === options.term.code ? options.existing : null;
   const previousSections = new Map((existing?.sections ?? []).map((section) => [section.crn, section]));
   const previousCourses = new Map((existing?.courses ?? []).map((course) => [keyId(course), course]));
   const sections = sectionsFromBanner(options.fresh, previousSections);
   const { courses: stubs, attributes: freshAttributes } = stubCourses(options.fresh);
   const courses = stubs.map((stub) => {
     const id = keyId(stub);
-    const known = previousCourses.get(id);
+    const known = previousCourses.get(id) ?? options.knowledge?.get(id);
     if (known) {
       return {
         ...known,
         minCredits: stub.minCredits,
         maxCredits: stub.maxCredits,
-        defaultCredits: stub.defaultCredits ?? known.defaultCredits,
+        defaultCredits: stub.defaultCredits,
         attributes: stub.attributes,
         specialTopics: known.specialTopics || stub.specialTopics,
-      };
-    }
-    const borrowed = options.knowledge?.get(id);
-    if (borrowed) {
-      return {
-        ...borrowed,
-        minCredits: stub.minCredits,
-        maxCredits: stub.maxCredits,
-        defaultCredits: stub.defaultCredits ?? borrowed.defaultCredits,
-        attributes: stub.attributes,
-        specialTopics: borrowed.specialTopics || stub.specialTopics,
-        postreqs: [],
       };
     }
     return stub;

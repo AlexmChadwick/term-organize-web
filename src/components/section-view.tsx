@@ -10,10 +10,10 @@ import Link from "next/link";
 import { useEffect } from "react";
 
 export function SectionView({ term, crn }: { term: string; crn: string }) {
-  const { index, termCode, setTermCode, addCourseToPlan, watchSection, unwatch, isWatched, plan, updatePlan, ensurePlan, catalogStatus, catalogDetail, catalogError } = useApp();
+  const { index, ready, setTermCode, addCourseToPlan, watchSection, unwatch, isWatched, plan, updatePlan, ensurePlan, catalogStatus, catalogDetail, catalogError } = useApp();
   useEffect(() => {
-    if (term !== termCode) setTermCode(term);
-  }, [term, termCode, setTermCode]);
+    if (ready) setTermCode(term);
+  }, [term, ready, setTermCode]);
   const section = index && index.catalog.term.code === term ? index.sectionByCRN(crn) : undefined;
   if (!index || index.catalog.term.code !== term) {
     return (

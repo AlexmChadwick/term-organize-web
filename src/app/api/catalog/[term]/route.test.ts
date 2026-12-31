@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { saveBuiltCatalog } from "@/lib/catalog-store";
 import type { TermCatalog } from "@/lib/models";
 
 const saved: TermCatalog[] = [];
@@ -6,9 +7,9 @@ const saved: TermCatalog[] = [];
 vi.mock("@/lib/catalog-store", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/catalog-store")>()),
   loadBestCatalog: async () => null,
-  saveBuiltCatalog: async (catalog: TermCatalog) => {
+  saveBuiltCatalog: vi.fn(async (catalog: TermCatalog) => {
     saved.push(catalog);
-  },
+  }),
 }));
 
 const FACULTY = [
@@ -54,6 +55,20 @@ afterEach(() => {
 });
 
 describe("POST /api/catalog/[term]", () => {
+  it("keeps failed catalog write paths out of the response", async () => {
+    mockBanner();
+    const path = "/srv/example/data/built/term-209910.json";
+    vi.mocked(saveBuiltCatalog).mockRejectedValueOnce(new Error(`EACCES: permission denied, open '${path}'`));
+    const { POST } = await import("./route");
+    const response = await POST(new Request("http://localhost/api/catalog/209910", { method: "POST" }), {
+      params: Promise.resolve({ term: "209910" }),
+    });
+    expect(response.status).toBe(502);
+    const text = await response.text();
+    expect(text).not.toContain(path);
+    expect(JSON.parse(text)).toEqual({ error: "Couldn't download that term." });
+  });
+
   it("returns and saves only exact institutional instructor emails", async () => {
     mockBanner();
     const { POST } = await import("./route");

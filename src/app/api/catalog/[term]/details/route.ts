@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { fillTermCourseDetails } from "@/lib/banner-server";
+import { CATALOG_DETAILS_ERROR } from "@/lib/catalog-errors";
+import { catalogErrorResponse } from "../error-response";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -13,7 +15,6 @@ export async function POST(_request: Request, context: { params: Promise<{ term:
     if (!result) return NextResponse.json({ error: `No catalog for ${term}.` }, { status: 404 });
     return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Couldn't read course descriptions.";
-    return NextResponse.json({ error: message }, { status: 502 });
+    return catalogErrorResponse(error, CATALOG_DETAILS_ERROR);
   }
 }

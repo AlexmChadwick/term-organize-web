@@ -760,6 +760,7 @@ function CourseList({
                 courseLabel={copy}
                 describedBy={warningID}
                 credits={course.credits}
+                creditsFromImport={course.creditsFromImport}
                 low={course.creditLow!}
                 high={course.creditHigh!}
                 onChange={(value) => onCredits(course.id, value)}

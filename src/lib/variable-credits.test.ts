@@ -8,14 +8,16 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
+import { applyChosenCredits, bannerCreditBounds, clampChosenCredits, creditsCaption, defaultChosenCredits, importCreditWarning, migrateDegreeCourse, migratePlanCourse } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
-  it("defaults to creditHours inside the range and otherwise the low end", () => {
+  it("clamps the in-range Banner default or the lower bound to an available choice", () => {
     expect(defaultChosenCredits({ low: 1, high: 8, creditHours: 4 })).toBe(4);
     expect(defaultChosenCredits({ low: 2, high: 4, creditHours: 4 })).toBe(4);
     expect(defaultChosenCredits({ low: 2, high: 4, creditHours: 1 })).toBe(2);
     expect(defaultChosenCredits({ low: 1, high: 8, creditHours: null })).toBe(1);
+    expect(defaultChosenCredits({ low: 1, high: 4, creditHours: 2.5 })).toBe(3);
+    expect(defaultChosenCredits({ low: 0.25, high: 0.75, creditHours: 0.5 })).toBe(0.25);
   });
 
   it("clamps to a whole number inside the range", () => {
@@ -24,6 +26,13 @@ describe("variable credits", () => {
     expect(clampChosenCredits(9, 1, 8)).toBe(8);
     expect(clampChosenCredits(Number.NaN, 2, 4)).toBe(2);
     expect(creditsCaption(4, 1, 8)).toBe("Credits: 4 (1 to 8)");
+  });
+
+  it("keeps imported hours and checks them against the available fractional endpoints", () => {
+    const imported = { ...course("CS 8982", 0.5, "Readings"), creditsFromImport: true, creditLow: 0.75, creditHigh: 0.25 };
+    expect(migrateDegreeCourse(imported).credits).toBe(0.5);
+    expect(importCreditWarning(imported)).toContain("0.25 or 0.75 credits");
+    expect(importCreditWarning({ ...imported, credits: 0.75 })).toBeNull();
   });
 
   it("counts each duplicate at its own chosen value", () => {
@@ -194,3 +203,25 @@ function makeSchedule(courses: PlanCourse[], termCode = "202710"): SchedulePlan 
 function withData(plan: ReturnType<typeof emptyPlan>, plans: SchedulePlan[]): UserData {
   return { ...emptyUserData(), degreePlans: [plan], plans };
 }
+
+it("keeps fractional credits when the Banner span has no whole choice and accepts reversed bounds", () => {
+  expect(defaultChosenCredits({ low: 0.5, high: 0.5, creditHours: null })).toBe(0.5);
+  expect(defaultChosenCredits({ low: 4, high: 0, creditHours: 0 })).toBe(0);
+  expect(defaultChosenCredits({ low: 4, high: 1, creditHours: 8 })).toBe(1);
+  expect(clampChosenCredits(0.5, 0.25, 0.75)).toBe(0.25);
+  expect(clampChosenCredits(0.7, 0.75, 0.25)).toBe(0.75);
+  expect(clampChosenCredits(3.4, 4, 1)).toBe(3);
+});
+
+it.each([
+  { low: 4, high: 1, choice: 3.4, credits: 3, caption: "Credits: 3 (1 to 4)" },
+  { low: 0.75, high: 0.25, choice: 0.7, credits: 0.75, caption: "Credits: 0.75 (0.25 to 0.75)" },
+  { low: 0.25, high: 0.75, choice: 0.5, credits: 0.25, caption: "Credits: 0.25 (0.25 to 0.75)" },
+])("orders the bounds and preserves an allowed choice for $caption", ({ low, high, choice, credits, caption }) => {
+  const expected = { credits, creditLow: Math.min(low, high), creditHigh: Math.max(low, high) };
+  expect(creditsCaption(credits, low, high)).toBe(caption);
+  expect(bannerCreditBounds({ creditHourLow: low, creditHourHigh: high })).toMatchObject({ low: expected.creditLow, high: expected.creditHigh });
+  expect(applyChosenCredits({ credits: choice }, { low, high })).toEqual(expected);
+  expect(migratePlanCourse(row("8982", choice, [low, high]))).toMatchObject(expected);
+  expect(migrateDegreeCourse({ ...course("CS 8982", choice, "Readings"), creditLow: low, creditHigh: high })).toMatchObject(expected);
+});

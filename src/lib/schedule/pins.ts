@@ -7,7 +7,7 @@
  */
 
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { keyId, sameKey } from "@/lib/models";
+import { keyId, needsRestrictions, sameKey } from "@/lib/models";
 import type { PlanCourse, SchedulePlan } from "@/lib/user";
 import { nextColorIndex } from "@/lib/user";
 
@@ -177,9 +177,11 @@ export function mergeRefreshedSections(
   const arrived = new Set(incoming.map((section) => section.crn));
   const kept = previous.filter((section) => pinnedCRNs.includes(section.crn) && !arrived.has(section.crn));
   const merged = incoming.map((section) => {
-    const prior = previous.find((item) => item.crn === section.crn);
-    if (!prior || section.restrictions != null) return section;
-    return { ...section, restrictions: prior.restrictions };
+    if (!needsRestrictions(section)) return section;
+    const prior = previous.find((item) => item.crn === section.crn && sameKey(item, section));
+    // A cached seat response can predate the completed detail pass.
+    if (prior?.restrictions == null || (prior.restrictionsPending && section.restrictions != null)) return section;
+    return { ...section, restrictions: prior.restrictions, restrictionsPending: prior.restrictionsPending };
   });
   return [...merged, ...kept];
 }

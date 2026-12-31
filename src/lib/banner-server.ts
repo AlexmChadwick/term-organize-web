@@ -8,22 +8,22 @@
  */
 
 import path from "node:path";
-import { catalogCodesContain, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, subjectLookup, type BannerSection } from "./banner";
+import { catalogCodesContain, facultyToInstructor, mergeCatalog, parseCatalogDetails, parseCorequisites, parseDescription, parseMutualExclusions, parsePrerequisites, sectionsFromBanner, stubCourses, subjectLookup, type BannerSection } from "./banner";
 import { parseRestrictions, type SectionRestriction } from "./restrictions";
+import { bannerHttpMessage } from "./catalog-errors";
 import { listStoredTermCodes, loadBestCatalog, normalizeBundledCatalog, saveBuiltCatalog } from "./catalog-store";
-import { publishedInstructorEmail } from "./instructor-email";
 import type { CourseInfo } from "./course-info";
 import { OfferingHistory } from "./degree/reordering";
 import { decodeEntities } from "./html";
 import type { AttributeInfo, Campus, Course, CourseKey, CourseSection, Subject, Term, TermCatalog } from "./models";
-import { HONORS_ATTRIBUTE, keyId, recomputePostreqs, termCollege } from "./models";
+import { HONORS_ATTRIBUTE, keyId, needsCourseDetails, needsRestrictions, pendingSectionReads, recomputePostreqs, termCollege } from "./models";
 import { OfferingHistoryRepository, type OfferingIndex } from "./offering-history";
 
 const BASE = "https://nubanner.neu.edu/StudentRegistrationSsb/ssb/";
 
 export class BannerHttpError extends Error {
   constructor(readonly status: number) {
-    super(status === 429 ? "Northeastern's registration system is busy. Please try again shortly." : `Northeastern's registration system returned an error (HTTP ${status}).`);
+    super(bannerHttpMessage(status));
   }
 }
 
@@ -45,17 +45,12 @@ async function bannerFetch(url: string, init: RequestInit = {}, attempts = 4): P
         },
         cache: "no-store",
       });
-      if (res.status === 429 || res.status >= 500) {
-        last = new BannerHttpError(res.status);
-        await new Promise((r) => setTimeout(r, 400 * (i + 1)));
-        continue;
-      }
       if (!res.ok) throw new BannerHttpError(res.status);
       return res;
     } catch (error) {
       last = error;
       if (error instanceof BannerHttpError && error.status < 500 && error.status !== 429) throw error;
-      await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+      if (i + 1 < attempts) await new Promise((r) => setTimeout(r, 400 * (i + 1)));
     }
   }
   throw last instanceof Error ? last : new Error("Couldn't reach Northeastern's registration system.");
@@ -104,12 +99,49 @@ async function searchPage(
   if (subject) query.txt_subject = subject;
   if (courseNumber) query.txt_courseNumber = courseNumber;
   const res = await bannerFetch(endpoint("searchResults/searchResults", query), { headers: { Cookie: cookie } });
-  const page = (await res.json()) as { totalCount?: number; data?: BannerSection[] };
-  return { totalCount: page.totalCount ?? 0, data: page.data ?? [] };
+  const page = (await res.json()) as { success?: boolean; totalCount: number; data?: BannerSection[] | null };
+  if (!page || (page.success != null && page.success !== true) || !Number.isSafeInteger(page.totalCount) || page.totalCount < 0) {
+    throw new Error("Banner did not return a valid section count.");
+  }
+  const data = page.data ?? [];
+  // The one-row probe only supplies a count. A short data page would leave
+  // a gap before the next offset and silently remove courses during a rebuild.
+  const expected = Math.min(pageSize, page.totalCount - offset);
+  const probe = pageSize === 1 && !subject;
+  if (!Array.isArray(data) || (probe ? data.length > expected : data.length !== expected)) {
+    throw new Error("Banner returned an incomplete page of sections.");
+  }
+  for (const row of data) {
+    if (!row || (row.term != null && row.term !== term) ||
+        [row.subject, row.courseNumber, row.courseReferenceNumber].some((v) => typeof v !== "string" || !v.trim()) ||
+        [row.creditHourLow, row.creditHourHigh, row.creditHours].some((v) => v != null && !Number.isFinite(v))) {
+      throw new Error("Banner returned an invalid section for this term.");
+    }
+  }
+  return { totalCount: page.totalCount, data };
 }
 
-async function searchSections(cookie: string, term: string, subject?: string, courseNumber?: string): Promise<BannerSection[]> {
-  return (await searchPage(cookie, term, 0, 500, subject, courseNumber)).data;
+/** Banner filters by prefix. An exact course may first appear on a later page. */
+async function searchSections(cookie: string, term: string, course: CourseKey, existenceOnly = false): Promise<BannerSection[]> {
+  const pageSize = existenceOnly ? 20 : 500;
+  const seen = new Set<string>();
+  const matches: BannerSection[] = [];
+  let total: number | undefined;
+  for (let offset = 0; total == null || offset < total; offset += pageSize) {
+    const page = await searchPage(cookie, term, offset, pageSize, course.subject, course.number);
+    total ??= page.totalCount;
+    if (page.totalCount !== total) throw new Error("Banner section count changed during the search.");
+    for (const row of page.data) {
+      // The total includes prefix hits, even those we discard below.
+      if (seen.has(row.courseReferenceNumber)) throw new Error("Banner did not return unique sections.");
+      seen.add(row.courseReferenceNumber);
+      if (row.subject !== course.subject || row.courseNumber !== course.number) continue;
+      if (existenceOnly) return [row];
+      matches.push(row);
+    }
+  }
+  if (seen.size !== total) throw new Error("Banner did not return the expected number of unique sections.");
+  return matches;
 }
 
 export async function fetchCampuses(term: string): Promise<Campus[]> {
@@ -139,75 +171,82 @@ export async function fetchAllSections(term: string, parallelism = 4): Promise<B
   const workers = Math.max(1, Math.min(parallelism, pageCount));
   for (let i = 1; i < workers; i++) sessions.push(await openSession(term));
 
-  const pages: BannerSection[][] = new Array(pageCount);
+  const pages: BannerSection[][] = [];
   let nextPage = 0;
+  let failed = false;
+  async function load(cookie: string, page: number) {
+    const result = await searchPage(cookie, term, page * pageSize, pageSize);
+    if (result.totalCount !== total) throw new Error("Banner section count changed during the download.");
+    return result.data;
+  }
   async function worker(slot: number) {
     let cookie = sessions[slot]!;
-    while (nextPage < pageCount) {
+    while (!failed && nextPage < pageCount) {
       const page = nextPage;
       nextPage += 1;
-      const load = async (header: string) => searchPage(header, term, page * pageSize, pageSize);
       try {
-        pages[page] = (await load(cookie)).data;
+        pages[page] = await load(cookie, page);
       } catch {
+        if (failed) return;
         cookie = await openSession(term);
-        sessions[slot] = cookie;
-        pages[page] = (await load(cookie)).data;
+        pages[page] = await load(cookie, page);
       }
     }
   }
-  await Promise.all(sessions.map((_, slot) => worker(slot)));
+  try {
+    await Promise.all(sessions.map((_, slot) => worker(slot)));
+  } catch (error) {
+    failed = true;
+    throw error;
+  }
 
-  const seen = new Set<string>();
-  const all: BannerSection[] = [];
-  for (const page of pages) {
-    for (const section of page ?? []) {
-      if (!seen.has(section.courseReferenceNumber)) {
-        seen.add(section.courseReferenceNumber);
-        all.push(section);
-      }
+  // Check in offset order, independent of which worker finished first. A
+  // full page can still be a repeat of an earlier page in the same search.
+  const all = new Map<string, BannerSection>();
+  for (const [index, page] of pages.entries()) {
+    const crns = new Set(page.map((row) => row.courseReferenceNumber));
+    const overlaps = crns.size !== page.length || page.some((row) => all.has(row.courseReferenceNumber));
+    const rows = overlaps ? await load(await openSession(term), index) : page;
+    for (const row of rows) {
+      if (all.has(row.courseReferenceNumber)) throw new Error("Banner did not return unique sections.");
+      all.set(row.courseReferenceNumber, row);
     }
   }
-  return all;
+  if (all.size !== total) throw new Error("Banner did not return the expected number of unique sections.");
+  return [...all.values()];
 }
 
 const builds = new Map<string, Promise<TermCatalog>>();
 
 /**
  * Downloads every section of a term. Descriptions already stored for this term are kept.
- * Pass `refreshDetails` to drop them so the next detail pass reads this term's catalog pages.
+ * Pass `refreshDetails` to re-read details on the next pass. Keep course text until it succeeds.
  * Other terms' descriptions are not copied in.
  */
 export function buildTermCatalog(termCode: string, refreshDetails = false): Promise<TermCatalog> {
-  const running = builds.get(termCode);
+  const key = termCode + (refreshDetails ? ":rebuild" : ":update");
+  const running = builds.get(key);
   if (running) return running;
-  const job = buildTermCatalogOnce(termCode, refreshDetails).finally(() => {
-    builds.delete(termCode);
+  const job = enqueueCatalogWrite(termCode, () => buildTermCatalogOnce(termCode, refreshDetails)).finally(() => {
+    builds.delete(key);
   });
-  builds.set(termCode, job);
+  builds.set(key, job);
   return job;
 }
 
-function clearCourseDetails(catalog: TermCatalog): TermCatalog {
-  return {
-    ...catalog,
-    courses: catalog.courses.map((course) => ({
-      ...course,
-      description: "",
-      prereqs: null,
-      coreqs: null,
-      postreqs: [],
-      college: null,
-      department: null,
-      detailsLoaded: false,
-    })),
-    sections: catalog.sections.map((section) => ({ ...section, description: null, prereqs: null, coreqs: null, restrictions: null })),
-  };
+function scheduleDetailRefresh(catalog: TermCatalog) {
+  for (const course of catalog.courses) {
+    if (course.detailsLoaded) course.refreshPending = true;
+  }
+  for (const section of catalog.sections) {
+    if (section.restrictions != null) section.restrictionsPending = true;
+    const fields = (["description", "prereqs", "coreqs"] as const).filter((field) => section[field] != null);
+    if (fields.length) section.pendingDetails = fields;
+  }
 }
 
 async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): Promise<TermCatalog> {
   const listed = await fetchTerms(80).catch(() => [] as Term[]);
-  const term = listed.find((item) => item.code === termCode) ?? { code: termCode, bannerDescription: termCode };
   const [subjects, campuses, attributes] = await Promise.all([
     fetchSubjects(termCode).catch(() => null as Subject[] | null),
     fetchCampuses(termCode).catch(() => null as Campus[] | null),
@@ -215,14 +254,17 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
   ]);
   const sections = await fetchAllSections(termCode);
   const stored = await loadBestCatalog(termCode);
+  if (!sections.length && stored?.sections.length) throw new Error("Banner returned no sections for a previously populated term.");
+  const term = listed.find((item) => item.code === termCode) ?? stored?.term ?? { code: termCode, bannerDescription: termCode };
   const catalog = normalizeBundledCatalog(mergeCatalog({
-    existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
+    existing: stored,
     fresh: sections,
     term,
     subjects,
     campuses,
     attributes,
   }));
+  if (refreshDetails) scheduleDetailRefresh(catalog);
   await saveBuiltCatalog(catalog);
   return catalog;
 }
@@ -230,28 +272,25 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
 const DETAIL_BATCH = 24;
 /** Consecutive no-progress passes per course, by term, so the fill rotates past unreadable courses. */
 const fillStalls = new Map<string, Map<string, number>>();
-const detailQueues = new Map<string, Promise<unknown>>();
+// A detail pass and a section rebuild both replace the entire file for the term.
+const catalogWrites = new Map<string, Promise<unknown>>();
 
-function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
-  const previous = detailQueues.get(termCode) ?? Promise.resolve();
+function enqueueCatalogWrite<T>(termCode: string, job: () => Promise<T>): Promise<T> {
+  const previous = catalogWrites.get(termCode) ?? Promise.resolve();
   const run = previous.then(job, job);
-  detailQueues.set(
-    termCode,
-    run.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return run;
+  catalogWrites.set(termCode, run);
+  return run.finally(() => {
+    if (catalogWrites.get(termCode) === run) catalogWrites.delete(termCode);
+  });
 }
 
 /** Description, requisites, and catalog title for one section, from this term's Banner pages. */
 async function loadCourseDetailPatch(term: string, crn: string, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
   const [descriptionHTML, prereqHTML, coreqHTML, detailsHTML] = await Promise.all([
-    postForm("searchResults/getCourseDescription", term, crn).catch(() => ""),
-    postForm("searchResults/getSectionPrerequisites", term, crn).catch(() => ""),
-    postForm("searchResults/getCorequisites", term, crn).catch(() => ""),
-    postForm("searchResults/getSectionCatalogDetails", term, crn).catch(() => ""),
+    postForm("searchResults/getCourseDescription", term, crn),
+    postForm("searchResults/getSectionPrerequisites", term, crn),
+    postForm("searchResults/getCorequisites", term, crn),
+    postForm("searchResults/getSectionCatalogDetails", term, crn),
   ]);
   const patch: Partial<Course> = { detailsLoaded: true, description: parseDescription(descriptionHTML) };
   patch.prereqs = parsePrerequisites(prereqHTML, lookup);
@@ -260,8 +299,6 @@ async function loadCourseDetailPatch(term: string, crn: string, lookup: ReturnTy
   if (details.title && !specialTopics) patch.title = details.title;
   if (details.college) patch.college = details.college;
   if (details.department) patch.department = details.department;
-  if (details.minCredits != null) patch.minCredits = details.minCredits;
-  if (details.maxCredits != null) patch.maxCredits = details.maxCredits;
   return patch;
 }
 
@@ -286,7 +323,7 @@ export function fillTermCourseDetails(
   limit = DETAIL_BATCH,
   restrictionBudget = RESTRICTION_FILL_BUDGET,
 ): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
-  return enqueueDetail(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
+  return enqueueCatalogWrite(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
 }
 
 /** At most this many restriction reads per call, so a user-facing GET stays short. */
@@ -300,29 +337,20 @@ const RESTRICTION_SECTION_CAP = 12;
 const RESTRICTION_FILL_BUDGET = 10_000;
 const fillBudgetUsed = new Map<string, number>();
 
-/** Restrictions read so far, by term and CRN, so live refreshes continue past the per-call cap. */
+/** Successful reads belong to a single section scrape, even when the next one reuses a CRN. */
 const restrictionMemo = new Map<string, SectionRestriction[]>();
 const RESTRICTION_MEMO_MAX = 20_000;
 
-function rememberRestrictions(term: string, crn: string, restrictions: SectionRestriction[]): void {
+function restrictionKey(term: string, sectionsUpdatedAt: number | undefined, section: CourseSection): string {
+  return `${term}|${sectionsUpdatedAt ?? "live"}|${keyId(section)}|${section.crn}`;
+}
+
+function rememberRestrictions(key: string, restrictions: SectionRestriction[]): void {
   if (restrictionMemo.size >= RESTRICTION_MEMO_MAX) {
     const oldest = restrictionMemo.keys().next().value;
     if (oldest !== undefined) restrictionMemo.delete(oldest);
   }
-  restrictionMemo.set(`${term}|${crn}`, restrictions);
-}
-
-/** Fills known restrictions from the stored catalog and earlier reads. No Banner requests. */
-function seedRestrictions(term: string, sections: CourseSection[], stored: TermCatalog | null): void {
-  const known = new Map<string, SectionRestriction[]>();
-  for (const section of stored?.sections ?? []) {
-    if (section.restrictions != null) known.set(section.crn, section.restrictions);
-  }
-  for (const section of sections) {
-    if (section.restrictions != null) continue;
-    const found = restrictionMemo.get(`${term}|${section.crn}`) ?? known.get(section.crn);
-    if (found) section.restrictions = found;
-  }
+  restrictionMemo.set(key, restrictions);
 }
 
 /**
@@ -332,10 +360,10 @@ function seedRestrictions(term: string, sections: CourseSection[], stored: TermC
  * pass: that section and the rest stay unknown instead of multiplying Banner load while it
  * is rate limiting. `budget`, when given, is shared across a fill batch and stops it when spent.
  */
-async function loadSectionRestrictions(term: string, sections: CourseSection[], budget?: { left: number }): Promise<void> {
+async function loadSectionRestrictions(term: string, sections: CourseSection[], sectionsUpdatedAt: number | undefined, budget?: { left: number }): Promise<void> {
   let requested = 0;
   for (const section of sections) {
-    if (section.restrictions != null) continue;
+    if (!needsRestrictions(section)) continue;
     if (requested >= RESTRICTION_SECTION_CAP) break;
     if (budget) {
       if (budget.left <= 0) break;
@@ -347,7 +375,8 @@ async function loadSectionRestrictions(term: string, sections: CourseSection[], 
       const parsed = parseRestrictions(html);
       if (parsed == null) break;
       section.restrictions = parsed;
-      rememberRestrictions(term, section.crn, parsed);
+      delete section.restrictionsPending;
+      rememberRestrictions(restrictionKey(term, sectionsUpdatedAt, section), parsed);
     } catch {
       break;
     }
@@ -355,13 +384,33 @@ async function loadSectionRestrictions(term: string, sections: CourseSection[], 
   }
 }
 
-/** Course keys that have at least one section whose restrictions are not loaded yet. */
-function courseKeysMissingRestrictions(catalog: TermCatalog): Set<string> {
+function pendingSectionCourses(catalog: TermCatalog, includeRestrictions: boolean): Set<string> {
   const missing = new Set<string>();
   for (const section of catalog.sections) {
-    if (section.restrictions == null) missing.add(keyId(section));
+    if (section.pendingDetails?.length || (includeRestrictions && needsRestrictions(section))) missing.add(keyId(section));
   }
   return missing;
+}
+
+/** The first section already supplied the course patch. Other sections can
+ * have their own topic descriptions and requisites. Retry only failed fields. */
+async function refreshSectionDetails(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>, patch?: Partial<Course>) {
+  const failed: NonNullable<CourseSection["pendingDetails"]> = [];
+  for (const field of section.pendingDetails ?? []) {
+    try {
+      if (field === "description") {
+        section.description = patch ? patch.description : parseDescription(await postForm("searchResults/getCourseDescription", term, section.crn));
+      } else if (field === "prereqs") {
+        section.prereqs = patch ? patch.prereqs : parsePrerequisites(await postForm("searchResults/getSectionPrerequisites", term, section.crn), lookup);
+      } else {
+        section.coreqs = patch ? patch.coreqs : parseCorequisites(await postForm("searchResults/getCorequisites", term, section.crn), lookup);
+      }
+    } catch {
+      failed.push(field);
+    }
+  }
+  if (failed.length) section.pendingDetails = failed;
+  else delete section.pendingDetails;
 }
 
 async function fillTermCourseDetailsOnce(termCode: string, limit: number, restrictionBudget: number): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
@@ -372,18 +421,16 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
     courses: source.courses.map((course) => ({ ...course, postreqs: [...course.postreqs] })),
     sections: source.sections.map((section) => ({ ...section, meetings: section.meetings.map((meeting) => ({ ...meeting })) })),
   };
-  // A course needs a pass when its details are missing OR any of its sections still has
-  // unknown restrictions; bundled catalogs ship detailsLoaded with restrictions unloaded.
-  // Once the per-term budget is spent, only missing details count; the rest wait for a live refresh.
+  // Once the per-term restriction budget is spent, other detail reads can still proceed.
   const budget = { left: restrictionBudget - (fillBudgetUsed.get(termCode) ?? 0) };
   const budgetStart = budget.left;
   const stalls = fillStalls.get(termCode) ?? new Map<string, number>();
   fillStalls.set(termCode, stalls);
-  const needsPass = (course: Course, missing: Set<string>) => !course.detailsLoaded || (budget.left > 0 && missing.has(keyId(course)));
-  const missingRestrictions = courseKeysMissingRestrictions(catalog);
+  const needsPass = (course: Course, missing: Set<string>) => needsCourseDetails(course) || missing.has(keyId(course));
+  const missing = pendingSectionCourses(catalog, budget.left > 0);
   // Courses that made no progress in an earlier call go last, so an unreadable head cannot block the rest.
   const pending = catalog.courses
-    .filter((course) => needsPass(course, missingRestrictions))
+    .filter((course) => needsPass(course, missing))
     .map((course, index) => ({ course, index, stalled: stalls.get(keyId(course)) ?? 0 }))
     .sort((a, b) => a.stalled - b.stalled || a.index - b.index)
     .map((item) => item.course);
@@ -392,48 +439,46 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
   const subjects = catalog.subjects.length ? catalog.subjects : await fetchSubjects(termCode).catch(() => [] as Subject[]);
   const lookup = subjectLookup(subjects);
   if (!catalog.subjects.length && subjects.length) catalog.subjects = subjects;
-  const unknownBefore = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
+  let filled = 0;
   await mapPool(batch, 4, async (course) => {
     const sections = catalog.sections.filter((section) => section.subject === course.subject && section.number === course.number);
     const crn = sections[0]?.crn;
-    const detailsBefore = course.detailsLoaded;
-    const unknown = unknownBefore(sections);
-    try {
-      await fillCourse(course, sections, crn);
-    } finally {
-      const progressed = (!detailsBefore && course.detailsLoaded) || unknownBefore(sections) < unknown;
-      const done = course.detailsLoaded && unknownBefore(sections) === 0;
-      if (progressed || done) stalls.delete(keyId(course));
-      else stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
-    }
-  });
-  async function fillCourse(course: Course, sections: CourseSection[], crn: string | undefined) {
-    if (!crn) {
-      course.detailsLoaded = true;
-      return;
-    }
-    try {
-      if (!course.detailsLoaded) {
-        Object.assign(course, await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics));
+    const needsPatch = needsCourseDetails(course);
+    const before = pendingSectionReads(sections);
+    let patch: Partial<Course> | undefined;
+    if (crn && needsPatch) {
+      try {
+        patch = await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics);
+        Object.assign(course, patch);
+        delete course.refreshPending;
         if (course.specialTopics) {
           for (const section of sections) {
-            if (section.description != null) continue;
-            const html = await postForm("searchResults/getCourseDescription", termCode, section.crn).catch(() => "");
-            section.description = parseDescription(html);
+            if (section.description == null) section.pendingDetails = [...(section.pendingDetails ?? []), "description"];
           }
         }
+      } catch {
+        // A failed fragment means the course is still pending. Other courses
+        // and this section's independent restriction lookup can still succeed.
       }
-      await loadSectionRestrictions(termCode, sections, budget);
-    } catch {
-      course.detailsLoaded = true;
     }
-  }
+    for (const section of sections) {
+      if (!section.pendingDetails?.length || (section.crn === crn && needsPatch && !patch)) continue;
+      await refreshSectionDetails(termCode, section, lookup, section.crn === crn ? patch : undefined);
+    }
+    await loadSectionRestrictions(termCode, sections, catalog.sectionsUpdatedAt, budget);
+    if (patch || pendingSectionReads(sections) < before) {
+      filled += 1;
+      stalls.delete(keyId(course));
+    } else {
+      stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
+    }
+  });
   fillBudgetUsed.set(termCode, (fillBudgetUsed.get(termCode) ?? 0) + (budgetStart - budget.left));
   recomputePostreqs(catalog);
   await saveBuiltCatalog(catalog);
-  const stillMissing = courseKeysMissingRestrictions(catalog);
+  const stillMissing = pendingSectionCourses(catalog, budget.left > 0);
   const remaining = catalog.courses.filter((course) => needsPass(course, stillMissing)).length;
-  return { filled: batch.length, remaining, catalog };
+  return { filled, remaining, catalog };
 }
 
 async function fetchOfferedCourses(term: string, courses: CourseKey[]): Promise<CourseKey[]> {
@@ -445,8 +490,7 @@ async function fetchOfferedCourses(term: string, courses: CourseKey[]): Promise<
       await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } });
     }
     const key = courses[i]!;
-    const page = await searchPage(cookie, term, 0, 20, key.subject, key.number);
-    if (page.data.some((section) => section.subject === key.subject && section.courseNumber === key.number)) offered.push(key);
+    if ((await searchSections(cookie, term, key, true)).length) offered.push(key);
   }
   return offered;
 }
@@ -523,9 +567,7 @@ export async function fetchSectionAttributes(term: string, courses: CourseKey[])
       await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } });
     }
     const key = courses[i]!;
-    const raw = (await searchSections(cookie, term, key.subject, key.number)).filter(
-      (section) => section.subject === key.subject && section.courseNumber === key.number,
-    );
+    const raw = await searchSections(cookie, term, key);
     if (!raw.length) continue;
     const codes = new Set<string>();
     for (const section of raw) {
@@ -571,7 +613,11 @@ async function postForm(path: string, term: string, crn: string): Promise<string
     headers: { "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8" },
     body: new URLSearchParams({ term, courseReferenceNumber: crn }),
   });
-  return res.text();
+  const html = await res.text();
+  if (!html.trim() || /<(?:!doctype|html|body)\b/i.test(html) || (/<section\b/i.test(html) && !/<\/section>/i.test(html))) {
+    throw new Error("Banner did not return a course detail fragment.");
+  }
+  return html;
 }
 
 /** A single attempt with no retry, for reads that happen inside a user-facing GET. */
@@ -597,7 +643,7 @@ export interface LiveCourse {
 const cache = new Map<string, { at: number; value: LiveCourse }>();
 const inFlight = new Map<string, Promise<LiveCourse>>();
 
-export async function refreshCourse(term: string, subject: string, number: string, subjects: { code: string; name: string }[]): Promise<LiveCourse> {
+export async function refreshCourse(term: string, subject: string, number: string, subjects: Subject[] = []): Promise<LiveCourse> {
   const key = `${term}|${subject}|${number}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < 60_000) return hit.value;
@@ -611,66 +657,79 @@ export async function refreshCourse(term: string, subject: string, number: strin
   return job;
 }
 
-async function refreshCourseOnce(term: string, subject: string, number: string, subjects: { code: string; name: string }[], key: string): Promise<LiveCourse> {
-  const cookie = await openSession(term);
-  const raw = (await searchSections(cookie, term, subject, number)).filter((s) => s.subject === subject && s.courseNumber === number);
-  const sections = sectionsFromBanner(raw);
-  const lookup = subjectLookup(subjects);
-  const crn = sections[0]?.crn;
-  const patch: Partial<Course> = {};
-  if (crn) {
-    const [detail, facultyRes] = await Promise.all([
-      loadCourseDetailPatch(term, crn, lookup, false),
-      bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: crn }))
-        .then((r) => r.json())
-        .catch(() => null),
-    ]);
-    Object.assign(patch, detail);
-    if (!patch.description) delete patch.description;
-    const faculty = facultyRes as { fmt?: { faculty?: { displayName?: string; emailAddress?: string; primaryIndicator?: boolean }[] }[] } | null;
-    if (faculty?.fmt) {
-      const seen = new Set<string>();
-      const instructors = faculty.fmt.flatMap((m) => m.faculty ?? []).flatMap((f) => {
-        const name = f.displayName?.trim();
-        if (!name || seen.has(name)) return [];
-        seen.add(name);
-        return [{ name: decodeEntities(decodeEntities(name)), primary: !!f.primaryIndicator, email: publishedInstructorEmail(f.emailAddress ?? "") ?? null }];
-      });
-      if (instructors.length) {
-        for (const section of sections) {
-          if (!section.instructors?.length) section.instructors = instructors;
-        }
-      }
-    }
+const LIVE_FACULTY_CAP = 12;
+const facultyOffsets = new Map<string, number>();
+
+/** Faculty responses belong to one CRN, even when several sections share a course. */
+async function fillLiveInstructors(term: string, key: string, sections: CourseSection[]): Promise<void> {
+  const missing = sections.filter((section) => section.instructors == null);
+  // Rotate even when a lookup fails. An unreadable first batch must not
+  // prevent later CRNs from ever being requested.
+  const offset = facultyOffsets.get(key) ?? 0;
+  const start = offset < missing.length ? offset : 0;
+  const batch = missing.slice(start, start + LIVE_FACULTY_CAP);
+  facultyOffsets.delete(key);
+  if (start + batch.length < missing.length) {
+    if (facultyOffsets.size >= 1000) facultyOffsets.delete(facultyOffsets.keys().next().value!);
+    facultyOffsets.set(key, start + batch.length);
   }
-  // Live sections arrive without restrictions. Seed what the catalog or an earlier read knows,
-  // then fetch only the unknown ones (capped per call), so sections past the cap fill in later.
-  seedRestrictions(term, sections, await loadBestCatalog(term).catch(() => null));
-  await loadSectionRestrictions(term, sections);
-  const value = { sections, coursePatch: patch };
-  cache.set(key, { at: Date.now(), value });
-  return value;
+  const previous = new Map(cache.get(key)?.value.sections.map((section) => [section.crn, section.instructors]));
+  for (const section of missing) section.instructors = previous.get(section.crn) ?? null;
+  await mapPool(batch, 4, async (section) => {
+    try {
+      const response = await bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: section.crn }), {}, 1);
+      const result = await response.json() as { fmt?: BannerSection["meetingsFaculty"] };
+      if (!Array.isArray(result.fmt)) return;
+      const seen = new Set<string>();
+      const instructors = result.fmt.flatMap((meeting) => meeting.faculty ?? []).flatMap((faculty) => {
+        const instructor = facultyToInstructor(faculty);
+        if (!instructor || seen.has(instructor.name)) return [];
+        seen.add(instructor.name);
+        return [instructor];
+      });
+      section.instructors = instructors.sort((a, b) => Number(b.primary) - Number(a.primary));
+    } catch {
+      // Unknown faculty should not prevent a seat refresh.
+    }
+  });
 }
 
-export async function refreshCRNs(term: string, crns: string[]): Promise<CourseSection[]> {
-  if (!crns.length) return [];
+async function refreshCourseOnce(term: string, subject: string, number: string, subjects: Subject[], key: string): Promise<LiveCourse> {
   const cookie = await openSession(term);
-  const wanted = new Set(crns);
-  // Banner has no CRN filter that is reliable across versions; search is by course when the caller groups them.
-  // This helper searches the whole first page only when given courses via refreshCourse. For watchlist we search each subject.
-  const res = await bannerFetch(
-    endpoint("searchResults/searchResults", {
-      txt_term: term,
-      pageOffset: "0",
-      pageMaxSize: "500",
-      sortColumn: "subjectDescription",
-      sortDirection: "asc",
-    }),
-    { headers: { Cookie: cookie } },
-  );
-  void res;
-  void wanted;
-  return [];
+  const raw = await searchSections(cookie, term, { subject, number });
+  const stored = await loadBestCatalog(term).catch(() => null);
+  const previous = new Map(stored?.sections.filter((s) => s.subject === subject && s.number === number).map((s) => [s.crn, s]));
+  if (!raw.length && previous.size) throw new Error("Banner returned no sections for a previously offered course.");
+  const sections = sectionsFromBanner(raw, previous);
+  const lookup = subjectLookup(stored?.subjects.length ? stored.subjects : subjects);
+  const stub = stubCourses(raw).courses[0];
+  const patch: Partial<Course> = {};
+  if (stub) {
+    const known = stored?.courses.find((course) => course.subject === subject && course.number === number);
+    const [detail] = await Promise.all([
+      loadCourseDetailPatch(term, sections[0]!.crn, lookup, stub.specialTopics || !!known?.specialTopics).catch(() => null),
+      fillLiveInstructors(term, key, sections),
+    ]);
+    // Section ranges take precedence over the generic catalog HTML.
+    if (raw.some((row) => row.creditHourLow != null || row.creditHourHigh != null || row.creditHours != null)) {
+      patch.minCredits = stub.minCredits;
+      patch.maxCredits = stub.maxCredits;
+      patch.defaultCredits = stub.defaultCredits;
+    }
+    if (detail) Object.assign(patch, detail);
+  }
+  for (const section of sections) {
+    if (!needsRestrictions(section)) continue;
+    const completed = restrictionMemo.get(restrictionKey(term, stored?.sectionsUpdatedAt, section));
+    if (completed != null) {
+      section.restrictions = completed;
+      delete section.restrictionsPending;
+    }
+  }
+  await loadSectionRestrictions(term, sections, stored?.sectionsUpdatedAt);
+  const value = { sections, coursePatch: patch };
+  if (sections.length && patch.detailsLoaded) cache.set(key, { at: Date.now(), value });
+  return value;
 }
 
 export async function refreshWatched(term: string, courses: { subject: string; number: string }[]): Promise<CourseSection[]> {
@@ -679,12 +738,10 @@ export async function refreshWatched(term: string, courses: { subject: string; n
   const all: CourseSection[] = [];
   for (let i = 0; i < courses.length; i++) {
     if (i > 0) {
-      await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } }).catch(() => undefined);
+      await bannerFetch(endpoint("classSearch/resetDataForm"), { method: "POST", headers: { Cookie: cookie } });
     }
     const course = courses[i]!;
-    const raw = (await searchSections(cookie, term, course.subject, course.number)).filter(
-      (s) => s.subject === course.subject && s.courseNumber === course.number,
-    );
+    const raw = await searchSections(cookie, term, course);
     all.push(...sectionsFromBanner(raw));
   }
   return all;
