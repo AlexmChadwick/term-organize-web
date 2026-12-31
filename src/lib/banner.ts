@@ -73,6 +73,7 @@ export function parsePrerequisites(html: string, subjects: SubjectLookup): Requi
     if (!!subjectName !== !!number || (cell(3) && !testName)) return undefined;
     // Banner also emits standalone opening and closing rows around groups.
     if (!testName && !subjectName && !opens && (!closes || connector)) return undefined;
+    if (!connector && current.or.length && (testName || subjectName || opens)) return undefined;
     const add = (item: Requisite) => {
       const run = current.or.at(-1);
       if (run && connector === "and") run.and.push(item);

@@ -93,6 +93,9 @@ describe("BannerParserTests", () => {
     const first = row("", false, "", "", "CS", "1800");
     expect(parsePrerequisites(table([]), subjects)).toBeNull();
     for (const malformed of [
+      row("", false, "", "", "CS", "2100"),
+      row("", false, "Placement", "75"),
+      row("", true) + row("", false, "", "", "CS", "2100", true),
       row("And", false, "", "", "CS"),
       row("Or", false, "", "", "", "2100"),
       row("And", false, "", "75"),
@@ -103,7 +106,7 @@ describe("BannerParserTests", () => {
       row("And", true, "", "", "", "", true),
       row("And", false, "", "", "CS", "2100").replace("</tr>", ""),
     ]) {
-      expect(parsePrerequisites(table([first, malformed]), subjects), malformed).toBeUndefined();
+      expect.soft(parsePrerequisites(table([first, malformed]), subjects), malformed).toBeUndefined();
     }
   });
 

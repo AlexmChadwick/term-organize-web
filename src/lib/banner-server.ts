@@ -253,7 +253,7 @@ async function loadSectionDetails(term: string, section: CourseSection, lookup: 
     postForm("searchResults/getSectionPrerequisites", term, crn)
       .then((html) => parsePrerequisites(html, lookup))
       .catch(() => undefined),
-    postForm("searchResults/getCorequisites", term, crn).catch(() => ""),
+    postForm("searchResults/getCorequisites", term, crn).catch(() => undefined),
     postForm("searchResults/getSectionCatalogDetails", term, crn).catch(() => ""),
   ]);
   const patch: Partial<Course> = { description: parseDescription(descriptionHTML) };
@@ -263,7 +263,7 @@ async function loadSectionDetails(term: string, section: CourseSection, lookup: 
     patch.prereqs = prereqs;
     patch.detailsLoaded = true;
   }
-  patch.coreqs = parseCorequisites(coreqHTML, lookup);
+  if (coreqHTML !== undefined) patch.coreqs = parseCorequisites(coreqHTML, lookup);
   const details = parseCatalogDetails(detailsHTML);
   if (details.title && !specialTopics) patch.title = details.title;
   if (details.college) patch.college = details.college;
@@ -658,7 +658,9 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
   seedRestrictions(term, sections, await loadBestCatalog(term).catch(() => null));
   await loadSectionRestrictions(term, sections);
   const value = { sections, coursePatch: patch };
-  if (!first?.crn || patch.prereqs !== undefined) cache.set(key, { at: Date.now(), value });
+  if (!first?.crn || (patch.prereqs !== undefined && patch.coreqs !== undefined)) {
+    cache.set(key, { at: Date.now(), value });
+  }
   return value;
 }
 

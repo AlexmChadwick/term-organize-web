@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { applyLiveCourse } from "@/lib/live-catalog";
+import { applyLiveCourse, catalogReducer } from "@/lib/live-catalog";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { course as plannedCourse, emptyPlan, key } from "@/lib/degree/swift-fixtures";
@@ -96,6 +96,7 @@ function mockBannerFetch(
   restrictionsByCrn: Record<string, string>,
   restrictionsStatus?: number,
   prerequisites?: () => Response,
+  corequisites?: () => Response,
 ) {
   return vi.fn(async (input: unknown, init?: { body?: unknown }) => {
     const url = String(input);
@@ -117,6 +118,7 @@ function mockBannerFetch(
       return fakeResponse(restrictionsByCrn[crn] ?? "<p>Not all restrictions are listed for this section.</p>");
     }
     if (path.endsWith("/searchResults/getSectionPrerequisites") && prerequisites) return prerequisites();
+    if (path.endsWith("/searchResults/getCorequisites") && corequisites) return corequisites();
     if (path.endsWith("/searchResults/getFacultyMeetingTimes")) return fakeResponse("{}");
     return fakeResponse("");
   });
@@ -225,6 +227,31 @@ describe("prerequisite detail refresh", () => {
     });
     expect(check(refreshed).kind).toBe("missing");
     expect(check(refreshed, "36902").kind).toBe("met");
+  });
+
+  it("preserves known corequisites on a failed refresh and replay until Banner confirms removal", async () => {
+    const term = "202747";
+    const target = key("CS 3000");
+    const coreqs = { s: "CS", n: "3001" };
+    const course = { ...fixtureCourse("CS", "3000", true), coreqs };
+    const catalog = fixtureCatalog(term, [course], [fixtureSection("91003", "CS", "3000", [])]);
+    const responses = [errorResponse(403), fakeResponse("")];
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection("91003", "CS", "3000")] }, {}, undefined, undefined, () => responses.shift()!,
+    ));
+    const snapshot = { type: "snapshot", catalog, plans: [] } as const;
+    let state = catalogReducer({ index: null, liveByTerm: new Map() }, snapshot);
+    const refresh = async () => {
+      const live = await refreshCourse(term, "CS", "3000", []);
+      state = catalogReducer(state, { type: "live", term, key: target, live, plans: [] });
+      return live.coursePatch;
+    };
+    expect(await refresh()).not.toHaveProperty("coreqs");
+    expect(state.index?.course(target)?.coreqs).toEqual(coreqs);
+    state = catalogReducer(state, snapshot);
+    expect(state.index?.course(target)?.coreqs).toEqual(coreqs);
+    expect(await refresh()).toHaveProperty("coreqs", null);
+    expect(state.index?.course(target)?.coreqs).toBeNull();
   });
 
   it("keeps a known rule and its reverse link until a successful empty response", async () => {
