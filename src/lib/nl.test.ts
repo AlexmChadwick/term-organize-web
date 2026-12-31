@@ -482,16 +482,19 @@ describe("days off", () => {
     },
   );
 
-  it.each([", start after", ", starting after", ", starting later than", " and start after"])(
-    "keeps a new start after a Friday restriction in %s 10am", (cue) => {
-      const { preferences } = interpretPreferences("No classes on Fridays after 3pm" + cue + " 10am");
-      expect(preferences).toEqual({
-        ...emptyPreferences(),
-        earliestStart: { minutes: 600, strength: "required" },
-        blockedTimes: [expect.objectContaining({ days: Day.friday, start: 900, end: 1440 })],
-      });
-    },
-  );
+  it.each([
+    "No classes on Fridays after 3pm, start after 10am",
+    "No classes on Fridays after 3pm, starting after 10am",
+    "No classes on Fridays after 3pm, starting later than 10am",
+    "No classes on Fridays after 3pm and start after 10am",
+  ])("keeps a new start after a Friday restriction in %s", (text) => {
+    const { preferences } = interpretPreferences(text);
+    expect(preferences).toEqual({
+      ...emptyPreferences(),
+      earliestStart: { minutes: 600, strength: "required" },
+      blockedTimes: [expect.objectContaining({ days: Day.friday, start: 900, end: 1440 })],
+    });
+  });
 
   it("reports a second start without turning it into an end after a day off", () => {
     const { preferences, summary } = interpretPreferences("No classes before 9am, Fridays off, starting after 10am");

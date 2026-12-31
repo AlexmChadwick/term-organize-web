@@ -67,7 +67,7 @@ function* cueContexts(text: string, cues: RegExp) {
 const INABILITY = /\b(?:can't|cannot|can not)\b/;
 
 function lastClause(text: string): string {
-  return text.split(/[,;.\n]|\b(?:and|but|or|nor)\b/).at(-1)!.trim();
+  return text.split(/[,;.\n]|\b(?:and|but|or|nor)\b/).at(-1)!;
 }
 
 function hasNegation(clause: string): boolean {
@@ -140,14 +140,18 @@ type ClockLimits = Pick<PreferenceDraft, "earliestStart" | "latestEnd">;
 function extractBounds(text: string, draft: ClockLimits, notes?: string[]): string {
   // Consume the whole cue once so "nothing after" cannot also match "after".
   const bounds = new RegExp("\\b(?:(" + START_CUE + ")|" + END_CUE + ")\\s+" + BOUND_CLOCK, "g");
-  let previousEnd = 0;
-  return text.replace(bounds, (match, start: string | undefined, raw: string, qualifier: string | undefined, offset: number) => {
-    const prefix = text.slice(previousEnd, offset);
-    previousEnd = offset + match.length;
-    // An unfamiliar phrase between a negation and the clock can reverse a bare comparison.
-    if (!hasNegation(match) && hasNegation(lastClause(prefix))) {
+  let remaining = "";
+  let cursor = 0;
+  for (const match of text.matchAll(bounds)) {
+    const [words, start, raw, qualifier] = match;
+    const prefix = text.slice(cursor, match.index);
+    cursor = match.index + words.length;
+    const clause = lastClause(prefix);
+    // Drop the unclear clause along with its clock, or its weekday becomes a full day off.
+    if (!hasNegation(words) && hasNegation(clause)) {
       notes?.push(`Skipped an unclear time limit at ${raw}.`);
-      return ",";
+      remaining += prefix.slice(0, prefix.length - clause.length) + ",";
+      continue;
     }
     const clock = scheduleClock(raw, qualifier);
     const field = start ? "earliestStart" : "latestEnd";
@@ -159,8 +163,9 @@ function extractBounds(text: string, draft: ClockLimits, notes?: string[]): stri
       draft[field] = clock;
     }
     // A clock limit alone does not express a preference for a whole time band.
-    return ",";
-  });
+    remaining += prefix + ",";
+  }
+  return remaining + text.slice(cursor);
 }
 
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
@@ -247,8 +252,8 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
     const prefix = source.slice(previousEnd, offset) + (name ?? "");
     previousEnd = offset + match.length;
     // Commas and conjunctions inside a course list do not start a new request.
-    const clause = lastClause(prefix.replace(courses, "course").toLowerCase());
-    const wish = /\b(?:prefer|want|would like|i'd like)\b/.test(clause) ||
+    const clause = lastClause(prefix.replace(courses, "course").toLowerCase()).trim();
+    const wish = /\b(?:prefer|want|like)\b/.test(clause) ||
       (/\b(?:love|need)\b/.test(clause) && (classes || classNoun.test(clause)));
     const exclusion = negative || (wish && hasNegation(clause));
     // Leave positive format cues for requestedFormat and keep later block offsets intact.
@@ -307,18 +312,22 @@ function extractExclusions(text: string, blocks: BlockMatch[], notes: string[]):
     const previous = parts.at(-1);
     const connected = separator && previous?.end === match.index;
     let days = dayNumbers([lead, trail].filter(Boolean).join(" "));
-    // After a day off, "starting after 10" introduces its own positive limit.
-    if (separator && !connected && !days.length && /^(?:start|begin)/.test(side) && /after|later/.test(side)) {
+    const before = /earlier|before/.test(side);
+    const alternative = separator && /(?:or|nor) /.test(separator);
+    const sharesDays = connected && (!separator.includes(",") || alternative);
+    // "Start after 10" is a new request. A connected alternative or a parallel
+    // phrase like "starting before 9 and starting after 5" keeps the negation.
+    const continuedStart = sharesDays && (alternative || /^(?:starting|beginning) /.test(side));
+    if (separator && !days.length && !before && /^(?:start|begin)/.test(side) && !continuedStart) {
       cue = undefined;
       continue;
     }
     // A comma breaks sharing in either direction, except for an explicit
     // alternative (", or" or ", nor"). Only trailing days can reach backward.
-    if (connected && (!separator.includes(",") || /(?:or|nor) /.test(separator))) {
+    if (sharesDays) {
       if (!days.length) days = previous.days;
       else if (!lead && !previous.days.length) previous.days = days;
     }
-    const before = /earlier|before/.test(side);
     // Keep opposite global limits together so "ideally" applies to both.
     // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
     let globalWords = words;
@@ -370,8 +379,10 @@ function requestedDaysOff(text: string): number[] {
 function requestedFormat(text: string): PreferenceDraft["format"] {
   const formats = new Set<NonNullable<PreferenceDraft["format"]>>();
   const cues = new RegExp("\\b(?:" + GROUND_CUES.format.join("|") + ")\\b", "g");
-  const excluded = new RegExp("\\b(?:no|not|avoid|without|don'?t want|do not want|hate|skip|neither)(?: any)? (?:(?:on )?" + DAY_LIST + " )?(?:fully )?$");
-  for (const { word, prefix } of cueContexts(text, cues)) {
+  const excluded = /\b(?:no|not|avoid|without|don'?t want|do not want|hate|skip|neither)(?: any)? (?:fully )?$/;
+  // Connectors within a weekday list must not split "no Monday and Wednesday online classes".
+  const withoutDays = text.replace(new RegExp("\\b(?:on )?" + DAY_LIST + " ", "g"), "");
+  for (const { word, prefix } of cueContexts(withoutDays, cues)) {
     if (INABILITY.test(prefix) || excluded.test(prefix)) continue;
     if (word === "on campus" && /\bdays $/.test(prefix)) continue;
     if (word === "hybrid") formats.add("hybrid");
@@ -775,9 +786,13 @@ export function groundDraft(draft: SchedulePreferencesDraft, description: string
   // an ignored clock in another clause cannot make a soft limit required.
   const clocks: ClockLimits = {};
   const limitClauses: { clause: string; side: "start" | "end" }[] = [];
+  copy.daysOffAreRequired = false;
   for (const clause of clauses) {
     const { earliestStart, latestEnd } = clocks;
-    extractBounds(clause, clocks);
+    const remaining = extractBounds(clause, clocks);
+    if (requestedDaysOff(remaining).length && (mentionsCue(clause, GROUND_CUES.firm) || mentionsCue(clause, GROUND_CUES.noClassesOn))) {
+      copy.daysOffAreRequired = true;
+    }
     if (clocks.earliestStart !== earliestStart) limitClauses.push({ clause, side: "start" });
     if (clocks.latestEnd !== latestEnd) limitClauses.push({ clause, side: "end" });
   }
@@ -789,8 +804,6 @@ export function groundDraft(draft: SchedulePreferencesDraft, description: string
   const endKept = end != null && end > 0 && !(startKept && start >= end);
   const counted = limitClauses.filter(({ side }) => (side === "start" ? startKept : endKept));
   copy.timeLimitsAreFlexible = counted.length > 0 && counted.every(({ clause }) => mentionsCue(clause, GROUND_CUES.soft) && !mentionsCue(clause, GROUND_CUES.firm));
-  const offClauses = clauses.filter((clause) => requestedDaysOff(clause).length > 0);
-  copy.daysOffAreRequired = offClauses.some((clause) => mentionsCue(clause, GROUND_CUES.firm) || mentionsCue(clause, GROUND_CUES.noClassesOn));
   return copy;
 }
 
