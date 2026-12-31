@@ -417,6 +417,22 @@ describe("DegreePlanReorganization", () => {
     expect(propose(ctx).delay).toContain("CS 4500 has only been offered in fall");
   });
 
+  it.each([false, true])("tries the earliest summer with a trailing empty fall set to %s", (trailing) => {
+    const terms = [semester("spring", ["CS 3500"])];
+    if (trailing) terms.push(semester("fall", []));
+    const ctx = input(terms, { "CS 3500": [...spring, ...summer] });
+    ctx.catalogs.set("202730", new Map());
+    const found = propose(ctx);
+    expect(found.changes[0].to).toMatchObject({ season: "summerA", year: 2027 });
+    expect(found.outcome).toBe("Last planned semester is Summer A 2027 instead of Spring 2027.");
+  });
+
+  it("checks full Summer before an existing Summer B when extending the finish", () => {
+    const ctx = input([semester("spring", ["CS 3500"]), semester("summerB", [])], { "CS 3500": summer });
+    ctx.catalogs.set("202740", new Map());
+    expect(propose(ctx).changes[0].to.season).toBe("summerFull");
+  });
+
   it("tries an absent spring semester inside the plan before proposing a delay", () => {
     const ctx = input([semester("fall", ["CS 3500"], 2027), semester("fall", ["CS 4100"], 2028)],
       { "CS 3500": spring, "CS 4100": fall });

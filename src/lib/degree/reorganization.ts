@@ -83,23 +83,25 @@ function newTerm(season: PlanSeason, year: number): DegreePlanTerm {
   return { id: stableTermID(`degree-plan-term-${season}-${year}`), season, year, courses: [] };
 }
 
-function additionalTerms(first: DegreePlanTerm, last: DegreePlanTerm, now: number, taken: ReadonlySet<string>) {
-  const summers: DegreePlanTerm[] = [];
-  const later: DegreePlanTerm[] = [];
-  // Absent fall and spring semesters inside the planned range are tried before a delay.
+function searchCalendar(first: DegreePlanTerm, finish: DegreePlanTerm, now: number, taken: ReadonlySet<string>) {
   const gaps: DegreePlanTerm[] = [];
-  const seasons: PlanSeason[] = ["spring", "summerA", "summerFull", "summerB", "fall"];
-  for (let year = first.year; later.length < 8; year++) {
+  const summers: DegreePlanTerm[] = [];
+  const limits = [termSortKey(finish)];
+  const maxLimits = 1 + 8; // Original finish plus eight later semesters.
+  const seasons: PlanSeason[] = ["winter", "spring", "summerA", "summerFull", "summerB", "fall"];
+  // Advance from the actual finish, even when the plan has later empty terms.
+  for (let year = first.year; year <= 9999 && limits.length < maxLimits; year++) {
     for (const season of seasons) {
       const term = newTerm(season, year);
+      const existing = taken.has(bannerCode(term));
+      if (season === "winter" && !existing) continue;
       if (chronological(term, first) < 0 || hasEnded(term, now) || hasStarted(term, now)) continue;
-      if (season.startsWith("summer")) summers.push(term);
-      if (chronological(term, last) > 0 && season !== "summerFull") later.push(term);
-      else if (chronological(term, last) < 0 && (season === "fall" || season === "spring") && !taken.has(bannerCode(term))) gaps.push(term);
-      if (later.length === 8) break;
+      if (!existing) (season.startsWith("summer") ? summers : gaps).push(term);
+      if (chronological(term, finish) > 0) limits.push(termSortKey(term));
+      if (limits.length === maxLimits) break;
     }
   }
-  return { summers, later, gaps };
+  return { summers, limits, gaps };
 }
 
 function preservesAudit(base: DegreeAudit, next: DegreeAudit) {
@@ -218,7 +220,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
   // A fixed session can still be followed by an unplanned, joinable session.
   const first = upcoming[0]!;
   const last = active[active.length - 1]!;
-  const { summers, later, gaps } = additionalTerms(first, last, now, codes);
+  const { summers, limits, gaps } = searchCalendar(first, originalFinish ?? last, now, codes);
 
   function offered(row: DegreePlanCourse, term: DegreePlanTerm) {
     const catalog = catalogs.get(bannerCode(term));
@@ -337,13 +339,13 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     return null;
   }
 
-  const slots = [...fixed, ...gaps];
-  for (const extra of [null, ...later]) {
-    if (extra) slots.push(extra);
-    const limit = termSortKey(extra ?? originalFinish ?? last);
+  for (const limit of limits) {
+    // An audit may finish before the last course, so keep those existing slots.
+    const existing = milestone ? fixed : fixed.filter((t) => termSortKey(t) <= limit);
+    const slots = [...existing, ...gaps.filter((t) => termSortKey(t) <= limit)];
     const ordinary = search(items, slots, limit);
     if (ordinary) return ordinary;
-    const added = summers.filter((t) => termSortKey(t) <= limit && !slots.some((s) => s.id === t.id || chronological(t, s) === 0));
+    const added = summers.filter((t) => termSortKey(t) <= limit);
     const extended = [...slots, ...added];
     if (added.length) {
       const withSummer = search(items, extended, limit);
