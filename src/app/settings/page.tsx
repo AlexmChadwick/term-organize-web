@@ -8,7 +8,7 @@ import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { decodeBackup } from "@/lib/backup";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
-import { emptyUserData, type UserData } from "@/lib/user";
+import { emptyUserData, serializeUserData, type UserData } from "@/lib/user";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -26,7 +26,7 @@ export default function SettingsPage() {
   const prefs = user.preferences;
 
   function download() {
-    const blob = new Blob([JSON.stringify(user, null, 2)], { type: "application/json" });
+    const blob = new Blob([serializeUserData(user, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -112,8 +112,7 @@ export default function SettingsPage() {
         <h2 className="font-semibold">Your data</h2>
         <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and alert data for up to {PUSH_WATCH_LIMIT} watched sections. iCloud sync is part of the iOS and Mac apps.</p>
         <p id="backup-privacy" className="text-sm text-warn">
-          Export JSON creates a full backup, including any student names and IDs saved with your plans.
-          The View Plan export checkbox does not apply. Keep this file private.
+          Export JSON omits student headers and source filenames. Check your plan names, course titles and notes for personal details before sharing a backup.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={download} aria-describedby="backup-privacy">

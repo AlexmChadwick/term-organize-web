@@ -62,3 +62,18 @@ test("worker scripts and API data have independent response policies", async ({ 
   expect(api.headers()["content-security-policy"]).toContain("default-src 'none'");
   expect(api.headers()["x-content-type-options"]).toBe("nosniff");
 });
+
+test("free-form searches stay out of requests, history URLs and stored backups", async ({ page }) => {
+  const marker = "private-query-fixture";
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().includes(marker) || request.postData()?.includes(marker)) requests.push(request.method());
+  });
+  await page.goto("/");
+  await page.getByLabel("Search courses").fill(marker);
+  await page.getByLabel("Search courses").press("Enter");
+  await expect(page.getByPlaceholder("fundies, orgo, CS 3000, 12345")).toHaveValue(marker);
+  expect(page.url()).not.toContain(marker);
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).not.toContain(marker);
+});

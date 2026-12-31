@@ -1,6 +1,7 @@
 /** SPDX-License-Identifier: AGPL-3.0-only */
 
 import { keyId, type CourseKey } from "./models";
+import { catalogKey, isCRN, isTermCode } from "./privacy";
 import type { WatchItem } from "./user";
 
 export const PUSH_WATCH_LIMIT = 40;
@@ -36,15 +37,13 @@ function seatCount(value: unknown, min = 0): value is number {
 function pushWatch(value: unknown): PushWatch | null {
   if (!value || typeof value !== "object") return null;
   const { termCode, crn, courseKey, lastSeatsRemaining, lastWaitlistRemaining, notifyOnWaitlist } = value as Partial<PushWatch>;
-  const { subject, number } = courseKey ?? {};
-  if (typeof termCode !== "string" || !/^\d{6}$/.test(termCode) ||
-      typeof crn !== "string" || !/^\d{5}$/.test(crn) ||
-      typeof subject !== "string" || !/^[A-Z]{2,6}$/.test(subject) ||
-      typeof number !== "string" || !/^\d{3,4}[A-Z]?$/.test(number) ||
+  const key = catalogKey(courseKey);
+  if (!isTermCode(termCode) || typeof crn !== "string" || !isCRN(crn) || !key ||
+      key.subject !== key.subject.toUpperCase() || key.number !== key.number.toUpperCase() ||
       // Banner reports negative available seats for overenrolled sections.
       !seatCount(lastSeatsRemaining, -99_999) || !seatCount(lastWaitlistRemaining) ||
       typeof notifyOnWaitlist !== "boolean") return null;
-  return { termCode, crn, courseKey: { subject, number }, lastSeatsRemaining, lastWaitlistRemaining, notifyOnWaitlist };
+  return { termCode, crn, courseKey: key, lastSeatsRemaining, lastWaitlistRemaining, notifyOnWaitlist };
 }
 
 export function pushWatchlist(value: unknown): PushWatch[] | null {

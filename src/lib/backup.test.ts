@@ -55,3 +55,34 @@ describe("web backups", () => {
     ]) expect(decodeBackup({ ...data, ...broken })).toBeNull();
   });
 });
+
+it("downgrades old free-form degree keys without dropping the row or accepting bad schedule keys", () => {
+  const data = populatedBackup();
+  const rows = data.degreePlans[0].terms[0].courses;
+  const key = { subject: "STUDENT", number: "123456789" };
+  const local = { ...rows[0], id: "local", key, label: "Project placeholder" };
+  rows.push(local);
+  expect(decodeBackup(data)?.degreePlans[0].terms[0].courses).toEqual([rows[0], { ...local, key: null }]);
+  data.plans[0].courses[0].key = key;
+  expect(decodeBackup(data)).toBeNull();
+});
+
+it("removes legacy identity fields, file metadata and paths before saving a backup", () => {
+  const data = populatedBackup();
+  const degree = data.degreePlans[0];
+  Object.assign(degree, { studentName: "Synthetic Student", studentID: "000000000", importedFrom: "fixture.pdf" });
+  Object.assign(degree.terms[0].courses[0], { title: "file:///private/example.pdf", extra: "ignore" });
+  const decoded = decodeBackup(data);
+  expect(decoded?.degreePlans[0].terms[0].courses[0].key).toEqual({ subject: "ARTD", number: "3000" });
+  expect(JSON.stringify(decoded)).not.toMatch(/student|000000000|fixture\.pdf|file:|example\.pdf|ignore/i);
+});
+
+it("rejects ID labels even when the number looks like a course", () => {
+  const data = populatedBackup();
+  data.watchlist = [{
+    termCode: "202730", crn: "12345", courseKey: { subject: "NUID", number: "1234" },
+    sectionLabel: "Lecture", courseTitle: "Test", addedAt: 1, lastSeatsRemaining: 0,
+    lastWaitlistRemaining: 0, seatCapacity: 20, notifyOnWaitlist: false,
+  }];
+  expect(decodeBackup(data)).toBeNull();
+});

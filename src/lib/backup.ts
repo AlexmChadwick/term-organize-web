@@ -3,6 +3,7 @@
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan, DegreePlanCourse, RequirementSubstitution } from "./requirements";
 import { mergeUserData, type AppPreferences, type PlanCourse, type SchedulePlan, type UserData } from "./user";
+import { catalogKey } from "./privacy";
 import { decodeWatchItem } from "./watch-data";
 
 type Check = (value: unknown) => boolean;
@@ -28,7 +29,10 @@ const number = Number.isFinite;
 const between = (min: number, max: number): Check => (value) => typeof value === "number" && value >= min && value <= max;
 const termCode: Check = (value) => typeof value === "string" && /^\d{6}$/.test(value);
 const crn: Check = (value) => typeof value === "string" && /^\d{5}$/.test(value);
-const courseKey = shape({
+const courseKey: Check = (value) => catalogKey(value) !== null;
+// Older degree rows can have a free-form label parsed as a key. Keep their row data.
+// mergeUserData projects unsupported keys to null before the plan is opened.
+const legacyDegreeKey = shape({
   subject: (value) => typeof value === "string" && /^[A-Z]+$/.test(value),
   number: (value) => typeof value === "string" && /^[A-Z0-9]+$/.test(value),
 });
@@ -73,7 +77,7 @@ const schedule = shape<SchedulePlan>({
 });
 
 const degreeCourse = shape<DegreePlanCourse>({
-  id, key: nullable(courseKey), label: text, title: text, credits: number,
+  id, key: nullable(legacyDegreeKey), label: text, title: text, credits: number,
   creditsFromImport: optional(bool), ...creditRange, crn: nullable(crn),
 });
 const replacement = shape({
@@ -89,13 +93,13 @@ const substitution = shape<RequirementSubstitution>({
     (value.type === "replace" && replacement(value.replacement))),
 });
 const degreePlan = shape<DegreePlan>({
-  ...planFields, program: nullable(text), studentName: nullable(text), studentID: nullable(text),
+  ...planFields, program: nullable(text),
   completed: list(degreeCourse),
   terms: list(shape({
     id, season: oneOf("winter", "spring", "summerA", "summerFull", "summerB", "fall"),
     year: Number.isInteger, courses: list(degreeCourse),
   })),
-  importedFrom: nullable(text), printedAt: nullable(number), catalogYear: nullable(number),
+  printedAt: nullable(number), catalogYear: nullable(number),
   catalogProgramPath: nullable(text), catalogProgramTitle: nullable(text), concentrationID: nullable(text),
   substitutions: optional(list(substitution)),
   courseEquivalences: optional(list(shape({ id, course: courseKey, countsAs: courseKey, note: text }))),

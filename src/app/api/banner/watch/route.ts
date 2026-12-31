@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { refreshWatched } from "@/lib/banner-server";
+import { catalogKey } from "@/lib/privacy";
 import { WATCH_COURSE_LIMIT } from "@/lib/watch-data";
 
 export const dynamic = "force-dynamic";
@@ -12,8 +13,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: `Send at most ${WATCH_COURSE_LIMIT} courses per check.` }, { status: 400 });
   }
   if (!/^\d{6}$/.test(term) || !courses.length) return NextResponse.json({ error: "Nothing to check." }, { status: 400 });
+  const keys = courses.flatMap((course) => catalogKey(course) ?? []);
+  if (keys.length !== courses.length) return NextResponse.json({ error: "Invalid course." }, { status: 400 });
   try {
-    const sections = await refreshWatched(term, courses);
+    const sections = await refreshWatched(term, keys);
     return NextResponse.json({ sections });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Couldn't check seats.";

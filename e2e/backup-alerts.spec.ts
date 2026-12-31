@@ -587,3 +587,26 @@ test("a watch added in another tab during a read requires a fresh choice", async
   expect((await stored(page)).watchlist).toEqual(latest.watchlist);
   for (const body of uploads.slice(1)) expect(body).toEqual(expectedUpload(["45678"]));
 });
+
+test("Degree keeps a free-form backup row local and requests only the real course", async ({ page }) => {
+  const data = withPlans("Mixed");
+  const real = { subject: "CS", number: "3000" };
+  const row = data.degreePlans[0].completed[0];
+  row.key = real;
+  row.label = "CS 3000";
+  data.degreePlans[0].completed.push({
+    ...row, id: "local", label: "Local placeholder", key: { subject: "STUDENT", number: "123456789" },
+  });
+  const requests: unknown[] = [];
+  await page.route("**/api/banner/course-info", (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { courses: [] } });
+  });
+  await openWithPush(page, emptyUserData());
+  await page.getByLabel("Import JSON").setInputFiles(backupFile(data));
+  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await page.goto("/degree");
+  await expect.poll(() => requests.length).toBeGreaterThan(0);
+  expect(requests).toEqual([{ keys: [real], attributes: true, suggest: true }]);
+  expect((await stored(page)).degreePlans[0].completed[1]).toMatchObject({ label: "Local placeholder", key: null });
+});

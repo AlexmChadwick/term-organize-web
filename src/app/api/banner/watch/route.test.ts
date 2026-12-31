@@ -12,3 +12,13 @@ it("rejects oversized requests instead of returning a partial success", async ()
   expect(response.status).toBe(400);
   expect(refreshWatched).not.toHaveBeenCalled();
 });
+
+it("does not forward non-course values to Banner", async () => {
+  vi.clearAllMocks();
+  const courses = [{ subject: "NUID", number: "1234" }];
+  const response = await POST(new Request("https://example.invalid/api/banner/watch", {
+    method: "POST", body: JSON.stringify({ term: "202730", courses }),
+  }));
+  expect(response.status).toBe(400);
+  expect(refreshWatched).not.toHaveBeenCalled();
+});

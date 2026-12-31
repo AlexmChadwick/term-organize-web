@@ -26,7 +26,7 @@ import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins"
 import { watchBatches } from "@/lib/watch-data";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
 export function missingDetails(catalog: TermCatalog): boolean {
@@ -62,6 +62,7 @@ interface AppContextValue {
   toggleSaved: (key: CourseKey) => void;
   isSaved: (key: CourseKey) => boolean;
   rememberCourse: (key: CourseKey) => void;
+  freeTextSearch: RefObject<string>;
   rememberSearch: (query: string) => void;
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
@@ -103,6 +104,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<UserData>(emptyUserData());
   // Keep a synchronous source of truth for continuations that resume before React renders.
   const userRef = useRef(user);
+  const freeTextSearch = useRef("");
   const currentUser = useCallback(() => userRef.current, []);
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
@@ -264,6 +266,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const replaceUser = useCallback((next: UserData) => {
+    freeTextSearch.current = "";
     setUser(mergeUserData(next));
   }, []);
 
@@ -510,6 +513,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toggleSaved,
     isSaved,
     rememberCourse,
+    freeTextSearch,
     rememberSearch,
     watchSection,
     unwatch,

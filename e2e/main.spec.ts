@@ -44,7 +44,7 @@ test("rooms, settings, and the license", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   const backup = page.getByRole("button", { name: "Export JSON" });
   await expect(backup).toBeVisible();
-  await expect(backup).toHaveAccessibleDescription(/full backup.*student names and IDs.*checkbox does not apply/);
+  await expect(backup).toHaveAccessibleDescription(/omits student headers and source filenames/);
   await page.goto("/legal");
   await expect(page.getByText(NOTICE).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
@@ -166,26 +166,21 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
 });
 
-async function checkPlanDownload(page: Page, format: "PDF" | "text", name: string, includeStudent: boolean) {
+async function checkPlanDownload(page: Page, format: "PDF" | "text", name: string) {
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export " + format }).click();
   const downloaded = await pending;
-  expect(downloaded.suggestedFilename()).toBe(name + (format === "PDF" ? ".pdf" : ".txt"));
+  expect(downloaded.suggestedFilename()).toBe("degree-plan" + (format === "PDF" ? ".pdf" : ".txt"));
   const path = await downloaded.path();
   const bytes = await readFile(path);
   if (format === "PDF") {
     const doc = await PDFDocument.load(bytes);
-    expect(doc.getTitle()).toContain(name);
+    expect(doc.getTitle()).toBe("Degree Audit Plan");
     expect([doc.getTitle(), doc.getAuthor(), doc.getSubject(), doc.getKeywords(), doc.getCreator()].join()).not.toMatch(/ID-FIXTURE|TEST ONLY/);
   }
   const text = format === "PDF" ? await textFromPDF(bytes) : bytes.toString("utf8");
   expect(text).toContain(name);
-  if (includeStudent) {
-    expect(text).toMatch(/Student:\s+TEST ONLY/);
-    expect(text).toMatch(/StudentID:\s+ID-FIXTURE/);
-  } else {
-    expect(text).not.toMatch(/Student|ID-FIXTURE|TEST ONLY/);
-  }
+  expect(text).not.toMatch(/Student|ID-FIXTURE|TEST ONLY/);
   return path;
 }
 
@@ -202,14 +197,15 @@ test("keyboard import focuses the choices and announces the saved name, cancella
     await expect(file).toBeFocused();
     await page.keyboard.press("Enter");
   };
-  await page.getByLabel("Save student name and ID").focus();
+  await expect(file).toBeEnabled();
+  await page.getByRole("button", { name: "New plan" }).focus();
   await page.keyboard.press("Tab");
   await expect(page.locator("label").filter({ has: file })).toHaveCSS("outline-style", "solid");
   await chooseSample();
   await expect(status).toHaveText("Imported Sample.");
   await chooseSample();
   await expect(choices).toBeFocused();
-  await expect(choices).toHaveAccessibleDescription(/Updating replaces its courses and student details/);
+  await expect(choices).toHaveAccessibleDescription(/Updating replaces its courses and keeps requirements/);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Import as new plan" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -226,6 +222,7 @@ test("keyboard import focuses the choices and announces the saved name, cancella
 
 test("private headers after a carriage return stay out of saved plans and downloads", async ({ page }) => {
   await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: "ID-FIXTURE.txt",
     mimeType: "text/plain",
@@ -235,8 +232,8 @@ test("private headers after a carriage return stay out of saved plans and downlo
   const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
   expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample" }]);
   expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
-  await checkPlanDownload(page, "PDF", "Sample", false);
-  await checkPlanDownload(page, "text", "Sample", false);
+  await checkPlanDownload(page, "PDF", "Sample");
+  await checkPlanDownload(page, "text", "Sample");
 });
 
 async function columnPDF(label: string, fragmentGap?: number) {
@@ -269,15 +266,15 @@ for (const { label, gap } of [
   test(`side-by-side PDF fields keep ${gap === 0 ? "mixed-font " : ""}${label} out of storage, notices and both downloads`, async ({ page }) => {
     await page.goto("/degree");
     const file = page.getByLabel("Import PDF or text");
-    await expect(page.getByLabel("Save student name and ID")).not.toBeChecked();
+    await expect(file).toBeEnabled();
     await file.setInputFiles(await columnPDF(label, gap));
     await expect(page.getByRole("status")).toHaveText("Imported Sample.");
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
     const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
     expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample", program: "CS" }]);
     expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
-    await checkPlanDownload(page, "PDF", "Sample", false);
-    await checkPlanDownload(page, "text", "Sample", false);
+    await checkPlanDownload(page, "PDF", "Sample");
+    await checkPlanDownload(page, "text", "Sample");
 
     await file.setInputFiles(gap === 0 ? await columnPDF(label, 4) : {
       name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(`Plan Name: Other ${label}: ID-FIXTURE`),
@@ -288,15 +285,15 @@ for (const { label, gap } of [
   });
 }
 
-test("course lookups send only catalog keys and flags after opt-in, reload and update", async ({ page }) => {
+test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {
   const requests: unknown[] = [];
   await page.route("**/api/banner/course-info", async (route) => {
     requests.push(route.request().postDataJSON());
     await route.fulfill({ json: {} });
   });
   await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
   const upload = async (number: string) => {
-    await page.getByLabel("Save student name and ID").check();
     await page.getByLabel("Import PDF or text").setInputFiles({
       name: "private.txt",
       mimeType: "text/plain",
@@ -304,7 +301,7 @@ test("course lookups send only catalog keys and flags after opt-in, reload and u
     });
   };
   const checkLookup = async (count: number, number: string) => {
-    await expect(page.getByLabel("Include student name and ID")).toBeVisible();
+    await expect(page.getByLabel("Plan name")).toHaveValue("Private");
     await expect.poll(() => requests.length).toBe(count);
     expect(requests[count - 1]).toEqual({ keys: [{ subject: "CS", number }], attributes: true, suggest: true });
   };
@@ -317,59 +314,47 @@ test("course lookups send only catalog keys and flags after opt-in, reload and u
   await checkLookup(3, "3000");
 });
 
-test("student details need separate consent for each import and export", async ({ page }) => {
+test("student details stay out of repeated imports, updates and exports", async ({ page }) => {
   await page.goto("/degree");
-  const keep = page.getByLabel("Save student name and ID with the next imported plan");
-  const include = page.getByLabel("Include student name and ID in the next export");
   const file = page.locator('input[type="file"]');
   const sample = {
     name: "fixture.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("Plan Name: Privacy\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\nCS 4973 (1 Hour) Seminar"),
   };
-  await expect(keep).not.toBeChecked();
-  await keep.check();
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample);
-  await expect(include).toBeVisible();
-  await expect(include).not.toBeChecked();
-  await expect(keep).not.toBeChecked();
-  await include.check();
-  const pdf = await checkPlanDownload(page, "PDF", "Privacy", true);
-  await expect(include).not.toBeChecked();
-  await checkPlanDownload(page, "PDF", "Privacy", false);
-  await include.check();
-  await checkPlanDownload(page, "text", "Privacy", true);
-  await expect(include).not.toBeChecked();
-  await checkPlanDownload(page, "text", "Privacy", false);
+  await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
+  await expect(page.getByLabel(/student name and ID/i)).toHaveCount(0);
+  const pdf = await checkPlanDownload(page, "PDF", "Privacy");
+  await checkPlanDownload(page, "text", "Privacy");
   await file.setInputFiles(pdf);
   await page.getByRole("button", { name: "Update existing plan" }).click();
-  await expect(include).toHaveCount(0);
-  await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
+  await expect(page.getByRole("status")).toHaveText("Imported Privacy.");
+  await checkPlanDownload(page, "PDF", "Privacy");
+  await checkPlanDownload(page, "text", "Privacy");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/TEST ONLY|ID-FIXTURE/);
 });
 
-test("an unsupported student glyph explains the text option and consumes export consent", async ({ page }) => {
+test("an unsupported glyph explains the text option without disclosing student headers", async ({ page }) => {
   const downloads: string[] = [];
   page.on("download", (download) => downloads.push(download.suggestedFilename()));
   await page.goto("/degree");
-  await page.getByLabel("Save student name and ID").check();
-  await page.getByLabel("Import PDF or text").setInputFiles({
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
     name: "glyph.txt", mimeType: "text/plain",
-    buffer: Buffer.from("Plan Name: Glyph\nStudent: TEST ONLY \u738b\nStudentID: ID-FIXTURE"),
+    buffer: Buffer.from("Plan Name: Glyph \u738b\nStudent: TEST ONLY \u738b\nStudentID: ID-FIXTURE"),
   });
-  const include = page.getByLabel("Include student name and ID");
-  await include.check();
   await page.getByRole("button", { name: "Export PDF" }).click();
   const status = page.getByRole("status");
-  await expect(status).toHaveText(/PDF font.*Export text.*check the box again/);
+  await expect(status).toHaveText(/PDF font.*Export text/);
   await expect(status).not.toContainText(/TEST ONLY|ID-FIXTURE|\u738b/);
-  await expect(include).not.toBeChecked();
   expect(downloads).toEqual([]);
-  await checkPlanDownload(page, "PDF", "Glyph", false);
+  await checkPlanDownload(page, "text", "Glyph \u738b");
+  await page.getByLabel("Plan name").fill("Glyph");
+  await checkPlanDownload(page, "PDF", "Glyph");
   await expect(status).toHaveText("PDF export started.");
-  await include.check();
-  const textPath = await checkPlanDownload(page, "text", "Glyph", true);
-  expect(await readFile(textPath, "utf8")).toContain("TEST ONLY \u738b");
-  await expect(include).not.toBeChecked();
 });
 
 test("a late program response keeps the latest imported courses and discarded student headers private", async ({ page }) => {
@@ -382,21 +367,18 @@ test("a late program response keeps the latest imported courses and discarded st
     mimeType: "text/plain",
     buffer: Buffer.from(`Plan Name: Sample\nProgram: CS\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\n${code} (4 Hours) Sample`),
   });
-  await page.getByLabel("Save student name and ID").check();
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample("CS 3000"));
-  const consent = page.getByLabel("Include student name and ID");
-  await expect(consent).toBeVisible();
+  await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
   await page.getByRole("button", { name: "Load programs" }).click();
   await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
   await expect(page.getByText(/Reading Computer Science/)).toBeVisible();
   await file.setInputFiles(sample("CS 4500"));
   await page.getByRole("button", { name: "Update existing plan" }).click();
-  await expect(consent).toHaveCount(0);
   gate.resolve();
   await expect(page.getByRole("heading", { name: "Substitutions, petitions, and waivers" })).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 4500" })).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 3000" })).toHaveCount(0);
-  await expect(consent).toHaveCount(0);
   const saved = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
   expect(saved).not.toMatch(/TEST ONLY|ID-FIXTURE/);
   expect(JSON.parse(saved!).degreePlans).toMatchObject([{
@@ -470,6 +452,7 @@ test("a typed course-wide substitution can be bound to an imported copy", async 
     name: "copies.txt", mimeType: "text/plain",
     buffer: Buffer.from("Plan Name: Copies\nProgram: CS\nCompleted Courses:\n" + rows),
   });
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample(""));
   await page.getByRole("button", { name: "Load programs" }).click();
   await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
@@ -504,6 +487,7 @@ test("a missing substitution row stays visible after reimport and reload without
     mimeType: "text/plain",
     buffer: Buffer.from("Plan Name: Copies\nProgram: CS\n" + semester.repeat(copies)),
   });
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample(2));
   await expect(page.getByRole("link", { name: "CS 4973 (2)" })).toBeVisible();
   await page.getByRole("button", { name: "Load programs" }).click();

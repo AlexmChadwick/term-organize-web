@@ -26,9 +26,9 @@ export class UnsupportedPDFCharacter extends Error {
   }
 }
 
-export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date(), includeStudent = false): Promise<Uint8Array> {
+export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date()): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  doc.setTitle(`Degree Audit Plan - ${plan.name}`);
+  doc.setTitle("Degree Audit Plan");
   doc.setCreator("Term Organize");
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const header = await doc.embedFont(StandardFonts.HelveticaBoldOblique);
@@ -36,7 +36,7 @@ export async function renderDegreePlanPDF(plan: DegreePlan, printedAt = new Date
   const lines = [
     blank,
     blank,
-    ...headerLines(plan, printedAt, includeStudent).map((text) => ({ indent: 0, text, header: true })),
+    ...headerLines(plan, printedAt).map((text) => ({ indent: 0, text, header: true })),
     ...bodyLines(plan).map((line) => ({ indent: line.indent, text: line.text, header: false })),
     blank,
     blank,
