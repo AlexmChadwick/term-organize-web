@@ -130,7 +130,7 @@ export default function WatchlistPage() {
       ) : null}
       {!pushReady ? (
         <p className="text-sm text-muted">
-          Closed-browser alerts need VAPID keys on the server. Generate a pair with <code>npx web-push generate-vapid-keys</code> and set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT. See the README.
+          Closed-browser alerts need VAPID keys on the server. Generate a pair with <code>npx web-push generate-vapid-keys</code> and set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY. VAPID_SUBJECT is optional. See the README.
         </p>
       ) : null}
       {!items.length && !others.length ? <p className="state text-muted">Open a section and choose Watch seats. Full sections are the useful ones.</p> : null}

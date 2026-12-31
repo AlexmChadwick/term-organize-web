@@ -102,7 +102,7 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 No student personal data is collected. There are no accounts and no analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally.
 
-For closed-browser alerts, this server stores your push subscription, check interval, and up to 40 watched sections with their seat checks and delivery status. After you unsubscribe, the server keeps a SHA-256 fingerprint of the push endpoint and the removal revision to reject late updates. This record has no expiry. Enrolling the same endpoint again clears it.
+For closed-browser alerts, this server stores your push subscription, check interval, and up to 40 watched sections with their seat checks and delivery status. After a subscription is removed (when you unsubscribe or the push service returns 404 or 410), the server keeps a SHA-256 fingerprint of the push endpoint and the removal revision to reject late updates. This record has no expiry. Enrolling the same endpoint again clears it.
 
 View Plan imports discard student name and ID headers unless you opt in for that import. Saved details stay in this browser and are never uploaded. Updating a plan without opting in removes any previously saved student headers. Each PDF or text export requires a separate opt-in to include those details. **Export JSON** in Settings creates a full backup that includes any saved student names and IDs regardless of the View Plan export checkbox. Keep the backup private.
 
@@ -119,6 +119,8 @@ VAPID_PUBLIC_KEY=...
 VAPID_PRIVATE_KEY=...
 VAPID_SUBJECT=mailto:you@example.com
 ```
+
+Only the public and private keys are required. `VAPID_SUBJECT` defaults to `mailto:term-organize@localhost`. Set it to a contact URI for your deployment.
 
 Restart the server, reopen the site, open Seat alerts, and turn on “Also alert when this browser is closed.” After each server restart, reopen the site so the sender starts, and leave the server running. With VAPID configured, a request to `/api/banner/terms` or `/api/push/vapid` starts the sender, as does a successful subscription save. It wakes about once a minute and checks Banner for subscriptions whose interval has elapsed (the watchlist setting, from 1 to 120 minutes). Run a single server process and keep `data/built/push-subscriptions.json` private.
 

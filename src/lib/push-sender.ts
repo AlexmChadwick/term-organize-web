@@ -4,8 +4,8 @@
  * Copyright (C) 2026 Term Organize contributors.
  * SPDX-License-Identifier: AGPL-3.0-only
  *
- * Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, and VAPID_SUBJECT (a mailto: address)
- * in the environment. Generate a pair with `npx web-push generate-vapid-keys`.
+ * Generate VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY with `npx web-push generate-vapid-keys`.
+ * VAPID_SUBJECT optionally supplies a contact URI for the host.
  */
 
 import "server-only";

@@ -28,7 +28,7 @@ export const SEARCHNEU_URL = "https://github.com/sandboxnu/searchneu";
 export const SOURCE_OFFER = `Term Organize is free software licensed under the GNU Affero General Public License v3.0. Its complete corresponding source code is available at ${SOURCE_URL}. This website is a browser port of that project, released under the same license.`;
 
 export const PUSH_PRIVACY_NOTICE =
-  "For closed-browser alerts, this server stores your push subscription, check interval, and up to 40 watched sections with their seat checks and delivery status. After you unsubscribe, the server keeps a SHA-256 fingerprint of the push endpoint and the removal revision to reject late updates. This record has no expiry. Enrolling the same endpoint again clears it.";
+  "For closed-browser alerts, this server stores your push subscription, check interval, and up to 40 watched sections with their seat checks and delivery status. After a subscription is removed (when you unsubscribe or the push service returns 404 or 410), the server keeps a SHA-256 fingerprint of the push endpoint and the removal revision to reject late updates. This record has no expiry. Enrolling the same endpoint again clears it.";
 
 export const PRIVACY_NOTICE =
   `No accounts, no analytics, no tracking. Your schedules and degree plans stay in this browser (localStorage). You can export them as a JSON file and import that file in another browser. Degree-audit PDFs are read in the browser. The browser parses schedule preferences locally without sending them to an assistant. ${PUSH_PRIVACY_NOTICE} The site contacts Northeastern only through this app’s server, which requests public pages from nubanner.neu.edu and catalog.northeastern.edu.`;
