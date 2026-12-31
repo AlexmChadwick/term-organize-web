@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Modal } from "./ui";
 import { semesterName, type SemesterReport } from "@/lib/degree/feasibility";
-import type { usePlanReview } from "@/lib/degree/plan-review";
+import { useReviewExpiry, type usePlanReview } from "@/lib/degree/plan-review";
 import { applyChanges, type Change, type SearchResult } from "@/lib/degree/reorganization";
 import { courseCopyLabel } from "@/lib/degree-logic";
 import { termCredits, type DegreePlan, type DegreePlanTerm } from "@/lib/requirements";
@@ -45,7 +45,7 @@ export function PlanReview({ plan, review, onChange }: {
           <Modal open={open} onOpenChange={setOpen} title="Reorganize plan"
             trigger={<button type="button" className="btn soft" disabled={pending}>Reorganize plan</button>}>
             {open && (pending ? <p role="status">Checking upcoming semesters…</p> : (
-              <ProposalLoader plan={plan} search={review.search} onApply={(next) => {
+              <ProposalLoader key={review.now} plan={plan} search={review.search} refresh={review.refresh} onApply={(next) => {
                 onChange(next);
                 setApplied(next.terms);
                 setOpen(false);
@@ -76,9 +76,10 @@ const messages = {
 
 type Answer = SearchResult | { kind: "error" };
 
-function ProposalLoader({ plan, search, onApply }: {
+function ProposalLoader({ plan, search, refresh, onApply }: {
   plan: DegreePlan;
   search: Review["search"];
+  refresh: Review["refresh"];
   onApply: (next: DegreePlan) => void;
 }) {
   const [answer, setAnswer] = useState<{ search: Review["search"]; result: Answer } | null>(null);
@@ -107,9 +108,16 @@ function ProposalLoader({ plan, search, onApply }: {
   }, [search]);
 
   const result = answer?.search === search ? answer.result : null;
+  // Added sessions can close before the next boundary in the original plan.
+  const deadline = result?.kind === "proposal" ? result.validUntil : Infinity;
+  useReviewExpiry(deadline, refresh);
   if (!result) return <p role="status">Looking for a way to keep your finish date…</p>;
   if (result.kind !== "proposal") return <p role="status">{messages[result.kind]}</p>;
-  return <ProposalReview plan={plan} proposal={result} onApply={onApply} />;
+  return <ProposalReview plan={plan} proposal={result} onApply={(preview) => {
+    // A click can beat a delayed timer. Require review of the new proposal.
+    if (Date.now() >= deadline) refresh();
+    else onApply(preview);
+  }} />;
 }
 
 function headline(plan: DegreePlan, { row, from, to, replacement }: Change) {

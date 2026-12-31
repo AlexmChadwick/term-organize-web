@@ -9,7 +9,7 @@ const fall = ["202710", "202610"];
 const spring = ["202730", "202630"];
 const both = [...spring, ...fall];
 
-function semester(season: "spring" | "fall", year: number, codes: string[]): DegreePlanTerm {
+function semester(season: DegreePlanTerm["season"], year: number, codes: string[]): DegreePlanTerm {
   const id = `${season}-${year}`;
   return {
     id, season, year,
@@ -33,8 +33,9 @@ function catalog(code: string, codes: string[]) {
   return { version: 1, term: { code, bannerDescription: code }, courses, sections, subjects: [], attributes: [], campuses: [] };
 }
 
-async function setup(page: Page, terms: DegreePlanTerm[], offered: Record<string, string[]>) {
-  await page.clock.setFixedTime(new Date("2026-12-29T15:00:00Z"));
+async function setup(page: Page, terms: DegreePlanTerm[], offered: Record<string, string[]>, start?: Date) {
+  if (start) await page.clock.install({ time: start });
+  else await page.clock.setFixedTime(new Date("2026-12-29T15:00:00Z"));
   await page.addInitScript(({ storage, terms }) => {
     if (!localStorage.getItem(storage)) localStorage.setItem(storage, JSON.stringify({
       version: 1, preferences: { selectedTermCode: "202730" },
@@ -245,3 +246,59 @@ test("the worker checks both bundled terms even when the selected catalog change
   await open.click();
   await expect(dialog.getByRole("status")).toHaveText("No changes suggested by the available data.");
 });
+
+const beforeCutoff = new Date("2027-05-15T03:59:59Z");
+const cutoff = new Date("2027-05-15T04:00:00Z");
+const summer = ["202650"];
+
+async function openSummerPlan(page: Page, overlap = false) {
+  const terms = overlap
+    ? [semester("summerFull", 2027, ["CS 3500"]), semester("summerB", 2027, ["CS 4100"])]
+    : [semester("summerA", 2027, ["CS 3500"]), semester("fall", 2027, ["CS 4100"])];
+  await setup(page, terms, { "CS 3500": summer, "CS 4100": summer }, new Date("2027-05-15T03:55:00Z"));
+  const code = overlap ? "202750" : "202740";
+  await page.route(`**/api/catalog/${code}`, (route) => route.fulfill({ json: catalog(code, ["CS 3500"]) }));
+  if (overlap) await page.route("**/api/catalog/202760", (route) => route.fulfill({ json: catalog("202760", ["CS 4100"]) }));
+  await page.goto("/degree");
+  const open = page.getByRole("button", { name: "Reorganize plan" });
+  await expect(open).toBeEnabled();
+  await page.clock.pauseAt(beforeCutoff);
+  return open;
+}
+
+test("a search started after the summer cutoff uses the current time", async ({ page }) => {
+  const open = await openSummerPlan(page);
+  await page.clock.setSystemTime(cutoff);
+  await open.click();
+  const change = page.getByRole("dialog").getByRole("checkbox");
+  await expect(change).toBeChecked();
+  await expect(change).toHaveAccessibleName(/to Summer B 2027/);
+});
+
+test("accepting a stale summer preview runs a fresh search before saving", async ({ page }) => {
+  const open = await openSummerPlan(page);
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("checkbox", { name: /to Summer 2027/ })).toBeChecked();
+  // No timer or tab resume event gets a chance to refresh the preview.
+  await page.clock.setSystemTime(cutoff);
+  await dialog.getByRole("button", { name: "Accept all" }).click();
+  expect((await savedTerms(page)).map((term) => term.season)).toEqual(["summerA", "fall"]);
+  await expect(dialog.getByRole("checkbox", { name: /to Summer B 2027/ })).toBeChecked();
+  await dialog.getByRole("button", { name: "Accept all" }).click();
+  await expect(page.getByText(/Updated your degree plan/)).toBeVisible();
+  expect((await savedTerms(page))[1]).toMatchObject({ season: "summerB", courses: [{ label: "CS 4100" }] });
+});
+
+for (const event of ["timer", "tab resume"]) {
+  test(`semester checks update at the summer cutoff on ${event}`, async ({ page }) => {
+    await openSummerPlan(page, true);
+    await expect(page.getByText("No conflict-free schedule. CS 3500 overlaps CS 4100.")).toBeVisible();
+    if (event === "timer") await page.clock.runFor(1000);
+    else {
+      await page.clock.setSystemTime(cutoff);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    }
+    await expect(page.getByText("No conflict-free schedule. CS 4100 overlaps CS 3500.")).toBeVisible({ timeout: 5000 });
+  });
+}

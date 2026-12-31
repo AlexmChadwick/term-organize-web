@@ -9,7 +9,7 @@ import { termSortKey, type DegreePlan, type ProgramRequirements } from "../requi
 import { fetchOfferingHistory } from "../semester-moves";
 import { gatherCandidates } from "./alternatives";
 import { findMilestone } from "./audit";
-import { assessPlan, bannerCode, finishWarning, hasEnded, isCoop, type Catalogs, type SectionTime } from "./feasibility";
+import { assessPlan, bannerCode, finishWarning, hasEnded, isCoop, nextTermBoundary, type Catalogs, type SectionTime } from "./feasibility";
 import type { DegreeCourseAttributes } from "./nupath";
 import { OfferingHistory } from "./reordering";
 import type { ReorganizationInput } from "./reorganization";
@@ -97,10 +97,36 @@ function useHistory(signature: string) {
   return useMemo(() => answer?.signature === signature ? answer.history : null, [signature, answer]);
 }
 
+// Timers can be suspended in a background tab or capped at a signed 32-bit delay.
+export function useReviewExpiry(deadline: number, refresh: () => void) {
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return;
+    let timer: number;
+    function check() {
+      window.clearTimeout(timer);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) refresh();
+      else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647));
+    }
+    check();
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
+    window.addEventListener("focus", check);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+      window.removeEventListener("focus", check);
+    };
+  }, [deadline, refresh]);
+}
+
 export function usePlanReview(
   plan: DegreePlan, facts: CourseFactsSnapshot, requirements: ProgramRequirements | null, attributes: DegreeCourseAttributes,
 ) {
-  const [now] = useState(Date.now);
+  const [now, setNow] = useState(Date.now);
+  const refresh = useCallback(() => setNow(Date.now()), []);
+  useReviewExpiry(nextTermBoundary(plan.terms, now), refresh);
   const { snapshots, waiting } = useSnapshots(plan, now);
   const planned = plan.terms.filter((t) => !hasEnded(t, now))
     .flatMap((t) => t.courses.flatMap((r) => r.key && !isCoop(r) ? [keyId(r.key)] : []));
@@ -153,11 +179,11 @@ export function usePlanReview(
     // A failed lookup for alternatives must not discard known seasonal constraints.
     const best = base.checkedTerms.every((code) => extended.checkedTerms.includes(code)) ? extended : base;
     return {
-      plan, now, requirements, attributes, candidates, requisites, history: best.toJSON(),
+      plan, now: Date.now(), requirements, attributes, candidates, requisites, history: best.toJSON(),
       catalogs: candidates.size ? compactCatalogs(snapshots, codes) : catalogs,
       equivalences: facts.equivalences.groups,
     };
-  }, [plan, now, snapshots, requirements, attributes, plannedCodes, facts, history, catalogs]);
+  }, [plan, snapshots, requirements, attributes, plannedCodes, facts, history, catalogs]);
 
-  return { reports, pending, warning, milestone, search, hasRequirements: !!requirements };
+  return { now, refresh, reports, pending, warning, milestone, search, hasRequirements: !!requirements };
 }

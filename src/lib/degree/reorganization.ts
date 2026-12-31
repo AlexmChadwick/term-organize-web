@@ -11,7 +11,7 @@ import { keyId, referencedCourses, type CourseKey, type Requisite } from "../mod
 import { termSortKey, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements } from "../requirements";
 import { alternatives, type Candidate, type Replacement } from "./alternatives";
 import { countedChecks, findMilestone, ruleResults, runDegreeAudit, statusIsSatisfied, type DegreeAudit, type DegreeMilestone } from "./audit";
-import { assessPlan, bannerCode, concurrentTerms, hasEnded, hasStarted, isCoop, semesterName, sessionsFit, type Catalogs, type SemesterReport } from "./feasibility";
+import { assessPlan, bannerCode, concurrentTerms, hasEnded, hasStarted, isCoop, nextTermBoundary, semesterName, sessionsFit, type Catalogs, type SemesterReport } from "./feasibility";
 import type { DegreeCourseAttributes } from "./nupath";
 import { OfferingHistory, stableTermID, type OfferingHistoryJSON } from "./reordering";
 
@@ -43,7 +43,7 @@ export interface Change {
 
 export type SearchResult =
   | { kind: "unchanged" | "unavailable" | "limit" | "invalid" }
-  | { kind: "proposal"; changes: Change[]; outcome: string; delayed: boolean; delay: string | null; uncertain: string[] };
+  | { kind: "proposal"; validUntil: number; changes: Change[]; outcome: string; delayed: boolean; delay: string | null; uncertain: string[] };
 
 function chronological(a: DegreePlanTerm, b: DegreePlanTerm) {
   return termSortKey(a) - termSortKey(b);
@@ -304,7 +304,10 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
         }
       }
     }
-    return { kind: "proposal", changes, outcome, delayed, delay, uncertain: [...uncertain] };
+    return {
+      kind: "proposal", validUntil: nextTermBoundary(next.terms, now),
+      changes, outcome, delayed, delay, uncertain: [...uncertain],
+    };
   }
 
   // Iterative deepening minimizes changed rows within each phase. Domains

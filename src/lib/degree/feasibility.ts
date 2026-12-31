@@ -55,6 +55,19 @@ export function hasStarted(term: DegreePlanTerm, now: number): boolean {
   return (termWindow(term)?.start ?? -Infinity) + ADD_PERIOD_MS <= now;
 }
 
+/** First instant a planned or proposed term becomes fixed or ends. */
+export function nextTermBoundary(terms: DegreePlanTerm[], now: number): number {
+  let next = Infinity;
+  for (const term of terms) {
+    const dates = termWindow(term);
+    if (!dates) continue;
+    const cutoff = dates.start + ADD_PERIOD_MS;
+    if (now < cutoff) next = Math.min(next, cutoff);
+    else if (now <= dates.end) next = Math.min(next, dates.end + 1);
+  }
+  return next;
+}
+
 export { isCoop };
 
 export interface SectionTime {
