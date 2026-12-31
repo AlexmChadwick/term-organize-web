@@ -255,7 +255,7 @@ function trimNumber(n: number): string {
 }
 
 export type SubstitutionChange =
-  | { type: "countCourse"; course: CourseKey; /** Degree-plan row. Absent on older substitutions, which take the first free row. */ rowID?: string | null }
+  | { type: "countCourse"; course: CourseKey; /** Omit for a course-wide substitution that takes the first available copy. */ rowID?: string | null }
   | { type: "replace"; replacement: RequirementReplacement }
   | { type: "waive" };
 
@@ -354,6 +354,8 @@ export interface DegreePlanCourse {
   label: string;
   title: string;
   credits: number;
+  /** Keep the printed hours until the user edits them, even if the catalog disagrees. */
+  creditsFromImport?: boolean;
   /** Banner range when this row is variable credit. Equal or missing values are fixed. */
   creditLow?: number | null;
   creditHigh?: number | null;

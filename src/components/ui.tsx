@@ -24,11 +24,17 @@ export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectE
   return <select className={cn("select", className)} {...props} />;
 }
 
-export function FileInput({ label, accept, onFile }: { label: string; accept: string; onFile: (file: File) => void }) {
+export function FileInput({ ref, label, accept, onFile }: {
+  ref?: ComponentProps<"input">["ref"];
+  label: string;
+  accept: string;
+  onFile: (file: File) => void;
+}) {
   return (
     <label className="btn ghost">
       {label}
       <input
+        ref={ref}
         className="sr-only"
         type="file"
         accept={accept}

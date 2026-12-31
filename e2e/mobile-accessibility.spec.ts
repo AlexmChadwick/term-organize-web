@@ -137,6 +137,10 @@ test("Degree labels imported files, semester controls and plan selection", async
   const create = page.getByRole("button", { name: "New plan" });
   await create.focus();
   await page.keyboard.press("Tab");
+  const consent = page.getByRole("checkbox", { name: "Save student name and ID with the next imported plan" });
+  await expect(consent).toBeFocused();
+  await expect(consent).not.toBeChecked();
+  await page.keyboard.press("Tab");
   const file = page.getByLabel("Import PDF or text");
   await expect(file).toBeFocused();
   await file.setInputFiles({ name: "invalid.pdf", mimeType: "application/pdf", buffer: Buffer.from("invalid") });
