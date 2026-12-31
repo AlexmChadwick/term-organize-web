@@ -399,6 +399,28 @@ test("a cleared degree plan name stays blank across saves and has a readable pla
   await expect(name).toHaveValue("");
 });
 
+test("Enter saves a plan name", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  await name.fill("Audit");
+  await name.press("Enter");
+  await page.reload();
+  await expect(name).toHaveValue("Audit");
+});
+
+test("clicking a control below a private plan name still works", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  await name.fill("NUID 1234");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export text" }).click();
+  await pending;
+  await expect(name).toHaveValue("NUID 1234");
+  await expect(page.getByRole("status").filter({ hasText: /We removed text that looked personal.*plan name/ })).toBeVisible();
+});
+
 test("private plan names and program codes stay editable and out of saved data", async ({ page }) => {
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
@@ -456,6 +478,38 @@ test("a filtered course title stays editable with a warning until corrected", as
   await expect(warning).toHaveCount(0);
   await page.reload();
   await expect(title).toHaveValue("Studio");
+});
+
+test("a private substitution note stays in the form and is not saved", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const note = page.getByLabel("Note", { exact: true });
+  const draft = "Approved by jane.doe@northeastern.edu";
+  await note.fill(draft);
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  await expect(note).toHaveValue(draft);
+  await expect(page.getByRole("status").filter({ hasText: "We removed text that looked personal" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saved requirement changes" })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).not.toContain("jane.doe@northeastern.edu");
+});
+
+test("a private professor name stays in the field and does not add a blank chip", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  const field = page.getByLabel("Prefer these professors");
+  const draft = "jane.doe@northeastern.edu";
+  await field.fill(draft);
+  await field.press("Enter");
+  await expect(field).toHaveValue(draft);
+  await expect(page.getByRole("status").filter({ hasText: "We removed text that looked personal" })).toBeVisible();
+  await expect(page.locator("button.chip").filter({ hasText: "×" })).toHaveCount(0);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+  expect(stored.plans[0].preferences.preferredInstructors).toEqual([]);
+  expect(JSON.stringify(stored)).not.toContain("jane.doe@northeastern.edu");
 });
 
 test("schedule names and blocked time labels keep drafts until corrected", async ({ page }) => {

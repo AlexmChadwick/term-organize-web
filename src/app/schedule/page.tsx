@@ -22,10 +22,11 @@ import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, 
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
+import { privateText } from "@/lib/privacy";
 import { newId } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 export default function SchedulePage() {
   const app = useApp();
@@ -859,15 +860,21 @@ function InstructorNames({
   label: string;
   placeholder: string;
   names: string[];
-  onChange: (names: string[]) => void;
+  onChange: (names: string[]) => string[];
 }) {
+  const id = useId();
   const [draft, setDraft] = useState("");
+  const [rejected, setRejected] = useState(false);
+  const warning = rejected
+    ? "We removed text that looked personal from this unsaved entry. Edit this field to save a replacement."
+    : "";
+  const visible = names.filter((name) => name);
   return (
     <div className="grid gap-1">
       <span className="label">{label}</span>
-      {names.length ? (
+      {visible.length ? (
         <div className="flex flex-wrap gap-1">
-          {names.map((name) => (
+          {visible.map((name) => (
             <button key={name} className="chip" type="button" onClick={() => onChange(names.filter((item) => item !== name))}>
               {name} ×
             </button>
@@ -875,19 +882,36 @@ function InstructorNames({
         </div>
       ) : null}
       <TextInput
+        id={id}
         aria-label={label}
         value={draft}
         placeholder={placeholder}
-        onChange={(event) => setDraft(event.target.value)}
+        aria-describedby={warning ? `${id}-warning` : undefined}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setRejected(false);
+        }}
         onKeyDown={(event) => {
-          if (event.key !== "Enter") return;
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
           const name = draft.trim();
           if (!name || names.some((item) => item.toLowerCase() === name.toLowerCase())) return;
-          onChange([...names, name]);
+          if (privateText(name)) {
+            setRejected(true);
+            return;
+          }
+          const removed = onChange([...names, name]);
+          if (removed.length) {
+            setRejected(true);
+            return;
+          }
           setDraft("");
+          setRejected(false);
         }}
       />
+      {warning ? (
+        <span id={`${id}-warning`} role="status" className="text-sm text-warn">{warning}</span>
+      ) : null}
     </div>
   );
 }

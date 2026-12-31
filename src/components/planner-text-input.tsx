@@ -40,6 +40,11 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, sug
         aria-describedby={warning ? `${id}-warning` : undefined}
         value={draft ?? value}
         onChange={(event) => setDraft(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          if (draft !== null) save(draft);
+        }}
         onBlur={() => {
           if (draft !== null) save(draft);
         }}
@@ -53,9 +58,13 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, sug
           ))}
         </div>
       )}
-      {draft !== null && (
-        <span id={`${id}-warning`} role="status" className="text-sm text-warn empty:sr-only">{warning}</span>
-      )}
+      <span
+        id={`${id}-warning`}
+        role={warning ? "status" : undefined}
+        className="min-h-10 text-sm text-warn"
+      >
+        {warning}
+      </span>
     </div>
   );
 }

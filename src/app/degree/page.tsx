@@ -28,7 +28,7 @@ import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, DEFAULT_DEGREE_PLAN_NAME, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
 
@@ -838,7 +838,7 @@ function SubstitutionForm({
 }: {
   plan: DegreePlan;
   requirements: ProgramRequirements;
-  onChange: (plan: DegreePlan) => void;
+  onChange: (plan: DegreePlan) => string[];
   renumberings: LikelyRenumbering[];
   onRenumber: (item: LikelyRenumbering) => void;
   onKeepSubstitution: (item: LikelyRenumbering) => void;
@@ -850,6 +850,11 @@ function SubstitutionForm({
   const [courseError, setCourseError] = useState(false);
   const courseInput = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState("");
+  const [noteRemoved, setNoteRemoved] = useState(false);
+  const noteId = useId();
+  const noteWarning = noteRemoved
+    ? "We removed text that looked personal from this unsaved entry. Edit this field to save a replacement."
+    : "";
   const [equivFrom, setEquivFrom] = useState("");
   const [equivTo, setEquivTo] = useState("");
   const rows = planRows(plan);
@@ -930,10 +935,22 @@ function SubstitutionForm({
             <TextInput value={courseText} onChange={(event) => setCourseText(event.target.value)} placeholder="CS 2500, CS 2510" />
           </label>
         ) : null}
-        <label className="label md:col-span-2">
+        <label className="label md:col-span-2" htmlFor={noteId}>
           Note
-          <TextInput value={note} onChange={(event) => setNote(event.target.value)} placeholder="Approved by the advisor" />
+          <TextInput
+            id={noteId}
+            value={note}
+            onChange={(event) => {
+              setNote(event.target.value);
+              setNoteRemoved(false);
+            }}
+            placeholder="Approved by the advisor"
+            aria-describedby={noteWarning ? `${noteId}-warning` : undefined}
+          />
         </label>
+        {noteWarning ? (
+          <span id={`${noteId}-warning`} role="status" className="text-sm text-warn md:col-span-2">{noteWarning}</span>
+        ) : null}
       </div>
       <Button
         variant="soft"
@@ -941,6 +958,10 @@ function SubstitutionForm({
         onClick={() => {
           const rule = rules.find((item) => item.id === ruleID);
           if (!rule) return;
+          if (note && privateText(note)) {
+            setNoteRemoved(true);
+            return;
+          }
           let change: SubstitutionChange;
           if (kind === "countCourse") {
             const selected = rows.find((row) => row.id === rowID) ?? rows[0];
@@ -960,14 +981,19 @@ function SubstitutionForm({
           } else {
             change = { type: kind };
           }
-          onChange({
+          const removed = onChange({
             ...plan,
             substitutions: [
               ...plan.substitutions,
               { id: newId(), ruleID: rule.id, ruleTitle: rule.label, change, note, createdAt: Date.now() },
             ],
           });
+          if (removed.includes("note")) {
+            setNoteRemoved(true);
+            return;
+          }
           setNote("");
+          setNoteRemoved(false);
           setCourseText("");
           setCourseError(false);
         }}
