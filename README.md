@@ -118,7 +118,7 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 There are no accounts or analytics. The browser reads imported PDFs and text files locally. Opening or editing a degree plan can trigger course lookups on the app server. Opening a course page can also trigger a catalog lookup if the selected term does not list that course.
 
-- `POST /api/banner/course-info` sends up to 80 distinct course codes per request and two flags for attributes and prerequisite evidence. Codes can include courses from your plan, degree requirements, and courses you marked as equivalent. The browser compares titles and applies your equivalences locally.
+- `POST /api/banner/course-info` sends up to 80 distinct course codes per request and two flags for attributes and prerequisite evidence. Codes can include courses from your plan, degree requirements, and courses you marked as equivalent. While a degree plan is open, the browser refreshes suggestion evidence after five minutes and retries failed lookups automatically. The browser compares titles and applies your equivalences locally.
 - `POST /api/banner/offerings` sends course codes to check when courses are usually offered. The server can query Banner for public course information.
 
 These lookups exclude the imported file and filename, student name and ID, plan name, course titles, semester assignments, credits, and notes.

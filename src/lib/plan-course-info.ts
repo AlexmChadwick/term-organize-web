@@ -86,19 +86,31 @@ function notify(): void {
 }
 
 const COURSE_TTL = 5 * 60_000;
+const RETRY_DELAY = 60_000;
 
 function needsCourse(id: string, now: number): boolean {
   const answer = memory.courses.get(id);
   if (!answer) return true;
   const age = now - (memory.at.get(id) ?? 0);
-  if (answer.kind === "failed") return age > 60_000;
-  return age > COURSE_TTL;
+  return age >= (answer.kind === "failed" ? RETRY_DELAY : COURSE_TTL);
 }
 
 // Prerequisite-only lookups refresh course facts without renewing suggestion evidence.
-function freshEvidence(id: string, now = Date.now()) {
+function freshEvidence(id: string, now: number) {
   const evidence = memory.courses.get(id)?.evidence;
-  return evidence && now - evidence.at <= COURSE_TTL ? evidence : undefined;
+  return evidence && now - evidence.at < COURSE_TTL ? evidence : undefined;
+}
+
+function nextEvidenceDelay(keys: readonly CourseKey[], startedAt: number): number {
+  const now = Date.now();
+  let delay = COURSE_TTL;
+  for (const key of keys) {
+    const evidence = memory.courses.get(keyId(key))?.evidence;
+    const expiresAt = evidence ? evidence.at + COURSE_TTL : 0;
+    // Retry missing answers later. A cache hit can expire while another course loads.
+    delay = Math.min(delay, expiresAt > startedAt ? expiresAt - now : RETRY_DELAY);
+  }
+  return Math.max(0, delay);
 }
 
 export function factsSignature(request: CourseFactsRequest): string {
@@ -170,16 +182,17 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
       return memory.attributes.get(keyId(key)) ?? null;
     },
     equivalences: memory.equivalences,
+    // Age triggers a lookup. Keep the last ranking until a response replaces or invalidates it.
     hasSuggestionAnswer(key) {
       // A null value is a complete answer and still supplies a title for other courses.
-      return freshEvidence(keyId(key)) !== undefined;
+      return memory.courses.get(keyId(key))?.evidence !== undefined;
     },
     evidence(key) {
-      return freshEvidence(keyId(key))?.value ?? null;
+      return memory.courses.get(keyId(key))?.evidence?.value ?? null;
     },
     suggestionTitle(key) {
-      const id = keyId(key);
-      return freshEvidence(id) ? memory.courses.get(id)?.info?.title : undefined;
+      const answer = memory.courses.get(keyId(key));
+      return answer?.evidence ? answer.info?.title : undefined;
     },
     dismissed: dismissedSet(),
     dismiss(course, countsAs) {
@@ -321,11 +334,17 @@ export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsS
   useEffect(() => {
     if (!request || !signature) return;
     let cancel = false;
-    const timer = window.setTimeout(() => {
+    const refresh = () => {
+      const startedAt = Date.now();
       void loadCourseFacts(request).finally(() => {
-        if (!cancel) setTick((value) => value + 1);
+        if (cancel) return;
+        setTick((value) => value + 1);
+        if (request.suggest && request.keys.length) {
+          timer = window.setTimeout(refresh, nextEvidenceDelay(request.keys, startedAt));
+        }
       });
-    }, 250);
+    };
+    let timer = window.setTimeout(refresh, 250);
     return () => {
       cancel = true;
       window.clearTimeout(timer);
