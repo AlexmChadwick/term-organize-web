@@ -617,6 +617,7 @@ test("a plan rename in another tab neither uploads watches nor cancels a pending
     });
   }, storageKey);
   await name.fill("Renamed");
+  await name.blur();
   await page.waitForFunction(() => sessionStorage.getItem("renameSeen") === "yes");
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   expect.soft([uploads.length, editorUploads.length]).toEqual(before);
