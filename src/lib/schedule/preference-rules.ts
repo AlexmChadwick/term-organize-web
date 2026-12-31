@@ -16,6 +16,7 @@ import {
   instructorDisplayName,
   meetingIsOnline,
   openSeats,
+  sectionHasWaitlist,
   sectionIsOnline,
   timeLabel,
   weeklyMeetings,
@@ -107,11 +108,11 @@ export function sectionHasNoCampus(section: CourseSection): boolean {
 }
 
 /**
- * A section with a seat limit and no seats left. Sections listed without any limit
- * (independent study) are never full.
+ * A section without a seat limit (such as independent study) is treated as
+ * available unless Banner reports a queue.
  */
 export function sectionIsFull(section: CourseSection): boolean {
-  return section.seatCapacity > 0 && openSeats(section) <= 0;
+  return (section.seatCapacity > 0 || sectionHasWaitlist(section)) && openSeats(section) <= 0;
 }
 
 /**

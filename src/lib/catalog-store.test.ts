@@ -224,6 +224,13 @@ describe("raw catalog email check", () => {
 });
 
 describe("runtime email validator", () => {
+  it("rejects whitespace around an address before splitting Banner fields", () => {
+    for (const bad of ["x@neu.edu ", " x@neu.edu", "x@northeastern.edu\n", "x@neu.edu\t", "x@neu.edu\u00a0"]) {
+      expect(publishedInstructorEmail(bad), JSON.stringify(bad)).toBeUndefined();
+    }
+    expect(publishedInstructorEmail("x@neu.edu y@northeastern.edu")).toBe("x@neu.edu y@northeastern.edu");
+  });
+
   it("rejects trailing-dot, non-ASCII and lookalike domains and keeps the full local part", () => {
     for (const bad of ["a@northeastern.edu.", "a@neu.edu.", "a@neu.edué", "a@northeaſtern.edu", "a@neu.edu\u212a", "a@xneu.edu", "a@neu.edu.evil.com", "a@@neu.edu", "@neu.edu"]) {
       expect(publishedInstructorEmail(bad), bad).toBeUndefined();

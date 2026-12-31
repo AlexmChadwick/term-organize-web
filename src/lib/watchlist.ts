@@ -106,13 +106,13 @@ export function compareWatchlist(
         courseKey: item.courseKey,
         courseTitle: item.courseTitle,
         sectionName: name,
-        seatsRemaining: section.seatsRemaining,
+        seatsRemaining: seats,
         seatCapacity: section.seatCapacity,
         waitlistRemaining: section.waitlistRemaining,
         title: kind === "seats" ? `Seats open in ${code}` : `Waitlist spot open in ${code}`,
         body:
           kind === "seats"
-            ? `${section.seatCapacity > 0 ? `${section.seatsRemaining} of ${section.seatCapacity} seats` : `${section.seatsRemaining} seats`} in ${name} (CRN ${item.crn}). Register soon!`
+            ? `${section.seatCapacity > 0 ? `${seats} of ${section.seatCapacity} seats` : `${seats} seats`} in ${name} (CRN ${item.crn}). Register soon!`
             : `${section.waitlistRemaining === 1 ? "1 waitlist spot" : `${section.waitlistRemaining} waitlist spots`} open in ${name} (CRN ${item.crn}). Join soon!`,
         url: `termorganize://section/${item.termCode}/${item.crn}`,
       });

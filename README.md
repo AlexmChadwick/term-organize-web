@@ -96,7 +96,7 @@ See [PARITY.md](PARITY.md) for how this site lines up with the Swift app.
 
 ## Instructor emails
 
-An instructor email is kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The domain must be ASCII and match one of those names after case folding, so a subdomain (`husky.neu.edu`, `coe.northeastern.edu`), a trailing dot, a non-ASCII lookalike, and any other address are dropped. Several addresses in one Banner field are split, and only the allowed ones are kept. An obfuscated address, written with words or brackets instead of `@` and `.`, is not an exact address, so it is dropped. An omitted email stays omitted.
+An instructor email is kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The domain must be ASCII and match one of those names after case folding, so a subdomain (`husky.neu.edu`, `coe.northeastern.edu`), a trailing dot, a non-ASCII lookalike, and any other address are dropped. Fields with leading or trailing whitespace are dropped. Several addresses in one Banner field are split, and only the allowed ones are kept. An obfuscated address, written with words or brackets instead of `@` and `.`, is not an exact address, so it is dropped. An omitted email stays omitted.
 
 Live Banner responses go through that filter. Bundled snapshots and catalogs cached on disk are normalized with the same filter when they are loaded or saved.
 

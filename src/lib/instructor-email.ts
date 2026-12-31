@@ -21,6 +21,8 @@ function isWorkEmail(candidate: string): boolean {
  * An omitted email stays omitted: this never fills one in.
  */
 export function publishedInstructorEmail(email: string): string | undefined {
+  // Reject surrounding whitespace before splitting a multi-address field.
+  if (email !== email.trim()) return undefined;
   const kept = email.split(/[\s,;<>]+/).filter(isWorkEmail);
   return kept.length > 0 ? kept.join(" ") : undefined;
 }

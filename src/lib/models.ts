@@ -562,14 +562,14 @@ export function sectionKey(s: Pick<CourseSection, "subject" | "number">): Course
  * with a waitlist has none. Every openness check reads seats through this.
  */
 export function openSeats(s: Pick<CourseSection, "seatsRemaining" | "waitlistCount">): number {
-  return (s.waitlistCount ?? 0) > 0 ? 0 : s.seatsRemaining;
+  return sectionHasWaitlist(s) ? 0 : s.seatsRemaining;
 }
 
 export function sectionIsOpen(s: CourseSection): boolean {
   return openSeats(s) > 0;
 }
 
-export function sectionHasWaitlist(s: CourseSection): boolean {
+export function sectionHasWaitlist(s: Pick<CourseSection, "waitlistCount">): boolean {
   return (s.waitlistCount ?? 0) > 0;
 }
 

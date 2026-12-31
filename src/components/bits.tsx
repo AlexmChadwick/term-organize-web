@@ -18,6 +18,7 @@ import {
   meetingLocation,
   meetingTimeLabel,
   nupathsFromAttributes,
+  openSeats,
   scheduleSummary,
   sectionHasWaitlist,
   seatTone,
@@ -34,14 +35,13 @@ export function sectionHref(term: string, crn: string): string {
   return `/section/${term}/${encodeURIComponent(crn)}`;
 }
 
-/**
- * `remaining` is the raw seat count. A waitlisted section is never shown open: it reads
- * Full with no seats, otherwise "0 of N open" in the waitlist tone. The `Waitlist n/cap`
- * fact sits beside it, so the word is not repeated here.
- */
-export function SeatText({ remaining, capacity, waitlisted = false }: { remaining: number; capacity: number; waitlisted?: boolean }) {
-  const tone = seatTone(remaining, capacity, waitlisted);
-  const open = waitlisted ? 0 : Math.max(0, remaining);
+/** Search totals and saved watches already contain the available seat count. */
+export function SeatText(props: { section: CourseSection } | { remaining: number; capacity: number }) {
+  const tone = "section" in props
+    ? seatTone(props.section.seatsRemaining, props.section.seatCapacity, sectionHasWaitlist(props.section))
+    : seatTone(props.remaining, props.capacity);
+  const open = Math.max(0, "section" in props ? openSeats(props.section) : props.remaining);
+  const capacity = "section" in props ? props.section.seatCapacity : props.capacity;
   const text = tone === "full" && capacity > 0 ? "Full" : `${open} of ${capacity} open`;
   return <span className={`seat-${tone}`}>{text}</span>;
 }
@@ -236,7 +236,7 @@ export function SectionFacts({ section }: { section: CourseSection }) {
       <div>{scheduleSummary(section)}</div>
       <div>{instructorLabel(section)}</div>
       <div>
-        <SeatText remaining={section.seatsRemaining} capacity={section.seatCapacity} waitlisted={sectionHasWaitlist(section)} />
+        <SeatText section={section} />
         {waitlistLabel(section) ? ` · ${waitlistLabel(section)}` : ""}
       </div>
     </div>
