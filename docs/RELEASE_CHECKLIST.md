@@ -8,19 +8,21 @@ Term Organize is unofficial and is not affiliated with, endorsed by, or sponsore
 
 Run these commands in Bash from the repository root. **done** records local verification on Linux with Node 24.24.0 unless stated otherwise. CI uses Node 22. **needs Alex** marks an owner decision or action. **blocked** marks work that requires an earlier step.
 
-These results cover `1275227a9945eab994cd7c138c9acad64e25b573`. For a later revision, repeat blocks 1 to 6 and record the new SHA. GitHub CI runs typecheck, lint, Vitest, build, packaging and archive smoke. Playwright and Lighthouse run locally.
+The table covers `f3bc5309b35d400ada0f230c99425058000cada4`. Verification of any later head stays pending until a run record names that SHA and the results of blocks 1 to 6. GitHub CI runs typecheck, lint, Vitest, build, packaging and archive smoke. Playwright and Lighthouse run locally.
 
 | Status | Step | How to check |
 | --- | --- | --- |
 | done | Inspect open work and the release baseline | `gh pr list --state open --limit 100` and `git log --oneline v1.1.0-rc.1..HEAD` |
-| done | Check version, dependencies, types, lint and unit tests | Run block 1. All 823 Vitest tests passed in 60 files. |
+| done | Check version, dependencies, types, lint and unit tests | All 855 Vitest tests passed in 62 files. |
 | done | Check the source offer, disclaimer, privacy page and notices | Review [README](../README.md), [privacy](../src/app/privacy/page.tsx), [legal text](../src/lib/legal.ts), [changelog](../CHANGELOG.md) and [release notes draft](RELEASE_NOTES_1.1.0.md). Block 1 checks the tracked license, web inventory and catalogs. Block 2 checks the license texts in both outputs against installed dependencies and the traced server packages. |
 | done | Build the standalone host and rehearse packaging | Run block 2. The archive booted from a temporary directory with no VAPID configuration. Both bundled catalog APIs, static assets, service worker, PDF worker, legal files, version and privacy response passed. A mismatched version was rejected. |
 | done | Check local production startup and keyboard navigation | Run blocks 3 and 4. The focused tests cover desktop and 320px Chromium, skip navigation, the footer, the web source link and the AGPL text. |
 | done | Run axe on Home, Privacy, About and Settings | Block 4 found no violations in 16 page, theme and viewport combinations. Automated checks do not establish full accessibility conformance. |
-| done | Run all Playwright cases | Block 4 passed all 143 enabled cases on the packaged server (74 desktop and 69 mobile). Playwright skipped five desktop-only screenshot cases on mobile. |
-| done | Run mobile Lighthouse | Run block 5. See the recorded scores below. Privacy made no API requests on direct entry. |
-| done | Watch draft CI | Push run `52916031638` and pull request run `52916038636` passed. Run block 6 to confirm the exact commit under review. |
+| done | Run all Playwright cases | All 179 enabled cases passed on the unpacked archive (92 desktop and 87 mobile). Of these, 177 passed on the first run. Two mobile cases timed out and passed with `npm run e2e -- --last-failed --workers=1` on the same archive. Five desktop-only screenshot cases skipped mobile. |
+| done | Run mobile Lighthouse | See block 5 for the scores and transfer sizes. Privacy made no API requests on direct entry. |
+| done | Watch draft CI | [Push run 52939948989](https://github.com/AlexmChadwick/term-organize-web/actions/runs/52939948989) and [pull request run 52939957307](https://github.com/AlexmChadwick/term-organize-web/actions/runs/52939957307) passed. |
+
+The [previous run](https://github.com/AlexmChadwick/term-organize-web/blob/5d3158a4092db510579c05af1244466d30abcc73/docs/RELEASE_CHECKLIST.md#verification) covered `1275227a9945eab994cd7c138c9acad64e25b573` with 823 unit tests in 60 files and 143 enabled browser cases.
 
 ### 1. Source and tests
 
@@ -35,7 +37,7 @@ git diff --exit-code origin/test/web-privacy-xss-hardening...HEAD -- LICENSE dat
 git diff origin/test/web-privacy-xss-hardening...HEAD -- NOTICE.md notices/
 npm run typecheck
 npm run lint
-npm test -- --maxWorkers=2 --minWorkers=1
+npm test -- --maxWorkers=1 --minWorkers=1
 ```
 
 ### 2. Local archive
@@ -99,14 +101,14 @@ for page in home privacy; do
 done
 ```
 
-Use these browser flags only for this isolated local test. Each row is one mobile run of Lighthouse 13.9.1 on 2026-12-31 against the production build on loopback. Scores can vary with machine load and upstream response times.
+Use these browser flags only for this isolated local test. Each row is one mobile run of Lighthouse 13.9.1 on 2026-12-31 against the unpacked archive at `f3bc530` on loopback. Lighthouse flagged a slower than expected CPU on the Home run. Scores can vary with machine load and upstream response times.
 
 | Page | Performance | Accessibility | Best Practices | SEO | Transferred |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Home | 66 | 100 | 100 | 100 | 7,452 KiB |
-| Privacy | 93 | 100 | 100 | 100 | 219 KiB |
+| Home | 65 | 100 | 100 | 100 | 7,841 KiB |
+| Privacy | 85 | 100 | 100 | 100 | 221 KiB |
 
-Home still loads and indexes the full term snapshot. Lighthouse measured 2,960 ms of total blocking time on Home and 320 ms on Privacy. A direct visit to Privacy opens without reading saved plans or requesting a catalog. Home defers course detail batches until a planner page opens.
+Home loads and indexes the full term snapshot and defers course detail batches until a planner page opens. Lighthouse reported 12,180 ms of total blocking time on Home and 590 ms on Privacy. A direct visit to Privacy opens without reading saved plans or requesting a catalog.
 
 ### 6. GitHub review
 
