@@ -417,10 +417,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const rememberSearch = useCallback((query: string) => {
-    const text = catalogQuery(query);
+    const text = catalogQuery(query, index, "history");
     if (text.length < 2) return;
     setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
-  }, [setUser]);
+  }, [index, setUser]);
 
   const watchSection = useCallback((section: CourseSection) => {
     const item = newWatchItem(section, termCode, Date.now());
@@ -518,7 +518,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    const { watchlistIntervalMinutes } = user.preferences;
+    const watchlistIntervalMinutes = user.preferences.watchlistIntervalMinutes;
     void syncClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
       const current = currentUser();
       return readyRef.current && current.preferences.backgroundRefreshEnabled &&

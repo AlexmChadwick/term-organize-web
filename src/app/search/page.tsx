@@ -37,7 +37,7 @@ function SearchScreen() {
       setText(urlQuery ?? freeTextSearch.current);
       return;
     }
-    const shared = catalogQuery(text, index?.courseCountBySubject);
+    const shared = catalogQuery(text, index);
     freeTextSearch.current = shared ? "" : text;
     if (!shared) {
       // Drop a stale catalog code even if a result is opened before the debounce.

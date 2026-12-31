@@ -210,13 +210,27 @@ describe("text and search privacy", () => {
     expect(catalogKey({ subject: "NUID", number: "1234" })).toBeNull();
   });
 
-  it("keeps arbitrary searches local while retaining recognized catalog queries", () => {
-    const subjects = new Map([["CS", 12]]);
-    for (const value of ["CS 3000", "cs", "fundies", "CS3000", "CS-3000", "12345"]) {
-      expect(catalogQuery(value, subjects)).toBe(value);
+  it("requires an exact course match for a possible username, even for a known subject", () => {
+    for (const query of ["alex1234", "CS3000", "cs-3000", "CS 3000"]) {
+      expect.soft(catalogQuery(query)).toBe("");
     }
-    for (const value of ["Sample Person", "Title words", "Sample", "abc12345", "CS 3000, 12345"]) {
-      expect(catalogQuery(value, subjects)).toBe("");
+    const history = ["alex1234", "CS 3000", "fundies", "alex1234@example.invalid"];
+    const data = { ...emptyUserData(), searchHistory: history };
+    expect.soft(mergeUserData(data).searchHistory).toEqual(["CS 3000", "fundies"]);
+    expect.soft(serializeUserData(data)).not.toContain("alex1234");
+    expect.soft(decodeBackup(data)?.data.searchHistory).toEqual(["CS 3000", "fundies"]);
+  });
+
+  it("keeps arbitrary searches local while retaining recognized catalog queries", () => {
+    const index = { courseCountBySubject: new Map([["CS", 12]]), coursesByKey: new Map([["CS 3000", key]]) };
+    expect(catalogQuery("cs3000", index, "history")).toBe("CS 3000");
+    expect(catalogQuery("CS", index, "history")).toBe("");
+    for (const value of ["CS 3000", "cs", "fundies", "CS3000", "CS-3000", "12345"]) {
+      expect(catalogQuery(value, index)).toBe(value);
+    }
+    for (const value of ["Sample Person", "Title words", "Sample", "abc12345", "alex1234", "cs1234", "CS 1234", "CS 3000, 12345"]) {
+      expect(catalogQuery(value, index)).toBe("");
+      expect(catalogQuery(value, index, "history")).toBe("");
     }
   });
 });
