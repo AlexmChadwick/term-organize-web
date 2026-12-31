@@ -606,6 +606,7 @@ describe("blocked time feedback", () => {
     "I can take in-person classes on Tuesdays from 6pm to 8pm",
     "I'm available part-time on Tuesdays from 6pm to 8pm",
     "I'm available for CS 3000 and CS 3200 Tuesdays from 6pm to 8pm",
+    "I'm available for CS 3000 and CS 3200 and CS 3500 Tuesdays 6-8pm",
     "I prefer Tuesdays from 6pm to 8pm",
     "I want classes on Tuesdays from 6pm to 8pm",
     "I'm open Tuesdays from 6pm to 8pm",
@@ -642,6 +643,8 @@ describe("blocked time feedback", () => {
     ["My job at Open Table is Tuesdays from 5pm to 9pm", "job at Open Table", Day.tuesday, 1020, 1260],
     ["I work the open shift Tuesdays 5-9pm", "I work the open shift", Day.tuesday, 1020, 1260],
     ["I prefer mornings or choir Tuesdays 6-8pm", "choir", Day.tuesday, 1080, 1200],
+    ["I'd like mornings but work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
+    ["I'm available for CS 3000 and CS 3200 and work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
     ["I'm not free Mondays nor work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
     ["I'm available Mondays 9-11am work Tuesdays 6-8pm", "work", Day.tuesday, 1080, 1200],
   ] as const)("keeps the named commitment in %s", (text, label, days, start, end) => {
