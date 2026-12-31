@@ -196,6 +196,7 @@ describe("DegreePlanTests", () => {
     plan.terms = [
       term("spring", "spring", 2027, [course("CS 8982", 0.25, "Readings"), course("CS 8983", 0.75, "Research")]),
       term("fall", "fall", 2027, [course("CS 8984", 0.125, "Topics")]),
+      term("tenths", "spring", 2028, [course("CS 8985", 0.1, "Lab"), course("CS 8986", 0.2, "Seminar")]),
     ];
     const lines = bodyLines(plan).map(({ text }) => text.trim());
     expect(lines).toEqual(expect.arrayContaining([
@@ -205,13 +206,15 @@ describe("DegreePlanTests", () => {
       "CS  8983 (0.75 Hours) Research",
       "Fall  2027 (0.125 Hours)",
       "CS  8984 (0.125 Hours) Topics",
+      "Spring  2028 (0.3 Hours)",
     ]));
     const pdfText = await textFromPDF(await renderDegreePlanPDF(plan));
     for (const text of [degreePlanText(plan), pdfText]) {
+      expect(text).toMatch(/Spring\s+2028 \(0\.3 Hours\)/);
       const imported = parseDegreePlanText(text);
       expect(imported.skippedLines).toEqual([]);
-      expect(imported.plan.terms.map((semester) => semester.courses.map((row) => row.credits))).toEqual([[0.25, 0.75], [0.125]]);
-      expect(imported.plan.terms.map(termCredits)).toEqual([1, 0.125]);
+      expect(imported.plan.terms.map((semester) => semester.courses.map((row) => row.credits))).toEqual([[0.25, 0.75], [0.125], [0.1, 0.2]]);
+      expect(imported.plan.terms.map(termCredits)).toEqual([1, 0.125, 0.1 + 0.2]);
     }
   });
 

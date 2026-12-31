@@ -20,7 +20,7 @@ import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, 
 import { addScheduleCourses, courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, eligibleForAutofill, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
-import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
+import { creditNumber, keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
@@ -476,7 +476,7 @@ export default function DegreePage() {
             {audit ? (
               <ul className="grid gap-2">
                 <li className="text-sm text-muted">
-                  {audit.completedHours} completed credits · {audit.plannedHours} planned
+                  {creditNumber(audit.completedHours)} completed credits · {creditNumber(audit.plannedHours)} planned
                   {audit.requiredHours != null ? ` · ${audit.requiredHours} required` : ""}
                 </li>
                 {audit.noteChecks.map((check) => (
@@ -566,7 +566,8 @@ function PlanEditor({
   const [exportPlan, setExportPlan] = useState<DegreePlan | null>(null);
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
-  const total = completedCredits(plan) + plannedCredits(plan);
+  const completed = completedCredits(plan);
+  const planned = plannedCredits(plan);
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
   function exportOnce(download: (includeStudent: boolean) => void) {
@@ -604,7 +605,7 @@ function PlanEditor({
         </label>
       </div>
       <p className="text-sm">
-        {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
+        {creditNumber(completed)} completed · {creditNumber(planned)} planned · {creditNumber(completed + planned)} total credits
       </p>
       {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
       <div className="flex flex-wrap gap-2">
@@ -659,7 +660,7 @@ function PlanEditor({
               ))}
             </Select>
             <TextInput className="w-28" value={String(term.year)} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, year: Number(event.target.value) || item.year } : item)) })} />
-            <span className="text-sm text-muted">{termCreditTotal(term.courses)} credits</span>
+            <span className="text-sm text-muted">{creditNumber(termCreditTotal(term.courses))} credits</span>
             <Button className="tiny" variant="ghost" type="button" onClick={() => addCourse(termIndex)}>
               Add course
             </Button>

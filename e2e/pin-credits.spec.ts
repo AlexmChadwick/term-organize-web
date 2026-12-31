@@ -65,6 +65,18 @@ test("both fractional endpoints are selectable by keyboard and persist", async (
   }
 });
 
+test("degree summaries show clean decimal totals after entering tenths", async ({ page }) => {
+  await catalogFor(page, "202710", []);
+  const plan = emptyPlan("Decimal totals");
+  plan.completed = [course("CS 2500", 0.1), course("CS 2501", 0.7)];
+  plan.terms = [term("fall", "fall", 2026, [course("CS 8982", 0.1), course("CS 8983", 1)])];
+  await seed(page, [], [plan]);
+  await page.goto("/degree");
+  await page.getByLabel("Credits for CS 8983").fill("0.2");
+  await expect(page.getByText("0.3 credits", { exact: true })).toBeVisible();
+  await expect(page.getByText("0.8 completed · 0.3 planned · 1.1 total credits")).toBeVisible();
+});
+
 test("new and existing degree plans use the schedule's own term and generated section", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-11-15T12:00:00-05:00"));
   await catalogFor(page, "202710", [
