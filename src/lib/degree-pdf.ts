@@ -4,9 +4,10 @@
  * Copyright (C) 2026 Term Organize contributors.
  * SPDX-License-Identifier: AGPL-3.0-only
  *
- * Web port of Logic/DegreePlan/DegreePlanPDF.swift: A4, Helvetica 12 pt,
- * 18 pt line spacing, baselines from 54 to 774, dash bullets 30 pt left of
- * section and course lines.
+ * Follows Logic/DegreePlan/DegreePlanPDF.swift on A4 with 18 pt line spacing,
+ * baselines from 54 to 774 and dash bullets 30 pt left of section and course
+ * lines. Helvetica starts at 12 pt. Long lines shrink to fit. Other scripts
+ * use local fonts rendered as images with a selectable Unicode text layer.
  */
 
 import { PDFDocument, StandardFonts } from "pdf-lib";

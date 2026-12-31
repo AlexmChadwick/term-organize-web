@@ -9,6 +9,7 @@ interface PdfTextItem {
   str: string;
   dir?: string;
   transform?: number[];
+  width: number;
   hasEOL?: boolean;
 }
 
@@ -52,12 +53,13 @@ export async function textFromPDF(data: ArrayBuffer | Uint8Array): Promise<strin
  * plan parser already strips.
  */
 function pageText(items: unknown[]): string {
-  const glyphs: { str: string; x: number; y: number; rtl: boolean; hasEOL: boolean }[] = [];
+  const glyphs: { str: string; x: number; y: number; width: number; rtl: boolean; hasEOL: boolean }[] = [];
   for (const item of items) {
     if (!item || typeof item !== "object" || !("str" in item)) continue;
     const text = item as PdfTextItem;
     glyphs.push({
       str: text.str,
+      width: text.width,
       rtl: text.dir === "rtl",
       x: text.transform?.[4] ?? 0,
       y: text.transform?.[5] ?? 0,
@@ -70,37 +72,51 @@ function pageText(items: unknown[]): string {
     return a.x - b.x;
   });
   const lines: string[] = [];
-  let line = "";
+  const columns: string[] = [];
   let lastY: number | null = null;
-  // PDF.js resolves direction inside each item. When it returns separate
-  // Arabic or Hebrew words, read the whole run from right to left.
-  let rtl: string[] = [];
-  function append(text: string) {
-    if (line && text && !line.endsWith(" ") && !text.startsWith(" ")) line += " ";
-    line += text;
+  let right = 0;
+  // PDF.js restores the order inside each item. Read adjacent RTL items
+  // from right to left, without moving them across a header or column.
+  let rtl = "";
+  function finishRun() {
+    if (rtl) columns[columns.length - 1] += rtl;
+    rtl = "";
   }
-  function flushRun() {
-    if (!rtl.length) return;
-    append(rtl.reverse().join(" "));
-    rtl = [];
-  }
-  function flushLine() {
-    flushRun();
+  function finishLine() {
+    finishRun();
+    // Classify whole columns after joining font runs. Wide gaps also occur
+    // inside padded course rows, which must stay on a single line.
+    let line = "";
+    for (const column of columns) {
+      if (line && /^\s*(?:student\s*(?:id)?|printed|(?:degree audit )?plan name|program)\s*(?::|$)/i.test(column)) {
+        lines.push(line);
+        line = "";
+      }
+      line += (line ? " " : "") + column;
+    }
     if (line) lines.push(line);
-    line = "";
+    columns.length = 0;
     lastY = null;
   }
   for (const glyph of glyphs) {
-    if (lastY != null && Math.abs(glyph.y - lastY) > 2) flushLine();
-    if (glyph.rtl) rtl.push(glyph.str);
-    else if (!rtl.length || glyph.str.trim()) {
-      flushRun();
-      append(glyph.str);
+    if (lastY != null && Math.abs(glyph.y - lastY) > 2) finishLine();
+    // PDF.js can insert a space spanning the entire gap. Measure only
+    // visible runs and allow a point of rounding error for touching text.
+    if (glyph.str.trim()) {
+      const gap = glyph.x - right;
+      const newColumn = !columns.length || gap >= 12;
+      if (newColumn || !glyph.rtl) finishRun();
+      if (newColumn) columns.push("");
+      const space = gap > 1 ? " " : "";
+      if (!newColumn && !rtl) columns[columns.length - 1] += space;
+      if (glyph.rtl) rtl = glyph.str + (rtl ? space + rtl : "");
+      else columns[columns.length - 1] += glyph.str;
+      right = glyph.x + glyph.width;
+      lastY = glyph.y;
     }
-    lastY = glyph.y;
-    if (glyph.hasEOL) flushLine();
+    if (glyph.hasEOL) finishLine();
   }
-  flushLine();
+  finishLine();
   return lines.join("\n");
 }
 

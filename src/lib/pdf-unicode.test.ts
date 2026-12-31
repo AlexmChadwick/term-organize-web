@@ -25,10 +25,10 @@ describe("Unicode degree PDF", () => {
       "CS 9030 (4 Hours) Test 👩🏻‍💻 🇨🇦",
       "CS 9040 (4 Hours) العربية Plan",
       "CS 9050 (4 Hours) Test שלום Inter",
-    ].join("\n")).plan;
+    ].join("\n"), undefined, true).plan;
     const pdf = await renderDegreePlanPDF(plan, new Date(), true);
     const text = await textFromPDF(pdf);
-    const result = parseDegreePlanText(text).plan;
+    const result = parseDegreePlanText(text, undefined, true).plan;
     expect((await PDFDocument.load(pdf)).getTitle()).toBe("Degree Audit Plan - " + plan.name);
     expect(result.name).toBe(plan.name);
     expect(result.studentName).toBe(plan.studentName);
@@ -44,7 +44,7 @@ describe("Unicode degree PDF", () => {
   }, 30_000);
 
   it("omits excluded student fields from the text layer", async () => {
-    const plan = parseDegreePlanText("Plan Name: テスト\nStudent: 示例\nStudentID: SAMPLE").plan;
+    const plan = parseDegreePlanText("Plan Name: テスト\nStudent: 示例\nStudentID: SAMPLE", undefined, true).plan;
     const output = await textFromPDF(await renderDegreePlanPDF(plan));
     expect(output).toContain(plan.name);
     expect(output).not.toMatch(/Student|示例|SAMPLE/);

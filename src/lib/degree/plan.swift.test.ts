@@ -106,7 +106,7 @@ function draftPlan(name: string): DegreePlan {
 
 describe("DegreePlanTests", () => {
   it("parsesTheExport", () => {
-    const result = parseDegreePlanText(sampleExport, "view-plan.pdf");
+    const result = parseDegreePlanText(sampleExport, "view-plan.pdf", true);
     const plan = result.plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
@@ -162,7 +162,7 @@ describe("DegreePlanTests", () => {
       "-Spring 2027 (4.0 Hours)",
       "CS\u00A03484 (4.0 Hours) GUI Programming",
     ].join("\n");
-    const plan = parseDegreePlanText(text).plan;
+    const plan = parseDegreePlanText(text, undefined, true).plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
     expect(plan.studentName).toBe("SAMPLE STUDENT");
@@ -200,11 +200,11 @@ describe("DegreePlanTests", () => {
   });
 
   it("pdfRoundTrip", async () => {
-    const original = parseDegreePlanText(sampleExport).plan;
+    const original = parseDegreePlanText(sampleExport, undefined, true).plan;
     const pdf = await renderDegreePlanPDF(original, new Date(), true);
     const text = await textFromPDF(pdf);
     expect(text.length).toBeGreaterThan(0);
-    const parsed = parseDegreePlanText(text).plan;
+    const parsed = parseDegreePlanText(text, undefined, true).plan;
     expect(parsed.name).toBe(original.name);
     expect(parsed.program).toBe(original.program);
     expect(parsed.studentName).toBe(original.studentName);
