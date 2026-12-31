@@ -6,7 +6,7 @@
 
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
-import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
+import { PUSH_PRIVACY_NOTICE, SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, mergeUserData } from "@/lib/user";
 import Link from "next/link";
 import { useState } from "react";
@@ -77,7 +77,8 @@ export default function SettingsPage() {
       </section>
       <section className="card grid gap-3 p-5">
         <h2 className="font-semibold">Your data</h2>
-        <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and the sections you watch. iCloud sync is part of the iOS and Mac apps.</p>
+        <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. iCloud sync is part of the iOS and Mac apps.</p>
+        <p className="text-sm text-muted">{PUSH_PRIVACY_NOTICE} Import JSON keeps this browser’s closed-browser alert setting. If enrolled, this browser syncs the imported watchlist with the server.</p>
         <p id="backup-privacy" className="text-sm text-warn">
           Export JSON creates a full backup, including any student names and IDs saved with your plans.
           The View Plan export checkbox does not apply. Keep this file private.
