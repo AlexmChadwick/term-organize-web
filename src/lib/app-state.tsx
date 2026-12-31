@@ -179,8 +179,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!ready) return;
     function onStorage(event: StorageEvent) {
       if (event.key !== null && event.key !== STORAGE_KEY) return;
-      userRef.current = loadUserData();
-      setUserState(userRef.current);
+      const stored = loadUserData();
+      // Decoding another tab's edit rebuilds even unchanged watches.
+      const watches = userRef.current.watchlist;
+      if (JSON.stringify(stored.watchlist) === JSON.stringify(watches)) stored.watchlist = watches;
+      userRef.current = stored;
+      setUserState(stored);
     }
     window.addEventListener("storage", onStorage);
     // Show omissions before the first write of a migrated browser session.

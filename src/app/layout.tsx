@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: { default: "Term Organize", template: "%s · Term Organize" },
-  description: "Search Northeastern courses, build a schedule, and check a degree plan.",
+  description: "Unofficial Northeastern course search, schedule builder and degree planner.",
   applicationName: "Term Organize",
 };
 
