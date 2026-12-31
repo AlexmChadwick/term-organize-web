@@ -4,8 +4,9 @@ import { NuChips, RequisiteTree, SeatText, courseHref, meetingLabel, sectionHref
 import { useRovingRows } from "@/components/roving-selection";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
+import type { LiveCourse } from "@/lib/banner-server";
 import { courseInfoCreditsLabel } from "@/lib/degree-logic";
-import type { Course, CourseKey, CourseSection } from "@/lib/models";
+import type { CourseKey, CourseSection } from "@/lib/models";
 import { creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
 import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-course-info";
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
@@ -44,9 +45,9 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     setError(null);
     try {
       const res = await fetch(`/api/banner/course?term=${term}&subject=${subject}&number=${number}`);
-      const body = (await res.json()) as { sections?: CourseSection[]; coursePatch?: Partial<Course>; error?: string };
+      const body = (await res.json()) as LiveCourse & { error?: string };
       if (!res.ok) throw new Error(body.error || "Banner did not return this course.");
-      applyLive(term, key, { coursePatch: body.coursePatch ?? {}, sections: body.sections ?? [] });
+      applyLive(term, key, body);
       setStatus("live");
     } catch (err) {
       setStatus("error");
@@ -131,7 +132,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       </header>
       <div role="status" className="empty:sr-only">
         {error ? <p className="text-sm text-bad">{error} Showing the snapshot until Banner answers.</p> : null}
-        {status === "live" ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
+        {status === "live" && live ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
       </div>
 
       <section className="card p-5">

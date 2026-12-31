@@ -57,7 +57,7 @@ function buildIndex(catalog: TermCatalog, updates: CourseUpdates | undefined, pl
 }
 
 export function applyLiveCourse(index: CatalogIndex, term: string, key: CourseKey, live: LiveCourse, plans: readonly SchedulePlan[]): CatalogIndex {
-  if (index.catalog.term.code !== term) return index;
+  if (index.catalog.term.code !== term || live.fetchedAt < index.catalog.sectionsUpdatedAt) return index;
   return buildIndex(index.catalog, new Map([[keyId(key), live]]), plans);
 }
 
@@ -68,23 +68,27 @@ export function catalogReducer(state: CatalogState, action: CatalogAction): Cata
     const { catalog, plans, beforeRebuild } = action;
     const term = catalog.term.code;
     const liveByTerm = new Map(state.liveByTerm);
-    // A successful manual rebuild supersedes only updates that predate its request.
-    if (beforeRebuild) {
-      const updates = new Map(liveByTerm.get(term));
-      for (const [id, old] of beforeRebuild) {
-        if (updates.get(id) === old) updates.delete(id);
-      }
-      liveByTerm.set(term, updates);
+    // Detail fills keep the section timestamp. A newer build can also come
+    // from another session or a rebuild that finished after a term switch.
+    const updates = new Map(liveByTerm.get(term));
+    for (const [id, live] of updates) {
+      if (live.fetchedAt < catalog.sectionsUpdatedAt || beforeRebuild?.get(id) === live) updates.delete(id);
     }
-    return { liveByTerm, index: buildIndex(catalog, liveByTerm.get(term), plans) };
+    if (updates.size) liveByTerm.set(term, updates);
+    else liveByTerm.delete(term);
+    return { liveByTerm, index: buildIndex(catalog, updates, plans) };
   }
 
   const { term, key, live, plans } = action;
   const id = keyId(key);
+  const catalog = state.index?.catalog;
+  if (catalog?.term.code === term && live.fetchedAt < catalog.sectionsUpdatedAt) return state;
   const updates = new Map(state.liveByTerm.get(term));
   const previous = updates.get(id);
+  if (previous && live.fetchedAt < previous.fetchedAt) return state;
   // A later seat-only response can omit a previously confirmed rule, including an explicit null.
   updates.set(id, previous ? {
+    fetchedAt: live.fetchedAt,
     coursePatch: { ...previous.coursePatch, ...live.coursePatch },
     sections: mergeRefreshedSections(previous.sections, live.sections, pinsFor(plans, term, id)),
   } : live);

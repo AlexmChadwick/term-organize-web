@@ -87,6 +87,7 @@ describe("live course updates", () => {
   const prior = { s: "ITC", n: "0900" };
   const snapshot = catalog([{ ...course(true), prereqs: prior }], [{ ...section([]), prereqs: prior }]);
   const clear = {
+    fetchedAt: 10,
     coursePatch: { prereqs: null, detailsLoaded: true },
     sections: [{ ...section(null), prereqs: null, prereqsLoaded: true }],
   };
@@ -99,7 +100,7 @@ describe("live course updates", () => {
     if (order === "after") install();
     state = catalogReducer(state, { type: "live", term, key: target, live: clear, plans: [] });
     if (order === "before") install();
-    const seats = { coursePatch: {}, sections: [{ ...section(null), seatsRemaining: 2 }] };
+    const seats = { fetchedAt: 11, coursePatch: {}, sections: [{ ...section(null), seatsRemaining: 2 }] };
     state = catalogReducer(state, { type: "live", term, key: target, live: seats, plans: [] });
     install();
     const index = state.index!;
@@ -120,7 +121,7 @@ describe("live course updates", () => {
     const fallIndex = state.index;
     state = catalogReducer(state, { type: "live", term, key: target, live: clear, plans: [] });
     const rule = { s: "Information Technology", n: "1000" };
-    const live = { coursePatch: { prereqs: rule, detailsLoaded: true }, sections: [] };
+    const live = { fetchedAt: 11, coursePatch: { prereqs: rule, detailsLoaded: true }, sections: [] };
     state = catalogReducer(state, { type: "live", term, key: other, live, plans: [] });
     expect(state.index).toBe(fallIndex);
     expect(state.index?.dependentsOf(key("ITC 0900"))).toEqual([target]);
@@ -138,6 +139,34 @@ describe("live course updates", () => {
     expect(prerequisiteStatus(other, 0, emptyPlan(), state.index)).toEqual({ kind: "missing", text: "ITC 1000" });
   });
 
+  it.each(["before", "after"])("ignores stale seats and rules arriving %s a newer term snapshot", (order) => {
+    const live = { type: "live", term, key: target, live: clear, plans: [] } as const;
+    const newer = { ...snapshot, sectionsUpdatedAt: 11, sections: [{ ...snapshot.sections[0]!, seatsRemaining: 0 }] };
+    const install = { type: "snapshot", catalog: newer, plans: [] } as const;
+    let state: CatalogState = { index: null, liveByTerm: new Map() };
+    if (order === "before") {
+      state = catalogReducer(state, live);
+      state = catalogReducer(state, { type: "loading" });
+      state = catalogReducer(state, install);
+    } else {
+      state = catalogReducer(state, install);
+      state = catalogReducer(state, live);
+    }
+    expect(state.index?.sectionByCRN("90001")?.seatsRemaining).toBe(0);
+    expect(state.index?.dependentsOf(key("ITC 0900"))).toEqual([target]);
+    expect(state.liveByTerm.get(term)?.has("ITC 1000")).toBeFalsy();
+  });
+
+  it("retains only the newer refresh when a cached response arrives out of order", () => {
+    const old = { type: "live", term, key: target, live: clear, plans: [] } as const;
+    const seats = { fetchedAt: 12, coursePatch: {}, sections: [{ ...section(null), seatsRemaining: 2 }] };
+    let state = catalogReducer({ index: null, liveByTerm: new Map() }, { ...old, live: seats });
+    state = catalogReducer(state, old);
+    state = catalogReducer(state, { type: "snapshot", catalog: { ...snapshot, sectionsUpdatedAt: 11 }, plans: [] });
+    expect(state.index?.sectionByCRN("90001")?.seatsRemaining).toBe(2);
+    expect(state.index?.course(target)?.prereqs).toEqual(prior);
+  });
+
   it("lets an explicit rebuild replace earlier results while retaining a refresh that arrived during the rebuild", () => {
     const first = catalogReducer({ index: null, liveByTerm: new Map() }, { type: "live", term, key: target, live: clear, plans: [] });
     const beforeRebuild = first.liveByTerm.get(term);
@@ -145,7 +174,7 @@ describe("live course updates", () => {
     expect(catalogReducer(first, result).index?.course(target)?.prereqs).toEqual(prior);
 
     const replacement = { s: "ITC", n: "0800" };
-    const live = { coursePatch: { prereqs: replacement }, sections: [{ ...section([]), prereqs: replacement }] };
+    const live = { fetchedAt: 11, coursePatch: { prereqs: replacement }, sections: [{ ...section([]), prereqs: replacement }] };
     const refreshed = catalogReducer(first, { type: "live", term, key: target, live, plans: [] });
     const rebuilt = catalogReducer(refreshed, result);
     expect(rebuilt.index?.course(target)?.prereqs).toEqual(replacement);

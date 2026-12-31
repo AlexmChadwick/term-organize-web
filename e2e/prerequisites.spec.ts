@@ -48,9 +48,10 @@ for (const order of ["live before catalog", "live during background details"] as
       await live.promise;
       const target = new URL(route.request().url()).searchParams.get("number") === "3000";
       await route.fulfill({ json: target ? {
+        fetchedAt: 2,
         coursePatch: { prereqs: newRule, detailsLoaded: true },
         sections: [{ ...section, prereqs: newRule, prereqsLoaded: true }],
-      } : { coursePatch: {}, sections: [] } });
+      } : { fetchedAt: 2, coursePatch: {}, sections: [] } });
     });
 
     const pendingDetails = liveFirst ? null : page.waitForRequest("**/api/catalog/202730/details");
@@ -88,8 +89,40 @@ for (const order of ["live before catalog", "live during background details"] as
   });
 }
 
+test("a newer snapshot replaces cached live seats and prerequisite links", async ({ page }) => {
+  const [section] = sectionsFromBanner([{
+    courseReferenceNumber: "30001", subject: "CS", courseNumber: "3000", maximumEnrollment: 30, seatsAvailable: 0,
+  }]);
+  const catalog = Promise.withResolvers<void>();
+  await page.route("**/api/banner/terms", (route) => route.fulfill({ json: { terms: [] } }));
+  await page.route("**/api/catalog/202730", async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: {
+      version: 1, term: { code: "202730", bannerDescription: "Spring 2027 Semester" },
+      generatedAt: 1, sectionsUpdatedAt: 3, subjects: [], attributes: [], campuses: [],
+      courses: [{
+        subject: "CS", number: "3000", title: "Updated snapshot", description: "",
+        minCredits: 4, maxCredits: 4, attributes: [], postreqs: [], detailsLoaded: true, prereqs: { s: "CS", n: "2100" },
+      }],
+      sections: [{ ...section, restrictions: [] }],
+    } });
+  });
+  await page.route("**/api/banner/course?**", (route) => route.fulfill({ json: {
+    fetchedAt: 2, coursePatch: { prereqs: { s: "CS", n: "1800" } }, sections: [{ ...section, seatsRemaining: 5 }],
+  } }));
+  await page.goto("/course/202730/CS/3000");
+  const grid = page.getByRole("grid", { name: "Sections" });
+  await expect(grid).toContainText("5 of 30 seats");
+  await expect(page.getByRole("link", { name: "CS 1800" })).toBeVisible();
+  catalog.resolve();
+  await expect(page.getByRole("heading", { name: "Updated snapshot" })).toBeVisible();
+  await expect(grid).toContainText("0 of 30 seats");
+  await expect(page.getByRole("link", { name: "CS 2100" })).toBeVisible();
+  await expect(page.getByText("Seats refreshed from Banner.")).toHaveCount(0);
+});
+
 test("local dependents stay navigable when an absent course lookup fails and a retry finds nothing", async ({ page }) => {
-  await page.route("**/api/banner/course?**", (route) => route.fulfill({ json: { sections: [], coursePatch: {} } }));
+  await page.route("**/api/banner/course?**", (route) => route.fulfill({ json: { fetchedAt: 2, sections: [], coursePatch: {} } }));
   let attempts = 0;
   await page.route("**/api/banner/course-info", (route) => {
     if (++attempts === 1) return route.fulfill({ status: 502, json: { error: "Unavailable" } });

@@ -205,6 +205,8 @@ function clearCourseDetails(catalog: TermCatalog): TermCatalog {
 }
 
 async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): Promise<TermCatalog> {
+  // Compare request starts so a slow rebuild cannot supersede a later course refresh.
+  const startedAt = Date.now() / 1000;
   const listed = await fetchTerms(80).catch(() => [] as Term[]);
   const term = listed.find((item) => item.code === termCode) ?? { code: termCode, bannerDescription: termCode };
   const [subjects, campuses, attributes] = await Promise.all([
@@ -215,6 +217,7 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
   const sections = await fetchAllSections(termCode);
   const stored = await loadBestCatalog(termCode);
   const catalog = normalizeBundledCatalog(mergeCatalog({
+    now: startedAt,
     existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
     fresh: sections,
     term,
@@ -611,6 +614,8 @@ async function postFormOnce(path: string, term: string, crn: string): Promise<st
 }
 
 export interface LiveCourse {
+  /** Server request start in Unix seconds, like TermCatalog.sectionsUpdatedAt. */
+  fetchedAt: number;
   sections: CourseSection[];
   coursePatch: Partial<Course>;
 }
@@ -633,6 +638,7 @@ export async function refreshCourse(term: string, subject: string, number: strin
 }
 
 async function refreshCourseOnce(term: string, subject: string, number: string, subjects: { code: string; name: string }[], key: string): Promise<LiveCourse> {
+  const fetchedAt = Date.now() / 1000;
   const cookie = await openSession(term);
   const raw = (await searchSections(cookie, term, subject, number)).filter((s) => s.subject === subject && s.courseNumber === number);
   const sections = sectionsFromBanner(raw);
@@ -668,7 +674,7 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
   // then fetch only the unknown ones (capped per call), so sections past the cap fill in later.
   seedRestrictions(term, sections, await loadBestCatalog(term).catch(() => null));
   await loadSectionRestrictions(term, sections);
-  const value = { sections, coursePatch: patch };
+  const value = { fetchedAt, sections, coursePatch: patch };
   if (!first?.crn || (patch.prereqs !== undefined && patch.coreqs !== undefined)) {
     cache.set(key, { at: Date.now(), value });
   }

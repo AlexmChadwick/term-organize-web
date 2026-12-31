@@ -484,6 +484,26 @@ describe("refreshCourse restrictions", () => {
     store.catalogs.clear();
   });
 
+  it("compares the server start times of a rebuild and a cached live refresh in seconds", async () => {
+    const term = "202749";
+    vi.stubGlobal("fetch", mockBannerFetch({ "CS 3000": [bannerSection("91007", "CS", "3000")] }, {}));
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    try {
+      const building = buildTermCatalog(term, true);
+      now.mockReturnValue(11_000);
+      const refreshing = refreshCourse(term, "CS", "3000", []);
+      now.mockReturnValue(12_000);
+      const [catalog, live] = await Promise.all([building, refreshing]);
+      expect.soft(catalog.sectionsUpdatedAt).toBe(10);
+      expect.soft(live.fetchedAt).toBe(11);
+      now.mockReturnValue(13_000);
+      const cached = await refreshCourse(term, "CS", "3000", []);
+      expect(cached.fetchedAt).toBe(11);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("dedupes concurrent refreshes of the same course", async () => {
     vi.stubGlobal(
       "fetch",
