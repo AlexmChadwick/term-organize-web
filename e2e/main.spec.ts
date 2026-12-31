@@ -92,18 +92,27 @@ async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
   });
 }
 
-test("the privacy notice describes the program URL sent for an archived edition", async ({ page }) => {
+async function checkArchivedProgramRequest(page: Page) {
   await mockAuditCatalog(page);
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
-  await expect(page.getByLabel("Plan name")).toBeVisible();
+  await page.getByLabel("Plan name").fill("Local example");
   await page.getByLabel("Catalog year").selectOption("2022");
   await page.getByRole("button", { name: "Load programs" }).click();
+  // The index uses the same endpoint. Wait for its results before listening for the program.
+  const program = page.getByRole("button", { name: "Computer Science, BSCS" });
+  await expect(program).toBeVisible();
   const request = page.waitForRequest("**/api/catalog-site?*");
-  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
-  expect(new URL((await request).url()).searchParams.get("url")).toBe(
-    "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/",
-  );
+  await program.click();
+  const proxy = new URL((await request).url());
+  expect(proxy.pathname).toBe("/api/catalog-site");
+  expect([...proxy.searchParams]).toEqual([
+    ["url", "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/"],
+  ]);
+}
+
+test("the privacy notice describes the program URL sent for an archived edition", async ({ page }) => {
+  await checkArchivedProgramRequest(page);
   await page.goto("/legal");
   const notice = page.getByText("Course codes from your plans", { exact: false });
   await expect(notice).toContainText("Choosing a program sends its catalog page URL to this server", { timeout: 5000 });
@@ -735,21 +744,7 @@ test("same-rule petitions identify replacement courses and duplicate changes by 
 });
 
 test("Privacy explains the selected program URL and the server's catalog page cache", async ({ page }) => {
-  await mockAuditCatalog(page);
-  await page.goto("/degree");
-  await page.getByRole("button", { name: "New plan" }).click();
-  await page.getByLabel("Plan name").fill("Local example");
-  await page.getByLabel("Catalog year").selectOption("2022");
-  await page.getByRole("button", { name: "Load programs" }).click();
-  const program = page.getByRole("button", { name: "Computer Science, BSCS" });
-  await expect(program).toBeVisible();
-  const request = page.waitForRequest("**/api/catalog-site**");
-  await program.click();
-  const proxy = new URL((await request).url());
-  expect(proxy.pathname).toBe("/api/catalog-site");
-  expect([...proxy.searchParams]).toEqual([
-    ["url", "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/"],
-  ]);
+  await checkArchivedProgramRequest(page);
   await page.goto("/privacy");
   const disclosure = page.getByRole("main");
   await expect(disclosure).toContainText("catalog page URL to this server");
