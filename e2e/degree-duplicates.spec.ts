@@ -28,7 +28,7 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
                     id: "row-cs-4973",
                     key: { subject: "CS", number: "4973" },
                     label: "CS 4973",
-                    title: "CS 4973",
+                    title: "Seminar",
                     credits: 4,
                   },
                 ],
@@ -48,6 +48,9 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await page.getByPlaceholder("CS 2500").fill("CS 4973");
   await page.getByRole("button", { name: "Add course" }).click();
+  // The catalog can supply "Special Topics", which counts separately.
+  // Give both copies the same seminar title regardless of catalog timing.
+  await page.getByRole("textbox", { name: "Title for CS 4973 (2)", exact: true }).fill("Seminar");
   await expect(page.getByText(header)).toBeVisible();
   await expect(page.getByText(added)).toBeVisible();
   await expect(page.getByText("8 credits")).toBeVisible();
