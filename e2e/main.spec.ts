@@ -21,6 +21,36 @@ test("home, search, and a course page", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Sections" })).toBeVisible();
 });
 
+test("recent searches retain a subject found only in a downloaded term", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("term-organize.user.v1")) {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({ preferences: { selectedTermCode: "202810" } }));
+    }
+  });
+  await page.route("**/api/catalog/202810", (route) => route.fulfill({ json: {
+    version: 1, term: { code: "202810", bannerDescription: "Fall 2027 Semester" },
+    generatedAt: 1, sectionsUpdatedAt: 1, sections: [], attributes: [], campuses: [],
+    subjects: [{ code: "ZXQ", name: "Example studies" }],
+    courses: [{
+      subject: "ZXQ", number: "1000", title: "Example studies", description: "", minCredits: 4, maxCredits: 4,
+      attributes: [], prereqs: null, coreqs: null, postreqs: [], specialTopics: false, detailsLoaded: true,
+    }],
+  } }));
+  await page.goto("/search");
+  await expect(page.getByRole("button", { name: "Filters" })).toBeEnabled();
+  const input = page.getByPlaceholder("fundies, orgo, CS 3000, 12345");
+  await input.fill("ZXQ");
+  await expect(page).toHaveURL(/\?q=ZXQ$/);
+  await input.fill("zxq1000");
+  await expect(page).toHaveURL(/\?q=zxq1000$/);
+  await input.fill("");
+  await expect(page).toHaveURL(/\/search$/);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Filters" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "ZXQ", exact: true })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("button", { name: "zxq1000" })).toBeVisible();
+});
+
 test("deep link to a section and the schedule builder", async ({ page }) => {
   await page.goto("/course/202710/CS/3000");
   await expect(page.getByRole("heading", { name: "Algorithms and Data" })).toBeVisible();
@@ -319,7 +349,42 @@ test("View Plan keeps an ID row unlinked immediately and after reload", async ({
   await checkRow();
 });
 
-test("edits show the same filtered course title as the saved plan", async ({ page }) => {
+test("a degree plan name stays empty until the next keystroke or blur", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  await name.press("ControlOrMeta+a");
+  await name.press("Backspace");
+  expect(await name.inputValue()).toBe("");
+  await name.pressSequentially("Audit");
+  await expect(name).toHaveValue("Audit");
+  await name.press("Tab");
+  await page.reload();
+  await expect(name).toHaveValue("Audit");
+  await name.fill("");
+  await name.blur();
+  await expect(name).toHaveValue("Degree Plan");
+});
+
+test("private plan names and program codes stay editable and out of saved data", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  const program = page.getByLabel("Program code");
+  await name.fill("NUID 1234");
+  await program.fill("NUID 5678");
+  await program.blur();
+  expect(await name.inputValue()).toBe("NUID 1234");
+  expect(await program.inputValue()).toBe("NUID 5678");
+  const warnings = page.getByRole("status").filter({ hasText: "We removed text that looked personal" });
+  await expect(warnings.filter({ hasText: "plan name" })).toBeVisible();
+  await expect(warnings.filter({ hasText: "program" })).toBeVisible();
+  await page.reload();
+  await expect(name).toHaveValue("Degree Plan");
+  await expect(program).toHaveValue("");
+});
+
+test("a filtered course title stays editable with a warning until corrected", async ({ page }) => {
   await page.goto("/degree");
   const file = page.getByLabel("Import PDF or text");
   await expect(file).toBeEnabled();
@@ -329,10 +394,47 @@ test("edits show the same filtered course title as the saved plan", async ({ pag
   });
   const title = page.getByLabel("Title for Elective");
   await expect(title).toHaveValue("Workshop");
-  await title.fill("NUID 1234");
-  await expect(title).toHaveValue("");
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).degreePlans[0].completed[0].title);
+  const draft = "Workshop test@example.invalid notes";
+  await title.press("End");
+  await title.pressSequentially(" test@example.invalid notes");
+  expect(await title.inputValue()).toBe(draft);
+  expect(await saved()).toBe("Workshop");
+  await title.press("Tab");
+  const warning = page.getByRole("status").filter({ hasText: /We removed text that looked personal.*course title/ });
+  await expect(warning).toBeVisible();
+  await expect(warning).not.toContainText("example.invalid");
+  await expect(title).toHaveValue(draft);
+  expect(await saved()).toBe("");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export text" }).click();
+  expect(await readFile(await (await pending).path(), "utf8")).not.toContain("example.invalid");
+  await title.press("End");
+  await title.pressSequentially(" continued");
+  await expect(title).toHaveValue(draft + " continued");
+  await expect(warning).toBeVisible();
+  await title.fill("Studio");
+  await title.blur();
+  await expect(warning).toHaveCount(0);
   await page.reload();
-  await expect(title).toHaveValue("");
+  await expect(title).toHaveValue("Studio");
+});
+
+test("schedule names and blocked time labels keep drafts until corrected", async ({ page }) => {
+  await page.goto("/schedule");
+  const name = page.getByLabel("Plan name");
+  await name.fill("");
+  expect(await name.inputValue()).toBe("");
+  await name.pressSequentially("Morning");
+  await page.getByRole("button", { name: "Add blocked time" }).click();
+  const label = page.getByLabel("Blocked time name");
+  await label.pressSequentially("NUID 1234 meeting");
+  await label.blur();
+  expect(await label.inputValue()).toBe("NUID 1234 meeting");
+  await expect(page.getByRole("status").filter({ hasText: /We removed text that looked personal.*label/ })).toBeVisible();
+  await page.reload();
+  await expect(name).toHaveValue("Morning");
+  await expect(label).toHaveValue("");
 });
 
 test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {

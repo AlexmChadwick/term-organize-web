@@ -388,7 +388,10 @@ test("closed-browser alerts stay checked until the server confirms removal on re
       await pending.promise;
       return route.fulfill({ status: 503, json: { ok: false } });
     }
-    await retryPending.promise;
+    if (requests.length === 2) {
+      await retryPending.promise;
+      return route.fulfill({ status: 503, json: { ok: false } });
+    }
     return route.fulfill({ json: { ok: true } });
   });
   const uploads = await openWithPush(page, current, "/watchlist");
@@ -411,16 +414,22 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   const count = uploads.length;
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(async () => (await stored(page)).watchlist).toEqual([]);
-  const retry = error.getByRole("button", { name: "Retry removal" });
+  const retry = page.getByRole("button", { name: "Retry removal" });
   await retry.click();
   await expect.poll(() => requests.length).toBe(2);
   await expect(retry).toBeDisabled();
+  await expect(error).toHaveCount(0, { timeout: 3000 });
   retryPending.resolve();
+  await expect(error).toBeVisible();
+  await expect(error).toContainText("Alerts may still arrive.");
+  await expect(toggle).toBeChecked();
+  await expect(retry).toBeEnabled();
+  await retry.click();
   await expect(off).toBeVisible();
   await expect(toggle).not.toBeChecked();
   await expect(error).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBe("yes");
-  expect(requests).toEqual([{ endpoint: subscription.endpoint }, { endpoint: subscription.endpoint }]);
+  expect(requests).toEqual(Array(3).fill({ endpoint: subscription.endpoint }));
   expect(uploads).toHaveLength(count);
 });
 
