@@ -212,13 +212,14 @@ export function duplicateKeys(plan: DegreePlan): Set<string> {
   return warned;
 }
 
-/** First copy keeps the course code. Later copies are “CS 4973 (2)”, including warned ones. */
+/** Number repeated course codes and unkeyed labels in plan order, starting with the second copy. */
 export function courseCopyLabel(plan: DegreePlan, course: DegreePlanCourse): string {
-  if (!course.key) return course.label;
-  const id = keyId(course.key);
-  const copies = planCourseRows(plan).filter((item) => item.key && sameKey(item.key, course.key!));
+  const label = course.key ? keyId(course.key) : course.label;
+  const copies = planCourseRows(plan).filter((item) => course.key
+    ? item.key && sameKey(item.key, course.key)
+    : !item.key && item.label === label);
   const index = copies.findIndex((item) => item.id === course.id);
-  return index > 0 ? `${id} (${index + 1})` : id;
+  return index > 0 ? `${label} (${index + 1})` : label;
 }
 
 /** Plan header. `count` is the number of course numbers that appear more than once. */
