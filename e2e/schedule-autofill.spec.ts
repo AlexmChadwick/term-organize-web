@@ -31,6 +31,13 @@ async function openSchedule(page: Page, data: object) {
   return page.getByRole("region", { name: "Schedule autofill" });
 }
 
+async function savedSections(page: Page) {
+  return page.evaluate(() => {
+    const { courses, selectedCRNs, manualPinsMigrated } = JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans[0];
+    return { courses, selectedCRNs, manualPinsMigrated };
+  });
+}
+
 test("preview sources, skip unavailable courses and add the first schedule in one edit", async ({ page }) => {
   const card = await openSchedule(page, {
     degreePlans: [
@@ -76,6 +83,21 @@ test("preview sources, skip unavailable courses and add the first schedule in on
   await expect(card).toHaveCount(0);
   await expect(undo).toHaveCount(0);
 });
+
+for (const pinnedFirst of [false, true]) {
+  test(`keep the planned section and course order with the pin ${pinnedFirst ? "first" : "last"}`, async ({ page }) => {
+    const pinned = row("3000", "31897");
+    const unpinned = row("3000");
+    const card = await openSchedule(page, {
+      degreePlans: [degree("Main", [
+        row("1800"), pinnedFirst ? pinned : unpinned, row("3200"), pinnedFirst ? unpinned : pinned,
+      ])],
+    });
+    await expect(card.getByRole("listitem")).toContainText(["CS 1800", "CS 3000 · CRN 31897", "CS 3200"]);
+    await card.getByRole("button", { name: "Add 3 courses" }).click();
+    await expect(page.getByRole("combobox", { name: "Section", exact: true }).nth(1)).toHaveValue("31897");
+  });
+}
 
 test("copy a schedule or choose the closest semester without reusing its section number", async ({ page }) => {
   const card = await openSchedule(page, {
@@ -133,6 +155,45 @@ test("add and undo a second planned section without changing the first pin", asy
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(sections).toHaveValue("31308");
   await expect(card.getByRole("listitem")).toHaveText(["CS 3000 · CRN 31897"]);
+});
+
+test("preview preserves a legacy target, Add pins both sections and Undo restores the original choice", async ({ page }) => {
+  const first = schedule("First", true);
+  const courses = [{ ...first.courses[0], pinnedCRN: undefined }];
+  const card = await openSchedule(page, {
+    plans: [{ ...first, courses, manualPinsMigrated: undefined }],
+    degreePlans: [degree("Main", [row("3000", "31308"), row("3000", "31897")])],
+  });
+  const sections = page.getByRole("combobox", { name: "Section", exact: true });
+  await expect(sections).toHaveValue("31308");
+  await expect(card.getByRole("listitem")).toHaveText(["CS 3000 · CRN 31897"]);
+  const before = await savedSections(page);
+  expect(before.courses[0].pinnedCRN).toBeUndefined();
+  expect(before.manualPinsMigrated).toBeUndefined();
+
+  await card.getByRole("button", { name: "Add 1 course" }).click();
+  expect(await savedSections(page)).toMatchObject({
+    courses: [{ pinnedCRN: "31308" }, { pinnedCRN: "31897" }],
+    selectedCRNs: ["31308", "31897"],
+    manualPinsMigrated: true,
+  });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(sections).toHaveValue("31308");
+  expect(await savedSections(page)).toEqual(before);
+  await expect(card.getByRole("listitem")).toHaveText(["CS 3000 · CRN 31897"]);
+});
+
+test("autofill leaves a generated selection on a migrated target unpinned", async ({ page }) => {
+  const first = schedule("First", true);
+  const card = await openSchedule(page, {
+    plans: [{ ...first, courses: [{ ...first.courses[0], pinnedCRN: undefined }] }],
+    degreePlans: [degree("Main", [row("3000", "31897"), row("3200")])],
+  });
+  await expect(card.getByRole("listitem")).toHaveText(["CS 3200"]);
+  await card.getByRole("button", { name: "Add 1 course" }).click();
+  const saved = await savedSections(page);
+  expect(saved.courses[0].pinnedCRN).toBeUndefined();
+  expect(saved.selectedCRNs).toEqual(["31308"]);
 });
 
 test("undo keeps the original pin and favorites, dismissal applies only to the current schedule", async ({ page }) => {
