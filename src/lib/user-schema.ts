@@ -132,6 +132,7 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
 
   const course = object({
     id, key: key.nullish(), label: text, title: text, credits: courseCredits.default(4), ...credits, crn: text.nullish(),
+    creditsFromImport: bool.optional(),
   }).refine(orderedCredits).transform(migrateDegreeCourse);
   const replacement = object({
     count: number.nullish(), hours: number.nullish(), likeRuleID: text.nullish(), likeRuleTitle: text.nullish(),

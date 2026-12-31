@@ -132,6 +132,14 @@ describe("browser persistence", () => {
     expect(() => importUserData(JSON.stringify(schedule))).toThrow();
   });
 
+  it("preserves printed hours outside the catalog range in JSON backups", () => {
+    const user = fixture();
+    const row = user.degreePlans[0]!.terms[0]!.courses[0]!;
+    row.credits = 1.5;
+    row.creditsFromImport = true;
+    expect(importUserData(exportUserData(user))).toEqual(user);
+  });
+
   it("keeps fractional and boundary credits without a variable range", () => {
     for (const credits of [0, 0.5, 99]) {
       const user = fixture();
