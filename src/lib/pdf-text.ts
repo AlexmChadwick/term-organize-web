@@ -5,6 +5,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { identityLabel } from "./privacy";
+
+const headerColumn = new RegExp(`^\\s*(?:${identityLabel.source}|printed|(?:degree audit )?plan name|program)\\s*(?::|$)`, "i");
+
 interface PdfTextItem {
   str: string;
   transform?: number[];
@@ -24,7 +28,7 @@ interface PdfDocument {
 
 interface PdfjsModule {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument: (src: { data: Uint8Array; standardFontDataUrl?: string }) => { promise: Promise<PdfDocument> };
+  getDocument: (src: { data: Uint8Array; standardFontDataUrl?: string; verbosity: number }) => { promise: Promise<PdfDocument> };
 }
 
 export async function textFromPDF(data: ArrayBuffer | Uint8Array): Promise<string> {
@@ -32,7 +36,7 @@ export async function textFromPDF(data: ArrayBuffer | Uint8Array): Promise<strin
   const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new Uint8Array(data);
   const standardFontDataUrl =
     typeof window === "undefined" ? `${process.cwd()}/node_modules/pdfjs-dist/standard_fonts/` : `${window.location.origin}/standard_fonts/`;
-  const doc = await pdfjs.getDocument({ data: bytes, standardFontDataUrl }).promise;
+  const doc = await pdfjs.getDocument({ data: bytes, standardFontDataUrl, verbosity: 0 }).promise;
   try {
     const pages: string[] = [];
     for (let number = 1; number <= doc.numPages; number++) {
@@ -78,7 +82,7 @@ function pageText(items: unknown[]): string {
     // inside padded course rows, which must stay on a single line.
     let line = "";
     for (const column of columns) {
-      if (line && /^\s*(?:student\s*(?:id)?|printed|(?:degree audit )?plan name|program)\s*(?::|$)/i.test(column)) {
+      if (line && headerColumn.test(column)) {
         lines.push(line);
         line = "";
       }

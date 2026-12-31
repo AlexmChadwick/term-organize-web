@@ -383,12 +383,9 @@ export interface DegreePlan {
   id: string;
   name: string;
   program?: string | null;
-  studentName?: string | null;
-  studentID?: string | null;
   completed: DegreePlanCourse[];
   terms: DegreePlanTerm[];
   isPrimary: boolean;
-  importedFrom?: string | null;
   printedAt?: number | null;
   createdAt: number;
   updatedAt: number;

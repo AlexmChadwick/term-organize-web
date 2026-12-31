@@ -17,6 +17,7 @@ import {
 } from "@/lib/degree/reordering";
 import { CourseEquivalences } from "@/lib/equivalences";
 import type { CourseKey } from "@/lib/models";
+import { catalogKey } from "./privacy";
 import { keyId } from "@/lib/models";
 import { sortPlanTerms, type DegreePlan, type DegreePlanTerm } from "@/lib/requirements";
 
@@ -37,7 +38,7 @@ export interface MoveOption {
 const historyCache = new Map<string, { at: number; history: OfferingHistory }>();
 
 export async function fetchOfferingHistory(keys: readonly CourseKey[], signal?: AbortSignal): Promise<OfferingHistory> {
-  const ids = [...new Set(keys.map((key) => keyId(key)))].sort();
+  const ids = [...new Set(keys.map(catalogKey).flatMap((key) => key ? [keyId(key)] : []))].sort();
   if (!ids.length) return OfferingHistory.empty();
   const cacheKey = ids.join("|");
   const hit = historyCache.get(cacheKey);

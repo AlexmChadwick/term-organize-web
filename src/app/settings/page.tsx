@@ -6,25 +6,58 @@
 
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
+import { decodeBackup } from "@/lib/backup";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
-import { emptyUserData, mergeUserData } from "@/lib/user";
+import { emptyUserData, serializeUserData, type UserData } from "@/lib/user";
+import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+const MAX_BACKUP_MIB = 16;
 
 export default function SettingsPage() {
-  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
+  const { user, currentUser, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const fileRead = useRef(0);
+  useEffect(() => () => { fileRead.current++; }, []);
+  const [backup, setBackup] = useState<UserData | null>(null);
   const prefs = user.preferences;
 
   function download() {
-    const blob = new Blob([JSON.stringify(user, null, 2)], { type: "application/json" });
+    const blob = new Blob([serializeUserData(user, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = "term-organize-data.json";
     link.click();
     URL.revokeObjectURL(url);
+  }
+
+  function cancelImport() {
+    fileRead.current++;
+    setBackup(null);
+    setNotice("Import canceled. Your data is unchanged.");
+  }
+
+  function importData(data: UserData, useBackupWatches: boolean) {
+    const current = currentUser();
+    const watchlist = useBackupWatches ? data.watchlist : current.watchlist;
+    // Alert permissions, polling and push enrollment belong to this browser.
+    replaceUser({
+      ...data,
+      watchlist,
+      preferences: {
+        ...data.preferences,
+        autoRefreshSeats: current.preferences.autoRefreshSeats,
+        watchlistIntervalMinutes: current.preferences.watchlistIntervalMinutes,
+        notificationsEnabled: current.preferences.notificationsEnabled,
+        backgroundRefreshEnabled: current.preferences.backgroundRefreshEnabled,
+      },
+    });
+    setBackup(null);
+    setNotice(["Imported your data.", pushWarning(watchlist, "your watchlist")].filter(Boolean).join(" "));
   }
 
   return (
@@ -77,35 +110,75 @@ export default function SettingsPage() {
       </section>
       <section className="card grid gap-3 p-5">
         <h2 className="font-semibold">Your data</h2>
-        <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and the sections you watch. iCloud sync is part of the iOS and Mac apps.</p>
+        <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and alert data for up to {PUSH_WATCH_LIMIT} watched sections. iCloud sync is part of the iOS and Mac apps.</p>
         <p id="backup-privacy" className="text-sm text-warn">
-          Export JSON creates a full backup, including any student names and IDs saved with your plans.
-          The View Plan export checkbox does not apply. Keep this file private.
+          Export JSON omits student headers and source filenames. Check your plan names, course titles and notes for personal details before sharing a backup.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={download} aria-describedby="backup-privacy">
             Export JSON
           </Button>
-          <label className="btn ghost cursor-pointer">
+          <label className="btn ghost cursor-pointer focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-2">
             Import JSON
             <input
-              className="hidden"
+              ref={fileInput}
+              className="sr-only"
               type="file"
               accept="application/json,.json"
+              onClick={(event) => event.currentTarget.focus()}
               onChange={async (event) => {
                 const file = event.target.files?.[0];
                 event.target.value = "";
+                fileInput.current?.focus();
                 if (!file) return;
+                const read = ++fileRead.current;
+                setBackup(null);
+                setNotice(null);
+                if (file.size > MAX_BACKUP_MIB * 1024 * 1024) {
+                  setNotice(`Choose a JSON backup of ${MAX_BACKUP_MIB} MiB or less. Your data is unchanged.`);
+                  return;
+                }
                 try {
-                  const parsed = mergeUserData(JSON.parse(await file.text()));
-                  replaceUser(parsed);
-                  setNotice("Imported your data.");
+                  const text = await file.text();
+                  if (read !== fileRead.current) return;
+                  const parsed = decodeBackup(JSON.parse(text));
+                  if (!parsed) throw new Error("Invalid backup");
+                  if (parsed.watchlist.length || currentUser().watchlist.length) setBackup(parsed);
+                  else importData(parsed, false);
                 } catch {
-                  setNotice("That file is not a Term Organize export.");
+                  if (read !== fileRead.current) return;
+                  setNotice("That file is not a valid Term Organize backup. Your data is unchanged.");
                 }
               }}
             />
           </label>
+          {backup ? (
+            <Modal
+              open
+              title="Which watchlist should you keep?"
+              onOpenChange={(open) => { if (!open) cancelImport(); }}
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                fileInput.current?.focus();
+              }}
+            >
+              <p className="text-sm text-muted">
+                Watched sections in this browser ({user.watchlist.length}) and the backup ({backup.watchlist.length}) may differ.
+                Both choices replace the other data and keep this browser’s alert settings.
+              </p>
+              <p className="mt-2 text-sm text-muted">
+                Automatic seat checks send course codes to this server. If closed-browser alerts are on,
+                this server also receives alert data for the first {PUSH_WATCH_LIMIT} sections on your chosen list, across all terms.
+              </p>
+              <p className="mt-2 text-sm text-warn empty:hidden">{pushWarning(user.watchlist, "the current watchlist")}</p>
+              <p className="mt-2 text-sm text-warn empty:hidden">{pushWarning(backup.watchlist, "the backup watchlist")}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button type="button" onClick={() => importData(backup, false)}>Keep current watchlist</Button>
+                <Button type="button" variant="ghost" onClick={() => importData(backup, true)}>Use backup watchlist</Button>
+                <Button type="button" variant="ghost" onClick={cancelImport}>Cancel import</Button>
+              </div>
+            </Modal>
+          ) : null}
           <Button variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
             Erase local data
           </Button>
@@ -118,6 +191,7 @@ export default function SettingsPage() {
               <Button
                 type="button"
                 onClick={() => {
+                  fileRead.current++;
                   replaceUser(emptyUserData());
                   setNotice("Cleared local data.");
                   setEraseOpen(false);
@@ -128,7 +202,7 @@ export default function SettingsPage() {
             </div>
           </Modal>
         </div>
-        {notice ? <p className="text-sm">{notice}</p> : null}
+        <p role="status" className="text-sm empty:sr-only">{notice}</p>
       </section>
       <section className="card grid gap-2 p-5 text-sm">
         <h2 className="font-semibold">About</h2>
@@ -145,6 +219,12 @@ export default function SettingsPage() {
       </section>
     </div>
   );
+}
+
+function pushWarning(watchlist: UserData["watchlist"], label: string) {
+  const first = watchlist[PUSH_WATCH_LIMIT];
+  if (!first) return null;
+  return `Closed-browser alerts cover only the first ${PUSH_WATCH_LIMIT} sections on ${label}. Sections starting with CRN ${first.crn} (term ${first.termCode}) stay on the list without push coverage.`;
 }
 
 function clampHour(value: string, min: number, max: number): number {

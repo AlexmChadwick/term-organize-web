@@ -25,6 +25,7 @@ import {
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
 import { keyId, offeringTermLabel, parseCourseKey } from "@/lib/models";
+import { catalogKey } from "@/lib/privacy";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
@@ -203,7 +204,7 @@ export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFact
 
 async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSignal): Promise<CourseFactsSnapshot> {
   const now = Date.now();
-  const missing = request.keys.filter((key) => {
+  const missing = request.keys.flatMap((key) => catalogKey(key) ?? []).filter((key) => {
     const id = keyId(key);
     return needsCourse(id, now)
       || (request.suggest && memory.courses.get(id)?.evidence === undefined)
