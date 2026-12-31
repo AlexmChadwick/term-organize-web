@@ -134,6 +134,19 @@ test.describe("individual requests", () => {
   test.use({ serviceWorkers: "block" });
   test.beforeEach(async ({ page }) => mockServices(page));
 
+  test("a linked subject survives a reload while the catalog is still loading", async ({ page }) => {
+    const first = Promise.withResolvers<Route>();
+    await page.route("**/api/catalog/202730", (route) => first.resolve(route), { times: 1 });
+    await page.goto("/search?q=CS");
+    await first.promise;
+    await expect(page.getByRole("textbox", { name: "Search" })).toHaveValue("CS");
+    expect(new URL(page.url()).searchParams.get("q")).toBe("CS");
+    await page.reload();
+    await expect(page.getByRole("row", { name: /CS 1000/ })).toBeVisible();
+    await page.getByRole("textbox", { name: "Search" }).fill("local draft");
+    await expect(page).toHaveURL(/\/search$/);
+  });
+
   test("cached search stays usable when a refresh fails or returns an empty catalog", async ({ page }) => {
     const row = page.getByRole("row", { name: /CS 1000/ });
     await page.goto("/search?q=CS");

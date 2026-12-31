@@ -37,6 +37,8 @@ function SearchScreen() {
       setText(urlQuery ?? freeTextSearch.current);
       return;
     }
+    // A linked subject needs the catalog to validate it. Don't erase it before a reload.
+    if (!index && text === urlQuery && /^[a-z]{2,5}$/i.test(text)) return;
     const shared = catalogQuery(text, index?.courseCountBySubject);
     freeTextSearch.current = shared ? "" : text;
     if (!shared) {
