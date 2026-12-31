@@ -380,6 +380,7 @@ describe("iCalendar export", () => {
 describe("calendarName", () => {
   it("joins plan and term with a plain hyphen", () => {
     expect(calendarName("Primary", "Fall 2026")).toBe("Primary - Fall 2026");
+    expect(calendarName("  Plan A  ", "Fall 2026")).toBe("Plan A - Fall 2026");
     expect(calendarName("Primary", "Fall 2026")).not.toContain("\u2013");
   });
 

@@ -385,7 +385,7 @@ export default function SchedulePage() {
             </section>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <ScheduleExports resolved={resolved} index={index} />
+            <ScheduleExports key={active?.id} resolved={resolved} index={index} />
           </div>
 
           <section className="card grid gap-3 p-4">
@@ -547,6 +547,7 @@ export default function SchedulePage() {
             ) : null}
             {results && results.schedules.length ? (
               <ScheduleOption
+                key={active?.id}
                 schedule={results.schedules[Math.min(picked, results.schedules.length - 1)]!}
                 rank={Math.min(picked, results.schedules.length - 1)}
                 total={results.schedules.length}

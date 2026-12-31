@@ -97,7 +97,7 @@ test("the grid, clipboard and downloads agree after a saved pin changes course",
     const key = "term-organize.user.v1";
     const data = JSON.parse(localStorage.getItem(key)!);
     const plan = data.plans[0];
-    plan.name = "Week A";
+    plan.name = "  Week A  ";
     plan.courses[0].pinnedCRN = "33214";
     plan.courses[1].pinnedCRN = "30257"; // Now MATH 2331. The valid CS 3200 selection is 37966.
     plan.selectedCRNs = ["30257", "37966", "31308", "33214"];
@@ -155,6 +155,24 @@ test("the grid, clipboard and downloads agree after a saved pin changes course",
   })).toEqual([null, false]);
   await math.selectOption("30257");
   await expect(page.locator('.week a[href="/section/202730/30257"]').first()).toBeVisible();
+});
+
+test("switching plans with identical CRNs clears export feedback", async ({ page, context }) => {
+  const picker = await addCourse(page, "CS 3000");
+  await picker.selectOption("31308");
+  const name = page.getByLabel("Plan name");
+  await name.fill("Week A");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: /^Autofill Copy/ }).click();
+  await expect(picker).toHaveValue("31308");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy CRNs" }).click();
+  const feedback = page.getByRole("status").filter({ hasText: "CRNs copied." });
+  await expect(feedback).toBeVisible();
+  await page.getByRole("button", { name: "Week A", exact: true }).click();
+  await expect(name).toHaveValue("Week A");
+  await expect(picker).toHaveValue("31308");
+  await expect(feedback).toHaveCount(0);
 });
 
 test("failed exports offer readable feedback and manual registration on both copy buttons", async ({ page }) => {

@@ -228,7 +228,8 @@ function eventForFinal(
 
 /** `Plan - Term`, or the term alone when the plan name is blank. Used for both the calendar name and the file name. */
 export function calendarName(planName: string, termLabel: string): string {
-  return planName.trim() ? `${planName} - ${termLabel}` : termLabel;
+  const name = planName.trim();
+  return name ? `${name} - ${termLabel}` : termLabel;
 }
 
 export function scheduleFileName(name: string, extension: "ics" | "png"): string {
