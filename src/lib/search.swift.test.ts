@@ -245,6 +245,19 @@ describe("Unicode course and room search", () => {
     expect(ids("writing ja")).toEqual(["CS 1000"]);
   });
 
+  it("allows an initial with a surname but skips professor suggestions for initials alone", () => {
+    const catalog = tinyCatalog([listed({ subject: "CS", number: "1000", title: "Seminar" })]);
+    catalog.sections[0]!.instructors = [
+      { name: "Brown, Alex", primary: true },
+      { name: "Smith, Jamie", primary: false },
+    ];
+    const tiny = CatalogIndex.build(catalog);
+    const names = (q: string) => searchCatalog(tiny, q, emptySearchFilters(), "relevance").instructors.map((i) => i.displayName);
+    expect.soft(names("a b")).toEqual([]);
+    expect.soft(names("j s")).toEqual([]);
+    expect(names("j smith")).toEqual(["Jamie Smith"]);
+  });
+
   it("finds a one-character surname and searches both sides of a room query consistently", () => {
     const catalog = tinyCatalog([listed({ subject: "CS", number: "1000", title: "Café" })]);
     catalog.sections[0]!.instructors = [{ name: "林, 明", primary: true }];

@@ -5,6 +5,22 @@ import { renderDegreePlanPDF } from "./degree-pdf";
 import { textFromPDF } from "./pdf-text";
 
 describe("Unicode degree PDF", () => {
+  it.each(["Intro(العربية)", "A(ב)", "CS/עברית", "計画/עברית", "CS/עברית Intro"])(
+    "preserves adjacent scripts in the plan name and course title: %s",
+    async (title) => {
+      const plan = parseDegreePlanText([
+        `Plan Name: ${title}`,
+        "Completed Courses:",
+        `CS 1000 (4 Hours) ${title}`,
+      ].join("\n")).plan;
+      const text = await textFromPDF(await renderDegreePlanPDF(plan));
+      const result = parseDegreePlanText(text).plan;
+      expect.soft(result.name).toBe(title);
+      expect(result.completed[0]?.title).toBe(title);
+    },
+    30_000,
+  );
+
   it("preserves brackets and word order when re-importing right-to-left fields", async () => {
     const plan = parseDegreePlanText([
       "Plan Name: خطة (2027)",
