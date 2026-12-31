@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { POST } from "./route";
 
 vi.mock("@/lib/push-sender", () => ({ ensurePushSender: vi.fn(), vapidConfig: () => ({}) }));
-vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: async () => "{}", writeFile: vi.fn() }));
+vi.mock("node:fs/promises", () => ({ mkdir: vi.fn(), readFile: async () => "{}", writeFile: vi.fn(), rename: vi.fn() }));
 
 const subscription = { endpoint: "https://example.invalid/alerts", keys: { auth: "test", p256dh: "fixture" } };
 const item = {
@@ -30,7 +30,7 @@ it("persists just the first 40 section keys and seat states even for older clien
   expect(response.status).toBe(200);
   expect(writeFile).toHaveBeenCalledOnce();
   expect(JSON.parse(String(vi.mocked(writeFile).mock.calls[0][1]))).toEqual({
-    subscriptions: [{ ...subscription, watchlist: watches.slice(0, 40), intervalMinutes: 5, lastRunAt: 0 }],
+    subscriptions: [{ ...subscription, watchlist: watches.slice(0, 40), intervalMinutes: 5, lastRunAt: 0, revision: expect.any(String) }],
   });
 });
 
