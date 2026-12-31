@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { emptyPlanFilters } from "../src/lib/user";
 
 test.beforeEach(async ({ page, isMobile }) => {
   if (isMobile) await page.setViewportSize({ width: 320, height: 640 });
@@ -130,6 +131,64 @@ test("seat alerts announce checks and move focus to the next section or Check no
   await page.getByRole("button", { name: /Remove CS 3000, CRN 33214/ }).press("Enter");
   await expect(check).toBeFocused();
   await expect(status).toContainText("Removed CS 3000, CRN 33214");
+});
+
+async function mockBlockedPlan(page: Page) {
+  const key = { subject: "CS", number: "9998" };
+  const course = { id: "blocked", key, label: "CS 9998", title: "Sample", credits: 4 };
+  const terms = [
+    { id: "spring", season: "spring", year: 2027, courses: [course] },
+    { id: "fall", season: "fall", year: 2027, courses: [] },
+  ];
+  const courses = [key, { subject: "CS", number: "3000" }].map((key, colorIndex) => ({
+    key, colorIndex, isRequired: true, excludedCRNs: [],
+  }));
+  const schedule = {
+    id: "schedule", name: "Spring", termCode: "202730", isPrimary: true, courses,
+    filters: emptyPlanFilters(), selectedCRNs: ["99999"], favoriteCombinations: [],
+  };
+  await page.addInitScript((data) => localStorage.setItem("term-organize.user.v1", JSON.stringify(data)), {
+    preferences: { selectedTermCode: "202730" },
+    plans: [schedule],
+    degreePlans: [{ id: "degree", isPrimary: true, terms }],
+  });
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({
+    json: { courses: [{ id: "CS 9998", kind: "notFound" }] },
+  }));
+  await page.route("**/api/banner/offerings", (route) => route.fulfill({
+    json: { checkedTerms: ["202710", "202730"], offered: { "CS 9998": ["202710"] } },
+  }));
+}
+
+test("a semester move on Degree returns keyboard focus to Add semester", async ({ page }) => {
+  await mockBlockedPlan(page);
+  await page.goto("/degree");
+  const apply = page.getByRole("button", { name: "Apply to degree plan" });
+  await apply.press("Enter");
+  await expect(apply).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Semester 2, Fall 2027" })).toContainText("CS 9998");
+  await expect(page.getByRole("button", { name: "Add semester" })).toBeFocused();
+});
+
+test("a semester move on Schedule returns keyboard focus to Generate schedules", async ({ page }) => {
+  await mockBlockedPlan(page);
+  await page.goto("/schedule");
+  const generate = page.getByRole("button", { name: "Generate schedules" });
+  await generate.press("Enter");
+  const apply = page.getByRole("button", { name: "Apply to degree plan" });
+  await apply.press("Enter");
+  await expect(apply).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Moved CS 9998 to Fall 2027" })).toBeVisible();
+  await expect(generate).toBeFocused();
+});
+
+test("removing a stale CRN returns keyboard focus to Courses", async ({ page }) => {
+  await mockBlockedPlan(page);
+  await page.goto("/schedule");
+  const remove = page.getByRole("button", { name: "Remove CRN 99999" });
+  await remove.press("Enter");
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Courses", exact: true })).toBeFocused();
 });
 
 test("Degree labels imported files, semester controls and plan selection", async ({ page }) => {

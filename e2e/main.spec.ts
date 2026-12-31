@@ -401,6 +401,25 @@ test("a late program response keeps the latest imported courses and discarded st
   }]);
 });
 
+test("catalog year feedback survives a change from the estimate until the user selects a year", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const year = page.getByLabel("Catalog year");
+  const estimate = Number(await year.inputValue());
+  const current = estimate - 1;
+  await page.route("**/api/catalog-site**", (route) => route.fulfill({
+    contentType: "text/html",
+    body: `Academic Catalog ${current}-${estimate} <a href="/archive/${current - 1}-${current}/">Archive</a>`,
+  }));
+  await page.getByRole("button", { name: "Load catalog years" }).press("Enter");
+  await expect(year).toHaveValue(String(current));
+  await page.getByLabel("Plan name").fill("Renamed plan");
+  const confirmation = page.getByRole("status").filter({ hasText: "Catalog years loaded." });
+  await expect(confirmation).toBeVisible();
+  await year.selectOption(String(current - 1));
+  await expect(confirmation).toHaveCount(0);
+});
+
 test("the audit is scoped to the saved plan and catalog year", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");

@@ -1,0 +1,88 @@
+name: Browser QA for the draft branch tip
+
+on:
+  push:
+    branches: [feat/web-mobile-a11y-hardening]
+
+permissions:
+  contents: read
+
+env:
+  NEXT_TELEMETRY_DISABLED: 1
+
+jobs:
+  regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check that the implementation still matches the reviewed head
+        run: git diff --exit-code 0aa372891ff77dbb51485faa9fbe853e82643ef0 HEAD -- src
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run build
+      - name: Confirm three focus failures and a missing catalog announcement
+        run: |
+          cp -r .next/static .next/standalone/.next/
+          cp -r public data .next/standalone/
+          HOSTNAME=127.0.0.1 PORT=43123 node .next/standalone/server.js &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --fail --silent --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:43123/ > /dev/null
+          export PLAYWRIGHT_JSON_OUTPUT_NAME="$RUNNER_TEMP/feedback.json"
+          if npm run e2e -- --project=desktop --grep 'returns keyboard focus|catalog year feedback' --fully-parallel --workers=2 --reporter=json; then
+            exit 1
+          fi
+          node <<'JS'
+          const result = require(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME);
+          const specs = result.suites.flatMap(s => s.specs);
+          if (specs.length !== 4 || result.stats.unexpected !== 4) process.exit(1);
+          for (const spec of specs) {
+            const message = spec.tests[0].results[0].error?.message ?? '';
+            console.log(spec.title, message.split('\n').slice(0, 8).join('\n'));
+            const catalog = spec.title.includes('catalog year feedback');
+            if (catalog ? !message.includes('toBeVisible') || !message.includes('Catalog years loaded.') : !message.includes('toBeFocused')) {
+              process.exitCode = 1;
+            }
+          }
+          JS
+
+  browser:
+    needs: regressions
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Verify the branch tip includes the same regression tests
+        run: |
+          git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+          test ! -f .github/workflows/browser-qa.yml
+          git diff --exit-code "$GITHUB_SHA" HEAD -- e2e
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npm run build
+      - name: Run the full desktop and mobile suite on the standalone server
+        run: |
+          cp -r .next/static .next/standalone/.next/
+          cp -r public data .next/standalone/
+          HOSTNAME=127.0.0.1 PORT=43123 node .next/standalone/server.js &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          curl --fail --silent --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:43123/ > /dev/null
+          npm run e2e -- --workers=2 --reporter=list
