@@ -7,7 +7,7 @@ const NOTICE = "Not affiliated with, endorsed by, or sponsored by Northeastern U
 
 test("home, search, and a course page", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText(NOTICE).first()).toBeVisible();
+  await expect(page.getByText(NOTICE)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Build the term before Banner does it for you." })).toBeVisible();
   await page.getByLabel("Search courses").fill("CS 3000");
   await page.getByRole("button", { name: "Search" }).click();
@@ -79,7 +79,7 @@ test("rooms, settings, and the license", async ({ page }) => {
   await expect(page.getByRole("main").getByRole("link", { name: "Source code" })).toHaveAttribute("href", source);
   await page.goto("/legal");
   await expect(page.locator("p").filter({ hasText: "The complete corresponding source code" }).getByRole("link")).toHaveAttribute("href", source);
-  await expect(page.getByText(NOTICE).first()).toBeVisible();
+  await expect(page.getByText(NOTICE)).toBeVisible();
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
 });
 
@@ -122,18 +122,27 @@ async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
   });
 }
 
-test("the privacy notice describes the program URL sent for an archived edition", async ({ page }) => {
+async function checkArchivedProgramRequest(page: Page) {
   await mockAuditCatalog(page);
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
-  await expect(page.getByLabel("Plan name")).toBeVisible();
+  await page.getByLabel("Plan name").fill("Local example");
   await page.getByLabel("Catalog year").selectOption("2022");
   await page.getByRole("button", { name: "Load programs" }).click();
+  // The index uses the same endpoint. Wait for its results before listening for the program.
+  const program = page.getByRole("button", { name: "Computer Science, BSCS" });
+  await expect(program).toBeVisible();
   const request = page.waitForRequest("**/api/catalog-site?*");
-  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
-  expect(new URL((await request).url()).searchParams.get("url")).toBe(
-    "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/",
-  );
+  await program.click();
+  const proxy = new URL((await request).url());
+  expect(proxy.pathname).toBe("/api/catalog-site");
+  expect([...proxy.searchParams]).toEqual([
+    ["url", "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/"],
+  ]);
+}
+
+test("the privacy notice describes the program URL sent for an archived edition", async ({ page }) => {
+  await checkArchivedProgramRequest(page);
   await page.goto("/legal");
   const notice = page.getByText("Course codes from your plans", { exact: false });
   await expect(notice).toContainText("Choosing a program sends its catalog page URL to this server", { timeout: 5000 });
@@ -335,6 +344,32 @@ for (const { label, gap } of [
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
     expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(stored);
   });
+}
+
+for (const label of ["NUID", "NU ID"]) {
+  for (const format of ["text", "PDF"]) {
+    test(`joined ${label} in ${format} leaves the saved plan unchanged`, async ({ page }) => {
+      await page.goto("/degree");
+      const file = page.getByLabel("Import PDF or text");
+      await expect(file).toBeEnabled();
+      await file.setInputFiles({ name: "original.txt", mimeType: "text/plain", buffer: Buffer.from("Plan Name: Original") });
+      const status = page.getByRole("status");
+      await expect(status).toHaveText("Imported Original.");
+      const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
+      expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Original" }]);
+      const line = `Plan Name: Sample${label}: 1234`;
+      if (format === "PDF") {
+        const doc = await PDFDocument.create();
+        doc.addPage().drawText(line);
+        await file.setInputFiles({ name: "combined.pdf", mimeType: "application/pdf", buffer: Buffer.from(await doc.save()) });
+      } else {
+        await file.setInputFiles({ name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(line) });
+      }
+      await expect(status).toHaveText("Could not separate student details. Import text with each header on its own line.");
+      await expect(page.getByLabel("Plan name")).toHaveValue("Original");
+      expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(stored);
+    });
+  }
 }
 
 test("an old ID link opens the missing page without refreshing a course", async ({ page }) => {
@@ -675,6 +710,7 @@ test("a typed course-wide substitution can be bound to an imported copy", async 
   await expect(rule).toContainText("CS 4973 (2)");
   await page.reload();
   await expect(saved).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Count a course · CS 4500 · " + copy, exact: true })).toBeVisible();
 });
 
 test("a missing substitution row stays visible after reimport and reload without a catalog", async ({ page }) => {
@@ -752,11 +788,97 @@ test("waivers and course substitutions update only the selected audit requiremen
   await expect(algorithms).toContainText("complete");
   const waiver = page.getByRole("listitem").filter({ hasText: "Waiver example" });
   const substitution = page.getByRole("listitem").filter({ hasText: "Substitution example" });
-  await waiver.getByRole("button", { name: "Remove" }).click();
+  await waiver.getByRole("button", { name: "Remove Waiver · CS 4500", exact: true }).click();
   await expect(software).toContainText("missing");
   await expect(algorithms).toContainText("complete");
-  await substitution.getByRole("button", { name: "Remove" }).click();
+  await substitution.getByRole("button", { name: "Remove Count a course · CS 3000 · CS 3200 · completed · 4 credits", exact: true }).click();
   await expect(algorithms).toContainText("missing");
   await expect(algorithms).not.toContainText("CS 3200");
   await expect(page.getByRole("link", { name: "CS 3200" })).toBeVisible();
+});
+
+test("a declared equivalent outside 80 plan rows is sent as a code and the last lookup can be retried", async ({ page }) => {
+  const keys = Array.from({ length: 80 }, (_, i) => ({ subject: "TEST", number: String(4000 + i) }));
+  const target = { subject: "TEST", number: "5000" };
+  const courses = keys.map((key) => ({
+    id: key.number, key, label: `TEST ${key.number}`, credits: 4, title: "Local title",
+  }));
+  const plan = {
+    id: "audit", name: "Local plan", isPrimary: true, createdAt: 1, updatedAt: 2,
+    completed: courses.slice(0, 79), terms: [{ id: "fall", year: 2026, season: "fall", courses: courses.slice(79) }],
+    substitutions: [], courseEquivalences: [{ id: "pair", course: keys[0], countsAs: target, note: "Local note" }],
+  };
+  await page.addInitScript((plan) => {
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({ version: 1, degreePlans: [plan] }));
+  }, plan);
+  const requests: unknown[] = [];
+  await page.route("**/api/banner/course-info", async (route) => {
+    const body = route.request().postDataJSON();
+    requests.push(body);
+    // A successful HTTP response can still omit a course.
+    const ids = requests.length === 2 ? [] : body.keys.map(({ number }: { number: string }) => `TEST ${number}`);
+    await route.fulfill({ json: {
+      courses: ids.map((id: string) => id === "TEST 4079"
+        ? { id, kind: "found", info: { prerequisites: { s: "TEST", n: "1000" } } }
+        : { id, kind: "notFound" }),
+      attributes: ids.map((id: string) => ({ id, type: "found", codes: ["ND"] })),
+    } });
+  });
+  await page.goto("/degree");
+  const flags = { attributes: true, suggest: true };
+  const last = { ...flags, keys: [keys[79]] };
+  await expect.poll(() => requests).toEqual([
+    { ...flags, keys: [keys[0], target, ...keys.slice(1, 79)] }, last,
+  ]);
+  const retry = page.getByRole("button", { name: "Retry course lookups" });
+  await retry.click();
+  await expect(page.getByText("TEST 4079 is missing TEST 1000")).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(requests).toHaveLength(3);
+  expect(requests[2]).toEqual(last);
+});
+
+test("same-rule petitions identify replacement courses and duplicate changes by copy", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await page.getByRole("combobox", { name: "Requirement" }).selectOption({ label: "CS 4500" });
+  const change = page.getByRole("combobox", { name: "Change" });
+  const add = page.getByRole("button", { name: "Add to the plan" });
+  const remove = (target: string) => page.getByRole("button", { name: "Remove " + target, exact: true });
+  await change.selectOption("replace");
+  const courses = page.getByLabel("Courses", { exact: true });
+  for (const value of ["CS 3000, CS 3200", "CS 4973"]) {
+    await courses.fill(value);
+    await add.click();
+  }
+  const first = remove("Petition · CS 4500 · CS 3000, CS 3200");
+  const second = remove("Petition · CS 4500 · CS 4973");
+  await expect(first).toBeVisible();
+  await second.click();
+  await expect(second).toHaveCount(0);
+  await courses.fill("CS 3000, CS 3200");
+  await add.click();
+  await expect(remove("Petition · CS 4500 · CS 3000, CS 3200 · copy 1")).toBeVisible();
+  await remove("Petition · CS 4500 · CS 3000, CS 3200 · copy 2").click();
+  await change.selectOption("waive");
+  await add.click();
+  await add.click();
+  await expect(remove("Waiver · CS 4500 · copy 1")).toBeVisible();
+  await remove("Waiver · CS 4500 · copy 2").click();
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await expect(remove("Waiver · CS 4500")).toBeVisible();
+});
+
+test("Privacy explains the selected program URL and the server's catalog page cache", async ({ page }) => {
+  await checkArchivedProgramRequest(page);
+  await page.goto("/privacy");
+  const disclosure = page.getByRole("main");
+  await expect(disclosure).toContainText("catalog page URL to this server");
+  await expect(disclosure).toContainText("selected program path and the catalog edition");
+  await expect(disclosure).toContainText("caches it in memory by URL. It reuses a cached page for up to one week");
 });

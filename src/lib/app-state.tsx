@@ -1,5 +1,7 @@
 "use client";
 
+import { usePathname } from "next/navigation";
+import { isInformationPage } from "@/lib/legal";
 import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
@@ -109,6 +111,8 @@ function applyTheme(theme: ThemeChoice) {
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const informationOnly = isInformationPage(pathname);
   // Keep only the current free-text search across in-app navigation, outside UserData.
   const freeTextSearch = useRef(typeof window === "undefined" ? "" : window.__termOrganizeQuery ?? "");
   const [ready, setReady] = useState(false);
@@ -136,6 +140,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
+  const [detailsTerm, setDetailsTerm] = useState<string | null>(null);
   const [catalogDetail, setCatalogDetail] = useState<string | null>(null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [terms, setTerms] = useState<TermOption[]>(bundledTermOptions());
@@ -144,43 +149,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     delete window.__termOrganizeQuery;
+    const themeValue = localStorage.getItem(THEME_KEY);
+    const savedTheme = themeValue === "dark" || themeValue === "light" ? themeValue : "system";
+    if (themeValue && themeValue !== savedTheme) localStorage.removeItem(THEME_KEY);
+    setThemeState(savedTheme);
+    applyTheme(savedTheme);
+  }, []);
+
+  // A direct visit to the notices should not load or rewrite a saved plan.
+  // Keep an existing session alive when its owner follows a footer link.
+  useEffect(() => {
+    if (informationOnly || ready) return;
     const removed = new Set<string>();
     const stored = loadUserData(removed);
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
     setRemovedFields([...removed].join(", "));
     userRef.current = stored;
     setUserState(stored);
-    const themeValue = localStorage.getItem(THEME_KEY);
-    const savedTheme = themeValue === "dark" || themeValue === "light" ? themeValue : "system";
-    if (themeValue && themeValue !== savedTheme) localStorage.removeItem(THEME_KEY);
     const dismissed = localStorage.getItem(DISMISSED_EQUIVALENCE_KEY);
     if (dismissed) {
       const pairs = [...decodeDismissed(dismissed)].join("\n");
       if (pairs !== dismissed) localStorage.setItem(DISMISSED_EQUIVALENCE_KEY, pairs);
     }
-    setThemeState(savedTheme);
-    applyTheme(savedTheme);
     setReady(true);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+  }, [informationOnly, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
     function onStorage(event: StorageEvent) {
       if (event.key !== null && event.key !== STORAGE_KEY) return;
-      userRef.current = loadUserData();
-      setUserState(userRef.current);
+      const stored = loadUserData();
+      // Decoding another tab's edit rebuilds even unchanged watches.
+      const watches = userRef.current.watchlist;
+      if (JSON.stringify(stored.watchlist) === JSON.stringify(watches)) stored.watchlist = watches;
+      userRef.current = stored;
+      setUserState(stored);
     }
     window.addEventListener("storage", onStorage);
+    // Show omissions before the first write of a migrated browser session.
+    readyRef.current = true;
+    saveUserData(userRef.current);
     return () => {
       readyRef.current = false;
       window.removeEventListener("storage", onStorage);
     };
-  }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    // Show omissions before the first write of a migrated browser session.
-    readyRef.current = true;
-    saveUserData(userRef.current);
   }, [ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
@@ -211,9 +226,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  // Home uses the snapshot. Each batch of descriptions returns a full catalog,
+  // so wait until a planner page needs those details before requesting one.
+  const showDetails = !informationOnly && pathname !== "/";
+  useEffect(() => {
+    if (!showDetails || detailsTerm !== termCode) return;
+    let cancelled = false;
+    void fillDescriptions(termCode, () => cancelled)
+      .catch(() => {
+        if (!cancelled) setCatalogDetail("Could not load this term's course descriptions.");
+      })
+      .finally(() => {
+        if (!cancelled) setDetailsTerm(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showDetails, detailsTerm, termCode]);
+
   useEffect(() => {
     if (!ready) return;
     let cancelled = false;
+    setDetailsTerm(null);
     setCatalogStatus("loading");
     setCatalogDetail(null);
     setCatalogError(null);
@@ -237,12 +271,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setIndex(CatalogIndex.build(remote));
           setCatalogStatus("ready");
           void idbSetCatalog(termCode, remote);
-          if (missingDetails(remote)) void fillDescriptions(termCode, cancelledCheck);
+          if (missingDetails(remote)) setDetailsTerm(termCode);
           return;
         }
         const shown = remote ?? cached;
         if (shown) {
-          if (missingDetails(shown)) void fillDescriptions(termCode, cancelledCheck);
+          if (missingDetails(shown)) setDetailsTerm(termCode);
           return;
         }
         await installBuiltCatalog(termCode, cancelledCheck);
@@ -268,7 +302,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setIndex(CatalogIndex.build(body));
         setCatalogStatus("ready");
         setCatalogDetail(null);
-        if (missingDetails(body)) void fillDescriptions(code, isCancelled);
+        if (missingDetails(body)) setDetailsTerm(code);
       }
     })();
     return () => {
@@ -286,6 +320,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [ready, index, termCode, setUser]);
 
   useEffect(() => {
+    if (!ready) return;
     let cancelled = false;
     fetch("/api/banner/terms")
       .then((res) => res.json())
@@ -297,7 +332,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ready]);
 
   const replaceUser = useCallback((data: UserData, removed = new Set<string>()) => {
     if (!readyRef.current) return false;
@@ -323,6 +358,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [setUser]);
 
   const rebuildTerm = useCallback(async () => {
+    setDetailsTerm(null);
     setCatalogStatus("building");
     setCatalogDetail("Downloading every section of this term from Banner…");
     setCatalogError(null);
@@ -338,7 +374,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setIndex(CatalogIndex.build(body));
       setCatalogStatus("ready");
       setCatalogDetail(null);
-      if (missingDetails(body)) void fillDescriptions(termCode, () => false);
+      if (missingDetails(body)) setDetailsTerm(termCode);
     } catch (error) {
       setCatalogStatus("error");
       setCatalogError(error instanceof Error ? error.message : "Couldn't download that term.");

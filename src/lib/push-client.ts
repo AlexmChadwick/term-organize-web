@@ -34,40 +34,46 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
   if (stale()) return cancelled;
   const body = (await res.json().catch(() => null)) as { configured?: boolean; publicKey?: string | null } | null;
   if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
+  const publicKey = body.publicKey;
   if (typeof Notification === "undefined") return "This browser cannot show notifications.";
   const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
   if (permission !== "granted") return "Notifications are blocked in this browser.";
   const registration = await navigator.serviceWorker.ready;
-  const existing = await registration.pushManager.getSubscription();
-  if (stale()) return cancelled;
-  const subscription =
-    existing ??
-    (await registration.pushManager.subscribe({
+  return queueWrite(async () => {
+    const existing = await registration.pushManager.getSubscription();
+    if (stale()) return cancelled;
+    const subscription = existing ?? await registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
-    }));
-  const result = await queueWrite(() => stale() ? cancelled : syncSubscription(subscription, watchlist, intervalMinutes));
-  return stale() ? cancelled : result;
+      applicationServerKey: urlBase64ToBytes(publicKey) as BufferSource,
+    });
+    if (stale()) return cancelled;
+    // Once accepted, enrollment is active. The sync effect sends any newer watches.
+    return syncSubscription(subscription, watchlist, intervalMinutes);
+  });
 }
 
 // Keep writes in order. A removal waits for any POST already sent and cancels queued syncs.
 let pendingSync = Promise.resolve();
 let syncRevision = 0;
 
-function queueWrite<T>(write: () => T | Promise<T>) {
-  const result = pendingSync.then(write);
+function queueWrite<T>(write: () => Promise<T>) {
+  // Hold the same origin-wide lock from endpoint lookup through server confirmation.
+  // Browsers without Web Locks still serialize writes in this tab.
+  const result = pendingSync.then(async () => {
+    if (navigator.locks) return navigator.locks.request("term-organize.push", write);
+    return write();
+  });
   pendingSync = result.then(() => undefined, () => undefined);
   return result;
 }
 
 export function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, current: () => boolean = () => true): Promise<void> {
   const revision = ++syncRevision;
-  pendingSync = pendingSync.then(async () => {
+  return queueWrite(async () => {
     if (revision !== syncRevision) return;
     const subscription = await currentSubscription();
     if (subscription && revision === syncRevision && current()) await syncSubscription(subscription, watchlist, intervalMinutes);
   }).catch(() => undefined);
-  return pendingSync;
 }
 
 export function disableClosedAlerts(): Promise<string | null> {

@@ -3,7 +3,6 @@ import { headers } from "next/headers";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Shell } from "@/components/shell";
 import { AppProvider } from "@/lib/app-state";
-import { UNOFFICIAL_NOTICE } from "@/lib/legal";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -18,7 +17,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: { default: "Term Organize", template: "%s · Term Organize" },
-  description: `Search Northeastern courses, build a schedule, and check a degree plan. ${UNOFFICIAL_NOTICE}`,
+  description: "Unofficial Northeastern course search, schedule builder and degree planner.",
   applicationName: "Term Organize",
 };
 

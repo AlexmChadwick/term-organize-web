@@ -8,8 +8,11 @@
   },
   "scripts": {
     "dev": "next dev --port 43123",
-    "build": "next build && node scripts/prepare-standalone.mjs",
-    "start": "next start --port 43123",
+    "build": "next build",
+    "postbuild": "node scripts/prepare-standalone.mjs",
+    "start": "node scripts/start.mjs",
+    "package:release": "node scripts/package-release.mjs",
+    "smoke:release": "node scripts/smoke-release.mjs",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -42,6 +45,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/eslintrc": "^3",
     "@playwright/test": "^1.64.0",
     "@tailwindcss/postcss": "^4",

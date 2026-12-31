@@ -11,22 +11,31 @@ import path from "node:path";
 import { verifyWebNotices } from "./web-notices.mjs";
 
 const root = process.cwd();
-const version = process.argv[2] ?? JSON.parse(await readFile(path.join(root, "package.json"), "utf8")).version;
+const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+const lock = JSON.parse(await readFile(path.join(root, "package-lock.json"), "utf8"));
+const version = process.argv[2] ?? manifest.version;
 
 if (typeof version !== "string" || !/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(version)) {
   throw new Error(`Refusing version ${JSON.stringify(version)}.`);
 }
 
+if (manifest.version !== lock.version || manifest.version !== lock.packages[""].version ||
+    (version !== manifest.version && !version.startsWith(manifest.version + "-"))) {
+  throw new Error("Release version must match package.json and package-lock.json.");
+}
+
 const standalone = path.join(root, ".next", "standalone");
+const built = JSON.parse(await readFile(path.join(standalone, "package.json"), "utf8"));
+if (built.version !== manifest.version) throw new Error("Rebuild before packaging this version.");
+await verifyWebNotices(standalone);
 const folderName = `term-organize-web-${version}`;
 const releaseDir = path.join(root, "release");
 const stage = path.join(releaseDir, folderName);
 const archive = path.join(releaseDir, `${folderName}.tar.gz`);
 
-await verifyWebNotices(standalone);
 await rm(stage, { recursive: true, force: true });
 await mkdir(releaseDir, { recursive: true });
-// Exclude local environment files, runtime caches and stored push subscriptions.
+// Never archive the runtime data directory or environment files from a local run.
 for (const name of ["server.js", "package.json", ".next", "node_modules", "public", "LICENSE", "NOTICE.md", "WEB-LICENSES.txt"]) {
   await cp(path.join(standalone, name), path.join(stage, name), {
     recursive: true,
@@ -45,37 +54,32 @@ for (const name of bundled) {
 await writeFile(path.join(stage, "RUN.md"), runInstructions(version), "utf8");
 await rm(archive, { force: true });
 execFileSync("tar", ["-czf", archive, "-C", releaseDir, folderName], { stdio: "inherit" });
-for (const name of ["LICENSE", "NOTICE.md", "WEB-LICENSES.txt", "public/standard_fonts/LICENSE_FOXIT", "public/standard_fonts/LICENSE_LIBERATION"]) {
-  const bytes = execFileSync("tar", ["-xOzf", archive, folderName + "/" + name], { maxBuffer: 16 * 1024 * 1024 });
-  if (!bytes.equals(await readFile(path.join(standalone, name)))) {
-    throw new Error(`Incorrect ${name} in archive`);
-  }
-}
-console.log(folderName + ".tar.gz");
+console.log(archive);
 
 function runInstructions(releaseVersion) {
   return `# Term Organize ${releaseVersion}
 
 Term Organize is unofficial and is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.
-See NOTICE.md and WEB-LICENSES.txt for third-party attributions and licenses.
 
-Next.js standalone server. The browser cannot call Banner directly, so this process proxies class search and serves the bundled catalogs from \`data/\`. It is not a static site.
+See \`NOTICE.md\` and \`WEB-LICENSES.txt\` for third-party attributions and license texts.
 
-Source for this website: https://github.com/AlexmChadwick/term-organize-web
-Upstream app: https://github.com/AlexmChadwick/Northeastern-Term-Organize
+The Next.js server proxies public class searches and serves the bundled catalogs from \`data/\`. Read the privacy notice at /privacy and the license at /license.
+
+- [Web source](https://github.com/AlexmChadwick/term-organize-web)
+- [Upstream app](https://github.com/AlexmChadwick/Northeastern-Term-Organize)
 
 ## Run
 
-Use Node.js 22.13 or newer. Run one server process per subscription file.
+Install Node.js 22.13 or newer. From the unpacked directory on Linux, run
 
 \`\`\`bash
-node server.js
+HOSTNAME=127.0.0.1 PORT=3000 node server.js
 \`\`\`
 
-Open http://127.0.0.1:3000. \`PORT\` changes the port (\`PORT=43123 node server.js\`).
+Open http://127.0.0.1:3000. Set HOSTNAME and PORT for your host. Use HTTPS for remote browsers.
 
-The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. It creates \`data/built/\` for catalogs it downloads later.
+The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. Allow one long-running process to write to a private, persistent \`data/built/\` directory for catalogs, cached course lookup results and optional subscriptions. Keep that directory out of the web root.
 
-Set \`VAPID_PUBLIC_KEY\` and \`VAPID_PRIVATE_KEY\` to enable the push sender. Use \`VAPID_SUBJECT\` for the operator's contact address. Open the site after each server restart to start the sender. Each browser must subscribe to receive closed-browser alerts.
+Closed-browser seat alerts require \`VAPID_PUBLIC_KEY\` and \`VAPID_PRIVATE_KEY\` at runtime. Set \`VAPID_SUBJECT\` to a contact URI for the host. Open the planner after each server restart to start the sender. Each browser must subscribe and can cover up to 40 watched sections across all terms.
 `;
 }

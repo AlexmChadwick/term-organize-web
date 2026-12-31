@@ -53,6 +53,12 @@ test("repeated fixed-credit fields name the copy and describe only its own warni
   await expect(field("Credits for Elective")).toHaveValue("4");
   await expect(field("Credits for Elective (2)")).toHaveValue("3");
   await expect(field("Credits for Elective (3)")).toHaveValue("4");
+
+  await page.getByRole("button", { name: "Remove CS 3000 (2)", exact: true }).click();
+  await expect(field("Title for CS 3000 (2)")).toHaveCount(0);
+  await expect(field("Title for CS 3000")).toHaveValue("First title");
+  await expect(first).toHaveValue("2");
+  await expect(page.getByRole("button", { name: "Remove CS 3000", exact: true })).toBeVisible();
 });
 
 test("variable-credit rows keep a chosen value in light and dark", async ({ page }, testInfo) => {

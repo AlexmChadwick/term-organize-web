@@ -7,7 +7,7 @@
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { decodeBackup, type DecodedBackup } from "@/lib/backup-import";
-import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
+import { SOURCE_URL } from "@/lib/legal";
 import { emptyUserData, serializeUserData, type UserData } from "@/lib/user";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
@@ -68,8 +68,11 @@ export default function SettingsPage() {
     <div className="grid max-w-2xl gap-4">
       <header>
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-muted">{UNOFFICIAL_NOTICE}</p>
       </header>
+      <nav aria-label="More pages" className="more-pages gap-2">
+        <Link href="/watchlist" className="btn ghost">Seat alerts</Link>
+        <Link href="/professors" className="btn ghost">Professors</Link>
+      </nav>
       <section className="card grid gap-3 p-5">
         <label className="label">
           Appearance
@@ -107,7 +110,7 @@ export default function SettingsPage() {
             onChange={(event) => updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, watchlistIntervalMinutes: Math.min(120, Math.max(1, Number(event.target.value) || 15)) } }))}
           />
         </label>
-        <p className="text-sm text-muted">Current term code {termCode}. Change it from the header. Fall 2026 and Spring 2027 ship with the site. Any other term is downloaded from Banner the first time you open it, including that term’s own course descriptions, then kept in this browser.</p>
+        <p className="text-sm text-muted">Current term code {termCode}. Change it from the header. Fall 2026 and Spring 2027 ship with the site. Any other term is downloaded from Banner the first time you open it, then cached in this browser. Course details load in batches.</p>
         <Button variant="ghost" type="button" onClick={() => void rebuildTerm()} disabled={catalogStatus === "building"}>
           {catalogStatus === "building" ? "Downloading this term…" : "Rebuild this term from Banner"}
         </Button>
@@ -198,7 +201,7 @@ export default function SettingsPage() {
                 onClick={() => {
                   fileRead.current++;
                   const cleared = emptyUserData();
-                  // A pending or failed unsubscribe must keep uploads paused.
+                  // Erasing plans must not resume uploads during a pending or failed unsubscribe.
                   cleared.preferences.backgroundRefreshEnabled = currentUser().preferences.backgroundRefreshEnabled;
                   setNotice(replaceUser(cleared) ? "Cleared local data." : "Could not erase local data. Your data is unchanged.");
                   setEraseOpen(false);
@@ -213,9 +216,11 @@ export default function SettingsPage() {
       </section>
       <section className="card grid gap-2 p-5 text-sm">
         <h2 className="font-semibold">About</h2>
-        <p>{UNOFFICIAL_NOTICE}</p>
+        <Link className="underline" href="/privacy">
+          Privacy and data controls
+        </Link>
         <Link className="underline" href="/legal">
-          Acknowledgements, privacy, and the AGPL
+          Acknowledgements and the AGPL
         </Link>
         <Link className="underline" href="/license">
           Read the license
