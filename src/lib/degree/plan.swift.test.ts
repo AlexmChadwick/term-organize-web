@@ -312,6 +312,9 @@ describe("DegreePlanTests", () => {
     const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
     const [suggestion] = scheduleSuggestions({ term, degreePlans: [plan], schedulePlans: [], index: null });
     expect(suggestion).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
+    plan.name = "   ";
+    const [spaced] = scheduleSuggestions({ term, degreePlans: [plan], schedulePlans: [], index: null });
+    expect(spaced).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
   });
 
   it("autofillPrefersTheExactTermThenTheClosest", () => {

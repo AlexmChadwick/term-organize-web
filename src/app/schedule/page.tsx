@@ -23,6 +23,7 @@ import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse
 import { ResolvedPlan, removeStaleCRNs, scheduleNotices, type ScheduleNotice } from "@/lib/schedule/plan-edits";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { privateText } from "@/lib/privacy";
+import { DEFAULT_SCHEDULE_PLAN_NAME, visiblePlanName } from "@/lib/requirements";
 import { newId } from "@/lib/user";
 import { Clock, Wifi } from "lucide-react";
 import Link from "next/link";
@@ -231,7 +232,7 @@ export default function SchedulePage() {
               type="button"
               onClick={() => updateUser((prev) => ({ ...prev, plans: prev.plans.map((plan) => (plan.termCode === termCode ? { ...plan, isPrimary: plan.id === item.id } : plan)) }))}
             >
-              {item.name}
+              {visiblePlanName(item.name, DEFAULT_SCHEDULE_PLAN_NAME)}
             </button>
           ))}
         </div>

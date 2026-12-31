@@ -439,6 +439,62 @@ test("private plan names and program codes stay editable and out of saved data",
   await expect(program).toHaveValue("");
 });
 
+test("a rejected schedule name keeps a labeled plan button", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "My schedule", exact: true }).click();
+  const name = page.getByLabel("Plan name");
+  await name.fill("NUID 1234");
+  await name.blur();
+  await expect(page.getByRole("button", { name: "My schedule", exact: true })).toBeVisible();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+  expect(stored.plans.some((plan: { name: string }) => plan.name === "")).toBe(true);
+  expect(JSON.stringify(stored)).not.toContain("NUID 1234");
+});
+
+test("correcting a rejected title and clicking Export text downloads the plan", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nElective (4 Hours) Workshop"),
+  });
+  const title = page.getByLabel("Title for Elective");
+  await expect(title).toHaveValue("Workshop");
+  await title.fill("Workshop test@example.invalid notes");
+  await title.blur();
+  await expect(page.getByRole("alert").filter({ hasText: "excluded from saves" })).toBeVisible();
+  await title.fill("Studio");
+  const button = page.getByRole("button", { name: "Export text" });
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  expect(box).toBeTruthy();
+  const pending = page.waitForEvent("download");
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await pending;
+  await expect(title).toHaveValue("Studio");
+});
+
+test("a failed save on blur keeps the draft and says it was not saved", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1") throw new DOMException("quota", "QuotaExceededError");
+      return original(key, value);
+    };
+  });
+  const name = page.getByLabel("Plan name");
+  await name.fill("Audit");
+  await name.blur();
+  await expect(name).toHaveValue("Audit");
+  await expect(page.getByRole("status").filter({ hasText: "This change was not saved." })).toBeVisible();
+});
+
 test("a filtered course title stays editable with a warning until corrected", async ({ page }) => {
   await page.goto("/degree");
   const file = page.getByLabel("Import PDF or text");

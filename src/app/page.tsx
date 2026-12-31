@@ -6,6 +6,7 @@ import { UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { keyId, timeLabel } from "@/lib/models";
 import { popularSubjects } from "@/lib/catalog-index";
 import { upcomingClasses } from "@/lib/upcoming";
+import { DEFAULT_SCHEDULE_PLAN_NAME, visiblePlanName } from "@/lib/requirements";
 import { catalogQuery } from "@/lib/search";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -100,7 +101,7 @@ export default function HomePage() {
           <h2 className="font-semibold">Your schedule</h2>
           {plan && plan.courses.length ? (
             <div className="mt-2 text-sm">
-              <p className="font-semibold">{plan.name}</p>
+              <p className="font-semibold">{visiblePlanName(plan.name, DEFAULT_SCHEDULE_PLAN_NAME)}</p>
               <p className="text-muted">{plan.courses.map((course) => keyId(course.key)).join(", ")}</p>
               <Link className="mt-3 inline-block underline" href="/schedule">
                 Open the week

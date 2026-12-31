@@ -380,6 +380,12 @@ export function termCredits(term: DegreePlanTerm): number {
 }
 
 export const DEFAULT_DEGREE_PLAN_NAME = "Degree Plan";
+export const DEFAULT_SCHEDULE_PLAN_NAME = "My schedule";
+
+/** Keep a stored blank name empty, and show a fallback wherever the name is displayed. */
+export function visiblePlanName(name: string | null | undefined, fallback: string): string {
+  return name?.trim() ? name : fallback;
+}
 
 export interface DegreePlan {
   id: string;

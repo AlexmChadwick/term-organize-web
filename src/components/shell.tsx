@@ -69,7 +69,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         ) : null}
         {unsavedFields ? (
-          <p className="card sticky top-18 z-20 mb-4 p-3 text-sm" role="alert">
+          <p className="card fixed inset-x-4 top-20 z-30 p-3 text-sm shadow-lg" role="alert">
             Text that looked personal was excluded from saves and exports ({unsavedFields}).
           </p>
         ) : null}

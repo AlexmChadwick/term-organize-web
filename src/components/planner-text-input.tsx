@@ -17,16 +17,24 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, sug
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string[]>([]);
-  const warning = removed.length
-    ? `We removed text that looked personal from the saved plan (${removed.join(", ")}). Edit this field to save a replacement.`
-    : draft !== null && privateText(draft)
-      ? "This text looks personal. Remove personal details to save it."
-      : "";
+  const [saveError, setSaveError] = useState("");
+  const warning = saveError
+    || (removed.length
+      ? `We removed text that looked personal from the saved plan (${removed.join(", ")}). Edit this field to save a replacement.`
+      : draft !== null && privateText(draft)
+        ? "This text looks personal. Remove personal details to save it."
+        : "");
 
   function save(text: string) {
-    const fields = onSave(text);
-    setRemoved(fields);
-    setDraft(fields.length ? text : null);
+    try {
+      const fields = onSave(text);
+      setSaveError("");
+      setRemoved(fields);
+      setDraft(fields.length ? text : null);
+    } catch {
+      setDraft(text);
+      setSaveError("This change was not saved.");
+    }
   }
 
   return (
@@ -39,7 +47,10 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, sug
         autoComplete="off"
         aria-describedby={warning ? `${id}-warning` : undefined}
         value={draft ?? value}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          setSaveError("");
+        }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
