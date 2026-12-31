@@ -45,11 +45,14 @@ for (const [failure, pending] of [
     await rebuild.click();
     expect((await failed).status()).toBe(failure === "truncated" ? 200 : 502);
     await expect(rebuild).toBeEnabled();
+    const message = failure === "truncated" ? "Couldn't download that term." : "Rebuild failed";
+    await expect.soft(page.getByRole("alert").filter({ hasText: message })).toBeVisible({ timeout: 5000 });
     release.resolve();
 
     await expect(page.getByText(/courses in this snapshot/)).toBeVisible();
     await page.getByRole("link", { name: "Search", exact: true }).press("Enter");
     await page.getByRole("textbox", { name: "Search" }).fill("CS 3000");
     await expect(page.getByRole("grid", { name: "Search results" })).toContainText("Updated course title");
+    await expect(page.getByRole("alert").filter({ hasText: message })).toHaveCount(0, { timeout: 5000 });
   });
 }

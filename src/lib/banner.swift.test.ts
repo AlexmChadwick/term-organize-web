@@ -140,6 +140,13 @@ describe("BannerParserTests", () => {
   it("emptyPrerequisitesAreNil", () => {
     const html = `<section aria-labelledby="preReqs"><h3>Catalog Prerequisites</h3> No prerequisite information available.</section>`;
     expect.soft(parsePrerequisites(html, subjects)).toBeNull();
+    expect(parseCorequisites("<h3>Catalog Co-requisites</h3> No corequisites available.", subjects)).toBeNull();
+  });
+
+  it("does not interpret error pages ending with an empty requisite message as removals", () => {
+    expect.soft(parsePrerequisites("Error: no prerequisites available.", subjects)).toBeUndefined();
+    expect.soft(parsePrerequisites("Your session has expired. No prerequisite information available.", subjects)).toBeUndefined();
+    expect.soft(parseCorequisites("Request blocked. No corequisites available.", subjects)).toBeUndefined();
   });
 
   it("parsesCorequisites", () => {

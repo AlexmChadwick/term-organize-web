@@ -289,6 +289,29 @@ describe("prerequisite detail refresh", () => {
     expect(filled.catalog.sections[1]?.prereqs).toBeNull();
   });
 
+  it("retries an unreadable corequisite after rebuild without repeating confirmed prerequisites", async () => {
+    const term = "202753";
+    const course = { ...fixtureCourse("CS", "3000", true), coreqs: { s: "CS", n: "3001" } };
+    const section = fixtureSection("91010", "CS", "3000", []);
+    store.catalogs.set(term, fixtureCatalog(term, [course], [section]));
+    const readPrereqs = vi.fn(() => fakeResponse("<p>No prerequisites available.</p>"));
+    const readCoreqs = vi.fn(() => fakeResponse("<p>No corequisites available.</p>"))
+      .mockReturnValueOnce(errorResponse(403));
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection(section.crn, "CS", "3000")] }, {}, undefined, readPrereqs, readCoreqs,
+    ));
+
+    await buildTermCatalog(term, true);
+    const failed = (await fillTermCourseDetails(term))!;
+    expect(failed.catalog.courses[0]?.coreqs).toEqual(course.coreqs);
+    expect(failed.remaining).toBe(1);
+    const retried = (await fillTermCourseDetails(term))!;
+    expect(retried.remaining).toBe(0);
+    expect(retried.catalog.courses[0]).toMatchObject({ coreqs: null, detailsLoaded: true });
+    expect(readPrereqs).toHaveBeenCalledTimes(1);
+    expect(readCoreqs).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     { outcome: "changes", number: "2100" },
     { outcome: "removes", number: null },
@@ -297,7 +320,7 @@ describe("prerequisite detail refresh", () => {
     const term = "202748";
     const target = key("CS 3000");
     const stored = { s: "CS", n: "1800" };
-    const course = { ...fixtureCourse("CS", "3000", true), coreqs: { s: "CS", n: "3001" } };
+    const course = fixtureCourse("CS", "3000", true);
     const sections = ["91004", "91005", "91006"].map((crn) => fixtureSection(crn, "CS", "3000", []));
     sections[1]!.prereqs = stored;
     store.catalogs.set(term, fixtureCatalog(term, [course], sections));
@@ -310,19 +333,59 @@ describe("prerequisite detail refresh", () => {
       return number ? rule(number) : fakeResponse("<p>No prerequisite information available.</p>");
     });
     vi.stubGlobal("fetch", mockBannerFetch(
-      { "CS 3000": sections.map(({ crn }) => bannerSection(crn, "CS", "3000")) }, {}, undefined, read, () => errorResponse(403),
+      { "CS 3000": sections.map(({ crn }) => bannerSection(crn, "CS", "3000")) }, {}, undefined, read,
     ));
     const rebuilt = await buildTermCatalog(term, true);
     expect(rebuilt.sections[1]?.prereqs).toEqual(stored);
     const filled = (await fillTermCourseDetails(term))!;
     const index = CatalogIndex.build(filled.catalog);
     expect(index.course(target)?.prereqs).toEqual({ s: "CS", n: "1000" });
-    expect.soft(index.course(target)?.coreqs).toEqual(course.coreqs);
     expect.soft(read.mock.calls.flat()).toEqual(["91004", "91005"]);
     expect(index.sectionByCRN("91005")?.prereqs).toEqual(number ? { s: "CS", n: number } : null);
     expect(prerequisiteStatus(target, 0, emptyPlan(), index, undefined, undefined, "91005")).toEqual(
       number ? { kind: "missing", text: `CS ${number}` } : { kind: "met" },
     );
+    expect(filled.remaining).toBe(outcome === "cannot read" ? 1 : 0);
+    if (outcome === "cannot read") {
+      read.mockReturnValueOnce(rule("2100"));
+      const retried = (await fillTermCourseDetails(term))!;
+      expect(retried.remaining).toBe(0);
+      expect(read.mock.calls.flat()).toEqual(["91004", "91005", "91005"]);
+      const updated = CatalogIndex.build(retried.catalog);
+      expect(updated.sectionByCRN("91005")?.prereqs).toEqual({ s: "CS", n: "2100" });
+      expect(prerequisiteStatus(target, 0, emptyPlan(), updated, undefined, undefined, "91005"))
+        .toEqual({ kind: "missing", text: "CS 2100" });
+    }
+  });
+
+  it("retries the first section without rereading a confirmed removal on another section", async () => {
+    const term = "202754";
+    const first = fixtureSection("91011", "CS", "3000", []);
+    const second = { ...fixtureSection("91012", "CS", "3000", []), prereqsLoaded: true, prereqs: null };
+    store.catalogs.set(term, fixtureCatalog(term, [fixtureCourse("CS", "3000", true)], [first, second]));
+    const read = vi.fn<(crn: string) => Response>(() => fakeResponse("")).mockReturnValueOnce(errorResponse(403));
+    const coreqs = vi.fn(() => fakeResponse(""));
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [first, second].map(({ crn }) => bannerSection(crn, "CS", "3000")) }, {}, undefined, read, coreqs,
+    ));
+    await buildTermCatalog(term, true);
+    expect((await fillTermCourseDetails(term))?.remaining).toBe(1);
+    expect((await fillTermCourseDetails(term))?.remaining).toBe(0);
+    expect(read.mock.calls.flat()).toEqual(["91011", "91012", "91011"]);
+    expect(coreqs).toHaveBeenCalledTimes(1);
+  });
+
+  it("rotates past a course with persistently unreadable corequisites", async () => {
+    const term = "202757";
+    const courses = ["3000", "4000"].map((number) => fixtureCourse("CS", number, false));
+    const sections = courses.map(({ number }, i) => fixtureSection(`9102${i}`, "CS", number, []));
+    store.catalogs.set(term, fixtureCatalog(term, courses, sections));
+    vi.stubGlobal("fetch", mockBannerFetch({}, {}, undefined, undefined, () => errorResponse(403)));
+    for (let pass = 0; pass < 2; pass++) {
+      expect((await fillTermCourseDetails(term, 1))?.remaining).toBe(2);
+    }
+    const attempts = calls.filter(({ url }) => url.endsWith("/getCorequisites"));
+    expect(attempts.map(({ body }) => new URLSearchParams(body).get("courseReferenceNumber"))).toEqual(["91020", "91021"]);
   });
 
   it("keeps a known rule and its reverse link until a successful empty response", async () => {
@@ -538,6 +601,51 @@ describe("refreshCourse restrictions", () => {
       now.mockReturnValue(13_000);
       const cached = await refreshCourse(term, "CS", "3000", []);
       expect(cached.fetchedAt).toBe(11);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("evicts only older live results for the rebuilt term before the minute expires", async () => {
+    const term = "202755";
+    const other = "202756";
+    const section = bannerSection("91013", "CS", "3000");
+    vi.stubGlobal("fetch", mockBannerFetch({ "CS 3000": [section] }, {}));
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    try {
+      const initial = await refreshCourse(term, "CS", "3000", []);
+      const unaffected = await refreshCourse(other, "CS", "3000", []);
+      expect(initial.sections[0]?.seatsRemaining).toBe(5);
+      now.mockReturnValue(11_000);
+      section.seatsAvailable = 0;
+      await buildTermCatalog(term, true);
+      now.mockReturnValue(12_000);
+      expect(await refreshCourse(other, "CS", "3000", [])).toBe(unaffected);
+      const refreshed = await refreshCourse(term, "CS", "3000", []);
+      expect(refreshed.fetchedAt).toBe(12);
+      expect(refreshed.sections[0]?.seatsRemaining).toBe(0);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("does not reuse a slow refresh that started before the rebuild", async () => {
+    const term = "202758";
+    const section = bannerSection("91014", "CS", "3000");
+    const delayed = Promise.withResolvers<Response>();
+    const fetchBanner = mockBannerFetch({ "CS 3000": [section] }, {});
+    vi.stubGlobal("fetch", fetchBanner.mockImplementationOnce(() => delayed.promise));
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    try {
+      const old = refreshCourse(term, "CS", "3000", []);
+      now.mockReturnValue(11_000);
+      await buildTermCatalog(term, true);
+      now.mockReturnValue(12_000);
+      const fresh = refreshCourse(term, "CS", "3000", []);
+      delayed.resolve(fakeResponse("", "JSESSIONID=test-session; Path=/"));
+      await old;
+      expect((await fresh).fetchedAt).toBe(12);
+      expect((await refreshCourse(term, "CS", "3000", [])).fetchedAt).toBe(12);
     } finally {
       now.mockRestore();
     }
