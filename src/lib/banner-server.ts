@@ -189,13 +189,12 @@ export function buildTermCatalog(termCode: string, refreshDetails = false): Prom
 }
 
 function clearCourseDetails(catalog: TermCatalog): TermCatalog {
-  // Retain known prerequisites until Banner confirms a replacement.
+  // Retain known course requisites until Banner confirms a replacement.
   return {
     ...catalog,
     courses: catalog.courses.map((course) => ({
       ...course,
       description: "",
-      coreqs: null,
       postreqs: [],
       college: null,
       department: null,
@@ -245,21 +244,28 @@ function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+async function loadSectionPrerequisites(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>) {
+  const prereqs = await postForm("searchResults/getSectionPrerequisites", term, section.crn)
+    .then((html) => parsePrerequisites(html, lookup))
+    .catch(() => undefined);
+  if (prereqs !== undefined) {
+    section.prereqs = prereqs;
+    section.prereqsLoaded = true;
+  }
+  return prereqs;
+}
+
 /** Update only the queried section's rule and return the details used for the course. */
 async function loadSectionDetails(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
   const crn = section.crn;
   const [descriptionHTML, prereqs, coreqHTML, detailsHTML] = await Promise.all([
     postForm("searchResults/getCourseDescription", term, crn).catch(() => ""),
-    postForm("searchResults/getSectionPrerequisites", term, crn)
-      .then((html) => parsePrerequisites(html, lookup))
-      .catch(() => undefined),
+    loadSectionPrerequisites(term, section, lookup),
     postForm("searchResults/getCorequisites", term, crn).catch(() => undefined),
     postForm("searchResults/getSectionCatalogDetails", term, crn).catch(() => ""),
   ]);
   const patch: Partial<Course> = { description: parseDescription(descriptionHTML) };
   if (prereqs !== undefined) {
-    section.prereqs = prereqs;
-    section.prereqsLoaded = true;
     patch.prereqs = prereqs;
     patch.detailsLoaded = true;
   }
@@ -423,6 +429,11 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
     try {
       if (!course.detailsLoaded) {
         Object.assign(course, await loadSectionDetails(termCode, first, lookup, course.specialTopics));
+        // The first CRN supplies the course default. Recheck other known
+        // overrides, including sections previously confirmed to have no rule.
+        for (const section of sections.slice(1)) {
+          if (section.prereqs || section.prereqsLoaded) await loadSectionPrerequisites(termCode, section, lookup);
+        }
         if (course.specialTopics) {
           for (const section of sections) {
             if (section.description != null) continue;

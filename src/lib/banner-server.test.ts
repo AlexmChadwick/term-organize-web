@@ -30,7 +30,7 @@ vi.mock("@/lib/catalog-store", async (importOriginal) => {
   };
 });
 
-import { fetchCatalogEntry, fillTermCourseDetails, refreshCourse } from "@/lib/banner-server";
+import { buildTermCatalog, fetchCatalogEntry, fillTermCourseDetails, refreshCourse } from "@/lib/banner-server";
 
 const UC = "CPS - Undergraduate Semester (UC)";
 
@@ -95,7 +95,7 @@ function mockBannerFetch(
   sectionsByCourse: Record<string, ReturnType<typeof bannerSection>[]>,
   restrictionsByCrn: Record<string, string>,
   restrictionsStatus?: number,
-  prerequisites?: () => Response,
+  prerequisites?: (crn: string) => Response,
   corequisites?: () => Response,
 ) {
   return vi.fn(async (input: unknown, init?: { body?: unknown }) => {
@@ -110,14 +110,14 @@ function mockBannerFetch(
     if (path.endsWith("/term/search")) return fakeResponse("", "JSESSIONID=test-session; Path=/");
     if (path.endsWith("/searchResults/searchResults")) {
       const key = `${parsed.searchParams.get("txt_subject") ?? ""} ${parsed.searchParams.get("txt_courseNumber") ?? ""}`;
-      const data = sectionsByCourse[key] ?? [];
+      const data = parsed.searchParams.has("txt_subject") ? sectionsByCourse[key] ?? [] : Object.values(sectionsByCourse).flat();
       return fakeResponse(JSON.stringify({ totalCount: data.length, data }));
     }
     if (path.endsWith("/searchResults/getRestrictions")) {
       if (restrictionsStatus) return errorResponse(restrictionsStatus);
       return fakeResponse(restrictionsByCrn[crn] ?? "<p>Not all restrictions are listed for this section.</p>");
     }
-    if (path.endsWith("/searchResults/getSectionPrerequisites") && prerequisites) return prerequisites();
+    if (path.endsWith("/searchResults/getSectionPrerequisites") && prerequisites) return prerequisites(crn);
     if (path.endsWith("/searchResults/getCorequisites") && corequisites) return corequisites();
     if (path.endsWith("/searchResults/getFacultyMeetingTimes")) return fakeResponse("{}");
     return fakeResponse("");
@@ -252,6 +252,42 @@ describe("prerequisite detail refresh", () => {
     expect(state.index?.course(target)?.coreqs).toEqual(coreqs);
     expect(await refresh()).toHaveProperty("coreqs", null);
     expect(state.index?.course(target)?.coreqs).toBeNull();
+  });
+
+  it.each([
+    { outcome: "changes", number: "2100" },
+    { outcome: "removes", number: null },
+    { outcome: "cannot read", number: "1800" },
+  ])("checks the pinned second section when Banner $outcome its rule on rebuild", async ({ outcome, number }) => {
+    const term = "202748";
+    const target = key("CS 3000");
+    const stored = { s: "CS", n: "1800" };
+    const course = { ...fixtureCourse("CS", "3000", true), coreqs: { s: "CS", n: "3001" } };
+    const sections = ["91004", "91005", "91006"].map((crn) => fixtureSection(crn, "CS", "3000", []));
+    sections[1]!.prereqs = stored;
+    store.catalogs.set(term, fixtureCatalog(term, [course], sections));
+    const rule = (n: string) => fakeResponse(
+      `<table><tbody><tr><td></td><td></td><td></td><td></td><td>CS</td><td>${n}</td></tr></tbody></table>`,
+    );
+    const read = vi.fn((crn: string) => {
+      if (crn === "91004") return rule("1000");
+      if (outcome === "cannot read") return errorResponse(403);
+      return number ? rule(number) : fakeResponse("<p>No prerequisite information available.</p>");
+    });
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": sections.map(({ crn }) => bannerSection(crn, "CS", "3000")) }, {}, undefined, read, () => errorResponse(403),
+    ));
+    const rebuilt = await buildTermCatalog(term, true);
+    expect(rebuilt.sections[1]?.prereqs).toEqual(stored);
+    const filled = (await fillTermCourseDetails(term))!;
+    const index = CatalogIndex.build(filled.catalog);
+    expect(index.course(target)?.prereqs).toEqual({ s: "CS", n: "1000" });
+    expect.soft(index.course(target)?.coreqs).toEqual(course.coreqs);
+    expect.soft(read.mock.calls.flat()).toEqual(["91004", "91005"]);
+    expect(index.sectionByCRN("91005")?.prereqs).toEqual(number ? { s: "CS", n: number } : null);
+    expect(prerequisiteStatus(target, 0, emptyPlan(), index, undefined, undefined, "91005")).toEqual(
+      number ? { kind: "missing", text: `CS ${number}` } : { kind: "met" },
+    );
   });
 
   it("keeps a known rule and its reverse link until a successful empty response", async () => {
