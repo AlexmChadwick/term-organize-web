@@ -4,24 +4,35 @@ import { clampChosenCredits, creditsCaption } from "@/lib/variable-credits";
 
 /** Offer both endpoints when the section has no whole-number credit choice. */
 export function CreditStepper({
+  courseLabel,
+  describedBy,
   credits,
   low,
   high,
   onChange,
 }: {
+  courseLabel?: string;
+  describedBy?: string;
   credits: number;
   low: number;
   high: number;
   onChange: (credits: number) => void;
 }) {
   const caption = creditsCaption(credits, low, high);
+  const label = courseLabel ? `${caption} for ${courseLabel}` : caption;
   const min = Math.ceil(low);
   const max = Math.floor(high);
   return (
     <label className="inline-flex items-center gap-2 text-sm text-muted">
       <span>{caption}</span>
       {min > max ? (
-        <select className="select w-24" value={credits} aria-label={caption} onChange={(event) => onChange(Number(event.target.value))}>
+        <select
+          className="select w-24"
+          value={credits}
+          aria-label={label}
+          aria-describedby={describedBy}
+          onChange={(event) => onChange(Number(event.target.value))}
+        >
           <option value={low}>{low}</option>
           <option value={high}>{high}</option>
         </select>
@@ -34,7 +45,8 @@ export function CreditStepper({
           max={max}
           step={1}
           value={credits}
-          aria-label={caption}
+          aria-label={label}
+          aria-describedby={describedBy}
           onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
         />
       )}

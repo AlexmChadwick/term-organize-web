@@ -37,7 +37,7 @@ export function setDegreeRowCredits(data: UserData, planId: string, courseId: st
   const nextCredits = course.creditLow != null && course.creditHigh != null ? clampChosenCredits(credits, course.creditLow, course.creditHigh) : clampChosenCredits(credits, 0, 99);
   const degreePlans = data.degreePlans.map((item) => {
     if (item.id !== planId) return item;
-    const write = (row: DegreePlanCourse) => (row.id === courseId ? { ...row, credits: nextCredits } : row);
+    const write = (row: DegreePlanCourse) => (row.id === courseId ? { ...row, credits: nextCredits, creditsFromImport: undefined } : row);
     return {
       ...item,
       updatedAt: Date.now(),
@@ -90,7 +90,9 @@ export function setScheduleRowCredits(
       const index = same[occurrence];
       if (index == null) return term;
       changed = true;
-      const courses = term.courses.map((row, rowIndex) => rowIndex === index ? { ...row, ...choice } : row);
+      const courses = term.courses.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...choice, creditsFromImport: undefined } : row,
+      );
       return { ...term, courses };
     });
     return changed ? { ...plan, terms, updatedAt: Date.now() } : plan;
