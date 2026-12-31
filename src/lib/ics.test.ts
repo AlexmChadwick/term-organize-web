@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { calendarName, exportableEventCount, sectionsToICS } from "./ics";
+import { calendarName, crnList, exportableEventCount, sectionsToICS } from "./ics";
 import type { CourseSection } from "./models";
 import { Day } from "./models";
 
@@ -349,4 +349,78 @@ describe("calendarName", () => {
     expect(calendarName("   ", "Fall 2026")).toBe("Fall 2026");
     expect(`${calendarName(" \t", "Fall 2026")}.ics`).toBe("Fall 2026.ics");
   });
+});
+
+describe("comma-separated CRNs", () => {
+  it("retains the original digits, leading zeros and order", () => {
+    expect(crnList([{ crn: "00123" }, { crn: "54321" }])).toBe("00123, 54321");
+    expect(crnList([])).toBe("");
+  });
+
+  it("excludes non-numeric cells, extra delimiters, whitespace and other identifiers", () => {
+    const invalid = ["", "1234", "000000000", "12345,67890", '"12345"', "12345\r\n", " 12345", "１２３４５",
+      ...["=", "+", "-", "@", "\t", "\ufeff"].map((prefix) => prefix + "12345")];
+    const rows = invalid.map((crn) => ({ crn }));
+    expect(crnList(rows)).toBe("");
+    expect(crnList([{ crn: "12345" }, ...rows, { crn: "54321" }])).toBe("12345, 54321");
+  });
+});
+
+describe("calendar field formats", () => {
+  const weekly = makeSection().meetings[0]!;
+  const final = { days: 0, startDate: "2026-12-14", kind: "Final Exam" };
+
+  it("escapes punctuation and normalizes controls before folding weekly and final text", () => {
+    const section = makeSection({
+      title: "Café, one; two\\three\u2028四\u0085five",
+      classType: "Lab, A; B",
+      meetings: [{ ...weekly, building: "A\tB", room: "1,2" }, { ...final, building: "C;D" }],
+    });
+    const calendar = sectionsToICS([section], "One; Two, Three\\Four\u2029Five", "abc", new Date(0));
+    const unfolded = calendar.replace(/\r\n /g, "");
+    expect(unfolded).toContain("X-WR-CALNAME:One\\; Two\\, Three\\\\Four\\nFive\r\n");
+    expect(unfolded).toContain("SUMMARY:CS 3000 Lab\\, A\\; B\r\n");
+    expect(unfolded).toContain("LOCATION:A B 1\\,2\r\n");
+    expect(unfolded).toContain("LOCATION:C\\;D\r\n");
+    expect(unfolded.split("Café\\, one\\; two\\\\three\\n四\\nfive")).toHaveLength(3);
+    for (const line of calendar.split("\r\n")) {
+      expect(line).not.toMatch(/[\p{Cc}\p{Zl}\p{Zp}]/u);
+      expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
+    }
+  });
+
+  it("uses valid identifiers for weekly and all-day UIDs and omits personal labels", () => {
+    const email = "sample@example.invalid";
+    const section = makeSection({
+      title: "NUID 000000000", sectionNumber: email, instructors: [{ name: email, primary: true }],
+      meetings: [{ ...weekly, building: email }, final],
+    });
+    const result = sectionsToICS([section], email, "plan\r\nnumber");
+    expect(result).not.toMatch(/sample|000000000|NUID|plan\r|\r\nLOCATION:|Instructor:/);
+    expect(result).toContain("X-WR-CALNAME:Schedule\r\n");
+    expect(result).toContain("UID:schedule-12345-0@neuclasssearch\r\n");
+    expect(result).toContain("UID:schedule-12345-final@neuclasssearch\r\n");
+    expect(calendarName(email, "Fall 2026")).toBe("Fall 2026");
+    expect(calendarName("000000000", "Fall 2026")).toBe("Fall 2026");
+    expect(exportableEventCount([makeSection({ crn: "12345\n" }), makeSection({ crn: "000000000" })])).toBe(0);
+  });
+
+  it.each(["2026-02-29", "2026-11-31", "2026-9-07", "2026-09-07\n", "2026-09-07 extra"])(
+    "skips invalid weekly and final dates %j without losing valid meetings", (date) => {
+      const sections = [makeSection({ meetings: [
+        { ...weekly, startDate: date }, { ...weekly, endDate: date }, weekly, { ...final, startDate: date },
+      ] })];
+      const calendar = sectionsToICS(sections, "Plan", "abc");
+      expect(exportableEventCount(sections)).toBe(1);
+      expect(calendar).toContain("UID:abc-12345-2@neuclasssearch");
+      expect(calendar).not.toContain("Final Exam");
+    },
+  );
+
+  it.each([[-1, 500], [501, 500], [500, 500], [500, 1440], [500.5, 600], [NaN, 600]])(
+    "omits non-clock times %s to %s for classes and exams", (start, end) => {
+      const meetings = [{ ...weekly, start, end }, { ...final, start, end }];
+      expect(exportableEventCount([makeSection({ meetings })])).toBe(0);
+    },
+  );
 });

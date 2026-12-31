@@ -64,7 +64,7 @@ Search totals, the open-seats filter, and “Hide full sections” use that same
 
 Search by course code, title, instructor, or CRN. Shorthand such as `fundies`, `linalg`, and `orgo` is expanded, and a small typo still matches a longer title word. Filters: All, Undergrad, or Grad (undergrad is a course number below 5000, grad is 5000 and up), plus subject, campus, level, in person or online, open seats, honors, no prerequisites, no corequisites, NUpath, meeting days, start and end times, and a credit range. Sort by relevance, course number, title, or open seats.
 
-Recent searches can include subject and course codes, CRNs and built-in shorthand. The browser checks subject codes against the bundled catalogs and up to 256 additional codes from catalogs opened on this device. JSON backups include recent searches. The extra subject list stays in this browser, so a search for an unfamiliar subject can be omitted when you restore a backup elsewhere.
+JSON backups include recent searches. To retain a course code, the browser checks its subject against the bundled catalogs and up to 256 additional subjects from catalogs opened in this browser. The extra subject list stays in this browser, so restoring a backup elsewhere can omit searches for unfamiliar subjects.
 
 When restriction lists have been loaded, a CPS-only section is labeled “Restricted to CPS (College of Professional Studies) students”. A course whose loaded sections are mixed is labeled “Some sections are CPS only”.
 
@@ -72,13 +72,13 @@ Course pages show the description, prerequisite and corequisite trees, and “pr
 
 ### Schedules
 
-A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
+A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs produces a comma-separated list of five-digit registration numbers. Calendar export writes an `.ics` file for America/New_York, including finals. Share image uses the term for the title and shows private time blocks as "Blocked".
 
 A variable-credit course, where Banner’s low and high differ, gets a whole-number stepper on that row. The default is Banner’s `creditHours` when it falls inside the range, otherwise the low end.
 
 ### Degree plan
 
-View Plan imports discard student headers and source filenames. If the importer cannot separate the headers, put each on its own line in a text file. Review plan names and course titles before sharing. If the PDF font cannot display a character, use Export text.
+If the importer cannot separate the headers, import text with each header on its own line. If the PDF font cannot display a character, use Export text.
 
 View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
 
@@ -96,11 +96,11 @@ Watch a section from its course page. Check now and the optional open-tab timer 
 
 Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
 
-Settings accepts complete version 1 JSON backups up to 16 MiB. It checks the backup before replacing any data. Imports keep this browser’s seat check interval, automatic checks and notification settings. If either watchlist has entries, choose which list to keep. Automatic checks send course codes to this server. With sync enabled, an active Web Push subscription syncs only the first 40 sections on the chosen watchlist across all terms. New watches go first. Import preserves list order. Additional sections stay on your local list without closed-browser alerts.
+Settings accepts complete version 1 JSON backups up to 16 MiB. It rejects duplicate IDs within an editable list, including course row IDs across a degree plan. Repeated course codes can have distinct row IDs. If this browser cannot save the replacement, the current data and alerts stay unchanged. Imports keep this browser’s seat check interval, automatic checks and notification settings. If either watchlist has entries, choose which list to keep. Automatic checks send course codes to this server. With sync enabled, an active Web Push subscription syncs only the first 40 sections on the chosen watchlist across all terms. New watches go first. Import preserves list order. Additional sections stay on your local list without closed-browser alerts.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
-Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute. Catalog HTML is cached for a week.
+Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. A live course refresh is cached for a minute.
 
 See [PARITY.md](PARITY.md) for how this site lines up with the Swift app.
 
@@ -110,11 +110,25 @@ An instructor email is kept only when the domain is exactly `northeastern.edu` o
 
 Live Banner responses go through that filter. Bundled snapshots and catalogs cached on disk are normalized with the same filter when they are loaded or saved.
 
-There are no accounts and no analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores the push subscription, revision, check interval and last run time. For the first 40 watched sections it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
+## Student privacy
 
-Export JSON omits student headers and source filenames. The browser filters recognizable identifiers, email addresses and local file paths from planner text. Keep personal details out of names, labels and notes. Review these fields before sharing a file.
+Term Organize has no accounts or analytics. It reads degree-audit files in the browser and discards student headers, the original filename and unrecognized lines. Opening an older backup or saved session removes those fields too. Text and PDF downloads use generic filenames. The JSON backup and local storage use the same list of planner fields.
 
-Plan names, program codes, course titles and blocked time labels save when you leave the field. If the filter removes a value, a message names the field. You can still correct the draft in the editor. Exports use the saved plan and reloading discards unsaved drafts.
+Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, local file paths, student identifiers and repeated student header values. It matches names of up to four letters as whole words, so a name like `Al` does not remove `Fall` or `Algebra`. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
+
+Plan names, program codes, course titles and blocked time labels save when you leave the field. If text looks personal, a warning appears as you type. The draft stays in the editor for correction. When you leave the field, the saved plan and exports use an empty value or a default for rejected text. Leaving the editor or reloading discards unsaved drafts.
+
+You can leave a degree plan name blank. The editor and JSON backups keep the empty name. Plan buttons, schedule suggestions and View Plan exports show `Degree Plan` in its place.
+
+When the filter changes planner text in a saved session, the app lists the affected fields before its first write. Successful JSON and audit imports also list affected fields. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
+
+The app checks course codes, subjects and five-digit CRNs against the loaded term before putting them in search links. Built-in shorthand can also appear in links. Other search text stays in memory in the current tab so Back restores the latest query and results. Clearing the box, replacing the query, reloading the page or closing the tab discards that text. New history entries include verified course codes in catalog form (for example, `CS 3000`), verified CRNs and shorthand. Previously saved CRNs can come from other terms and are kept without rechecking them. Older entries such as `cs3000` without a space are discarded because they can be usernames. Avoid putting personal details in a link yourself because the browser sends the original URL before the app runs.
+
+Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally.
+
+Choosing a program sends its catalog page URL to this server. The URL includes the program path and, for an archived edition, the catalog year. Loading catalog years, the program index and university-wide requirements also sends the corresponding page URLs. The server fetches public catalog pages from Northeastern and keeps them in memory by URL. It reuses each page for up to one week.
+
+If you turn on closed-browser seat alerts, this server stores the push subscription, revision, check interval and last run time. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
 
 ## Web Push seat alerts
 
@@ -131,6 +145,8 @@ VAPID_SUBJECT=mailto:you@example.com
 ```
 
 Restart the server, reopen the site, open Seat alerts, and turn on “Also alert when this browser is closed.” After each server restart, reopen the site so the sender starts, and leave the server running. With VAPID configured, the sender starts on a request to `/api/banner/terms`, `/api/push/subscribe`, or `/api/push/vapid`. It wakes about once a minute and checks Banner for subscriptions whose interval has elapsed (the watchlist setting, from 1 to 120 minutes). Subscriptions are stored in `data/built/push-subscriptions.json`. Run one server process per subscription file. The sender and subscription routes serialize changes within that process.
+
+To stop closed-browser alerts, turn off **Also alert when this browser is closed** while online. The browser saves a pause on watchlist sync before requesting removal. It unsubscribes locally after the server confirms deletion. If saving the pause fails, sync can continue. Check browser storage and choose **Retry removal**. Erasing local plans keeps any push subscription and the current sync setting, including a pause while removal is pending.
 
 ## License
 

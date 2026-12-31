@@ -4,6 +4,8 @@ const nextConfig: NextConfig = {
   // Route handlers proxy Banner (no CORS) and read catalogs from disk, so the
   // release build is a Node server rather than a static export.
   output: "standalone",
+  // A pasted link can include private query text before the browser cleans it.
+  logging: { incomingRequests: false },
   // The server creates this directory at runtime. It can include private push records.
   outputFileTracingExcludes: { "/*": ["./data/built/**"] },
   // web-push talks to push services with Node's http stack. Keep it out of the bundle.
@@ -18,7 +20,10 @@ const nextConfig: NextConfig = {
       "base-uri 'none'",
     ].join("; ");
     return [
-      { source: "/:path*", headers: [{ key: "X-Content-Type-Options", value: "nosniff" }] },
+      { source: "/:path*", headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "Referrer-Policy", value: "no-referrer" },
+      ] },
       {
         source: "/api/:path*",
         headers: [{

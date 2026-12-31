@@ -12,7 +12,7 @@ import type { CourseKey } from "./models";
 import { catalogKey, identityLabel, plannerLabel, publicLabel, studentIdentities } from "./privacy";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
-import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
+import { DEFAULT_DEGREE_PLAN_NAME, parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
 
 export const DEGREE_SEPARATOR = "-".repeat(115);
 export const TITLE_LENGTH = 30;
@@ -267,7 +267,7 @@ export function headerLines(plan: DegreePlan, printedAt = new Date()): string[] 
   const identities = studentIdentities(plan);
   return [
     printedLine(printedAt),
-    `Degree Audit Plan Name:\t${publicLabel(plan.name, "Degree Plan", identities)}`,
+    `Degree Audit Plan Name:\t${publicLabel(plan.name, "", identities) || DEFAULT_DEGREE_PLAN_NAME}`,
     `Program:\t\t${publicLabel(plan.program ?? "", "", identities)}`,
   ];
 }

@@ -1,3 +1,5 @@
+/** SPDX-License-Identifier: AGPL-3.0-only */
+
 import { NextResponse, type NextRequest } from "next/server";
 
 export function middleware(request: NextRequest) {
@@ -20,11 +22,17 @@ export function middleware(request: NextRequest) {
   ].join("; ");
 
   // Next reads the request policy when it renders framework scripts. The root
-  // layout needs the same nonce for the theme script that runs before hydration.
+  // layout needs the same nonce for the scripts that run before hydration.
   const headers = new Headers(request.headers);
   headers.set("Content-Security-Policy", policy);
   headers.set("x-nonce", nonce);
-  const response = NextResponse.next({ request: { headers } });
+  // The browser reads a pasted search before hydration. Keep query text
+  // out of the server's router tree while still forwarding the nonce.
+  const url = request.nextUrl.clone();
+  const cleanSearch = url.pathname === "/search" && url.search && !request.headers.has("rsc");
+  if (cleanSearch) url.search = "";
+  const options = { request: { headers } };
+  const response = cleanSearch ? NextResponse.rewrite(url, options) : NextResponse.next(options);
   response.headers.set("Content-Security-Policy", policy);
   return response;
 }

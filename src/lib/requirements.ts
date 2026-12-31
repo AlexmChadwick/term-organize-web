@@ -379,6 +379,8 @@ export function termCredits(term: DegreePlanTerm): number {
   return term.courses.reduce((s, c) => s + c.credits, 0);
 }
 
+export const DEFAULT_DEGREE_PLAN_NAME = "Degree Plan";
+
 export interface DegreePlan {
   id: string;
   name: string;

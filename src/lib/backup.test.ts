@@ -2,6 +2,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { decodeBackup } from "./backup";
+import { decodeBackup as stage } from "./backup-import";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
@@ -16,11 +17,19 @@ function populatedBackup() {
   const key = schedule.courses[0].key;
   data.saved.push({ key, termCode: "202730", savedAt: 1 });
   data.recents.push({ key, termCode: "202730", viewedAt: 2 });
-  data.searchHistory.push("ARTD");
+  data.searchHistory.push("ARTD 3000");
   return data;
 }
 
 describe("web backups", () => {
+  it("preserves a cleared degree name across saves and JSON backups but defaults a missing name", () => {
+    const data = populatedBackup();
+    data.degreePlans[0].name = "";
+    expect.soft(saveUserData(data).degreePlans[0].name).toBe("");
+    expect.soft(decodeBackup(JSON.parse(serializeUserData(data)))?.degreePlans[0].name).toBe("");
+    expect(mergeUserData({ degreePlans: [{}] }).degreePlans[0].name).toBe("Degree Plan");
+  });
+
   it("reports only removed field names and keeps rejected drafts out of saves and exports", () => {
     const data = populatedBackup();
     const plan = data.degreePlans[0];
@@ -55,14 +64,14 @@ describe("web backups", () => {
     vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
     try {
       const data = emptyUserData();
-      data.searchHistory = ["ZXQ", "zxq1000", "CS", "smith1234"];
+      data.searchHistory = ["ZXQ", "ZXQ 1000", "zxq1000", "CS", "smith1234"];
       expect(decodeBackup({ ...data, subjects: ["ZXQ", "SMITH"] })?.searchHistory).toEqual(["CS"]);
       rememberCatalogSubjects(["CS", "ZXQ", "ZXQ", "test@example.invalid"]);
       rememberCatalogSubjects(["ZXY"]);
       expect([...storage.values()].map((value) => JSON.parse(value))).toEqual([["ZXQ", "ZXY"]]);
       saveUserData(data);
       const saved = loadUserData();
-      expect(saved.searchHistory).toEqual(["ZXQ", "zxq1000", "CS"]);
+      expect(saved.searchHistory).toEqual(["ZXQ", "ZXQ 1000", "CS"]);
       const backup = serializeUserData(saved);
       expect(backup).not.toContain("ZXY");
       expect(decodeBackup(JSON.parse(backup))?.searchHistory).toEqual(saved.searchHistory);
@@ -78,6 +87,15 @@ describe("web backups", () => {
       const exported = JSON.parse(JSON.stringify(data));
       expect(decodeBackup(exported)).toEqual(exported);
     }
+  });
+
+  it("turns a legacy local schedule into a complete, importable backup", () => {
+    const schedule = { name: "Fall @ Oakland", termCode: "202730", courses: [] };
+    const loaded = mergeUserData({ plans: [schedule] });
+    const exported = JSON.parse(serializeUserData(loaded));
+    expect(decodeBackup(exported)?.plans).toEqual(loaded.plans);
+    expect(loaded.plans[0]).toMatchObject(schedule);
+    expect(decodeBackup({ ...exported, plans: [schedule] })).toBeNull();
   });
 
   it("requires the version, preferences and all collections before applying defaults", () => {
@@ -137,4 +155,77 @@ it("rejects ID labels even when the number looks like a course", () => {
     lastWaitlistRemaining: 0, seatCapacity: 20, notifyOnWaitlist: false,
   }];
   expect(decodeBackup(data)).toBeNull();
+});
+
+describe("backup replacement", () => {
+  it("rejects duplicate identifiers in every editable collection before migration", () => {
+    const data = populatedBackup();
+    const schedule = data.plans[0];
+    const plan = data.degreePlans[0];
+    const term = plan.terms[0];
+    const row = term.courses[0];
+    const key = row.key!;
+    const block = { id: "block", label: "Study", days: 2, start: 540, end: 600, strength: "required", isEnabled: true };
+    const sub = { id: "sub", ruleID: "r", ruleTitle: "Core", note: "", createdAt: 1, change: { type: "waive" } };
+    const pair = { id: "pair", course: key, countsAs: { subject: "CS", number: "3000" }, note: "" };
+    const watch = {
+      termCode: "202730", crn: "12345", courseKey: key, addedAt: 1, seatCapacity: 10, notifyOnWaitlist: true,
+      lastSeatsRemaining: 0, lastWaitlistRemaining: 0, courseTitle: "Studio", sectionLabel: "Lecture",
+    };
+    for (const duplicate of [
+      { plans: [schedule, { ...schedule, termCode: "202710" }] },
+      { plans: [{ ...schedule, preferences: { ...schedule.preferences, blockedTimes: [block, block] } }] },
+      { degreePlans: [plan, { ...plan, name: "Another" }] },
+      { degreePlans: [{ ...plan, terms: [term, { ...term, courses: [] }] }] },
+      { degreePlans: [{ ...plan, terms: [term, { ...term, id: "other" }] }] },
+      { degreePlans: [{ ...plan, completed: [row] }] },
+      { degreePlans: [{ ...plan, terms: [], completed: [row, row] }] },
+      { degreePlans: [{ ...plan, substitutions: [sub, sub] }] },
+      { degreePlans: [{ ...plan, courseEquivalences: [pair, pair] }] },
+      { saved: [...data.saved, ...data.saved] }, { recents: [...data.recents, ...data.recents] },
+      { watchlist: [watch, watch] },
+    ]) {
+      const file = { ...data, ...duplicate };
+      expect.soft(stage(file)).toBeNull();
+    }
+    const other = { ...plan, id: "other", completed: [{ ...row, id: "new-row" }] };
+    const valid = { ...data, degreePlans: [plan, other], watchlist: [watch, { ...watch, termCode: "202710" }] };
+    expect(stage(valid)?.data).toEqual(valid);
+  });
+});
+
+it.each(["Petition file: approved by advisor", "File: ask the registrar"])("keeps ordinary notes containing file: (%s)", (note) => {
+  const data = populatedBackup();
+  data.degreePlans[0].substitutions = [{
+    id: "petition", ruleID: "core", ruleTitle: "Core", note, createdAt: 1, change: { type: "waive" },
+  }];
+  const restored = stage(JSON.parse(serializeUserData(data)));
+  expect(restored?.data.degreePlans[0].substitutions[0].note).toBe(note);
+});
+
+it.each([
+  "Audit (/Users/PathFixture/Downloads/plan.pdf)",
+  "See: C:\\Users\\PathFixture\\plan.pdf",
+  'Read "C:/Users/PathFixture/plan.pdf"',
+  "Draft (file:///home/PathFixture/plan.pdf)",
+  "Read:~/Documents/PathFixture/plan.pdf",
+  "Notes [\\\\server\\PathFixture\\plan.pdf]",
+  "Saved in /root/PathFixture/plan.pdf",
+  "file:///private/tmp/PathFixture/plan.pdf",
+  "file:/PathFixture/plan.pdf",
+  "file:\\PathFixture\\plan.pdf",
+  "file:C:/PathFixture/plan.pdf",
+  "/run/media/PathFixture/USB/plan.pdf",
+  "/c/Users/PathFixture/plan.pdf",
+  "/cygdrive/c/Users/PathFixture/plan.pdf",
+])("removes local paths embedded in planner prose but preserves the catalog path (%s)", (label) => {
+  const data = populatedBackup();
+  const path = "undergraduate/computer-information-science/computer-science/bscs/";
+  data.degreePlans[0].catalogProgramPath = path;
+  data.degreePlans[0].program = label;
+  data.plans[0].name = label;
+  const cleaned = stage(data)!;
+  expect(cleaned.data.degreePlans[0].catalogProgramPath).toBe(path);
+  expect(cleaned.removed).toEqual(new Set(["plan name", "program"]));
+  expect(serializeUserData(data)).not.toMatch(/PathFixture|plan\.pdf/i);
 });

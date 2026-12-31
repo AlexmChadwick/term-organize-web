@@ -10,7 +10,7 @@ import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
-import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
+import { calendarName, crnList, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
 import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
@@ -398,7 +398,7 @@ export default function SchedulePage() {
             </section>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" onClick={() => copyCrns(selected)}>
+            <Button type="button" variant="ghost" disabled={!crnList(selected)} onClick={() => copyCrns(selected)}>
               Copy CRNs
             </Button>
             <Button
@@ -416,13 +416,13 @@ export default function SchedulePage() {
                   undefined,
                   (key) => index.course(key)?.title ?? index.sectionsOf(key)[0]?.title,
                 );
-                downloadText(`${name}.ics`, contents, "text/calendar");
+                downloadText(`schedule-${termCode}.ics`, contents, "text/calendar");
               }}
             >
               Export .ics
             </Button>
             {!canExport ? <p className="self-center text-sm text-muted">{NOTHING_TO_EXPORT_NOTICE}</p> : null}
-            <Button type="button" variant="ghost" onClick={() => void shareImage(selected, active?.name ?? "Schedule", colorFor, hours.start, hours.end, user.preferences.showWeekends, prefs.blockedTimes)}>
+            <Button type="button" variant="ghost" onClick={() => void shareImage(selected, termName(index.catalog.term), colorFor, hours.start, hours.end, user.preferences.showWeekends, prefs.blockedTimes)}>
               Share image
             </Button>
           </div>
@@ -668,7 +668,7 @@ function ScheduleOption({
         <Button className="tiny" type="button" onClick={() => onUse(schedule.crns)}>
           Use this week
         </Button>
-        <Button className="tiny" variant="ghost" type="button" onClick={() => copyCrns(schedule.sections)}>
+        <Button className="tiny" variant="ghost" type="button" disabled={!crnList(schedule.sections)} onClick={() => copyCrns(schedule.sections)}>
           Copy CRNs
         </Button>
       </div>
@@ -729,8 +729,8 @@ function timeToMinutes(value: string): number | null {
 }
 
 async function copyCrns(sections: CourseSection[]) {
-  const text = sections.map((section) => section.crn).join(", ");
-  await navigator.clipboard.writeText(text);
+  const text = crnList(sections);
+  if (text) await navigator.clipboard.writeText(text);
 }
 
 const BLOCKED_PAINT = { fill: "var(--blocked-fill)", stroke: "var(--blocked-stroke)", text: "var(--blocked-ink)" };
@@ -938,7 +938,7 @@ async function shareImage(
       ctx.fillRect(x, y, 150, h);
       ctx.globalAlpha = 1;
       ctx.fillStyle = "#3d3336";
-      ctx.fillText(block.label.trim() || "Blocked", x + 6, y + 14);
+      ctx.fillText("Blocked", x + 6, y + 14);
     }
   }
   for (const section of sections) {

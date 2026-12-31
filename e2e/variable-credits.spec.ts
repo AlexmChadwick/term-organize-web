@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 test("View Plan preserves fractional planned hours after loading the catalog and reloading", async ({ page }) => {
   await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: "hours.txt",
     mimeType: "text/plain",
@@ -23,6 +24,7 @@ test("View Plan preserves fractional planned hours after loading the catalog and
 
 test("repeated fixed-credit fields name the copy and describe only its own warning", async ({ page }) => {
   await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
   await page.getByLabel("Import PDF or text").setInputFiles({
     name: "copies.txt",
     mimeType: "text/plain",

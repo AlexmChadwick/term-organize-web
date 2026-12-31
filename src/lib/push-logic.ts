@@ -6,6 +6,7 @@
  */
 
 import type { WatchAlert } from "./watchlist";
+import { isTermCode, isCRN } from "./privacy";
 import { pushWatchlist, type PushWatch } from "./watch-data";
 
 export interface PushSubscriptionKeys {
@@ -37,7 +38,7 @@ export function pushPayload(alert: WatchAlert): PushNotificationPayload {
   return {
     title: alert.title,
     body: alert.body,
-    url: `/section/${alert.termCode}/${encodeURIComponent(alert.crn)}`,
+    url: isTermCode(alert.termCode) && isCRN(alert.crn) ? `/section/${alert.termCode}/${alert.crn}` : "/watchlist",
   };
 }
 

@@ -6,7 +6,7 @@
 
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
-import { decodeBackup } from "@/lib/backup";
+import { decodeBackup, type DecodedBackup } from "@/lib/backup-import";
 import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { emptyUserData, serializeUserData, type UserData } from "@/lib/user";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
@@ -16,13 +16,13 @@ import { useEffect, useRef, useState } from "react";
 const MAX_BACKUP_MIB = 16;
 
 export default function SettingsPage() {
-  const { user, currentUser, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
+  const { user, currentUser, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm, ready } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const fileRead = useRef(0);
   useEffect(() => () => { fileRead.current++; }, []);
-  const [backup, setBackup] = useState<UserData | null>(null);
+  const [backup, setBackup] = useState<DecodedBackup | null>(null);
   const prefs = user.preferences;
 
   function download() {
@@ -41,11 +41,11 @@ export default function SettingsPage() {
     setNotice("Import canceled. Your data is unchanged.");
   }
 
-  function importData(data: UserData, useBackupWatches: boolean) {
+  function importData({ data, removed }: DecodedBackup, useBackupWatches: boolean) {
     const current = currentUser();
     const watchlist = useBackupWatches ? data.watchlist : current.watchlist;
     // Alert permissions, polling and push enrollment belong to this browser.
-    replaceUser({
+    const saved = replaceUser({
       ...data,
       watchlist,
       preferences: {
@@ -55,8 +55,12 @@ export default function SettingsPage() {
         notificationsEnabled: current.preferences.notificationsEnabled,
         backgroundRefreshEnabled: current.preferences.backgroundRefreshEnabled,
       },
-    });
+    }, removed);
     setBackup(null);
+    if (!saved) {
+      setNotice("Could not save this backup in this browser. Check available storage and try again. Your data is unchanged.");
+      return;
+    }
     setNotice(["Imported your data.", pushWarning(watchlist, "your watchlist")].filter(Boolean).join(" "));
   }
 
@@ -112,10 +116,10 @@ export default function SettingsPage() {
         <h2 className="font-semibold">Your data</h2>
         <p className="text-sm text-muted">Schedules, degree plans, and saved courses live in this browser. Export a JSON file to move them. If you turn on closed-browser seat alerts, this server also keeps that push subscription and alert data for up to {PUSH_WATCH_LIMIT} watched sections. iCloud sync is part of the iOS and Mac apps.</p>
         <p id="backup-privacy" className="text-sm text-warn">
-          Export JSON omits student headers and source filenames. Check your plan names, course titles and notes for personal details before sharing a backup.
+          Export JSON omits student headers and source filenames. Review custom labels and notes before sharing.
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={download} aria-describedby="backup-privacy">
+          <Button type="button" disabled={!ready} onClick={download} aria-describedby="backup-privacy">
             Export JSON
           </Button>
           <label className="btn ghost cursor-pointer focus-within:outline-2 focus-within:outline-accent focus-within:outline-offset-2">
@@ -124,6 +128,7 @@ export default function SettingsPage() {
               ref={fileInput}
               className="sr-only"
               type="file"
+              disabled={!ready}
               accept="application/json,.json"
               onClick={(event) => event.currentTarget.focus()}
               onChange={async (event) => {
@@ -143,7 +148,7 @@ export default function SettingsPage() {
                   if (read !== fileRead.current) return;
                   const parsed = decodeBackup(JSON.parse(text));
                   if (!parsed) throw new Error("Invalid backup");
-                  if (parsed.watchlist.length || currentUser().watchlist.length) setBackup(parsed);
+                  if (parsed.data.watchlist.length || currentUser().watchlist.length) setBackup(parsed);
                   else importData(parsed, false);
                 } catch {
                   if (read !== fileRead.current) return;
@@ -163,7 +168,7 @@ export default function SettingsPage() {
               }}
             >
               <p className="text-sm text-muted">
-                Watched sections in this browser ({user.watchlist.length}) and the backup ({backup.watchlist.length}) may differ.
+                Watched sections in this browser ({user.watchlist.length}) and the backup ({backup.data.watchlist.length}) may differ.
                 Both choices replace the other data and keep this browser’s alert settings.
               </p>
               <p className="mt-2 text-sm text-muted">
@@ -171,7 +176,7 @@ export default function SettingsPage() {
                 this server also receives alert data for the first {PUSH_WATCH_LIMIT} sections on your chosen list, across all terms.
               </p>
               <p className="mt-2 text-sm text-warn empty:hidden">{pushWarning(user.watchlist, "the current watchlist")}</p>
-              <p className="mt-2 text-sm text-warn empty:hidden">{pushWarning(backup.watchlist, "the backup watchlist")}</p>
+              <p className="mt-2 text-sm text-warn empty:hidden">{pushWarning(backup.data.watchlist, "the backup watchlist")}</p>
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button type="button" onClick={() => importData(backup, false)}>Keep current watchlist</Button>
                 <Button type="button" variant="ghost" onClick={() => importData(backup, true)}>Use backup watchlist</Button>
@@ -179,11 +184,11 @@ export default function SettingsPage() {
               </div>
             </Modal>
           ) : null}
-          <Button variant="ghost" type="button" onClick={() => setEraseOpen(true)}>
+          <Button variant="ghost" type="button" disabled={!ready} onClick={() => setEraseOpen(true)}>
             Erase local data
           </Button>
           <Modal open={eraseOpen} onOpenChange={setEraseOpen} title="Erase local data?">
-            <p className="text-sm text-muted">This removes schedules, degree plans, saved courses, and seat alerts stored in this browser. An export file on your computer is left as it is.</p>
+            <p className="text-sm text-muted">This clears schedules, degree plans, saved courses and watched sections from this browser. It keeps your push subscription and sync setting. To stop closed-browser alerts, turn them off in Seat alerts. Exported files are unchanged.</p>
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               <Button variant="ghost" type="button" onClick={() => setEraseOpen(false)}>
                 Cancel
@@ -192,8 +197,10 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => {
                   fileRead.current++;
-                  replaceUser(emptyUserData());
-                  setNotice("Cleared local data.");
+                  const cleared = emptyUserData();
+                  // A pending or failed unsubscribe must keep uploads paused.
+                  cleared.preferences.backgroundRefreshEnabled = currentUser().preferences.backgroundRefreshEnabled;
+                  setNotice(replaceUser(cleared) ? "Cleared local data." : "Could not erase local data. Your data is unchanged.");
                   setEraseOpen(false);
                 }}
               >

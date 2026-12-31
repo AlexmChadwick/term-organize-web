@@ -24,6 +24,8 @@ import {
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
+import { decodeDismissed, DISMISSED_EQUIVALENCE_KEY } from "./degree/suggestions";
+import { catalogQuery } from "./search";
 import { watchBatches } from "@/lib/watch-data";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
@@ -34,18 +36,25 @@ export function missingDetails(catalog: TermCatalog): boolean {
   return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
 }
 
-/* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
-
 export type ThemeChoice = "light" | "dark" | "system";
 
 export type { TermOption };
+
+declare global {
+  interface Window {
+    __termOrganizeQuery?: string;
+  }
+}
 
 interface AppContextValue {
   ready: boolean;
   user: UserData;
   currentUser: () => UserData;
   updateUser: (fn: (user: UserData) => UserData) => string[];
-  replaceUser: (user: UserData) => void;
+  replaceUser: (data: UserData, removed?: Set<string>) => boolean;
+  removedFields: string;
+  dismissRemoval: () => void;
+  unsavedFields: string;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
   termCode: string;
@@ -63,8 +72,8 @@ interface AppContextValue {
   toggleSaved: (key: CourseKey) => void;
   isSaved: (key: CourseKey) => boolean;
   rememberCourse: (key: CourseKey) => void;
-  freeTextSearch: RefObject<string>;
   rememberSearch: (query: string) => void;
+  freeTextSearch: RefObject<string>;
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
@@ -100,18 +109,22 @@ function applyTheme(theme: ThemeChoice) {
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
+  // Keep only the current free-text search across in-app navigation, outside UserData.
+  const freeTextSearch = useRef(typeof window === "undefined" ? "" : window.__termOrganizeQuery ?? "");
   const [ready, setReady] = useState(false);
+  const [removedFields, setRemovedFields] = useState("");
+  const [unsavedFields, setUnsavedFields] = useState("");
   const readyRef = useRef(false);
-  const [user, setUserState] = useState<UserData>(emptyUserData());
+  const [user, setUserState] = useState<UserData>(emptyUserData);
   // Keep a synchronous source of truth for continuations that resume before React renders.
   const userRef = useRef(user);
-  const freeTextSearch = useRef("");
   const currentUser = useCallback(() => userRef.current, []);
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
     if (next === userRef.current) return [];
     const removed = new Set<string>();
     const saved = readyRef.current ? saveUserData(next, removed) : mergeUserData(next, removed);
+    setUnsavedFields([...removed].join(", "));
     // Unrelated edits must not invalidate a pending seat check or trigger another push upload.
     if (typeof updater === "function" && next.watchlist === userRef.current.watchlist) {
       saved.watchlist = userRef.current.watchlist;
@@ -130,11 +143,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const termCode = initialTermCode(user.preferences.selectedTermCode);
 
   useEffect(() => {
-    const stored = loadUserData();
+    delete window.__termOrganizeQuery;
+    const removed = new Set<string>();
+    const stored = loadUserData(removed);
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
-    readyRef.current = true;
-    setUser(stored);
-    const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) ?? "system";
+    setRemovedFields([...removed].join(", "));
+    userRef.current = stored;
+    setUserState(stored);
+    const themeValue = localStorage.getItem(THEME_KEY);
+    const savedTheme = themeValue === "dark" || themeValue === "light" ? themeValue : "system";
+    if (themeValue && themeValue !== savedTheme) localStorage.removeItem(THEME_KEY);
+    const dismissed = localStorage.getItem(DISMISSED_EQUIVALENCE_KEY);
+    if (dismissed) {
+      const pairs = [...decodeDismissed(dismissed)].join("\n");
+      if (pairs !== dismissed) localStorage.setItem(DISMISSED_EQUIVALENCE_KEY, pairs);
+    }
     setThemeState(savedTheme);
     applyTheme(savedTheme);
     setReady(true);
@@ -152,6 +175,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("storage", onStorage);
     };
   }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    // Show omissions before the first write of a migrated browser session.
+    readyRef.current = true;
+    saveUserData(userRef.current);
+  }, [ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -269,10 +299,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const replaceUser = useCallback((next: UserData) => {
+  const replaceUser = useCallback((data: UserData, removed = new Set<string>()) => {
+    if (!readyRef.current) return false;
+    // setUser writes synchronously before publishing to React or the seat checker.
+    try {
+      setUser(data);
+    } catch {
+      return false;
+    }
     freeTextSearch.current = "";
-    setUser(next);
-  }, []);
+    setRemovedFields([...removed].join(", "));
+    return true;
+  }, [setUser]);
 
   const setTheme = useCallback((next: ThemeChoice) => {
     setThemeState(next);
@@ -282,7 +320,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const setTermCode = useCallback((code: string) => {
     setUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
-  }, []);
+  }, [setUser]);
 
   const rebuildTerm = useCallback(async () => {
     setCatalogStatus("building");
@@ -325,14 +363,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return { ...prev, plans: keepOnePrimaryPlan([...prev.plans, fresh], termCode, fresh.id) };
     });
     return created ?? makePlan(termCode);
-  }, [termCode]);
+  }, [termCode, setUser]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
     return setUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
-  }, []);
+  }, [setUser]);
 
   const addCourseToPlan = useCallback(
     (key: CourseKey, planId?: string) => {
@@ -352,7 +390,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ...prev, plans: plans.map((item) => (item.id === target!.id ? next : item)) };
       });
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const toggleSaved = useCallback(
@@ -366,7 +404,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       });
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const isSaved = useCallback(
@@ -381,14 +419,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ...prev, recents: [{ termCode, key, viewedAt: Date.now() }, ...rest].slice(0, 24) };
       });
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const rememberSearch = useCallback((query: string) => {
-    const text = query.trim();
+    const text = catalogQuery(query, index, "history");
     if (text.length < 2) return;
     setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
-  }, []);
+  }, [index, setUser]);
 
   const watchSection = useCallback((section: CourseSection) => {
     const item = newWatchItem(section, termCode, Date.now());
@@ -396,13 +434,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const rest = prev.watchlist.filter((watched) => !(watched.termCode === termCode && watched.crn === section.crn));
       return { ...prev, watchlist: [item, ...rest] };
     });
-  }, [termCode]);
+  }, [termCode, setUser]);
 
   const unwatch = useCallback(
     (crn: string) => {
       setUser((prev) => ({ ...prev, watchlist: prev.watchlist.filter((item) => !(item.termCode === termCode && item.crn === crn)) }));
     },
-    [termCode],
+    [termCode, setUser],
   );
 
   const isWatched = useCallback(
@@ -474,7 +512,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const alerts = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "";
     const incomplete = failed || outcome.missingIDs.length ? "Some sections could not be checked. Try again." : "";
     return [alerts, incomplete].filter(Boolean).join(" ") || null;
-  }, []);
+  }, [setUser]);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
@@ -487,13 +525,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    const { watchlistIntervalMinutes } = user.preferences;
+    const watchlistIntervalMinutes = user.preferences.watchlistIntervalMinutes;
     void syncClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
       const current = currentUser();
       return readyRef.current && current.preferences.backgroundRefreshEnabled &&
         current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes && current.watchlist === user.watchlist;
     });
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+  }, [currentUser, ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
 
   const value: AppContextValue = {
     ready,
@@ -501,6 +539,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     currentUser,
     updateUser: setUser,
     replaceUser,
+    removedFields,
+    dismissRemoval: () => setRemovedFields(""),
+    unsavedFields,
     theme,
     setTheme,
     termCode,
@@ -518,8 +559,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toggleSaved,
     isSaved,
     rememberCourse,
-    freeTextSearch,
     rememberSearch,
+    freeTextSearch,
     watchSection,
     unwatch,
     isWatched,

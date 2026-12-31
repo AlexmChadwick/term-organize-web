@@ -36,7 +36,7 @@ export default function HomePage() {
         </p>
         <form role="search" aria-label="Course catalog" className="mt-6 flex flex-col gap-2 sm:flex-row" action="/search" onSubmit={(event) => {
           event.preventDefault();
-          const shared = catalogQuery(query, index?.courseCountBySubject);
+          const shared = catalogQuery(query, index);
           freeTextSearch.current = shared ? "" : query;
           router.push(shared ? `/search?q=${encodeURIComponent(shared)}` : "/search");
         }}>

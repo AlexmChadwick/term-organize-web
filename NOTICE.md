@@ -53,8 +53,6 @@ used by sharp. The libvips package readme lists its component licenses.
 
 ## Upstream Apple app notice
 
-The original notice follows. Its descriptions of Apple frameworks and third-party software refer to the Apple app.
-
 **Term Organize** — an unofficial iPhone, iPad and Mac app for searching Northeastern
 University courses, building class schedules, planning degrees, and getting seat alerts.
 

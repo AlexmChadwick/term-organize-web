@@ -13,9 +13,9 @@ import { COURSE_PALETTE, keyId, sameKey } from "./models";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 import type { SchedulePreferences } from "./preferences";
 import { decodeWatchItem } from "./watch-data";
-import type { DegreePlan } from "./requirements";
+import { DEFAULT_DEGREE_PLAN_NAME, type DegreePlan } from "./requirements";
 import { studentIdentities, type PlannerPrivacy } from "./privacy";
-import { bundledSubjectCodes, catalogQuery } from "./search";
+import { bundledSubjectCodes, storedQuery } from "./search";
 import { stored, storedFields } from "./user-fields";
 
 export interface SavedCourse {
@@ -231,7 +231,7 @@ export function decodeDegreePlan(raw: unknown, privacy: PlannerPrivacy = {}): De
   if (source.terms != null && !Array.isArray(source.terms)) return null;
   if (source.catalogYear != null && typeof source.catalogYear !== "number") return null;
   const plan = storedFields(source, stored.degree, privacy);
-  if (!plan.name) plan.name = "Degree Plan";
+  plan.name ??= DEFAULT_DEGREE_PLAN_NAME;
   if (typeof plan.id !== "string") plan.id = newId();
   if (!Array.isArray(plan.completed)) plan.completed = [];
   if (!Array.isArray(plan.terms)) plan.terms = [];
@@ -275,7 +275,7 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
   base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) => storedFields(plan, stored.schedule, privacy))
     .filter((plan) => plan?.termCode && Array.isArray(plan.courses))
     .map((plan) => ({
-      ...plan, id: plan.id || newId(), name: plan.name || "My schedule",
+      ...plan, id: plan.id || newId(), name: plan.name ?? "My schedule",
       // Older local schedules predate the metadata required in a complete v1 export.
       isPrimary: plan.isPrimary ?? false,
       createdAt: plan.createdAt ?? plan.updatedAt ?? Date.now(),
@@ -292,7 +292,7 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
   const history = arrayOf(o.searchHistory);
   if (history.length) {
     const subjects = new Set([...bundledSubjectCodes, ...downloadedSubjects()]);
-    base.searchHistory = history.map((item) => catalogQuery(item, subjects)).filter(Boolean).slice(0, 12);
+    base.searchHistory = history.map((item) => storedQuery(item, subjects)).filter(Boolean).slice(0, 12);
   }
   base.degreePlans = arrayOf(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan, privacy);

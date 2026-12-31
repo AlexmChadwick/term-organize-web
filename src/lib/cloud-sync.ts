@@ -10,7 +10,7 @@
 
 import { createHash } from "node:crypto";
 import { stored, storedFields } from "./user-fields";
-import { catalogQuery } from "./search";
+import { storedQuery } from "./search";
 
 /** Swift `Date.distantPast` as seconds since 1970 (year 1). */
 export const distantPast = -62_135_769_600;
@@ -1427,7 +1427,7 @@ function encodeUserValue(data: UserData): unknown {
     }),
     recents: data.recents.map((recent) => storedFields(recent, stored.recent)),
     saved: data.saved.map(savedJSON),
-    searchHistory: data.searchHistory.map((query) => catalogQuery(query)).filter(Boolean),
+    searchHistory: data.searchHistory.map((item) => storedQuery(item)).filter(Boolean),
     version: data.version,
     watchlist: data.watchlist.map(watchJSON),
   };
@@ -1478,7 +1478,7 @@ export const userDataCodec = {
         return [];
       }
     }) : [];
-    data.searchHistory = Array.isArray(o.searchHistory) ? o.searchHistory.map((item) => catalogQuery(item)).filter(Boolean) : [];
+    data.searchHistory = Array.isArray(o.searchHistory) ? o.searchHistory.map((item) => storedQuery(item)).filter(Boolean) : [];
     data.degreePlans = Array.isArray(o.degreePlans) ? o.degreePlans.flatMap((item) => {
       try {
         return [decodeDegree(item)];

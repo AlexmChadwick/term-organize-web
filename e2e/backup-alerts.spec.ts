@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { emptyPlanFilters, emptyUserData, type UserData, type WatchItem } from "../src/lib/user";
 
@@ -53,14 +54,19 @@ async function openWithPush(page: Page, current: UserData, path = "/settings") {
   await page.addInitScript(({ key, data, subscription }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(data));
     // Start with an enrolled browser, independent of when the dev server installs sw.js.
+    const browserSubscription = {
+      endpoint: subscription.endpoint,
+      toJSON: () => subscription,
+      unsubscribe: async () => {
+        sessionStorage.setItem("unsubscribed", "yes");
+        return true;
+      },
+    };
     const pushManager = {
-      getSubscription: async () => sessionStorage.getItem("unsubscribed") ? null : {
-        endpoint: subscription.endpoint,
-        toJSON: () => subscription,
-        unsubscribe: async () => {
-          sessionStorage.setItem("unsubscribed", "yes");
-          return true;
-        },
+      getSubscription: async () => sessionStorage.getItem("unsubscribed") ? null : browserSubscription,
+      subscribe: async () => {
+        sessionStorage.removeItem("unsubscribed");
+        return browserSubscription;
       },
     };
     const showNotification = async (title: string) => sessionStorage.setItem("seatAlert", title);
@@ -70,6 +76,7 @@ async function openWithPush(page: Page, current: UserData, path = "/settings") {
 
   const uploads: unknown[] = [];
   await page.route("**/api/push/subscribe", (route) => {
+    expect(route.request().method()).toBe("POST");
     uploads.push(route.request().postDataJSON());
     return route.fulfill({ json: { ok: true } });
   });
@@ -93,12 +100,32 @@ test("only chosen watch IDs and seat state reach an existing push subscription",
   await expect(page.getByLabel("Show Saturday")).toBeChecked();
   expect((await stored(page)).watchlist).toEqual(before.watchlist);
 
-  await selectBackup(page);
+  const incoming = backupData();
+  const display = {
+    sectionLabel: "/Users/ExampleStudent/Documents/audit.pdf",
+    courseTitle: "From C:\\Users\\ExampleStudent\\Downloads\\title.txt",
+  };
+  Object.assign(incoming.watchlist[0], display);
+  const paths = [
+    "/run/media/ExampleStudent/USB/plan.pdf",
+    "/c/Users/ExampleStudent/plan.pdf",
+    "/cygdrive/c/Users/ExampleStudent/x.pdf",
+  ];
+  paths.forEach((courseTitle, i) => incoming.watchlist.push({ ...watch(String(23457 + i)), courseTitle }));
+  await selectBackup(page, incoming);
   for (const body of uploads) expect(body).toEqual(expectedUpload(["12345"]));
   await page.getByRole("button", { name: "Use backup watchlist" }).click();
-  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(["23456"]));
-  expect(JSON.stringify(uploads)).not.toContain("studentID");
-  expect((await stored(page)).watchlist).toEqual([watch("23456")]);
+  await expect.poll(() => uploads.at(-1)).toEqual(expectedUpload(incoming.watchlist.map((item) => item.crn)));
+  expect(JSON.stringify(uploads)).not.toMatch(/studentID|ExampleStudent|courseTitle|sectionLabel/);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  const json = await readFile(await (await download).path(), "utf8");
+  expect(json).not.toMatch(/ExampleStudent|audit\.pdf|title\.txt/i);
+  const cleaned = incoming.watchlist.map(({ crn }, i) => ({
+    ...watch(crn), sectionLabel: i === 0 ? "" : "Lecture", courseTitle: "",
+  }));
+  expect(JSON.parse(json).watchlist).toEqual(cleaned);
+  expect((await stored(page)).watchlist).toEqual(cleaned);
   expect((await stored(page)).preferences).toEqual({ ...before.preferences, showWeekends: true });
 });
 
@@ -153,7 +180,7 @@ for (const hasWatches of [false, true]) {
     const malformed = { ...backupFile({}), buffer: Buffer.from('{"plans":[') };
     const badWatch = { ...watch("23456"), courseKey: { subject: "TEST", number: "file.txt" } };
     for (const file of [
-      backupFile({}), malformed, backupFile({ ...emptyUserData(), plans: {} }),
+      backupFile({}), backupFile({ unrelated: true }), backupFile([]), malformed, backupFile({ ...emptyUserData(), plans: {} }),
       backupFile({ ...emptyUserData(), degreePlans: [{ ...current.degreePlans[0], terms: [null] }] }),
       backupFile({ ...emptyUserData(), watchlist: [badWatch] }),
     ]) {
@@ -171,6 +198,19 @@ for (const hasWatches of [false, true]) {
     for (const body of uploads) expect(body).toEqual(expectedUpload(hasWatches ? ["12345"] : []));
   });
 }
+
+test("a complete empty backup replaces populated plans and survives a reload", async ({ page }) => {
+  const current = withPlans("Original");
+  await openWithPush(page, current);
+  expect((await stored(page)).plans).toHaveLength(1);
+  expect((await stored(page)).degreePlans).toHaveLength(1);
+  await page.getByLabel("Import JSON").setInputFiles(backupFile(emptyUserData()));
+  await expect(page.getByRole("status")).toHaveText("Imported your data.");
+  await expect.poll(() => stored(page)).toMatchObject({ plans: [], degreePlans: [] });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
+  expect(await stored(page)).toMatchObject({ plans: [], degreePlans: [] });
+});
 
 test("Keep current watchlist replaces plans only after a valid backup and a choice", async ({ page }) => {
   const current = withPlans("Original");
@@ -433,6 +473,103 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   expect(uploads).toHaveLength(count);
 });
 
+async function failNextAlertSave(page: Page, enabled: boolean) {
+  await page.evaluate(({ key, enabled }) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key && JSON.parse(value).preferences.backgroundRefreshEnabled === enabled) {
+        Storage.prototype.setItem = write;
+        throw new DOMException("Storage full", "QuotaExceededError");
+      }
+      write.call(this, name, value);
+    };
+  }, { key: storageKey, enabled });
+}
+
+test("a failed save of the sync pause allows removal to be retried", async ({ page }) => {
+  const data = emptyUserData();
+  data.watchlist = [watch("12345")];
+  let requests = 0;
+  await page.route("**/api/push/unsubscribe", (route) => {
+    requests++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await openWithPush(page, data, "/watchlist");
+  await failNextAlertSave(page, false);
+  const toggle = page.getByLabel("Also alert when this browser is closed");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  const error = page.getByRole("main").getByRole("alert");
+  await expect(error).toContainText("Could not pause watchlist sync", { timeout: 5000 });
+  await expect(toggle).toBeEnabled();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(true);
+  await expect(error).not.toContainText("sync is paused");
+  await expect(toggle).toBeChecked();
+  expect(requests).toBe(0);
+  await page.getByRole("button", { name: "Retry removal" }).click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  expect(requests).toBe(1);
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+});
+
+test("a failed save after enrollment offers a retry and keeps removal available", async ({ page }) => {
+  const data = emptyUserData();
+  data.watchlist = [watch("12345")];
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true, publicKey: "AQID" } }));
+  await page.route("**/api/push/unsubscribe", (route) => route.fulfill({ json: { ok: true } }));
+  const uploads = await openWithPush(page, data, "/watchlist");
+  const toggle = page.getByLabel("Also alert when this browser is closed");
+  await expect(toggle).toBeChecked();
+  await toggle.click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  await failNextAlertSave(page, true);
+  const count = uploads.length;
+  await toggle.click();
+  await expect.poll(() => uploads.length).toBeGreaterThan(count);
+  const error = page.getByRole("main").getByRole("alert");
+  await expect(error).toContainText("Could not save alert settings", { timeout: 5000 });
+  await expect(error).toContainText("Alerts may still arrive");
+  await expect(toggle).toBeEnabled();
+  await expect(toggle).toBeChecked();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+  await page.getByRole("button", { name: "Retry enabling" }).click();
+  await expect(page.getByText("Closed-browser alerts are on.")).toBeVisible();
+  await expect(error).toHaveCount(0);
+  expect((await stored(page)).preferences).toMatchObject({ backgroundRefreshEnabled: true, notificationsEnabled: true });
+});
+
+test("erasing plans after a failed unsubscribe keeps sync paused through import and reload", async ({ page }) => {
+  const current = emptyUserData();
+  current.watchlist = [watch("12345")];
+  let attempts = 0;
+  await page.route("**/api/push/unsubscribe", (route) => {
+    expect(route.request().postDataJSON()).toEqual({ endpoint: subscription.endpoint });
+    const ok = ++attempts === 2;
+    return route.fulfill({ status: ok ? 200 : 503, json: { ok } });
+  });
+  const uploads = await openWithPush(page, current, "/watchlist");
+  await expect(page.getByLabel("Also alert when this browser is closed")).toBeChecked();
+  await page.getByLabel("Also alert when this browser is closed").click();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText("server did not confirm removal");
+  const count = uploads.length;
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Erase local data" }).click();
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Cleared local data.");
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+  await selectBackup(page);
+  await page.getByRole("button", { name: "Use backup watchlist" }).click();
+  await expect(page.getByRole("status")).toContainText("Imported your data.");
+  await page.goto("/watchlist");
+  await page.reload();
+  await expect(page.getByText(/CRN 23456/)).toBeVisible();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
+  await page.getByRole("button", { name: "Retry removal" }).click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  expect(attempts).toBe(2);
+  expect(uploads).toHaveLength(count);
+});
+
 test("a completed check respects a notification opt-out during the request", async ({ page }) => {
   const data = emptyUserData();
   data.preferences.notificationsEnabled = true;
@@ -626,4 +763,94 @@ test("Degree keeps a free-form backup row local and requests only the real cours
   await expect.poll(() => requests.length).toBeGreaterThan(0);
   expect(requests).toEqual([{ keys: [real], attributes: true, suggest: true }]);
   expect((await stored(page)).degreePlans[0].completed[1]).toMatchObject({ label: "Local placeholder", key: null });
+});
+
+test("duplicate IDs cannot replace populated plans but distinct rows may repeat a course", async ({ page }) => {
+  const uploads = await openWithPush(page, withPlans("Original"));
+  const before = await stored(page);
+  const file = page.getByLabel("Import JSON");
+  const data = withPlans("Replacement");
+  const plan = data.degreePlans[0];
+  const row = plan.completed[0];
+  const term = { id: "fall", season: "fall" as const, year: 2026, courses: [{ ...row, id: "second" }] };
+  plan.terms = [term];
+  const different = { ...row, id: "third", key: { subject: "CS", number: "3000" } };
+  for (const degreePlans of [
+    [plan, { ...plan, completed: [different] }],
+    [{ ...plan, terms: [term, { ...term, year: 2027, courses: [different] }] }],
+    [{ ...plan, terms: [{ ...term, courses: [row] }] }],
+  ]) {
+    await file.setInputFiles(backupFile({ ...data, degreePlans }));
+    await expect(page.getByRole("status")).toContainText(/not a valid Term Organize backup.*unchanged/, { timeout: 3000 });
+    expect(await stored(page)).toEqual(before);
+  }
+  await page.reload();
+  await expect.poll(() => uploads.length).toBeGreaterThan(1);
+  expect(await stored(page)).toEqual(before);
+  await file.setInputFiles(backupFile(data));
+  await expect(page.getByRole("status")).toContainText("Imported your data.");
+  expect((await stored(page)).degreePlans).toEqual([plan]);
+});
+
+for (const hasWatches of [true, false]) {
+  test("a quota failure leaves the current planner and alerts unchanged " + (hasWatches ? "after a watch choice" : "without watches"), async ({ page }) => {
+    const current = withPlans("Original");
+    const data = withPlans("Replacement");
+    data.preferences.showWeekends = true;
+    data.plans[0].name = "file:///home/PathFixture/plan.txt";
+    if (hasWatches) {
+      current.watchlist = [watch("12345")];
+      data.watchlist = [watch("23456")];
+    }
+    const uploads = await openWithPush(page, current);
+    const before = await stored(page);
+    const count = uploads.length;
+    await page.evaluate((key) => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (name, value) {
+        if (this === localStorage && name === key && value.includes("Replacement")) {
+          throw new DOMException("Storage full", "QuotaExceededError");
+        }
+        write.call(this, name, value);
+      };
+    }, storageKey);
+    if (hasWatches) {
+      await selectBackup(page, data);
+      await page.getByRole("button", { name: "Use backup watchlist" }).click();
+    } else {
+      await page.getByLabel("Import JSON").setInputFiles(backupFile(data));
+    }
+    await expect(page.getByRole("status")).toContainText(/could not save.*unchanged/i, { timeout: 3000 });
+    await expect(page.getByRole("alert").filter({ hasText: "removed text" })).toHaveCount(0);
+    await expect(page.getByLabel("Show Saturday")).not.toBeChecked();
+    expect(await stored(page)).toEqual(before);
+    expect(uploads).toHaveLength(count);
+    await page.reload();
+    await expect.poll(() => uploads.length).toBeGreaterThan(count);
+    await expect(page.getByLabel("Show Saturday")).not.toBeChecked();
+    expect(await stored(page)).toEqual(before);
+    for (const body of uploads) expect(body).toEqual(expectedUpload(hasWatches ? ["12345"] : []));
+  });
+}
+
+test("an unsuccessful erase keeps the current data and watchlist", async ({ page }) => {
+  const current = withPlans("Original");
+  current.watchlist = [watch("12345")];
+  const uploads = await openWithPush(page, current);
+  const before = await stored(page);
+  const count = uploads.length;
+  await page.evaluate((key) => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (this === localStorage && name === key && !JSON.parse(value).plans.length) {
+        throw new DOMException("Storage blocked", "SecurityError");
+      }
+      write.call(this, name, value);
+    };
+  }, storageKey);
+  await page.getByRole("button", { name: "Erase local data" }).click();
+  await page.getByRole("button", { name: "Erase", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText(/could not erase.*unchanged/i, { timeout: 3000 });
+  expect(await stored(page)).toEqual(before);
+  expect(uploads).toHaveLength(count);
 });
