@@ -228,7 +228,11 @@ export function mergeUserData(raw: unknown, removed?: Set<string>): UserData {
   const base = emptyUserData();
   if (!raw || typeof raw !== "object") return base;
   const o = raw as Partial<UserData>;
-  const privacy = { identities: [...studentIdentities(o), ...arrayOf(o.degreePlans).flatMap(studentIdentities)], removed };
+  // Read legacy identity headers before decodeWatchItem discards non-planner fields.
+  const privacy = {
+    identities: [o, ...arrayOf(o.degreePlans), ...arrayOf(o.watchlist)].flatMap(studentIdentities),
+    removed,
+  };
   base.version = typeof o.version === "number" ? o.version : 1;
   if (o.preferences && typeof o.preferences === "object") {
     base.preferences = { ...base.preferences, ...storedFields(o.preferences, stored.preferences, privacy) };

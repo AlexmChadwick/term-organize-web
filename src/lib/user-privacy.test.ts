@@ -81,6 +81,15 @@ describe("user storage and backups", () => {
     expect(store.get("unrelated")).toBe("untouched");
   });
 
+  it("uses a watch-only identity before projecting local fields or exporting a backup", () => {
+    const watch = { ...legacy().watchlist[0], courseKey: key, sectionLabel: "Meet Sample Person" };
+    const raw = { ...emptyUserData(), watchlist: [watch], plans: [makePlan("202730", "Sample Person's schedule")] };
+    const backup = decodeBackup(raw);
+    expect(backup?.removed).toEqual(new Set(["section label", "plan name"]));
+    expect(backup?.data.watchlist[0]).toMatchObject({ courseKey: key, sectionLabel: "", courseTitle: "Algorithms" });
+    expect(serializeUserData(raw)).not.toMatch(marker);
+  });
+
   it("preserves both fall terms on the first write and JSON round trip for a short legacy name", () => {
     const first = emptyPlan("Fall");
     const second = emptyPlan("Alternate");

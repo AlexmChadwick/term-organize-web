@@ -160,6 +160,43 @@ test("schedule exports use catalog data and keep private plan labels out of file
   await expect(page.getByLabel("Plan name")).toHaveValue("Fall @ Oakland");
 });
 
+test("a name found only on a legacy watch is removed before the first save and JSON download", async ({ page }) => {
+  const observed = observe(page);
+  const watch = {
+    termCode: "202730", crn: "12345", courseKey: { subject: "TEST", number: "1000" },
+    courseTitle: "Example", sectionLabel: "", addedAt: 1, lastSeatsRemaining: 0,
+    lastWaitlistRemaining: 0, seatCapacity: 20, notifyOnWaitlist: false,
+  };
+  await page.addInitScript(({ key, watch }) => {
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, JSON.stringify({
+      watchlist: [{ ...watch, studentName: "PrivacyFixture", sectionLabel: "Meet PrivacyFixture" }],
+    }));
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name, value) {
+      if (name === key && this === localStorage && !sessionStorage.getItem("firstWrite")) {
+        const notice = document.querySelector("main [role=alert]")?.textContent;
+        sessionStorage.setItem("firstWrite", JSON.stringify({ notice, value }));
+      }
+      write.call(this, name, value);
+    };
+  }, { key: storageKey, watch });
+  await page.goto("/settings");
+  await expect(page.getByRole("alert").filter({ hasText: "removed text" })).toContainText("section label");
+  const first = await page.evaluate(() => JSON.parse(sessionStorage.getItem("firstWrite")!));
+  expect(first.notice).toContain("section label");
+  expect(JSON.stringify(first)).not.toMatch(sensitive);
+  expect(JSON.parse(first.value).watchlist).toEqual([watch]);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Export JSON" })).toBeEnabled();
+  const stored = await page.evaluate((key) => localStorage.getItem(key)!, storageKey);
+  for (const data of [stored, await downloadText(page, "Export JSON")]) {
+    expect(data).not.toMatch(sensitive);
+    expect(JSON.parse(data).watchlist).toEqual([watch]);
+  }
+  expect(observed.join("\n")).not.toMatch(sensitive);
+});
+
 test("the first legacy write and JSON import keep both fall plans and report private text", async ({ page }) => {
   const terms = ["Algorithms", "Linear Algebra"].map((title, i) => ({
     id: `fall-${i}`, season: "fall", year: 2026 + i,
