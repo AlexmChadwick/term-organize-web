@@ -59,9 +59,10 @@ let syncRevision = 0;
 function queueWrite<T>(write: () => Promise<T>) {
   // Hold the same origin-wide lock from endpoint lookup through server confirmation.
   // Browsers without Web Locks still serialize writes in this tab.
-  const result = pendingSync.then(() => navigator.locks
-    ? navigator.locks.request("term-organize.push", write)
-    : write());
+  const result = pendingSync.then(async () => {
+    if (navigator.locks) return navigator.locks.request("term-organize.push", write);
+    return write();
+  });
   pendingSync = result.then(() => undefined, () => undefined);
   return result;
 }
