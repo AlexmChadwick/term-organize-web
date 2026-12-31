@@ -12,7 +12,7 @@
 
 Keep a private backup before upgrading. Opening a saved session or importing an older backup removes student headers and original filenames. The app warns you when it filters planner text. Review your plan after importing and check downloads before sharing.
 
-Your audit files and degree plans stay on this device. The server receives course codes for public catalog lookups, including declared equivalents, possible course renumberings and outstanding requirements. Your browser compares titles and applies your declared equivalences locally. If you turn on closed-browser alerts, the server also stores your push subscription, revision ID, check interval, last check time and alert data for the first 40 watched sections across all terms. See **Privacy** in the footer for details and removal instructions.
+Your audit files and degree plans stay on this device. The server receives course codes for public catalog lookups, including declared equivalents, possible course renumberings and outstanding requirements. Loading programs sends the catalog page URL, including the selected program path and any archived edition, to the server. It caches pages by URL for reuse for up to one week. Your browser compares titles and applies your declared equivalences locally. If you turn on closed-browser alerts, the server also stores your push subscription, revision ID, check interval, last check time and alert data for the first 40 watched sections across all terms. See **Privacy** in the footer for details and removal instructions.
 
 ## Run locally
 

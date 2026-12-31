@@ -39,6 +39,12 @@ export default function PrivacyPage() {
         The server caches these public lookup results by course code, with no user identifier.
       </p>
       <p>
+        When you load catalog years, programs or requirements, your browser sends the catalog page URL to this server
+        in a query parameter. The URL can include the selected program path and the catalog edition for an archived year.
+        This server requests the public page from Northeastern’s academic catalog and caches it in memory by URL.
+        It reuses a cached page for up to one week.
+      </p>
+      <p>
         Links can contain a term, course code, section number, instructor or search shorthand.
         Keep personal information out of URLs. The host receives the original address when you open a link.
       </p>

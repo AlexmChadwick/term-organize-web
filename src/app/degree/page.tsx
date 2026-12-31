@@ -795,18 +795,31 @@ function CourseList({
 
 function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (plan: DegreePlan) => void }) {
   const rows = planRows(plan);
+  const totals = new Map<string, number>();
+  const changes = plan.substitutions.map((item) => {
+    const { change } = item;
+    const copies = change.type === "countCourse" ? rows.filter((row) => sameKey(row.key, change.course)) : [];
+    const name = change.type === "countCourse" ? "Count a course" : change.type === "waive" ? "Waiver" : "Petition";
+    let target = "";
+    if (change.type === "replace") {
+      target = change.replacement.courses.map(keyId).join(", ");
+    } else if (change.type === "countCourse") {
+      target = change.rowID
+        ? copies.find((row) => row.id === change.rowID)?.label ?? `${keyId(change.course)} (row missing)`
+        : `${keyId(change.course)} (course-wide${copies.length ? "" : ", not in plan"})`;
+    }
+    const label = [name, item.ruleTitle, target].filter(Boolean).join(" · ");
+    const copy = (totals.get(label) ?? 0) + 1;
+    totals.set(label, copy);
+    return { item, copies, label, copy };
+  });
   return (
     <div className="grid gap-2">
       <h3 className="font-semibold">Saved requirement changes</h3>
       <ul className="grid gap-2 text-sm">
-        {plan.substitutions.map((item) => {
+        {changes.map(({ item, copies, label, copy }) => {
           const { change } = item;
-          const copies = change.type === "countCourse" ? rows.filter((row) => sameKey(row.key, change.course)) : [];
-          const name = change.type === "countCourse" ? "Count a course" : change.type === "waive" ? "Waiver" : "Petition";
-          const target = change.type !== "countCourse" ? "" : change.rowID
-            ? copies.find((row) => row.id === change.rowID)?.label ?? `${keyId(change.course)} (row missing)`
-            : `${keyId(change.course)} (course-wide${copies.length ? "" : ", not in plan"})`;
-          const description = [name, item.ruleTitle, target].filter(Boolean).join(" · ");
+          const description = totals.get(label) === 1 ? label : `${label} · copy ${copy}`;
           return (
             <li key={item.id} className="flex flex-wrap items-start justify-between gap-2">
               <div className="grid min-w-0 gap-1">

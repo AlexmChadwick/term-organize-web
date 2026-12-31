@@ -2,7 +2,7 @@
 
 Term Organize is unofficial and is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.
 
-[Draft PR #47](https://github.com/AlexmChadwick/term-organize-web/pull/47) builds on [privacy PR #39](https://github.com/AlexmChadwick/term-organize-web/pull/39). The draft reuses navigation and contrast work from #38 and usage corrections from #35. Review the combined changes before choosing the release commit. Preparation stopped before deployment, tagging, signing or publication.
+[Draft PR #47](https://github.com/AlexmChadwick/term-organize-web/pull/47) builds on [privacy PR #39](https://github.com/AlexmChadwick/term-organize-web/pull/39). The draft reuses navigation and contrast work from #38 and usage corrections from #35. Review the combined changes before choosing the release commit.
 
 ## Verification
 
@@ -125,7 +125,7 @@ gh run list --commit "$(git rev-parse HEAD)" --workflow ci.yml --json databaseId
 
 ## Alex only after review
 
-No command below has been used to tag or publish this build. These steps describe the existing [tag-triggered workflow](../.github/workflows/release.yml). A hosted deployment is independent of the downloadable web archive.
+These steps describe the existing [tag-triggered workflow](../.github/workflows/release.yml). A hosted deployment is independent of the downloadable web archive.
 
 | Status | Step | Command or action |
 | --- | --- | --- |

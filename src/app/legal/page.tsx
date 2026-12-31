@@ -1,4 +1,4 @@
-import { APP_COPYRIGHT, DATA_NOTICE, LICENSE_GRANT, NO_WARRANTY, PRIVACY_NOTICE, SEARCHNEU_SUMMARY, SEARCHNEU_URL, SOURCE_OFFER, SOURCE_URL, UNOFFICIAL_NOTICE, UPSTREAM_COPYRIGHT, UPSTREAM_URL } from "@/lib/legal";
+import { APP_COPYRIGHT, DATA_NOTICE, LICENSE_GRANT, NO_WARRANTY, PRIVACY_NOTICE, SEARCHNEU_SUMMARY, SEARCHNEU_URL, SOURCE_OFFER, SOURCE_URL, UPSTREAM_COPYRIGHT, UPSTREAM_URL } from "@/lib/legal";
 import type { Metadata } from "next";
 import Link from "next/link";
 import manifest from "../../../package.json";
@@ -24,7 +24,6 @@ export default function LegalPage() {
   return (
     <article className="card grid max-w-3xl gap-4 p-6 text-[15px] leading-relaxed md:p-8">
       <h1 className="text-3xl font-semibold tracking-tight">About Term Organize</h1>
-      <p className="font-semibold">{UNOFFICIAL_NOTICE}</p>
       <p>Web version {manifest.version}. {APP_COPYRIGHT}</p>
       <p>{LICENSE_GRANT}</p>
       <p>{NO_WARRANTY}</p>

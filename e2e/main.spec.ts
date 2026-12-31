@@ -7,7 +7,7 @@ const NOTICE = "Not affiliated with, endorsed by, or sponsored by Northeastern U
 
 test("home, search, and a course page", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText(NOTICE).first()).toBeVisible();
+  await expect(page.getByText(NOTICE)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Build the term before Banner does it for you." })).toBeVisible();
   await page.getByLabel("Search courses").fill("CS 3000");
   await page.getByRole("button", { name: "Search" }).click();
@@ -49,7 +49,7 @@ test("rooms, settings, and the license", async ({ page }) => {
   await expect(page.getByRole("main").getByRole("link", { name: "Source code" })).toHaveAttribute("href", source);
   await page.goto("/legal");
   await expect(page.locator("p").filter({ hasText: "The complete corresponding source code" }).getByRole("link")).toHaveAttribute("href", source);
-  await expect(page.getByText(NOTICE).first()).toBeVisible();
+  await expect(page.getByText(NOTICE)).toBeVisible();
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
 });
 
@@ -630,4 +630,63 @@ test("a declared equivalent outside 80 plan rows is sent as a code and the last 
   await expect(retry).toHaveCount(0);
   expect(requests).toHaveLength(3);
   expect(requests[2]).toEqual(last);
+});
+
+test("same-rule petitions identify replacement courses and duplicate changes by copy", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  await page.getByRole("combobox", { name: "Requirement" }).selectOption({ label: "CS 4500" });
+  const change = page.getByRole("combobox", { name: "Change" });
+  const add = page.getByRole("button", { name: "Add to the plan" });
+  const remove = (target: string) => page.getByRole("button", { name: "Remove " + target, exact: true });
+  await change.selectOption("replace");
+  const courses = page.getByLabel("Courses", { exact: true });
+  for (const value of ["CS 3000, CS 3200", "CS 4973"]) {
+    await courses.fill(value);
+    await add.click();
+  }
+  const first = remove("Petition · CS 4500 · CS 3000, CS 3200");
+  const second = remove("Petition · CS 4500 · CS 4973");
+  await expect(first).toBeVisible();
+  await second.click();
+  await expect(second).toHaveCount(0);
+  await courses.fill("CS 3000, CS 3200");
+  await add.click();
+  await expect(remove("Petition · CS 4500 · CS 3000, CS 3200 · copy 1")).toBeVisible();
+  await remove("Petition · CS 4500 · CS 3000, CS 3200 · copy 2").click();
+  await change.selectOption("waive");
+  await add.click();
+  await add.click();
+  await expect(remove("Waiver · CS 4500 · copy 1")).toBeVisible();
+  await remove("Waiver · CS 4500 · copy 2").click();
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect(second).toHaveCount(0);
+  await expect(remove("Waiver · CS 4500")).toBeVisible();
+});
+
+test("Privacy explains the selected program URL and the server's catalog page cache", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByLabel("Plan name").fill("Local example");
+  await page.getByLabel("Catalog year").selectOption("2022");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  const program = page.getByRole("button", { name: "Computer Science, BSCS" });
+  await expect(program).toBeVisible();
+  const request = page.waitForRequest("**/api/catalog-site**");
+  await program.click();
+  const proxy = new URL((await request).url());
+  expect(proxy.pathname).toBe("/api/catalog-site");
+  expect([...proxy.searchParams]).toEqual([
+    ["url", "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/"],
+  ]);
+  await page.goto("/privacy");
+  const disclosure = page.getByRole("main");
+  await expect(disclosure).toContainText("catalog page URL to this server");
+  await expect(disclosure).toContainText("selected program path and the catalog edition");
+  await expect(disclosure).toContainText("caches it in memory by URL. It reuses a cached page for up to one week");
 });

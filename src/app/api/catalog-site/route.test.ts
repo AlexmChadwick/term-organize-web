@@ -34,6 +34,27 @@ describe("academic catalog text", () => {
     expect(init.redirect).toBe("manual");
   });
 
+  it("reuses program pages by edition and path only within the one-week cache window", async () => {
+    const upstream = vi.fn(async () => new Response("Example program"));
+    vi.stubGlobal("fetch", upstream);
+    const now = vi.spyOn(Date, "now").mockReturnValue(0);
+    const program = "/archive/2022-2023/undergraduate/example/";
+    const week = 7 * 24 * 60 * 60 * 1000;
+    try {
+      await GET(catalogRequest(program));
+      now.mockReturnValue(week - 1);
+      expect((await GET(catalogRequest(program))).headers.get("X-Cache")).toBe("hit");
+      await GET(catalogRequest("/undergraduate/example/"));
+      await GET(catalogRequest("/archive/2022-2023/undergraduate/other/"));
+      expect(upstream).toHaveBeenCalledTimes(3);
+      now.mockReturnValue(week);
+      expect((await GET(catalogRequest(program))).headers.get("X-Cache")).toBeNull();
+      expect(upstream).toHaveBeenCalledTimes(4);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("follows catalog path changes without forwarding query strings", async () => {
     const upstream = vi.fn()
       .mockResolvedValueOnce(Response.redirect("https://catalog.northeastern.edu/graduate/?format=web"))

@@ -7,7 +7,7 @@
 import { Button, Modal, Select, TextInput } from "@/components/ui";
 import { useApp, type ThemeChoice } from "@/lib/app-state";
 import { decodeBackup, type DecodedBackup } from "@/lib/backup";
-import { SOURCE_URL, UNOFFICIAL_NOTICE } from "@/lib/legal";
+import { SOURCE_URL } from "@/lib/legal";
 import { emptyUserData, serializeUserData, type UserData } from "@/lib/user";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
@@ -60,7 +60,6 @@ export default function SettingsPage() {
     <div className="grid max-w-2xl gap-4">
       <header>
         <h1 className="text-3xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-muted">{UNOFFICIAL_NOTICE}</p>
       </header>
       <nav aria-label="More pages" className="more-pages gap-2">
         <Link href="/watchlist" className="btn ghost">Seat alerts</Link>
@@ -201,7 +200,6 @@ export default function SettingsPage() {
       </section>
       <section className="card grid gap-2 p-5 text-sm">
         <h2 className="font-semibold">About</h2>
-        <p>{UNOFFICIAL_NOTICE}</p>
         <Link className="underline" href="/privacy">
           Privacy and data controls
         </Link>

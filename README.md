@@ -146,6 +146,8 @@ Course codes, CRNs, subject links and built-in search shorthand can appear in li
 
 Opening or importing a plan can trigger catalog lookups. The browser sends course subjects and numbers for completed and planned courses, declared equivalents, possible course renumberings and outstanding requirements, along with flags for attributes and prerequisite evidence. The server can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. Offering history and seat checks also use course codes. These requests omit equivalence pairings, plan names, titles, grades, notes and semester assignments.
 
+Loading catalog years, programs or requirements sends the catalog page URL to this server as a query parameter. The URL can include a program path and an archived edition. The server fetches the public page and reuses its in-memory copy by URL for up to one week.
+
 ## Web Push seat alerts
 
 If you turn on closed-browser seat alerts, this server stores the push subscription, check interval, last run time and a revision ID to prevent outdated updates. For the first 40 watched sections across all terms it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts. It receives no watch titles, section labels or browser activity times.

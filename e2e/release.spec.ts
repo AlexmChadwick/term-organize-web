@@ -22,8 +22,6 @@ test("privacy, license and web source are accessible from the footer", async ({ 
   await expect(main).toContainText("by course code, with no user identifier");
   await expect(main).not.toContainText(/no student (personal )?data leaves the browser/i);
   await expect(main).toContainText("compares course titles and applies your declared equivalences locally");
-  await expect(footer).toContainText("Term Organize is unofficial.");
-  await expect(page.getByText(/Term Organize is unofficial\./)).toHaveCount(1);
   await expect(main).toContainText("declared equivalents, possible course renumberings and outstanding requirements");
   await expect(main).toContainText("push subscription");
   await expect(main).toContainText("first 40 watched sections across all terms");
@@ -41,6 +39,9 @@ for (const path of ["/", "/privacy", "/legal", "/settings"]) {
     if (path === "/" || path === "/settings") {
       await expect(page.getByRole("contentinfo")).toContainText("courses in this snapshot");
     }
+    await expect(page.getByRole("contentinfo")).toContainText("Term Organize is unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.");
+    await expect(page.getByText(/Term Organize is unofficial\./)).toHaveCount(1);
+    if (path === "/") await expect(page.getByText(/It cannot enroll you/)).toBeVisible();
     for (const theme of ["light", "dark"]) {
       if (theme === "dark") {
         await page.getByRole("button", { name: "Switch to dark mode" }).click();

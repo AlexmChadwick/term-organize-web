@@ -2,7 +2,6 @@
 
 import { courseHref } from "@/components/bits";
 import { useApp } from "@/lib/app-state";
-import { UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { keyId, timeLabel } from "@/lib/models";
 import { popularSubjects } from "@/lib/catalog-index";
 import { upcomingClasses } from "@/lib/upcoming";
@@ -32,7 +31,7 @@ export default function HomePage() {
         <p className="text-sm font-semibold uppercase tracking-[0.14em] text-accent">Northeastern course search</p>
         <h1 className="mt-2 max-w-2xl text-[1.75rem] font-semibold leading-[1.12] tracking-tight sm:text-4xl md:text-5xl">Build the term before Banner does it for you.</h1>
         <p className="mt-3 max-w-2xl text-muted">
-          Search the catalog, compare open seats, generate a conflict-free week, and check it against your degree plan. {UNOFFICIAL_NOTICE}
+          Search the catalog, compare open seats, generate a conflict-free week, and check it against your degree plan.
         </p>
         <form role="search" aria-label="Course catalog" className="mt-6 flex flex-col gap-2 sm:flex-row" action="/search" onSubmit={(event) => {
           event.preventDefault();
@@ -54,7 +53,7 @@ export default function HomePage() {
         <section className="card p-4 sm:p-5">
           <h2 className="text-lg font-semibold">Before you register</h2>
           <ul className="mt-2 grid gap-1 text-sm leading-snug text-muted">
-            <li>Unofficial tool. It reads public Banner and catalog pages. It cannot enroll you.</li>
+            <li>This tool reads public Banner and catalog pages. It cannot enroll you.</li>
             <li>
               Schedules and plans stay in this browser. This server receives course codes from your plans for public catalog lookups.
               If you enable closed-browser alerts, it also stores your push subscription and watched sections.{" "}
