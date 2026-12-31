@@ -103,6 +103,27 @@ describe("DegreePlanReorganization", () => {
     expect(applyChanges(stale, found.changes)).toBe(stale);
   });
 
+  it("moves a dependent when only its own term requires the displaced course", () => {
+    const ctx = input([semester("fall", ["CS 3500"], 2026), semester("spring", ["CS 4500"]), semester("fall", [])],
+      { "CS 3500": spring, "CS 4500": both });
+    ctx.requisites.set("CS 4500", {
+      prereqs: null,
+      byTerm: new Map([["202710", { prereqs: null }], ["202730", { prereqs: reqCourse(key("CS 3500")) }]]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 4500"], ["CS 3500"], []]);
+    expect(found.changes[1].reason).toBe("Spring 2027 lists prerequisites for CS 4500. Fall 2026 lists none.");
+  });
+
+  it("rejects an offered destination with its own missing corequisite", () => {
+    const ctx = input([semester("spring", ["CS 3500"]), semester("fall", ["CS 4100"])], { "CS 3500": fall, "CS 4100": fall });
+    ctx.requisites.set("CS 3500", {
+      coreqs: null,
+      byTerm: new Map([["202810", { coreqs: reqCourse(key("CS 3501")) }]]),
+    });
+    expect(propose(ctx).changes[0].to).toMatchObject({ season: "fall", year: 2028 });
+  });
+
   it("keeps one class alongside a co-op and moves the other", () => {
     const coop = semester("spring", ["CS 4100", "CS 3386"]);
     coop.courses.unshift(course("COOP 3946", 0));

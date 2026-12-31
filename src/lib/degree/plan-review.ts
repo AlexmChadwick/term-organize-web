@@ -131,12 +131,22 @@ export function usePlanReview(
     const codes = new Set([...plannedCodes, ...candidates.keys()]);
     const keys = [...codes].map(parseCourseKey).filter((k): k is CourseKey => !!k);
     const requisites: ReorganizationInput["requisites"] = new Map();
+    for (const snapshot of snapshots) {
+      for (const course of snapshot.courses) {
+        const id = keyId(course);
+        if (!codes.has(id) || !course.detailsLoaded) continue;
+        const record = { prereqs: course.prereqs ?? null, coreqs: course.coreqs ?? null };
+        // Newest first, so the first detailed record is also the fallback.
+        const byTerm = requisites.get(id)?.byTerm;
+        if (byTerm) byTerm.set(snapshot.term.code, record);
+        else requisites.set(id, { ...record, byTerm: new Map([[snapshot.term.code, record]]) });
+      }
+    }
     for (const key of keys) {
       const id = keyId(key);
-      const course = courses.get(id);
+      if (requisites.has(id)) continue;
       const info = facts.info(key);
-      if (course?.detailsLoaded) requisites.set(id, { prereqs: course.prereqs, coreqs: course.coreqs });
-      else if (info) requisites.set(id, { prereqs: info.prerequisites, coreqs: info.corequisites });
+      if (info) requisites.set(id, { prereqs: info.prerequisites, coreqs: info.corequisites });
     }
     const base = history ?? OfferingHistory.empty();
     const extended = candidates.size ? await withTimeout(fetchOfferingHistory(keys), 30_000, base) : base;

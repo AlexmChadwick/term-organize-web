@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import type { CourseKey, TermCatalog } from "../src/lib/models";
 import { expect, test, type Page } from "@playwright/test";
 import type { DegreePlanTerm } from "../src/lib/requirements";
 
@@ -205,4 +208,37 @@ test("a delay gives the offering reason once on its change", async ({ page }) =>
   expect((await dialog.innerText()).match(new RegExp(reason, "g"))).toHaveLength(1);
   await expect(dialog.getByRole("status")).not.toContainText("The remaining courses need more time.");
   await expect(page.getByText(/Load a program below/)).toHaveCount(0);
+});
+
+test("the worker checks both bundled terms even when the selected catalog changes", async ({ page }) => {
+  const terms = [semester("fall", 2026, ["MGMT 3380"]), semester("spring", 2027, ["INTB 3205"])];
+  await setup(page, terms, { "MGMT 3380": both, "INTB 3205": both });
+  await page.clock.setFixedTime(new Date("2026-08-01T12:00:00Z"));
+  const planned = new Set(["MGMT 3380", "INTB 3205"]);
+  for (const code of ["202710", "202730"]) {
+    const bytes = readFileSync(`data/term-${code}.json.gz`);
+    const snapshot: TermCatalog = JSON.parse(gunzipSync(bytes).toString());
+    const relevant = (course: CourseKey) => planned.has(`${course.subject} ${course.number}`);
+    await page.route(`**/api/catalog/${code}`, (route) => route.fulfill({ json: {
+      ...snapshot, courses: snapshot.courses.filter(relevant), sections: snapshot.sections.filter(relevant),
+    } }));
+  }
+  await page.route("**/api/catalog/*/details", (route) => route.fulfill({ json: { remaining: 0 } }));
+  await page.goto("/degree");
+  const open = page.getByRole("button", { name: "Reorganize plan" });
+  const dialog = page.getByRole("dialog", { name: "Reorganize plan" });
+  const picker = page.locator("#term-select");
+  for (const code of ["202730", "202710"]) {
+    await picker.selectOption(code);
+    await open.click();
+    await expect(dialog.getByRole("status")).not.toContainText("Looking for");
+    await expect(dialog.getByRole("checkbox", { name: /Move MGMT 3380 from Fall 2026 to Spring 2027/ })).toBeChecked();
+    await expect(dialog.getByRole("checkbox", { name: /Move INTB 3205 from Spring 2027 to Fall 2026/ })).toBeChecked();
+    if (code === "202730") await page.keyboard.press("Escape");
+  }
+  await dialog.getByRole("button", { name: "Accept all" }).click();
+  await expect(page.getByText(/Updated your degree plan/)).toBeVisible();
+  expect((await savedTerms(page)).map((term) => term.courses.map((row) => row.label))).toEqual([["INTB 3205"], ["MGMT 3380"]]);
+  await open.click();
+  await expect(dialog.getByRole("status")).toHaveText("No changes suggested by the available data.");
 });

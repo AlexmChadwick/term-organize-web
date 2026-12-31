@@ -15,12 +15,18 @@ import { assessPlan, bannerCode, concurrentTerms, hasEnded, hasStarted, isCoop, 
 import type { DegreeCourseAttributes } from "./nupath";
 import { OfferingHistory, stableTermID, type OfferingHistoryJSON } from "./reordering";
 
+interface Requisites {
+  prereqs?: Requisite | null;
+  coreqs?: Requisite | null;
+}
+
 export interface ReorganizationInput {
   plan: DegreePlan;
   now: number;
   catalogs: Catalogs;
   history: OfferingHistoryJSON;
-  requisites: Map<string, { prereqs?: Requisite | null; coreqs?: Requisite | null }>;
+  // The top-level record is the fallback when a term has no course details.
+  requisites: Map<string, Requisites & { byTerm?: Map<string, Requisites> }>;
   equivalences: CourseKey[][];
   requirements: ProgramRequirements | null;
   attributes: DegreeCourseAttributes;
@@ -45,6 +51,12 @@ function chronological(a: DegreePlanTerm, b: DegreePlanTerm) {
 
 function label(row: DegreePlanCourse) {
   return row.key ? keyId(row.key) : row.label;
+}
+
+function requisitesFor(input: ReorganizationInput, term: DegreePlanTerm, row: DegreePlanCourse) {
+  const record = input.requisites.get(label(row));
+  // A detailed record with no requirements is conclusive for this semester.
+  return record?.byTerm?.get(bannerCode(term)) ?? record;
 }
 
 /** Preview and commit use the same operation. Reject a stale selection as a unit. */
@@ -133,13 +145,18 @@ function description(change: Change, reports: SemesterReport[], history: Offerin
     if (families.size === 1) return `${name} has only been offered in ${[...families][0]}, so it moved to ${dest}.`;
   }
   if (problem) return problem.text;
-  const needs = input.requisites.get(name);
+  const needs = requisitesFor(input, from, row);
+  const destination = input.requisites.get(name)?.byTerm?.get(bannerCode(to));
   if (needs?.prereqs) {
+    if (destination && !destination.prereqs) return `${semesterName(from)} lists prerequisites for ${name}. ${dest} lists none.`;
     const other = referencedCourses(needs.prereqs).find((k) => changes.some((c) => label(c.row) === keyId(k)));
     if (other) return `${keyId(other)} moved, so ${name} moved to ${dest} to come after it.`;
     return `${name} needs its prerequisites in an earlier semester.`;
   }
-  if (needs?.coreqs) return `${name} needs its corequisites by ${dest}.`;
+  if (needs?.coreqs) {
+    if (destination && !destination.coreqs) return `${semesterName(from)} lists corequisites for ${name}. ${dest} lists none.`;
+    return `${name} needs its corequisites by ${dest}.`;
+  }
   return `${name} moved to ${dest} so the other courses still fit.`;
 }
 
@@ -183,7 +200,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
       }
       for (const row of term.courses) {
         if (!row.key || isCoop(row)) continue;
-        const facts = requisites.get(label(row));
+        const facts = requisitesFor(input, term, row);
         if (statusOf(facts?.prereqs, available, equivalences).kind === "missing"
           || statusOf(facts?.coreqs, concurrent, equivalences).kind === "missing") ids.push(row.id);
       }
@@ -202,9 +219,11 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     const keys = equivalences.expanding(new Set(eligible.filter(({ row }) => moving.has(row.id)).map(({ row }) => label(row))));
     for (const { row } of eligible) {
       const facts = requisites.get(label(row));
-      if ([facts?.prereqs, facts?.coreqs].some((req) => req && referencedCourses(req).some((k) => keys.has(keyId(k))))) {
-        moving.add(row.id);
-      }
+      if (!facts || moving.has(row.id)) continue;
+      // The destination is still unknown. Include dependents from every term.
+      const records = [facts, ...(facts.byTerm?.values() ?? [])];
+      if (records.some(({ prereqs, coreqs }) => [prereqs, coreqs].some((req) =>
+        req && referencedCourses(req).some((k) => keys.has(keyId(k)))))) moving.add(row.id);
     }
   }
   const items: Item[] = eligible.filter(({ row }) => moving.has(row.id));
@@ -270,7 +289,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     let delay: string | null = null;
     if (delayed && lateRow) {
       const beforeFinish = coursesBefore(next, next.terms.findIndex((term) => term.id === originalFinish.id));
-      const status = statusOf(requisites.get(label(lateRow))?.prereqs, beforeFinish, equivalences);
+      const status = statusOf(requisitesFor(input, originalFinish, lateRow)?.prereqs, beforeFinish, equivalences);
       if (status.kind === "missing") {
         delay = `${label(lateRow)} needs ${status.text} in an earlier semester.`;
       }
