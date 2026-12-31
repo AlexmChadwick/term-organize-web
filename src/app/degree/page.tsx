@@ -67,10 +67,11 @@ export default function DegreePage() {
   const year: CatalogYear = { startYear: catalogYear };
   const base = editionBaseURL(editions, year);
 
+  // Loading editions can change the default year. Only a plan switch or a manual year change clears the result.
   useEffect(() => {
     setLoading(null);
     return () => catalogRequest.current?.abort();
-  }, [plan?.id, catalogYear]);
+  }, [plan?.id]);
 
   async function loadCatalog(message: string, read: (signal: AbortSignal) => Promise<string | null>) {
     catalogRequest.current?.abort();
@@ -402,7 +403,12 @@ export default function DegreePage() {
           Catalog year
           <Select
             value={String(catalogYear)}
-            onChange={(event) => plan && save({ ...plan, catalogYear: Number(event.target.value) })}
+            onChange={(event) => {
+              if (!plan) return;
+              catalogRequest.current?.abort();
+              setLoading(null);
+              save({ ...plan, catalogYear: Number(event.target.value) });
+            }}
           >
             {editionsAll(editions).map((year) => (
               <option key={year.startYear} value={year.startYear}>
@@ -694,7 +700,16 @@ function PlanEditor({
               );
             })}
           </ul>
-          <SemesterMoves plan={plan} termID={term.id} blocking={blockingCourses(term, termIndex, lookupPrereq, index)} index={index} onApply={onMove} />
+          <SemesterMoves
+            plan={plan}
+            termID={term.id}
+            blocking={blockingCourses(term, termIndex, lookupPrereq, index)}
+            index={index}
+            onApply={(option) => {
+              addSemester.current?.focus();
+              onMove(option);
+            }}
+          />
         </div>
       ))}
     </section>

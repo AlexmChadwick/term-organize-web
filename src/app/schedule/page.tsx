@@ -31,6 +31,7 @@ export default function SchedulePage() {
   const { index, plan, ensurePlan, updatePlan, user, updateUser, termCode, catalogStatus, catalogDetail, catalogError } = app;
   const courseSearch = useRef<HTMLInputElement>(null);
   const coursesHeading = useRef<HTMLHeadingElement>(null);
+  const generateButton = useRef<HTMLButtonElement>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<ScheduleSortOption>("best");
   const [message, setMessage] = useState<string | null>(null);
@@ -83,6 +84,7 @@ export default function SchedulePage() {
   function applyNoticeFix(notice: ScheduleNotice) {
     if (!active || !notice.fix || notice.fix.kind !== "removeSections") return;
     const crns = notice.fix.crns;
+    coursesHeading.current?.focus();
     updatePlan(active.id, (item) => removeStaleCRNs(crns, item));
   }
 
@@ -170,6 +172,7 @@ export default function SchedulePage() {
       setMessage("Your degree plan changed. Check the updated suggestions.");
       return;
     }
+    generateButton.current?.focus();
     updateUser((prev) => ({
       ...prev,
       degreePlans: prev.degreePlans.map((item) => (item.id === degreePlan.id ? { ...next, updatedAt: Date.now() } : item)),
@@ -608,7 +611,7 @@ export default function SchedulePage() {
               <input type="checkbox" checked={active?.filters.hideFullSections ?? false} onChange={(event) => updatePlan(current().id, (item) => ({ ...item, filters: { ...item.filters, hideFullSections: event.target.checked } }))} />
               Hide full sections
             </label>
-            <Button type="button" onClick={run} aria-disabled={generating}>
+            <Button ref={generateButton} type="button" onClick={run} aria-disabled={generating}>
               {generating ? "Generating schedules…" : "Generate schedules"}
             </Button>
             <p role="status" className="text-sm text-muted empty:sr-only">{message}</p>
