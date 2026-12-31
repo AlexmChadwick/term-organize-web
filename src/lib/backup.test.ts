@@ -133,3 +133,24 @@ describe("backup replacement", () => {
     expect(stage(valid)?.data).toEqual(valid);
   });
 });
+
+it.each([
+  "Audit (/Users/PathFixture/Downloads/plan.pdf)",
+  "See: C:\\Users\\PathFixture\\plan.pdf",
+  'Read "C:/Users/PathFixture/plan.pdf"',
+  "Draft (file:///home/PathFixture/plan.pdf)",
+  "Read:~/Documents/PathFixture/plan.pdf",
+  "Notes [\\\\server\\PathFixture\\plan.pdf]",
+  "Saved in /root/PathFixture/plan.pdf",
+  "file:///private/tmp/PathFixture/plan.pdf",
+])("removes local paths embedded in planner prose but preserves the catalog path (%s)", (label) => {
+  const data = populatedBackup();
+  const path = "undergraduate/computer-information-science/computer-science/bscs/";
+  data.degreePlans[0].catalogProgramPath = path;
+  data.degreePlans[0].program = label;
+  data.plans[0].name = label;
+  const cleaned = stage(data)!;
+  expect(cleaned.data.degreePlans[0].catalogProgramPath).toBe(path);
+  expect(cleaned.removed).toEqual(new Set(["plan name", "program"]));
+  expect(serializeUserData(data)).not.toMatch(/PathFixture|plan\.pdf/i);
+});

@@ -136,7 +136,7 @@ test("schedule exports use catalog data and keep private plan labels out of file
   expect(calendar).toContain("SUMMARY:CS 3000");
   expect(calendar).not.toMatch(sensitive);
   for (const name of [
-    "Plan /home/PathFixture/audit.pdf", "C:\\Users\\PathFixture\\plan.txt", "file:///Users/PathFixture/plan.txt",
+    "Plan (/home/PathFixture/audit.pdf)", "C:\\Users\\PathFixture\\plan.txt", "Draft: file:///Users/PathFixture/plan.txt",
   ]) {
     await page.getByLabel("Plan name").fill(name);
     const unfolded = (await downloadText(page, "Export .ics")).replace(/\r\n[ \t]/g, "");

@@ -30,7 +30,9 @@ function hasIdentifier(value: string): boolean {
 /** Drop the entire field before truncation or filename conversion can hide a match. */
 export function privateText(text: string, identities: readonly string[] = []): boolean {
   const value = normalized(text);
-  if (/(?:^|\s)(?:file:|[a-z]:[\\/]|\\\\|~\/|\.{1,2}\/|\/(?:users|home|private|tmp|var|workspace|mnt|volumes)\/)/i.test(value)) return true;
+  // Quotes and punctuation can start a path in pasted prose. Catalog
+  // routes such as undergraduate/... and /graduate/... are public.
+  if (/(?:^|[^\p{L}\p{N}_/])(?:file:|[a-z]:[\\/]|\\\\|(?:~|\.{1,2})[\\/]|\/(?:users|home|root|private|tmp|var|workspace|mnt|volumes|media|storage)\/)/u.test(value)) return true;
   return /\bstudent(?:[ _-]*name)?\s*:\s*\p{L}/u.test(value)
     || hasEmail(value)
     || hasIdentifier(value)
