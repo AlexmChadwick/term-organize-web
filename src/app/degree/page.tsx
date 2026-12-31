@@ -11,17 +11,15 @@ import { Button, Select, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
-import { equivalencesFromDeclarations } from "@/lib/equivalences";
 import { matchingPlan, preparePlanImport } from "@/lib/degree/plan-import";
 import { uniqueName } from "@/lib/degree/plan-edit";
-import { courseAttributes } from "@/lib/degree/nupath";
-import { declareEquivalence, planCourseKeys, uniquePlanKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
+import { declareEquivalence, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
-import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
+import { degreeAttributesForPlan, degreeLookupKeys, promptsForPlan, useCourseFacts } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
@@ -182,17 +180,13 @@ export default function DegreePage() {
   const duplicates = plan ? duplicateKeys(plan) : new Set<string>();
   const coreRequest = useMemo(() => {
     if (!plan) return null;
-    const declared = equivalencesFromDeclarations(plan.courseEquivalences);
-    const keys = uniquePlanKeys([
-      ...planCourseKeys(plan).flatMap((key) => declared.groupOf(key)),
-      ...coursesToLookUpForRenumbering(plan, requirements),
-    ]);
+    const keys = degreeLookupKeys(plan, coursesToLookUpForRenumbering(plan, requirements));
     return { keys, attributes: true, suggest: true };
   }, [plan, requirements]);
   const core = useCourseFacts(coreRequest);
   const audit = useMemo(() => {
     if (!plan || !requirements) return null;
-    return runDegreeAudit(plan, requirements, core.equivalences, attributesFor(plan, index, core));
+    return runDegreeAudit(plan, requirements, core.equivalences, degreeAttributesForPlan(plan, index, core));
   }, [plan, requirements, index, core]);
   const listed = useMemo(() => {
     if (!plan || !audit || !index) return [] as CourseKey[];
@@ -544,6 +538,7 @@ function PlanEditor({
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
   const total = completedCredits(plan) + plannedCredits(plan);
+  const duplicateRows = planCourseRows(plan).filter((row) => row.key && duplicates.has(keyId(row.key)));
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
   function exportOnce(download: (includeStudent: boolean) => void) {
@@ -583,7 +578,7 @@ function PlanEditor({
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
       </p>
-      {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
+      {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size, duplicateRows)}</p> : null}
       <div className="flex flex-wrap gap-2">
         {plan.studentName || plan.studentID ? (
           <label className="flex items-center gap-2 text-sm">
@@ -685,10 +680,10 @@ function blockingCourses(
   return keys;
 }
 
-function planRows(plan: DegreePlan): { id: string; key: CourseKey; label: string }[] {
+function planRows(plan: DegreePlan) {
   function choices(courses: DegreePlanCourse[], place: string) {
     return courses.flatMap((course) => course.key
-      ? [{ id: course.id, key: course.key, label: `${courseCopyLabel(plan, course)} · ${place} · ${course.credits} ${course.credits === 1 ? "credit" : "credits"}` }]
+      ? [{ id: course.id, key: course.key, credits: course.credits, label: `${courseCopyLabel(plan, course)} · ${place} · ${course.credits} ${course.credits === 1 ? "credit" : "credits"}` }]
       : []);
   }
   return [
@@ -797,6 +792,7 @@ function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (p
         {plan.substitutions.map((item) => {
           const { change } = item;
           const copies = change.type === "countCourse" ? rows.filter((row) => sameKey(row.key, change.course)) : [];
+          const credited = copies.filter((row) => row.credits > 0);
           const name = change.type === "countCourse" ? "Count a course" : change.type === "waive" ? "Waiver" : "Petition";
           return (
             <li key={item.id} className="flex flex-wrap items-start justify-between gap-2">
@@ -810,7 +806,7 @@ function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (p
                   )}
                   {item.note ? ` · ${item.note}` : ""}
                 </span>
-                {change.type === "countCourse" && !change.rowID && copies.length > 0 ? (
+                {change.type === "countCourse" && !change.rowID && credited.length > 0 ? (
                   <label className="label">
                     Choose a copy or let the audit use the first available one.
                     <Select
@@ -818,7 +814,7 @@ function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (p
                       value=""
                       onChange={(event) => {
                         const rowID = event.target.value;
-                        if (!copies.some((row) => row.id === rowID)) return;
+                        if (!credited.some((row) => row.id === rowID)) return;
                         onChange({
                           ...plan,
                           substitutions: plan.substitutions.map((entry) =>
@@ -827,7 +823,7 @@ function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (p
                       }}
                     >
                       <option value="">Keep course-wide</option>
-                      {copies.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
+                      {credited.map((row) => <option key={row.id} value={row.id}>{row.label}</option>)}
                     </Select>
                   </label>
                 ) : null}
@@ -867,7 +863,7 @@ function SubstitutionForm({
   const [note, setNote] = useState("");
   const [equivFrom, setEquivFrom] = useState("");
   const [equivTo, setEquivTo] = useState("");
-  const rows = planRows(plan);
+  const rows = planRows(plan).filter((row) => row.credits > 0);
   const [rowID, setRowID] = useState(rows[0]?.id ?? "");
 
   return (
@@ -1047,31 +1043,4 @@ function EquivalencePrompt({
       </div>
     </div>
   );
-}
-
-function attributesFor(plan: DegreePlan, index: CatalogIndex | null, facts: CourseFactsSnapshot) {
-  const table: Record<string, string[]> = {};
-  const loading: string[] = [];
-  const planIds = new Set(planCourseKeys(plan).map((key) => keyId(key)));
-  const wanted = new Set<string>(planIds);
-  const known = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
-  for (const key of planCourseKeys(plan)) {
-    for (const other of known.groupOf(key)) wanted.add(keyId(other));
-  }
-  for (const id of wanted) {
-    const key = parseCourseKey(id);
-    if (!key) continue;
-    const remote = facts.attribute(key);
-    if (remote?.type === "found") {
-      table[id] = remote.codes ?? [];
-      continue;
-    }
-    if (index && index.sectionsOf(key).length > 0) {
-      table[id] = index.course(key)?.attributes ?? [];
-      continue;
-    }
-    const infoState = facts.state(key);
-    if (planIds.has(id) && (infoState === "loading" || infoState === "unknown")) loading.push(id);
-  }
-  return courseAttributes(table, loading);
 }

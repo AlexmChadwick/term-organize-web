@@ -1,5 +1,5 @@
 /**
- * Degree-requirements audit. A course number counts once unless the entries are distinct manual sections.
+ * Degree-requirements audit. Each credit-bearing plan row can fill one course requirement.
  *
  * Copyright (C) 2026 Term Organize contributors.
  * SPDX-License-Identifier: AGPL-3.0-only
@@ -588,6 +588,16 @@ class AuditEngine {
       order += 1;
       if (!course.key) return;
       const key = course.key;
+      const list = this.instances.get(keyId(key)) ?? [];
+      // Keep the first no-credit line for notes (including co-op) and attempt numbering.
+      // Later placeholders never add another attempt. Completed rows are offered first.
+      let instance = list.length;
+      if (course.credits <= 0 && list.length > 0) {
+        const first = this.pool.get(list[0]!)!;
+        if (courseUseIsCompleted(first) !== (semester == null) || course.credits <= first.credits) return;
+        this.pool.delete(first.id);
+        instance = 0;
+      }
       const draft: CourseUse = {
         key,
         title: course.title,
@@ -595,15 +605,12 @@ class AuditEngine {
         semester,
         order: current,
         bySubstitution: false,
-        instance: 0,
-        id: keyId(key),
+        instance,
+        id: course.id,
         crn: course.crn ?? null,
       };
-      const list = this.instances.get(keyId(key)) ?? [];
-      draft.instance = list.length;
-      draft.id = course.id;
       this.pool.set(draft.id, draft);
-      list.push(draft.id);
+      list[draft.instance] = draft.id;
       this.instances.set(keyId(key), list);
     };
     for (const course of plan.completed) offer(course, null);
@@ -611,7 +618,12 @@ class AuditEngine {
       const name = `${PLAN_SEASON_EXPORT[term.season]} ${term.year}`;
       for (const course of term.courses) offer(course, name);
     }
-    this.available = new Set(this.pool.keys());
+    this.available = new Set(this.creditBearingIDs());
+  }
+
+  /** Both the initial pass (including substitutions) and the optimizer start with these rows. */
+  private creditBearingIDs(): string[] {
+    return [...this.pool.values()].filter((use) => use.credits > 0).map((use) => use.id);
   }
 
   clone(): AuditEngine {
@@ -702,7 +714,7 @@ class AuditEngine {
       requirements: this.requirements,
       sections,
       generalElectives,
-      unused: this.remaining(),
+      unused: this.sortedPool().filter((use) => use.credits <= 0 || this.available.has(use.id)),
       completedHours: courses.filter(courseUseIsCompleted).reduce((sum, use) => sum + Math.max(0, use.credits), 0),
       plannedHours: courses.filter((use) => !courseUseIsCompleted(use)).reduce((sum, use) => sum + Math.max(0, use.credits), 0),
       requiredHours: this.requirements.totalHours ?? null,
@@ -905,9 +917,7 @@ class AuditEngine {
       detail = "No co-op in the plan";
       const path = satisfiedThroughCoop(note);
       if (path) {
-        const course = this.sortedPool()
-          .filter((use) => this.nupaths(use)?.has(path))
-          .sort((a, b) => (courseUseIsCompleted(a) ? 0 : 1) - (courseUseIsCompleted(b) ? 0 : 1) || a.order - b.order)[0];
+        const course = this.sortedPool().find((use) => this.nupaths(use)?.has(path));
         if (course) {
           status = courseUseIsCompleted(course) ? "complete" : "planned";
           detail = `No co-op in the plan${DOT}${keyId(course.key)} (${path.short}) ${courseUseIsCompleted(course) ? "completed" : "planned"}`;
@@ -922,6 +932,9 @@ class AuditEngine {
   }
 
   private nupaths(use: CourseUse): Set<NuPathInfo> | null {
+    // A withdrawal supplies no areas, even when the course or an equivalent has them.
+    // Treat it as known so a pending lookup cannot make the audit inconclusive.
+    if (use.credits <= 0 && !isCoopCourse(use)) return new Set();
     if (use.crn) {
       const specific = this.attributes.nupaths.get(`${keyId(use.key)}#${use.crn}`);
       if (specific) return nuPathSet(specific);
@@ -1023,7 +1036,7 @@ class AuditEngine {
         title: "Experiential learning",
         status: coop ? (courseUseIsCompleted(coop) ? "complete" : "planned") : null,
         detail: coop ? describeUses([coop]) : "Not checked: only co-ops are recognized",
-        courses: coop ? [coop.id] : [],
+        courses: coop ? [courseUseName(coop)] : [],
       });
     }
     if (minimums.gpa != null) {
@@ -1355,7 +1368,7 @@ class AuditEngine {
 
   private ensureBestMatching(): boolean {
     const pinned = new Set([...this.used.values()].flatMap((uses) => uses.filter((use) => use.bySubstitution).map((use) => use.id)));
-    const free = [...this.pool.keys()].filter((id) => !pinned.has(id)).sort((a, b) => (this.comesFirst(a, b) ? -1 : 1));
+    const free = this.creditBearingIDs().filter((id) => !pinned.has(id)).sort((a, b) => (this.comesFirst(a, b) ? -1 : 1));
     if (free.length === 0 || free.length > CourseBits.capacity) return false;
     const index = new Map(free.map((id, position) => [id, position]));
     const credits = free.map((id) => Math.max(0, this.pool.get(id)?.credits ?? 0));

@@ -63,7 +63,7 @@ test("schedule generator and natural-language preferences", async ({ page }) => 
   await expect(page.getByText(/\d+ schedules? fit\.|don't share a conflict-free week|No section/)).toBeVisible();
 });
 
-async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
+async function mockAuditCatalog(page: Page, { notes = "", waitForProgram }: { notes?: string; waitForProgram?: Promise<void> } = {}) {
   const indexHtml = `<a href="/undergraduate/computer-information-science/computer-science/bscs/">Computer Science, BSCS</a>`;
   const programHtml = `
 <html><body>
@@ -75,6 +75,7 @@ async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
 <tr class="odd"><td class="codecol"><a class="bubblelink code">CS&#160;3000</a></td><td>Algorithms and Data</td><td class="hourscol">4</td></tr>
 <tr class="even lastrow"><td class="codecol"><a class="bubblelink code">CS&#160;4500</a></td><td>Software Development</td><td class="hourscol">4</td></tr>
 </tbody></table>
+${notes}
 </div>
 </body></html>`;
   await page.route("**/api/catalog-site**", async (route) => {
@@ -114,6 +115,45 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   await expect(requirement.first()).toBeVisible();
   await expect(requirement.filter({ hasText: /complete|partial|missing|planned/ }).first()).toBeVisible();
   await expect(page.locator("li").filter({ hasText: "CS 3000" }).filter({ hasText: /complete|partial|missing|planned/ }).first()).toBeVisible();
+});
+
+test("the audit counts a planned retake and a zero-credit co-op without offering withdrawals as substitutions", async ({ page }) => {
+  await mockAuditCatalog(page, { notes: `
+    <h2>NUpath Requirements</h2>
+    <p>Complete the NUpath requirements.</p>
+    <p>Integration Experience is satisfied through co-op.</p>
+  ` });
+  await page.route("**/api/banner/course-info", (route) => route.fulfill({ json: {
+    attributes: [
+      { id: "CS 3000", type: "found", codes: ["NCAD"] },
+      { id: "CS 4500", type: "found", codes: ["NCEI", "NCWI"] },
+      { id: "COOP 3946", type: "found", codes: [] },
+    ],
+  } }));
+  await page.goto("/degree");
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "retake.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from(`Completed Courses:
+      CS 3000 (0.0 Hours) Algorithms and Data
+      CS 4500 (0.0 Hours) Software Development
+      COOP 3946 (0.0 Hours) Co-op Work Experience
+      Fall 2026 (4.0 Hours)
+      CS 3000 (4.0 Hours) Algorithms and Data`),
+  });
+  await expect(page.getByText(/1 course appears more than once.*Only copies with credit/)).toBeVisible();
+  await expect(page.getByText("Also planned in Fall 2026. Only copies with credit can fill course requirements.")).toBeVisible();
+  await expect(page.getByText("Already in your completed courses. Only copies with credit can fill course requirements.")).toBeVisible();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const algorithms = page.getByRole("listitem").filter({ has: page.locator("strong", { hasText: "CS 3000" }) });
+  await expect(algorithms).toContainText("planned");
+  await expect(algorithms).toContainText("CS 3000 (2)");
+  await expect(page.getByRole("listitem").filter({ has: page.locator("strong", { hasText: "CS 4500" }) })).toContainText("missing");
+  await expect(page.getByText(/2 of 13 met/)).toBeVisible();
+  await expect(page.getByText(/COOP 3946 completed/)).toBeVisible();
+  await page.getByRole("combobox", { name: "Change" }).selectOption({ label: "Count a course" });
+  await expect(page.getByLabel("Plan row").locator("option")).toHaveText(["CS 3000 (2) · Fall 2026 · 4 credits"]);
 });
 
 test("program search keeps matches past the first forty", async ({ page }) => {
@@ -370,7 +410,7 @@ test("an unsupported student glyph explains the text option and consumes export 
 
 test("a late program response keeps the latest imported courses and discarded student headers private", async ({ page }) => {
   const gate = Promise.withResolvers<void>();
-  await mockAuditCatalog(page, gate.promise);
+  await mockAuditCatalog(page, { waitForProgram: gate.promise });
   await page.goto("/degree");
   const file = page.locator('input[type="file"]');
   const sample = (code: string) => ({
@@ -476,11 +516,12 @@ test("a typed course-wide substitution can be bound to an imported copy", async 
   const binding = page.getByRole("combobox", { name: /Bind CS 4973 to a copy for CS 4500/ });
   await expect(page.getByText(/CS 4973 \(course-wide, not in plan\)/)).toBeVisible();
   await expect(binding).toHaveCount(0);
-  await file.setInputFiles(sample("CS 4973 (1 Hour) Logic\nCS 4973 (1.25 Hours) Robotics"));
+  await file.setInputFiles(sample("CS 4973 (1 Hour) Logic\nCS 4973 (1.25 Hours) Robotics\nCS 4973 (0 Hours) Withdrawal"));
   await page.getByRole("button", { name: "Update existing plan" }).click();
   await expect(page.getByText(/CS 4973 \(course-wide\)/)).toBeVisible();
   await expect(binding).toHaveValue("");
   const copy = "CS 4973 (2) · completed · 1.25 credits";
+  await expect(binding.locator("option")).toHaveText(["Keep course-wide", "CS 4973 · completed · 1 credit", copy]);
   await binding.selectOption({ label: copy });
   const saved = page.getByText("Count a course · CS 4500 · " + copy);
   await expect(saved).toBeVisible();

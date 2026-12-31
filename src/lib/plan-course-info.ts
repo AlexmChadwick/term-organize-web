@@ -11,6 +11,9 @@
 
 "use client";
 
+import type { CatalogIndex } from "@/lib/catalog-index";
+import { planCourseRows } from "@/lib/degree-logic";
+import { courseAttributes, type DegreeCourseAttributes } from "@/lib/degree/nupath";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
@@ -18,12 +21,13 @@ import {
   DISMISSED_EQUIVALENCE_KEY,
   dismissPair,
   planCourseKeys,
+  uniquePlanKeys,
   type DegreeEquivalencePrompts,
   rankEquivalenceSuggestions,
   type PrerequisiteEvidence,
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
-import { keyId, offeringTermLabel, parseCourseKey } from "@/lib/models";
+import { keyId, nupathsFromAttributes, offeringTermLabel, parseCourseKey } from "@/lib/models";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
@@ -90,9 +94,15 @@ function needsCourse(id: string, now: number): boolean {
   return age > 5 * 60_000;
 }
 
+/** Expand declared equivalents locally. Only course keys and lookup flags go to the server. */
+export function degreeLookupKeys(plan: DegreePlan, additional: readonly CourseKey[] = []): CourseKey[] {
+  const declared = equivalencesFromDeclarations(plan.courseEquivalences);
+  return uniquePlanKeys([...planCourseKeys(plan).flatMap((key) => declared.groupOf(key)), ...additional]);
+}
+
 export function factsSignature(request: CourseFactsRequest): string {
   return JSON.stringify({
-    keys: request.keys.map((key) => keyId(key)).sort(),
+    keys: [...new Set(request.keys.map(keyId))].sort(),
     attributes: request.attributes,
     suggest: request.suggest,
   });
@@ -114,6 +124,33 @@ export interface CourseFactsSnapshot {
   evidence(key: CourseKey): PrerequisiteEvidence | null;
   dismissed: ReadonlySet<string>;
   dismiss(course: CourseKey, countsAs: CourseKey): void;
+}
+
+/** Include the same equivalences the audit uses, even before the course facts request finishes. */
+export function degreeAttributesForPlan(
+  plan: DegreePlan,
+  index: CatalogIndex | null,
+  facts: Pick<CourseFactsSnapshot, "attribute" | "state" | "equivalences">,
+): DegreeCourseAttributes {
+  const keys = planCourseKeys(plan);
+  const planIds = new Set(keys.map(keyId));
+  const equivalents = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
+  const wanted = new Map(keys.flatMap((key) => equivalents.groupOf(key)).map((key) => [keyId(key), key]));
+  const table: Record<string, string[]> = {};
+  const loading: string[] = [];
+  for (const [id, key] of wanted) {
+    const remote = facts.attribute(key);
+    const codes = remote?.type === "found" ? remote.codes ?? []
+      : index && index.sectionsOf(key).length > 0 ? index.course(key)?.attributes ?? [] : null;
+    if (codes) {
+      // A section with only Honors is a known course with no NUpath attributes.
+      table[id] = nupathsFromAttributes(codes).map((path) => path.code);
+    } else if (!remote && planIds.has(id)) {
+      const state = facts.state(key);
+      if (state === "loading" || state === "unknown") loading.push(id);
+    }
+  }
+  return courseAttributes(table, loading);
 }
 
 function dismissedSet(): Set<string> {
@@ -304,9 +341,12 @@ export function promptsForPlan(options: {
   const planKeys = planCourseKeys(plan);
   const eligible = new Set([...planKeys, ...options.listed].map(keyId));
   const known = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
+  // Recompute the first nonblank title in plan order even when the catalog keys are unchanged.
   const titles = new Map<string, string>();
-  for (const row of [...plan.completed, ...plan.terms.flatMap((term) => term.courses)]) {
-    if (row.key && row.title.trim() && !titles.has(keyId(row.key))) titles.set(keyId(row.key), row.title);
+  for (const { key, title } of planCourseRows(plan)) {
+    if (!key || !title.trim()) continue;
+    const id = keyId(key);
+    if (!titles.has(id)) titles.set(id, title.trim());
   }
   const titleCandidates = [...planKeys, ...Object.keys(catalogTitles).flatMap((code) => parseCourseKey(code) ?? [])];
   return buildDegreeEquivalencePrompts({
