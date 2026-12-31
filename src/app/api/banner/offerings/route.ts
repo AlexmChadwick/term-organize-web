@@ -21,8 +21,7 @@ export async function POST(request: Request) {
   try {
     const history = await offeringHistoryFor(courses);
     return NextResponse.json(history.toJSON(), { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Couldn't check when these courses are offered.";
-    return NextResponse.json({ error: message }, { status: 502 });
+  } catch {
+    return NextResponse.json({ error: "Couldn't check when these courses are offered." }, { status: 502 });
   }
 }
