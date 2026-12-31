@@ -45,7 +45,10 @@ test("rooms, settings, and the license", async ({ page }) => {
   const backup = page.getByRole("button", { name: "Export JSON" });
   await expect(backup).toBeVisible();
   await expect(backup).toHaveAccessibleDescription(/omits student headers and source filenames/);
+  const source = "https://github.com/AlexmChadwick/term-organize-web";
+  await expect(page.getByRole("main").getByRole("link", { name: "Source code" })).toHaveAttribute("href", source);
   await page.goto("/legal");
+  await expect(page.locator("p").filter({ hasText: "The complete corresponding source code" }).getByRole("link")).toHaveAttribute("href", source);
   await expect(page.getByText(NOTICE).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
 });

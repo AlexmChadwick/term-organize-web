@@ -90,11 +90,11 @@ A catalog audit loads a year, program, and concentration from the academic catal
 
 Free rooms are the classrooms with no meeting in the current snapshot at the time you pick. Times are Northeastern campus time. A professor page lists that person’s sections and a teaching calendar.
 
-Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
+Watch a section from its course page. Check now and the optional open-tab timer query up to 40 distinct courses per request, separately for each term. A failed request or missing section leaves its previous check time unchanged. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
 Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
 
-Settings accepts complete version 1 JSON backups up to 16 MiB. It checks the backup before replacing any data. Imports keep this browser’s seat check interval, automatic checks and notification settings. If either watchlist has entries, choose which list to keep. Automatic checks send course codes to this server. An active Web Push subscription syncs only the first 40 sections on the chosen watchlist across all terms. New watches go first. Import preserves list order. Additional sections stay on your local list without closed-browser alerts.
+Settings accepts complete version 1 JSON backups up to 16 MiB. It checks the backup before replacing any data. Imports keep this browser’s seat check interval, automatic checks and notification settings. If either watchlist has entries, choose which list to keep. Automatic checks send course codes to this server. With sync enabled, an active Web Push subscription syncs only the first 40 sections on the chosen watchlist across all terms. New watches go first. Import preserves list order. Additional sections stay on your local list without closed-browser alerts.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
@@ -129,5 +129,7 @@ VAPID_SUBJECT=mailto:you@example.com
 Restart the server, reopen the site, open Seat alerts, and turn on “Also alert when this browser is closed.” After each server restart, reopen the site so the sender starts, and leave the server running. With VAPID configured, the sender starts on a request to `/api/banner/terms`, `/api/push/subscribe`, or `/api/push/vapid`. It wakes about once a minute and checks Banner for subscriptions whose interval has elapsed (the watchlist setting, from 1 to 120 minutes). Subscriptions are stored in `data/built/push-subscriptions.json`. Run one server process per subscription file. The sender and subscription routes serialize changes within that process.
 
 ## License
+
+The build includes the web dependency inventory in `NOTICE.md` and the package copyright and license texts in `WEB-LICENSES.txt` in the standalone directory. Packaging checks both files against the archive.
 
 GNU Affero General Public License v3.0 only (`AGPL-3.0-only`). See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). Portions of the schedule search, Banner parsing, and requisite handling derive from [SearchNEU](https://github.com/sandboxnu/searchneu) and stay under the same license.

@@ -4,6 +4,8 @@ const nextConfig: NextConfig = {
   // Route handlers proxy Banner (no CORS) and read catalogs from disk, so the
   // release build is a Node server rather than a static export.
   output: "standalone",
+  // The server creates this directory at runtime. It can include private push records.
+  outputFileTracingExcludes: { "/*": ["./data/built/**"] },
   // web-push talks to push services with Node's http stack. Keep it out of the bundle.
   serverExternalPackages: ["web-push"],
   async headers() {

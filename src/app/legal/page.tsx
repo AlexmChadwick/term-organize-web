@@ -35,9 +35,6 @@ export default function LegalPage() {
           </span>
         ))}
       </p>
-      <p>
-        <UrlText href={SOURCE_URL} />
-      </p>
       <h2 className="text-xl font-semibold">SearchNEU</h2>
       <p>{SEARCHNEU_SUMMARY}</p>
       <p>{UPSTREAM_COPYRIGHT}</p>
