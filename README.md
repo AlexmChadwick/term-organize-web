@@ -125,7 +125,7 @@ These lookups exclude the imported file and filename, student name and ID, plan 
 
 View Plan imports discard student name and ID headers unless you opt in for that import. Saved details stay in this browser and are never uploaded. Updating a plan without opting in removes any previously saved student headers. Each PDF or text export requires a separate opt-in to include those details. **Export JSON** in Settings creates a full backup that includes any saved student names and IDs regardless of the View Plan export checkbox. Keep the backup private.
 
-If you turn on closed-browser seat alerts, the server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+If you turn on closed-browser seat alerts, your browser sends its push subscription, polling interval and watchlist to the server. The server stores the subscription, interval and first 40 watched sections to check for openings and send alerts. Each section record includes its identifiers, course title, seat capacity, waitlist alert preference and watch history. The history includes when you added the section, the last check and alert times, and the last known seat and waitlist availability.
 
 ## Web Push seat alerts
 

@@ -29,11 +29,15 @@ export const SOURCE_OFFER = `Term Organize is free software licensed under the G
 
 export const PRIVACY_NOTICE =
   "No accounts, no analytics, no tracking. This browser saves schedules and degree plans in localStorage and reads imported files locally. " +
-  "Course checks send course codes to this app’s server. Catalog lookups also send flags for attributes and prerequisite evidence. " +
+  "Degree plan checks send course codes to this app’s server. Catalog lookups also send flags for attributes and prerequisite evidence. " +
   "The browser compares titles and applies your declared equivalences locally. These requests exclude the file, filename, student name and ID, course titles, and notes. " +
   "View Plan imports skip student names and IDs unless you choose to save them for that import. Each PDF or text export includes saved student details only if you select them for that export. " +
   "Export JSON in Settings always includes any saved student names and IDs. Keep that backup private. " +
-  "The browser interprets schedule preferences locally. If you turn on seat alerts for a closed browser, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts. " +
+  "The browser interprets schedule preferences locally. " +
+  "If you turn on closed-browser seat alerts, your browser sends its push subscription, polling interval and watchlist to the server. " +
+  "The server stores the subscription, interval and first 40 watched sections to check for openings and send alerts. " +
+  "Each section record includes its identifiers, course title, seat capacity, waitlist alert preference and watch history. " +
+  "The history includes when you added the section, the last check and alert times, and the last known seat and waitlist availability. " +
   "The site contacts Northeastern only through this app’s server, which requests public pages from nubanner.neu.edu and catalog.northeastern.edu.";
 
 export const DATA_NOTICE =
