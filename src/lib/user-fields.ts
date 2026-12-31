@@ -6,12 +6,12 @@
 
 import { catalogKey, isCRN, isPlanId, isTermCode, plannerLabel, studentIdentities, type PlannerPrivacy } from "./privacy";
 import type { SchedulePreferences } from "./preferences";
-import { PLAN_SEASON_EXPORT, type DegreePlan, type DegreePlanCourse } from "./requirements";
+import { DEFAULT_DEGREE_PLAN_NAME, PLAN_SEASON_EXPORT, type DegreePlan, type DegreePlanCourse } from "./requirements";
 import type { AppPreferences, SchedulePlan, WatchItem } from "./user";
 
 interface Fields { [key: string]: Rule }
 type TokenCheck = (value: unknown) => boolean;
-type Rule = TokenCheck | "number" | "boolean" | "text" | "id" | "key" | "crn" | "term" | Fields | [Rule];
+type Rule = TokenCheck | "number" | "boolean" | "text" | "degreeName" | "id" | "key" | "crn" | "term" | Fields | [Rule];
 
 // Fixed choices have the same allowed values in saved sessions and complete backups.
 // They are never prose, even when a legacy student header happens to match one.
@@ -70,7 +70,7 @@ const row = {
 } satisfies Record<keyof DegreePlanCourse, Rule>;
 
 const degree = {
-  ...plan, program: "text", printedAt: "number", completed: [row],
+  ...plan, name: "degreeName", program: "text", printedAt: "number", completed: [row],
   terms: [{ id: "id", season: tokens.season, year: "number", courses: [row] }],
   catalogYear: "number", catalogProgramPath: "text", catalogProgramTitle: "text", concentrationID: "text",
   courseEquivalences: [{ id: "id", course: "key", countsAs: "key", note: "text" }],
@@ -104,7 +104,11 @@ function select(value: unknown, rule: Rule, privacy: PlannerPrivacy, field = "")
   switch (rule) {
     case "number": return Number.isFinite(value) ? value : undefined;
     case "boolean": return typeof value === "boolean" ? value : undefined;
-    case "text": return typeof value === "string" ? plannerLabel(field, value, privacy) : undefined;
+    case "text":
+    case "degreeName":
+      if (typeof value !== "string") return undefined;
+      // A rejected degree name needs a replacement. An intentional empty string stays editable.
+      return plannerLabel(field, value, privacy, rule === "degreeName" ? DEFAULT_DEGREE_PLAN_NAME : "");
     case "id": return isPlanId(value, privacy.identities) ? value : undefined;
     case "term": return isTermCode(value) ? value : undefined;
     case "crn": return isCRN(value) ? value : undefined;

@@ -116,7 +116,9 @@ Term Organize has no accounts or analytics. It reads degree-audit files in the b
 
 Keep personal details out of custom names, titles, labels and notes. The app filters recognizable email addresses, local file paths, student identifiers and repeated student header values. It matches names of up to four letters as whole words, so a name like `Al` does not remove `Fall` or `Algebra`. It also filters a name after `Student:` or `Student Name:` and numbers after `Student ID`, `Student Number` or `NUID`, even if the number is short. It keeps reminders such as `Bring student ID to lab` and has no separate phone number filter. An email needs a local part and a dotted domain with a final letter-only label of at least two characters. A nine-digit ID can be continuous or grouped as 3-3-3 or 3-2-4 with a consistent separator. Spaced groups need an ID label, so room lists like `Rooms 101 102 103` are kept.
 
-Plan names, program codes, course titles and blocked time labels save when you leave the field. If an edit looks personal, a warning names the field and the draft stays in the editor for correction. Saved plans and exports use an empty field or a default instead. Leaving the editor or reloading discards unsaved drafts.
+Plan names, program codes, course titles and blocked time labels save when you leave the field. If text looks personal, a warning appears as you type. The draft stays in the editor for correction. When you leave the field, the saved plan and exports use an empty value or a default for rejected text. Leaving the editor or reloading discards unsaved drafts.
+
+You can leave a degree plan name blank. The editor and JSON backups keep the empty name. Plan buttons, schedule suggestions and View Plan exports show `Degree Plan` in its place.
 
 When the filter changes planner text in a saved session, the app lists the affected fields before its first write. Successful JSON and audit imports also list affected fields. The filter can miss personal details. Review files before sharing them. Earlier downloads are unchanged.
 

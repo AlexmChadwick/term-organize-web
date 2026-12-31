@@ -25,7 +25,7 @@ import { catalogKey, privateText } from "@/lib/privacy";
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
-import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
+import { catalogYearLabel, completedCredits, concentrationName, DEFAULT_DEGREE_PLAN_NAME, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -287,7 +287,7 @@ export default function DegreePage() {
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (
             <button key={item.id} className={`chip ${item.id === plan?.id ? "border-accent text-accent" : ""}`} type="button" onClick={() => updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree(prev.degreePlans, item.id) }))}>
-              {item.name}
+              {item.name || DEFAULT_DEGREE_PLAN_NAME}
             </button>
           ))}
         </div>

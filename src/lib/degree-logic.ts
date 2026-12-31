@@ -13,7 +13,7 @@ import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
 import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
-import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
+import { DEFAULT_DEGREE_PLAN_NAME, PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
 import type { SchedulePlan } from "./user";
 import { newId } from "./user";
 
@@ -404,11 +404,12 @@ export function scheduleSuggestions(options: {
     const short = `${
       { winter: "Winter", spring: "Spring", summerA: "Summer A", summerFull: "Summer", summerB: "Summer B", fall: "Fall" }[best.planTerm.season]
     } ${best.planTerm.year}`;
+    const planName = plan.name || DEFAULT_DEGREE_PLAN_NAME;
     const suggestion: AutofillSuggestion = {
       id: `degree-${plan.id}-${best.planTerm.id}`,
-      planName: plan.name,
+      planName,
       semester: short,
-      title: `From “${plan.name}” · ${short}`,
+      title: `From “${planName}” · ${short}`,
       detail: isExact ? "Your plan for this term" : best.distance === 0 ? "Planned for this time" : "Closest semester you planned",
       isExactTerm: isExact,
       courses: parts.offered.map((entry) => entry.key),

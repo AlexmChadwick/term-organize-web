@@ -1,6 +1,7 @@
 "use client";
 
 import { TextInput } from "@/components/ui";
+import { privateText } from "@/lib/privacy";
 import { useId, useState } from "react";
 
 /** A rejected draft belongs only to its editor. Other actions use the filtered plan. */
@@ -18,7 +19,9 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, sug
   const [removed, setRemoved] = useState<string[]>([]);
   const warning = removed.length
     ? `We removed text that looked personal from the saved plan (${removed.join(", ")}). Edit this field to save a replacement.`
-    : "";
+    : draft !== null && privateText(draft)
+      ? "This text looks personal. Remove personal details to save it."
+      : "";
 
   function save(text: string) {
     const fields = onSave(text);
