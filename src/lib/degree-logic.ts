@@ -7,6 +7,9 @@
  * Web port of Logic/DegreePlan/DegreePlanLogic.swift.
  */
 
+import { TITLE_LENGTH } from "./degree-format";
+import { courseCountsSeparately } from "./degree/title-matcher";
+import { graphemePrefix } from "./unicode";
 import type { CatalogIndex } from "./catalog-index";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
@@ -19,11 +22,7 @@ import { newId } from "./user";
 export type PrerequisiteStatus = { kind: "met" } | { kind: "missing"; text: string } | { kind: "unknown" };
 
 export function countsSeparately(a: Pick<DegreePlanCourse, "title" | "credits">, b: Pick<DegreePlanCourse, "title" | "credits">): boolean {
-  if (a.credits <= 0 || b.credits <= 0) return false;
-  const first = normalizeTitle(a.title);
-  const second = normalizeTitle(b.title);
-  if (first && second && first !== second) return true;
-  return first.includes("topic") || second.includes("topic");
+  return courseCountsSeparately(a.title, a.credits, b.title, b.credits);
 }
 
 /** Distinct manual CRNs count separately. Without them, the title rule stands, and the same CRN does not. */
@@ -33,13 +32,6 @@ export function entriesCountSeparately(
 ): boolean {
   if (a.crn && b.crn) return a.crn !== b.crn;
   return countsSeparately(a, b);
-}
-
-function normalizeTitle(title: string): string {
-  return title
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .replace(/[^a-z0-9]/g, "");
 }
 
 export function coursesBefore(plan: DegreePlan, termIndex: number): Set<string> {
@@ -507,7 +499,7 @@ export function newDegreePlanDraft(
         id: newId(),
         key: planCourse.key,
         label: keyId(planCourse.key),
-        title: (course?.title ?? keyId(planCourse.key)).slice(0, 30),
+        title: graphemePrefix(course?.title ?? keyId(planCourse.key), TITLE_LENGTH),
         credits: planCourse.credits ?? course?.credits ?? 4,
         ...(creditLow != null && creditHigh != null && creditLow !== creditHigh ? { creditLow, creditHigh } : {}),
         ...(pin ? { crn: pin } : {}),

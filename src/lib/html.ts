@@ -59,14 +59,14 @@ export function decodeEntities(input: string): string {
     }
     const entity = input.slice(i + 1, i + semi);
     let replacement: string | undefined;
-    if (entity.startsWith("#x") || entity.startsWith("#X")) {
-      const v = Number.parseInt(entity.slice(2), 16);
-      if (Number.isFinite(v)) replacement = String.fromCodePoint(v);
-    } else if (entity.startsWith("#")) {
-      const v = Number.parseInt(entity.slice(1), 10);
-      if (Number.isFinite(v)) replacement = String.fromCodePoint(v);
-    } else {
+    if (/^#(?:x[\da-f]+|\d+)$/i.test(entity)) {
+      const value = Number(entity.slice(1).replace(/^x/i, "0x"));
+      if (value > 0 && value <= 0x10ffff && (value < 0xd800 || value > 0xdfff)) {
+        replacement = String.fromCodePoint(value);
+      }
+    } else if (Object.hasOwn(NAMED, entity.toLowerCase())) {
       replacement = NAMED[entity.toLowerCase()];
+      if (/^[A-Z]/.test(entity)) replacement = replacement?.toUpperCase();
     }
     if (replacement != null) {
       output += replacement;

@@ -8,6 +8,7 @@
  * DegreePlanSchedule.swift, and the overview lines in DegreePlanText.swift.
  */
 
+import { caseKey } from "@/lib/unicode";
 import { bannerCodeForSeason } from "@/lib/degree-format";
 import { creditNumber, keyId, termApproximateWindow, type CourseKey } from "@/lib/models";
 import { PLAN_SEASON_EXPORT, termCredits, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm } from "@/lib/requirements";
@@ -52,11 +53,11 @@ export function termExportName(term: DegreePlanTerm): string {
 
 /** `base`, or `base 2`, `base 3`… when the name is taken (ignoring case). */
 export function uniqueName(base: string, existing: readonly string[]): string {
-  const taken = new Set(existing.map((name) => name.trim().toLowerCase()));
+  const taken = new Set(existing.map((name) => caseKey(name.trim())));
   const wanted = base.trim();
-  if (!taken.has(wanted.toLowerCase())) return wanted;
+  if (!taken.has(caseKey(wanted))) return wanted;
   let number = 2;
-  while (taken.has(`${wanted} ${number}`.toLowerCase())) number += 1;
+  while (taken.has(caseKey(`${wanted} ${number}`))) number += 1;
   return `${wanted} ${number}`;
 }
 

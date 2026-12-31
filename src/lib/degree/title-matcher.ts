@@ -7,6 +7,8 @@
  * Web port of Core/Models/CourseTitleMatcher.swift.
  */
 
+import { caseKey, foldSearch, graphemes } from "../unicode";
+
 /** Least Jaccard similarity that counts as alike. */
 export const minimumTitleSimilarity = 0.6;
 
@@ -40,23 +42,26 @@ export interface ParsedTitle {
   isDistinctive: boolean;
 }
 
-function fold(text: string): string {
-  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export function courseCountsSeparately(
+  title: string,
+  credits: number,
+  otherTitle: string,
+  otherCredits: number,
+): boolean {
+  if (credits <= 0 || otherCredits <= 0) return false;
+  const first = normalizedRepeatTitle(title);
+  const second = normalizedRepeatTitle(otherTitle);
+  if (first && second && first !== second) return true;
+  return first.includes("topic") || second.includes("topic");
+}
+
+function normalizedRepeatTitle(title: string): string {
+  return caseKey(title).replace(/&/g, " and ").replace(/[^\p{L}\p{N}\p{M}\p{Join_Control}]/gu, "");
 }
 
 function tokensOf(text: string): string[] {
-  const folded = fold(text.replace(/&/g, " and ").replace(/['’]/g, ""));
-  const tokens: string[] = [];
-  let current = "";
-  for (const character of folded) {
-    if (/[0-9a-z]/i.test(character)) current += character;
-    else if (current) {
-      tokens.push(current);
-      current = "";
-    }
-  }
-  if (current) tokens.push(current);
-  return tokens;
+  const folded = foldSearch(text.replace(/&/g, " and ").replace(/['’]/g, ""));
+  return folded.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}\p{Join_Control}]*/gu) ?? [];
 }
 
 function partOf(token: string): string | null {
@@ -67,7 +72,7 @@ function partOf(token: string): string | null {
 }
 
 function singular(word: string): string {
-  if (word.length <= 3) return word;
+  if (!/^[a-z]+$/.test(word) || word.length <= 3) return word;
   if (word.endsWith("ies") && word.length > 4) return `${word.slice(0, -3)}y`;
   if (word.endsWith("sses")) return word.slice(0, -2);
   if (word.endsWith("s") && !word.endsWith("ss") && !word.endsWith("us") && !word.endsWith("is")) {
@@ -104,7 +109,7 @@ export function parseTitle(text: string): ParsedTitle {
   const qualifiers = new Set<string>();
   for (const word of words) if (QUALIFIERS.has(word)) qualifiers.add(word);
   const trimmed = text.trim();
-  const cutOffWord = trimmed.length >= 29 && last != null && last.length >= 3 ? last : null;
+  const cutOffWord = graphemes(trimmed).length >= 29 && last != null && graphemes(last).length >= 3 ? last : null;
   return {
     words,
     parts,

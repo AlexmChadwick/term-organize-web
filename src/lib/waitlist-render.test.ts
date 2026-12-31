@@ -75,10 +75,10 @@ describe("rendered seat status", () => {
     expect(html(sectionOf({ seatsAvailable: 2 }))).not.toContain("Waitlist");
   });
 
-  it("SeatText takes the waitlisted flag", () => {
-    const text = (waitlisted: boolean) => renderToStaticMarkup(createElement(SeatText, { remaining: 2, capacity: 15, waitlisted }));
-    expect(text(true)).toContain("seat-waitlist");
-    expect(text(false)).toContain("seat-low");
+  it("SeatText distinguishes a queued section from an open section with the same raw count", () => {
+    const text = (section: CourseSection) => renderToStaticMarkup(createElement(SeatText, { section }));
+    expect(text(queued)).toContain('class="seat-waitlist">0 of 15 open');
+    expect(text(open)).toContain('class="seat-low">2 of 15 open');
   });
 });
 
@@ -122,6 +122,9 @@ describe("generator and preferences", () => {
     expect(preferenceRejectionBits(open, prefs)).toBe(0);
     expect(sectionIsFull(queued)).toBe(true);
     expect(sectionIsFull(open)).toBe(false);
+    const unknownCapacity = sectionOf({ maximumEnrollment: null, seatsAvailable: 2, waitCount: 1 });
+    expect(sectionIsFull(unknownCapacity)).toBe(true);
+    expect(preferenceRejectionBits(unknownCapacity, prefs)).not.toBe(0);
   });
 });
 

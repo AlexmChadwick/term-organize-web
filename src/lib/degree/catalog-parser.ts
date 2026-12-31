@@ -8,6 +8,7 @@
  * suggestions from ProgramCatalogStore.
  */
 
+import { compareLabels } from "@/lib/unicode";
 import { decodeEntities, plainText } from "@/lib/html";
 import type { CourseKey } from "@/lib/models";
 import type {
@@ -89,7 +90,7 @@ export function programsFromIndex(html: string): CatalogProgram[] {
     if (!degreeCodeOk(programParts(title).degree) || byPath.has(path)) continue;
     byPath.set(path, program);
   }
-  return [...byPath.values()].sort((a, b) => a.title.localeCompare(b.title, "en", { sensitivity: "base", numeric: true }));
+  return [...byPath.values()].sort((a, b) => compareLabels(a.title, b.title));
 }
 
 /** Programs matching a degree-audit code such as `CS-B-CSCI-BSCS`, Boston and campus-less first. */
@@ -107,7 +108,7 @@ export function suggestedPrograms(code: string | null | undefined, programs: rea
     .sort((a, b) => {
       const delta = rank(a) - rank(b);
       if (delta !== 0) return delta;
-      return a.title < b.title ? -1 : a.title > b.title ? 1 : 0;
+      return compareLabels(a.title, b.title);
     });
 }
 

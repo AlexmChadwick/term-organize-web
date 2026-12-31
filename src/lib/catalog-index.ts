@@ -7,6 +7,7 @@
  * Web port of Services/CatalogIndex.swift.
  */
 
+import { compareLabels, graphemes } from "./unicode";
 import { subjectLookup } from "./banner";
 import type { Course, CourseKey, CourseSection, DaySet, Subject, TermCatalog } from "./models";
 import {
@@ -71,7 +72,7 @@ export function makeStats(list: CourseSection[]): CourseStats {
   const st = emptyStats();
   const campuses = new Set<string>();
   const types = new Set<string>();
-  const names: string[] = [];
+  const names = new Map<string, string>();
   for (const s of list) {
     st.sectionCount++;
     if (sectionIsOpen(s)) st.openSectionCount++;
@@ -87,12 +88,12 @@ export function makeStats(list: CourseSection[]): CourseStats {
     const instructors = [...(s.instructors ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary));
     for (const i of instructors) {
       const name = instructorDisplayName(i.name);
-      if (!names.includes(name)) names.push(name);
+      if (!names.has(name.normalize())) names.set(name.normalize(), name);
     }
   }
   st.campuses = [...campuses];
   st.classTypes = [...types];
-  st.instructorNames = names;
+  st.instructorNames = [...names.values()];
   return st;
 }
 
@@ -158,7 +159,7 @@ function makeDocument(course: Course, subjectName: string, stats: CourseStats | 
     subjectWords: searchWords(subjectName),
     instructorNames: names,
     instructorWords: names.flatMap(searchWords),
-    descriptionWords: new Set(searchWords(course.description).filter((w) => w.length >= 3)),
+    descriptionWords: new Set(searchWords(course.description).filter((w) => graphemes(w).length >= 3)),
     topicWords: titles.flatMap(searchWords),
     nupathShorts: new Set(nupathsFromAttributes(course.attributes).map((p) => p.short.toLowerCase())),
     level: course.number[0] && course.number[0] >= "0" && course.number[0] <= "9" ? Number(course.number[0]) : null,
@@ -173,8 +174,7 @@ export function sortedSections(list: CourseSection[]): CourseSection[] {
     const ao = TYPE_ORDER[a.classType] ?? 9;
     const bo = TYPE_ORDER[b.classType] ?? 9;
     if (ao !== bo) return ao - bo;
-    if (a.classType !== b.classType) return a.classType < b.classType ? -1 : 1;
-    return a.sectionNumber.localeCompare(b.sectionNumber, undefined, { numeric: true, sensitivity: "base" });
+    return compareLabels(a.classType, b.classType) || compareLabels(a.sectionNumber, b.sectionNumber);
   });
 }
 
@@ -321,7 +321,7 @@ export class CatalogIndex {
       index.statsByKey.set(id, makeStats(sorted));
     }
     for (const c of catalog.courses) index.courseCountBySubject.set(c.subject, (index.courseCountBySubject.get(c.subject) ?? 0) + 1);
-    const active = [...index.courseCountBySubject.keys()].sort().map((code) => index.subjectsByCode.get(code) ?? { code, name: code });
+    const active = [...index.courseCountBySubject.keys()].sort(compareLabels).map((code) => index.subjectsByCode.get(code) ?? { code, name: code });
     const instructors = makeInstructors(catalog.sections);
     const byBuilding = new Map<string, RoomSchedule[]>();
     for (const room of rooms.values()) {
@@ -334,17 +334,17 @@ export class CatalogIndex {
         code,
         name: buildingNames.get(code)?.name ?? code,
         campusCode: buildingNames.get(code)?.campus,
-        rooms: list.sort((a, b) => a.room.localeCompare(b.room, undefined, { numeric: true })),
+        rooms: list.sort((a, b) => compareLabels(a.room, b.room)),
       }))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+      .sort((a, b) => compareLabels(a.name, b.name));
     const documents = catalog.courses.map((course) =>
       makeDocument(course, index.subjectsByCode.get(course.subject)?.name ?? "", index.stats(courseKeyOf(course)), index.sectionsOf(courseKeyOf(course))),
     );
     const campusNames = [...campusCounts.entries()]
-      .sort((a, b) => b[1] - a[1])
+      .sort((a, b) => b[1] - a[1] || compareLabels(a[0], b[0]))
       .map(([name]) => name)
       .filter((name) => !name.toLowerCase().includes("no campus"));
-    const classTypes = [...typeCounts.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+    const classTypes = [...typeCounts.entries()].sort((a, b) => b[1] - a[1] || compareLabels(a[0], b[0])).map(([name]) => name);
     return Object.assign(index, { campusNames, classTypes, activeSubjects: active, instructors, buildings, documents });
   }
 
@@ -368,27 +368,28 @@ function makeInstructors(sections: CourseSection[]): InstructorSummary[] {
   const entries = new Map<string, InstructorSummary>();
   for (const s of sections) {
     for (const i of s.instructors ?? []) {
-      const existing = entries.get(i.name) ?? {
+      const key = i.name.normalize();
+      const existing = entries.get(key) ?? {
         name: i.name,
         displayName: instructorDisplayName(i.name),
         email: i.email,
         crns: [],
         courseKeys: [],
       };
-      existing.crns.push(s.crn);
+      if (existing.crns.at(-1) !== s.crn) existing.crns.push(s.crn);
       if (!existing.courseKeys.some((k) => sameKey(k, sectionKey(s)))) existing.courseKeys.push(sectionKey(s));
       if (!existing.email && i.email) existing.email = i.email;
-      entries.set(i.name, existing);
+      entries.set(key, existing);
     }
   }
   return [...entries.values()]
     .map((e) => ({ ...e, courseKeys: [...e.courseKeys].sort(compareCourseKeys) }))
-    .sort((a, b) => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" }));
+    .sort((a, b) => compareLabels(a.displayName, b.displayName));
 }
 
 export function popularSubjects(index: CatalogIndex, limit = 8): Subject[] {
   return [...index.courseCountBySubject.entries()]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .sort((a, b) => b[1] - a[1] || compareLabels(a[0], b[0]))
     .slice(0, limit)
     .map(([code]) => index.subjectsByCode.get(code) ?? { code, name: code });
 }

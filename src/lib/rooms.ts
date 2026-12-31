@@ -10,6 +10,7 @@
 import type { BuildingSummary, RoomBooking, RoomSchedule } from "./catalog-index";
 import { DAY_FULL, dayHas, timeLabel } from "./models";
 import { keyId } from "./models";
+import { foldSearch, graphemes } from "./unicode";
 
 export const FIRST_CLASS_MINUTE = 7 * 60;
 export const LAST_CLASS_MINUTE = 22 * 60;
@@ -110,22 +111,18 @@ export function availabilityOf(building: BuildingSummary, moment: RoomMoment): B
 }
 
 export function filterBuildings(items: BuildingAvailability[], query: string): BuildingAvailability[] {
-  const tokens = query
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .split(/\s+/)
-    .filter(Boolean);
+  const tokens = foldSearch(query).split(/\s+/).filter(Boolean)
+    .map((token) => ({ token, length: graphemes(token).length }));
   if (!tokens.length) return items;
   return items.flatMap((item) => {
-    const name = item.building.name.toLowerCase();
-    const code = item.building.code.toLowerCase();
-    const nameWords = name.split(/[^a-z0-9]+/).filter(Boolean);
-    const buildingHits = tokens.map((token) => code.startsWith(token) || nameWords.some((w) => w.startsWith(token)) || (token.length >= 3 && name.includes(token)));
+    const name = foldSearch(item.building.name);
+    const code = foldSearch(item.building.code);
+    const nameWords = name.split(/[^\p{L}\p{M}\p{N}\p{Join_Control}]+/u).filter(Boolean);
+    const buildingHits = tokens.map(({ token, length }) => code.startsWith(token) || nameWords.some((w) => w.startsWith(token)) || (length >= 3 && name.includes(token)));
     if (buildingHits.every(Boolean)) return [item];
     const matches = (entry: RoomEntry) => {
-      const number = entry.room.room.toLowerCase();
-      return tokens.every((token, i) => buildingHits[i] || number.startsWith(token) || (token.length >= 2 && number.includes(token)));
+      const number = foldSearch(entry.room.room);
+      return tokens.every(({ token, length }, i) => buildingHits[i] || number.startsWith(token) || (length >= 2 && number.includes(token)));
     };
     const free = item.free.filter(matches);
     const busy = item.busy.filter(matches);

@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { graphemes } from "./unicode";
 import type { CourseKey, CourseSection, Meeting } from "./models";
 import {
   dayIndices,
@@ -33,22 +34,25 @@ function foldLine(line: string): string {
   if (encoder.encode(line).length <= 75) return line;
 
   let result = "";
-  let current = "";
   let bytes = 0;
-  let limit = 75;
-
-  for (const ch of line) {
-    const chBytes = encoder.encode(ch).length;
-    if (bytes + chBytes > limit) {
-      result += current + "\r\n ";
-      current = "";
-      bytes = 1;
-      limit = 75;
+  function append(text: string, size: number) {
+    if (bytes + size > 75) {
+      result += "\r\n ";
+      bytes = 1; // The continuation space counts toward the 75 octets.
     }
-    current += ch;
-    bytes += chBytes;
+    result += text;
+    bytes += size;
   }
-  return result + current;
+
+  for (const cluster of graphemes(line)) {
+    const size = encoder.encode(cluster).length;
+    if (size <= 74) append(cluster, size);
+    else {
+      // A cluster can have arbitrarily many marks. Only then fold by code point.
+      for (const point of cluster) append(point, encoder.encode(point).length);
+    }
+  }
+  return result;
 }
 
 function parseIso(iso: string): Date {

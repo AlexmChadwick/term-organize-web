@@ -1,14 +1,17 @@
 "use client";
 
+import { professorSections } from "@/lib/catalog-support";
 import { WeekCalendar, blocksFromSections, courseHref, sectionHref } from "@/components/bits";
 import { useApp } from "@/lib/app-state";
-import { courseColorAt, distinctCourseColorIndexes, instructorDisplayName, keyId, scheduleSummary } from "@/lib/models";
+import { courseColorAt, distinctCourseColorIndexes, keyId, scheduleSummary } from "@/lib/models";
 import Link from "next/link";
 
 export function ProfessorView({ name }: { name: string }) {
   const { index, termCode, user } = useApp();
   if (!index) return <p className="state text-muted">Loading this professor’s sections…</p>;
-  const person = index.instructors.find((item) => item.name === name || instructorDisplayName(item.name) === name);
+  const key = name.normalize();
+  const person = index.instructors.find((item) => item.name.normalize() === key)
+    ?? index.instructors.find((item) => item.displayName.normalize() === key);
   if (!person) {
     return (
       <div className="card p-5">
@@ -20,10 +23,7 @@ export function ProfessorView({ name }: { name: string }) {
       </div>
     );
   }
-  const sections = person.crns.flatMap((crn) => {
-    const section = index.sectionByCRN(crn);
-    return section ? [section] : [];
-  });
+  const sections = professorSections(person, index);
   const colors = distinctCourseColorIndexes(person.courseKeys);
   function colorFor(section: { subject: string; number: string }) {
     return colors.get(keyId({ subject: section.subject, number: section.number })) ?? 0;

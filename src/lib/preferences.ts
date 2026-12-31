@@ -7,6 +7,7 @@
  * Web port of Logic/Schedule/SchedulePreferences.swift.
  */
 
+import { caseKey, compareLabels } from "./unicode";
 import type { CourseSection, DaySet } from "./models";
 import { instructorDisplayName, sectionIsOnline } from "./models";
 
@@ -257,7 +258,7 @@ export function normalizePreferences(input: SchedulePreferences): SchedulePrefer
     for (const raw of names) {
       const name = raw.trim();
       if (!name) continue;
-      const k = name.toLowerCase();
+      const k = caseKey(name);
       if (seenNames.has(k)) continue;
       seenNames.add(k);
       out.push(name);
@@ -266,8 +267,8 @@ export function normalizePreferences(input: SchedulePreferences): SchedulePrefer
     return out;
   };
   p.preferredInstructors = clean(p.preferredInstructors);
-  const preferred = new Set(p.preferredInstructors.map((n) => n.toLowerCase()));
-  p.avoidedInstructors = clean(p.avoidedInstructors).filter((n) => !preferred.has(n.toLowerCase()));
+  const preferred = new Set(p.preferredInstructors.map(caseKey));
+  p.avoidedInstructors = clean(p.avoidedInstructors).filter((n) => !preferred.has(caseKey(n)));
   if (p.creditTarget) {
     const lower = clamp(p.creditTarget.lower, 1, 30);
     const upper = clamp(Math.max(p.creditTarget.upper, lower), lower, 30);
@@ -562,7 +563,8 @@ export function schedulePreferencesContext(
     for (const section of index.sectionsOf(planCourse.key)) {
       if (excluded.has(section.crn)) continue;
       for (const instructor of section.instructors ?? []) {
-        const option = byName.get(instructor.name) ?? {
+        const key = instructor.name.normalize();
+        const option = byName.get(key) ?? {
           name: instructor.name,
           displayName: instructorDisplayName(instructor.name),
           courses: [],
@@ -570,11 +572,11 @@ export function schedulePreferencesContext(
         if (!option.courses.some((key) => key.subject === planCourse.key.subject && key.number === planCourse.key.number)) {
           option.courses.push(planCourse.key);
         }
-        byName.set(instructor.name, option);
+        byName.set(key, option);
       }
     }
   }
-  const instructors = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const instructors = [...byName.values()].sort((a, b) => compareLabels(a.name, b.name));
   return { campusNames, instructors, optionalCourseCount, requiredCredits, totalCredits };
 }
 

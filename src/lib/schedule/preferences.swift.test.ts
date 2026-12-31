@@ -920,6 +920,16 @@ describe("SchedulePreferencesRankingTests", () => {
 });
 
 describe("ScheduleReasonTests", () => {
+  it("names one preferred instructor across equivalent spellings in different sections", () => {
+    const sections = [
+      section("A", "A", "1", [1], 9, 10, { instructors: ["Test, Éva"] }),
+      section("B", "B", "1", [2], 9, 10, { instructors: ["Test, E\u0301va"] }),
+    ];
+    const p = emptyPreferences();
+    p.preferredInstructors = ["Test, Éva"];
+    expect(scheduleReasons(sections, p).map((reason) => reason.text)).toEqual(["With Éva Test"]);
+  });
+
   it("reasonsAreEmptyWithoutPreferences", () => {
     expect(scheduleReasons([section("A", "A", "1", [1], 9, 10)], emptyPreferences())).toEqual([]);
   });

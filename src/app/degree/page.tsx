@@ -1,5 +1,6 @@
 "use client";
 
+import { foldSearch } from "@/lib/unicode";
 import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
@@ -19,7 +20,7 @@ import { declareEquivalence, planCourseKeys, uniquePlanKeys, unorderedPairId, ty
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
-import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
+import { downloadBytes, renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
@@ -227,7 +228,8 @@ export default function DegreePage() {
     setNotice(change.message);
   }
 
-  const visiblePrograms = programs.filter((program) => program.title.toLowerCase().includes(programQuery.toLowerCase()));
+  const programFilter = foldSearch(programQuery.trim());
+  const visiblePrograms = programs.filter((program) => foldSearch(program.title).includes(programFilter));
 
   return (
     <div className="grid gap-5">
@@ -319,8 +321,8 @@ export default function DegreePage() {
               const bytes = await renderDegreePlanPDF(plan, new Date(), includeStudent);
               downloadBytes(`${plan.name || "degree-plan"}.pdf`, bytes, "application/pdf");
               setNotice("PDF export started.");
-            } catch (error) {
-              const message = error instanceof UnsupportedPDFCharacter ? error.message : "Could not export the PDF. Try Export text instead.";
+            } catch {
+              const message = "Could not export the PDF. Try Export text instead.";
               setNotice(message + (includeStudent ? " To include student details, check the box again." : ""));
             }
           }}

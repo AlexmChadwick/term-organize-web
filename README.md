@@ -37,7 +37,9 @@ npm start
 
 `npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
 
-`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
+`npm run e2e` drives the flows in Chromium at desktop and phone sizes. Locally it starts `npm run dev` when nothing is listening on port 43123. On pull requests, CI repeats the unit tests under the Swedish locale and runs Playwright against the production build with `npm start`.
+
+To run the browser tests locally, install Chromium once and then run the suite.
 
 ```bash
 npx playwright install chromium
@@ -70,13 +72,13 @@ A variable-credit course, where Banner’s low and high differ, gets a whole-num
 
 ### Degree plan
 
-Student name and ID are skipped by default. You can save them for one import and separately include them in one PDF or text export. If the importer cannot separate the student headers, import text with each header on its own line. Check the plan name and course titles before sharing. The plan name also appears in the filename and PDF title. If the PDF font cannot display a character, use Export text. Select student details again if you want them included.
+Student name and ID are skipped by default. You can save them for one import and separately include them in one PDF or text export. If the importer cannot separate the student headers, import text with each header on its own line. Check the plan name and course titles before sharing. The plan name also appears in the filename and PDF title. If a character appears as a box in the PDF, use Export text. Select student details again if you want them included.
 
 View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
 
 A course-wide substitution can use the first available copy. Once the course is in the plan, you can bind the substitution to a specific row. Review any substitutions marked "row missing" after changing or removing repeated courses or importing shortened titles.
 
-Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export the same A4 Helvetica layout as a PDF or as text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
+Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export an A4 PDF or a text file. The PDF uses Helvetica at up to 12 pt and shrinks long lines to fit. For other scripts and emoji the browser renders an image with local fonts and adds selectable Unicode text for search and re-import. Appearance depends on the fonts installed on the exporting device. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
 
@@ -96,7 +98,7 @@ See [PARITY.md](PARITY.md) for how this site lines up with the Swift app.
 
 ## Instructor emails
 
-An instructor email is kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The domain must be ASCII and match one of those names after case folding, so a subdomain (`husky.neu.edu`, `coe.northeastern.edu`), a trailing dot, a non-ASCII lookalike, and any other address are dropped. Several addresses in one Banner field are split, and only the allowed ones are kept. An obfuscated address, written with words or brackets instead of `@` and `.`, is not an exact address, so it is dropped. An omitted email stays omitted.
+An instructor email is kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The domain must be ASCII and match one of those names after case folding, so a subdomain (`husky.neu.edu`, `coe.northeastern.edu`), a trailing dot, a non-ASCII lookalike, and any other address are dropped. Fields with leading or trailing whitespace are dropped. Several addresses in one Banner field are split, and only the allowed ones are kept. An obfuscated address, written with words or brackets instead of `@` and `.`, is not an exact address, so it is dropped. An omitted email stays omitted.
 
 Live Banner responses go through that filter. Bundled snapshots and catalogs cached on disk are normalized with the same filter when they are loaded or saved.
 

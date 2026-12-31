@@ -13,6 +13,8 @@
  * and maps — object identity is not value identity.
  */
 
+import { compareLabels } from "./unicode";
+
 export interface CourseKey {
   subject: string;
   number: string;
@@ -53,11 +55,9 @@ export function numericValue(key: CourseKey): number {
 }
 
 export function compareCourseKeys(a: CourseKey, b: CourseKey): number {
-  if (a.subject !== b.subject) return a.subject < b.subject ? -1 : 1;
-  const an = numericValue(a);
-  const bn = numericValue(b);
-  if (an !== bn) return an - bn;
-  return a.number < b.number ? -1 : a.number > b.number ? 1 : 0;
+  if (a.subject !== b.subject) return compareLabels(a.subject, b.subject) || (a.subject < b.subject ? -1 : 1);
+  // Keep different identifiers distinct even when the collator ties (e.g. 01 and 1).
+  return compareLabels(a.number, b.number) || (a.number < b.number ? -1 : a.number > b.number ? 1 : 0);
 }
 
 export function keyLess(a: CourseKey, b: CourseKey): boolean {
@@ -515,9 +515,9 @@ export interface Instructor {
 }
 
 export function instructorDisplayName(raw: string): string {
-  const parts = raw.split(",", 2).map((p) => p.trim());
-  if (parts.length !== 2 || !parts[1]) return raw.trim();
-  return `${parts[1]} ${parts[0]}`;
+  const [family, given, ...suffix] = raw.split(/[,，]/).map((part) => part.trim());
+  if (!family || !given) return raw.trim();
+  return [given + " " + family, ...suffix.filter(Boolean)].join(", ");
 }
 
 export interface CourseSection {
@@ -562,14 +562,14 @@ export function sectionKey(s: Pick<CourseSection, "subject" | "number">): Course
  * with a waitlist has none. Every openness check reads seats through this.
  */
 export function openSeats(s: Pick<CourseSection, "seatsRemaining" | "waitlistCount">): number {
-  return (s.waitlistCount ?? 0) > 0 ? 0 : s.seatsRemaining;
+  return sectionHasWaitlist(s) ? 0 : s.seatsRemaining;
 }
 
 export function sectionIsOpen(s: CourseSection): boolean {
   return openSeats(s) > 0;
 }
 
-export function sectionHasWaitlist(s: CourseSection): boolean {
+export function sectionHasWaitlist(s: Pick<CourseSection, "waitlistCount">): boolean {
   return (s.waitlistCount ?? 0) > 0;
 }
 

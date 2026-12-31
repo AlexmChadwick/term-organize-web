@@ -1,5 +1,6 @@
 "use client";
 
+import { caseKey, isSearchPrefix } from "@/lib/unicode";
 import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type CalendarBlock } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
@@ -53,7 +54,7 @@ export default function SchedulePage() {
   }, [index, user.degreePlans, user.plans, active]);
 
   const hits = useMemo(() => {
-    if (!index || query.trim().length < 2) return [];
+    if (!index || !isSearchPrefix(query.trim())) return [];
     return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
   }, [index, query]);
 
@@ -884,10 +885,10 @@ function InstructorNames({
         placeholder={placeholder}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key !== "Enter") return;
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
           event.preventDefault();
           const name = draft.trim();
-          if (!name || names.some((item) => item.toLowerCase() === name.toLowerCase())) return;
+          if (!name || names.some((item) => caseKey(item) === caseKey(name))) return;
           onChange([...names, name]);
           setDraft("");
         }}

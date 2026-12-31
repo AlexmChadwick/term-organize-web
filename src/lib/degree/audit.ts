@@ -247,22 +247,7 @@ export function isCoopCourse(use: Pick<CourseUse, "key" | "title">): boolean {
 
 export { isCoopNote };
 
-export function courseCountsSeparately(
-  title: string,
-  credits: number,
-  otherTitle: string,
-  otherCredits: number,
-): boolean {
-  if (credits <= 0 || otherCredits <= 0) return false;
-  const first = normalizedRepeatTitle(title);
-  const second = normalizedRepeatTitle(otherTitle);
-  if (first && second && first !== second) return true;
-  return first.includes("topic") || second.includes("topic");
-}
-
-function normalizedRepeatTitle(title: string): string {
-  return title.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]/g, "");
-}
+export { courseCountsSeparately } from "./title-matcher";
 
 export function describedRangeLabel(range: CourseRange): string {
   let text: string;

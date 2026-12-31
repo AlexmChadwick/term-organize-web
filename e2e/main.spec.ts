@@ -89,7 +89,8 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
-  await page.getByLabel("Plan name").fill("Audit plan");
+  const planName = "Audit plan 計画 👩🏽‍🔬 Intro(العربية)";
+  await page.getByLabel("Plan name").fill(planName);
   await page.getByPlaceholder("CS 2500").fill("CS 3000");
   await page.getByRole("button", { name: "Add completed" }).click();
   await expect(page.getByRole("link", { name: "CS 3000" })).toBeVisible();
@@ -103,8 +104,8 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
 
   await page.locator('input[type="file"]').setInputFiles(pdfPath!);
   await page.getByRole("button", { name: "Import as new plan" }).click();
-  await expect(page.getByRole("status")).toHaveText("Imported Audit plan 2.");
-  await expect(page.getByLabel("Plan name")).toHaveValue("Audit plan 2");
+  await expect(page.getByRole("status")).toHaveText(`Imported ${planName} 2.`);
+  await expect(page.getByLabel("Plan name")).toHaveValue(`${planName} 2`);
   await expect(page.getByRole("link", { name: "CS 3000" }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Load programs" }).click();
@@ -343,7 +344,7 @@ test("student details need separate consent for each import and export", async (
   await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
 });
 
-test("an unsupported student glyph explains the text option and consumes export consent", async ({ page }) => {
+test("a failed Unicode PDF export offers text and consumes consent without exposing student details", async ({ page }) => {
   const downloads: string[] = [];
   page.on("download", (download) => downloads.push(download.suggestedFilename()));
   await page.goto("/degree");
@@ -353,10 +354,13 @@ test("an unsupported student glyph explains the text option and consumes export 
     buffer: Buffer.from("Plan Name: Glyph\nStudent: TEST ONLY \u738b\nStudentID: ID-FIXTURE"),
   });
   const include = page.getByLabel("Include student name and ID");
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.toDataURL = () => { throw new Error("TEST ONLY"); };
+  });
   await include.check();
   await page.getByRole("button", { name: "Export PDF" }).click();
   const status = page.getByRole("status");
-  await expect(status).toHaveText(/PDF font.*Export text.*check the box again/);
+  await expect(status).toHaveText(/Could not export the PDF.*Export text.*check the box again/);
   await expect(status).not.toContainText(/TEST ONLY|ID-FIXTURE|\u738b/);
   await expect(include).not.toBeChecked();
   expect(downloads).toEqual([]);

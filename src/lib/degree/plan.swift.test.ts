@@ -18,6 +18,7 @@ import {
   statusOf,
   unmetSummary,
 } from "@/lib/degree-logic";
+import { courseCountsSeparately, titleSimilarity } from "./title-matcher";
 import { renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { textFromPDF } from "@/lib/pdf-text";
 import {
@@ -185,6 +186,19 @@ describe("DegreePlanTests", () => {
     expect(text).toContain("Program:\t\tCS-B-CSCI-BSCS");
   });
 
+  it("preserves entire title clusters and joining controls through text export and import", () => {
+    for (const cluster of ["👩🏽‍🔬", "🇯🇵", "e\u0301", "क्ष"]) {
+      const expected = "A".repeat(29) + cluster;
+      const plan = parseDegreePlanText("Plan Name: می\u200cروم 👩🏽‍🔬\nCompleted Courses:\nCS 1000 (4 Hours) " + expected + "Z").plan;
+      const result = parseDegreePlanText(degreePlanText(plan)).plan;
+      expect(result.name).toBe("می\u200cروم 👩🏽‍🔬");
+      expect(result.completed[0]?.title).toBe(expected);
+    }
+    expect(courseCountsSeparately("日本語", 4, "中国語", 4)).toBe(true);
+    expect(courseCountsSeparately("École", 4, "E\u0301cole", 4)).toBe(false);
+    expect(titleSimilarity("日本語 文学", "日本語 文学")).toBe(1);
+  });
+
   it("pdfRoundTrip", async () => {
     const original = parseDegreePlanText(sampleExport, undefined, true).plan;
     const pdf = await renderDegreePlanPDF(original, new Date(), true);
@@ -320,11 +334,13 @@ describe("DegreePlanTests", () => {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
-    const draft = newDegreePlanDraft("Draft", source, [schedule], () => null);
+    const title = "A".repeat(29) + "👩🏽‍🔬";
+    const draft = newDegreePlanDraft("Draft", source, [schedule], () => ({ title: title + "Z", credits: 4 }));
     expect(draft.completed).toHaveLength(source.completed.length);
     expect(draft.completed[0]?.id).not.toBe(source.completed[0]?.id);
     const spring = draft.terms.find((term) => term.season === "spring" && term.year === 2027);
     expect(spring).toBeTruthy();
+    expect(spring!.courses.at(-1)?.title).toBe(title);
     expect(spring!.courses.map((course) => course.label)).toEqual(["CS 3650", "CS 4530", "CS 2963", "MATH 2331"]);
   });
 

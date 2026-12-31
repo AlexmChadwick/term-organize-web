@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { caseKey } from "@/lib/unicode";
 import type { CourseSection, DaySet, Meeting } from "@/lib/models";
 import {
   DAY_FULL,
@@ -15,6 +16,7 @@ import {
   instructorDisplayName,
   meetingIsOnline,
   openSeats,
+  sectionHasWaitlist,
   sectionIsOnline,
   timeLabel,
   weeklyMeetings,
@@ -106,11 +108,11 @@ export function sectionHasNoCampus(section: CourseSection): boolean {
 }
 
 /**
- * A section with a seat limit and no seats left. Sections listed without any limit
- * (independent study) are never full.
+ * A section without a seat limit (such as independent study) is treated as
+ * available unless Banner reports a queue.
  */
 export function sectionIsFull(section: CourseSection): boolean {
-  return section.seatCapacity > 0 && openSeats(section) <= 0;
+  return (section.seatCapacity > 0 || sectionHasWaitlist(section)) && openSeats(section) <= 0;
 }
 
 /**
@@ -301,12 +303,12 @@ export function sectionScore(
   }
 
   if (p.preferredInstructors.length > 0 || p.avoidedInstructors.length > 0) {
-    const names = new Set((section.instructors ?? []).map((instructor) => instructor.name.toLowerCase()));
+    const names = new Set((section.instructors ?? []).map((instructor) => caseKey(instructor.name)));
     if (names.size > 0) {
-      if (p.preferredInstructors.some((name) => names.has(name.toLowerCase()))) {
+      if (p.preferredInstructors.some((name) => names.has(caseKey(name)))) {
         score += PREFERRED_INSTRUCTOR_PER_SECTION;
       }
-      if (p.avoidedInstructors.some((name) => names.has(name.toLowerCase()))) {
+      if (p.avoidedInstructors.some((name) => names.has(caseKey(name)))) {
         score += AVOIDED_INSTRUCTOR_PER_SECTION;
       }
     }
@@ -379,16 +381,17 @@ function minutesIn(intervals: readonly ScheduleInterval[], bands: readonly TimeB
 }
 
 function namesMatching(sections: readonly CourseSection[], wanted: readonly string[]): string[] {
-  const set = new Set(wanted.map((name) => name.toLowerCase()));
-  const result: string[] = [];
+  const set = new Set(wanted.map(caseKey));
+  const names = new Map<string, string>();
   for (const section of sections) {
     for (const instructor of section.instructors ?? []) {
-      if (!set.has(instructor.name.toLowerCase())) continue;
+      if (!set.has(caseKey(instructor.name))) continue;
       const display = instructorDisplayName(instructor.name);
-      if (!result.includes(display)) result.push(display);
+      const key = display.normalize();
+      if (!names.has(key)) names.set(key, display);
     }
   }
-  return result;
+  return [...names.values()];
 }
 
 function uniqueReasons(reasons: ScheduleReason[]): ScheduleReason[] {

@@ -2,10 +2,11 @@ import { exportCode, normalizePlanLine, TITLE_LENGTH } from "@/lib/degree-format
 import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey } from "@/lib/models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
+import { caseKey, graphemePrefix } from "@/lib/unicode";
 import { refreshRowCredits } from "@/lib/variable-credits";
 
 export function matchingPlan(plans: readonly DegreePlan[], incoming: DegreePlan): DegreePlan | undefined {
-  const normalized = (value?: string | null) => value?.trim().toLowerCase() ?? "";
+  const normalized = (value?: string | null) => caseKey(value?.trim() ?? "");
   return plans
     .filter((plan) => normalized(plan.name) === normalized(incoming.name) && normalized(plan.program) === normalized(incoming.program))
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
@@ -16,7 +17,7 @@ export function matchingPlan(plans: readonly DegreePlan[], incoming: DegreePlan)
 function restoreRows(incoming: DegreePlanCourse[], previous: DegreePlanCourse[]): DegreePlanCourse[] {
   const signature = (row: DegreePlanCourse, title: string) => normalizePlanLine(`${exportCode(row)} | ${title}`);
   const full = (row: DegreePlanCourse) => signature(row, row.title);
-  const printed = (row: DegreePlanCourse) => signature(row, row.title.slice(0, TITLE_LENGTH));
+  const printed = (row: DegreePlanCourse) => signature(row, graphemePrefix(row.title, TITLE_LENGTH));
   const oldRows = Map.groupBy(previous, full);
   const newRows = Map.groupBy(incoming, full);
   const oldPrinted = Map.groupBy(previous, printed);
@@ -54,7 +55,7 @@ function restoreRows(incoming: DegreePlanCourse[], previous: DegreePlanCourse[])
     if (!old) return row;
     // Keep the known topic so a later update cannot reuse this row for a
     // different course with the same printed prefix.
-    const title = old.title.length > TITLE_LENGTH && full(row) === printed(old) ? old.title : row.title;
+    const title = full(old) !== printed(old) && full(row) === printed(old) ? old.title : row.title;
     return { ...row, title, id: old.id, creditLow: old.creditLow, creditHigh: old.creditHigh, crn: old.crn };
   });
 }

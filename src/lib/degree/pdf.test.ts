@@ -90,11 +90,12 @@ describe("View Plan privacy", () => {
     }
   });
 
-  it("checks only selected PDF fields for unsupported characters and keeps the error private", async () => {
+  it("renders Unicode student details only with explicit export consent", async () => {
     const plan = { ...emptyPlan(), studentName: "TEST ONLY \u738b", studentID: "ID-FIXTURE" };
-    await expect(renderDegreePlanPDF(plan, new Date(), true)).rejects.toThrow(
-      /^The PDF font cannot display some characters\. Choose Export text to keep them\.$/,
-    );
+    const selected = await textFromPDF(await renderDegreePlanPDF(plan, new Date(), true));
+    expect(parseDegreePlanText(selected, undefined, true).plan).toMatchObject({
+      studentName: plan.studentName, studentID: plan.studentID,
+    });
     expect(await textFromPDF(await renderDegreePlanPDF(plan))).not.toMatch(/TEST ONLY|ID-FIXTURE|\u738b/);
     expect(degreePlanText(plan, new Date(), true)).toContain(plan.studentName);
   });
@@ -123,6 +124,8 @@ describe("View Plan re-import", () => {
     const other = { ...incoming, program: "EE", updatedAt: 3 };
     expect(matchingPlan([older, recent, other], incoming)).toBe(recent);
     expect(matchingPlan([other], incoming)).toBeUndefined();
+    const accented = { ...recent, name: "Études", program: "Café" };
+    expect(matchingPlan([accented], { ...incoming, name: "E\u0301tudes", program: "Cafe\u0301" })).toBe(accented);
   });
 
   it("preserves fractional credits and audit totals through both export formats", async () => {
@@ -233,6 +236,16 @@ describe("View Plan re-import", () => {
     const afterPDF = runDegreeAudit(lossy, req);
     expect(afterPDF.unmatchedSubstitutions).toEqual(plan.substitutions);
     expect(resultFor(afterPDF, rule.id)?.used).toEqual([]);
+  });
+
+  it("restores a row using the same grapheme limit as View Plan export", () => {
+    const original = emptyPlan();
+    const prefix = "A".repeat(28) + "👩🏽‍🔬B";
+    const saved = course("CS 4973", 4, prefix + " topic");
+    original.completed = [saved];
+    const incoming = parseDegreePlanText(degreePlanText(original)).plan;
+    expect(incoming.completed[0].title).toBe(prefix);
+    expect(preparePlanImport(incoming, original).completed[0]).toMatchObject(saved);
   });
 
   it("keeps the full topic through a shortened update so the next topic gets a fresh row", async () => {

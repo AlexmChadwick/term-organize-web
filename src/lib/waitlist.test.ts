@@ -59,6 +59,10 @@ describe("waitlist display and open state", () => {
     const behind = compareWatchlist([item], live(sectionOf({ seatsAvailable: 2, waitCapacity: 10, waitCount: 3 })));
     expect(behind.alerts).toHaveLength(0);
     expect(behind.items[0]!.lastSeatsRemaining).toBe(0);
+    const waiting = compareWatchlist([{ ...item, notifyOnWaitlist: true }], live(sectionOf({
+      seatsAvailable: 2, waitCapacity: 10, waitCount: 3, waitAvailable: 7,
+    })));
+    expect(waiting.alerts).toMatchObject([{ kind: "waitlist", seatsRemaining: 0 }]);
     const open = compareWatchlist([item], live(sectionOf({ seatsAvailable: 2, waitCapacity: 10, waitCount: 0 })));
     expect(open.alerts).toHaveLength(1);
   });

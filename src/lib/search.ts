@@ -9,6 +9,7 @@
  * must match.
  */
 
+import { compareLabels, foldSearch, graphemes, isSearchPrefix } from "./unicode";
 import type { CatalogIndex } from "./catalog-index";
 import type { Course, CourseKey, CourseSection, SearchFilters, SearchSort, Subject } from "./models";
 import {
@@ -85,11 +86,11 @@ const ALIASES: Record<string, string> = {
 };
 
 export function normalizeSearch(s: string): string {
-  const folded = s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const folded = foldSearch(s);
   let out = "";
   let lastWasSpace = true;
   for (const ch of folded) {
-    if (/[\p{L}\p{N}]/u.test(ch)) {
+    if (/[\p{L}\p{N}]/u.test(ch) || (!lastWasSpace && /[\p{M}\p{Join_Control}]/u.test(ch))) {
       out += ch;
       lastWasSpace = false;
     } else if (ch === "&") {
@@ -118,6 +119,12 @@ export function expandAliases(normalized: string, subjectCodes: Set<string>): st
 }
 
 export function editDistance(a: string, b: string, limit: number): number {
+  return distance(graphemes(a.normalize()), graphemes(b.normalize()), limit);
+}
+
+type Units = string | string[];
+
+function distance(a: Units, b: Units, limit: number): number {
   if (!a.length || !b.length) return Math.max(a.length, b.length);
   if (Math.abs(a.length - b.length) > limit) return limit + 1;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -149,17 +156,23 @@ function parseCourseCode(normalized: string, subjects: Map<string, Subject>): { 
   return { subject: letters, number: rest };
 }
 
+function searchToken(text: string) {
+  const units = graphemes(text);
+  return { text, units, canPrefix: isSearchPrefix(text, units.length) };
+}
+
 function scoreTokens(
-  tokens: string[],
+  tokens: ReturnType<typeof searchToken>[],
   phrase: string,
+  phraseLength: number,
   doc: CatalogIndex["documents"][number],
 ): { score: number; note?: string } | null {
   let total = 0;
   let titleHits = 0;
   let note: string | undefined;
-  const meaningful = tokens.filter((t) => !STOP.has(t));
-  const wantsIntro = tokens.some((t) => t === "intro" || t === "introduction" || t === "introductory");
-  for (const token of meaningful.length ? meaningful : tokens) {
+  const meaningful = tokens.filter(({ text }) => !STOP.has(text));
+  const wantsIntro = tokens.some(({ text: t }) => t === "intro" || t === "introduction" || t === "introductory");
+  for (const { text: token, units, canPrefix } of meaningful.length ? meaningful : tokens) {
     let best = 0;
     let bestNote: string | undefined;
     if (token === doc.subjectLower) best = Math.max(best, 50);
@@ -168,37 +181,37 @@ function scoreTokens(
     if (doc.titleWords.includes(token)) {
       best = Math.max(best, 40);
       titleHits++;
-    } else if (token.length >= 2 && doc.titleWords.some((w) => w.startsWith(token))) {
+    } else if (canPrefix && doc.titleWords.some((w) => w.startsWith(token))) {
       best = Math.max(best, 28);
       titleHits++;
     }
-    if (doc.subjectWords.some((w) => w.startsWith(token))) best = Math.max(best, token.length >= 3 ? 20 : 8);
+    if (doc.subjectWords.some((w) => w.startsWith(token))) best = Math.max(best, units.length >= 3 ? 20 : 8);
     if (doc.nupathShorts.has(token)) best = Math.max(best, 15);
-    if (best === 0 && token.length >= 2 && doc.topicWords.some((w) => w.startsWith(token))) {
+    if (best === 0 && canPrefix && doc.topicWords.some((w) => w.startsWith(token))) {
       best = 24;
       bestNote = "Topic match";
     }
-    if (best === 0 && token.length >= 2 && doc.instructorWords.some((w) => w.startsWith(token))) {
+    if (best === 0 && canPrefix && doc.instructorWords.some((w) => w.startsWith(token))) {
       best = 22;
       const name = doc.instructorNames.find((n) => searchWords(n).some((w) => w.startsWith(token)));
       if (name) bestNote = `Taught by ${name}`;
     }
     if (
       best === 0 &&
-      token.length >= 3 &&
-      (doc.descriptionWords.has(token) || (token.length >= 5 && [...doc.descriptionWords].some((w) => w.startsWith(token))))
+      units.length >= 3 &&
+      (doc.descriptionWords.has(token) || (units.length >= 5 && [...doc.descriptionWords].some((w) => w.startsWith(token))))
     ) {
       best = 6;
       bestNote = `Description mentions “${token}”`;
     }
-    if (best === 0 && token.length >= 4) {
-      const limit = token.length >= 7 ? 2 : 1;
+    if (best === 0 && units.length >= 4) {
+      const limit = units.length >= 7 ? 2 : 1;
       if (
-        doc.titleWords.some(
-          (w) =>
-            editDistance(w, token, limit) <= limit ||
-            (w.length > token.length && editDistance(w.slice(0, token.length), token, 1) <= 1),
-        )
+        doc.titleWords.some((word) => {
+          const candidate = graphemes(word);
+          return distance(candidate, units, limit) <= limit ||
+            (candidate.length > units.length && distance(candidate.slice(0, units.length), units, 1) <= 1);
+        })
       ) {
         best = 12;
         titleHits++;
@@ -210,7 +223,7 @@ function scoreTokens(
   }
   if (doc.titleNormalized === phrase) total += 150;
   else if (doc.titleNormalized.startsWith(phrase)) total += 80;
-  else if (phrase.length >= 4 && doc.titleNormalized.includes(phrase)) total += 50;
+  else if (phraseLength >= 4 && doc.titleNormalized.includes(phrase)) total += 50;
   if (titleHits >= Math.max(1, meaningful.length)) {
     total += 25;
     note = undefined;
@@ -227,7 +240,7 @@ function sortResults(results: SearchResult[], sort: SearchSort): SearchResult[] 
   } else if (sort === "courseNumber") {
     copy.sort((a, b) => compareCourseKeys(courseKey(a.course), courseKey(b.course)));
   } else if (sort === "title") {
-    copy.sort((a, b) => a.course.title.localeCompare(b.course.title, undefined, { sensitivity: "base", numeric: true }));
+    copy.sort((a, b) => compareLabels(a.course.title, b.course.title) || compareCourseKeys(a.course, b.course));
   } else {
     copy.sort((a, b) =>
       a.stats.seatsRemaining !== b.stats.seatsRemaining
@@ -249,7 +262,7 @@ export function searchCatalog(
   sort: SearchSort,
 ): SearchResponse {
   const response: SearchResponse = { results: [], instructors: [], subjects: [] };
-  const text = textRaw.trim();
+  const text = textRaw.trim().normalize("NFKC");
 
   const passes = (course: Course) => {
     if (!courseMatchesFilters(course, filters)) return false;
@@ -261,7 +274,7 @@ export function searchCatalog(
     return index.statsFrom(index.sectionsOf(courseKey(course)).filter((s) => sectionMatchesFilters(s, filters)));
   };
 
-  if (text.length === 5 && /^\d{5}$/.test(text)) {
+  if (/^\d{5}$/.test(text)) {
     const section = index.sectionByCRN(text);
     if (section) response.crnMatch = section;
   }
@@ -277,7 +290,9 @@ export function searchCatalog(
 
   const rawNormalized = normalizeSearch(text);
   const normalized = expandAliases(rawNormalized, index.subjectCodes);
-  const tokens = normalized.split(" ").filter(Boolean);
+  const tokens = normalized.split(" ").filter(Boolean).map(searchToken);
+  const phraseLength = graphemes(normalized).length;
+  const rawLength = graphemes(rawNormalized).length;
   if (!tokens.length) return response;
 
   response.subjects = index.activeSubjects.filter((subject) => {
@@ -286,12 +301,12 @@ export function searchCatalog(
       subject.code.toLowerCase() === rawNormalized ||
       name === rawNormalized ||
       name === normalized ||
-      (rawNormalized.length >= 4 && name.startsWith(rawNormalized))
+      (rawLength >= 4 && name.startsWith(rawNormalized))
     );
   });
 
   const rawTokens = rawNormalized.split(" ").filter(Boolean);
-  if (rawTokens.every((t) => t.length >= 2) && !rawTokens.every((t) => /^\d+$/.test(t))) {
+  if (rawTokens.some((t) => isSearchPrefix(t)) && !rawTokens.every((t) => /^\d+$/.test(t))) {
     response.instructors = index.instructors
       .filter((instructor) => {
         const words = searchWords(instructor.displayName);
@@ -315,7 +330,7 @@ export function searchCatalog(
       else if (doc.numberLower.startsWith(code.number)) score = 1200 - (doc.numberLower.length - code.number.length);
       else continue;
     } else {
-      const match = scoreTokens(tokens, normalized, doc);
+      const match = scoreTokens(tokens, normalized, phraseLength, doc);
       if (!match) continue;
       score = match.score;
       note = match.note;

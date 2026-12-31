@@ -6,7 +6,7 @@ import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { courseInfoCreditsLabel } from "@/lib/degree-logic";
 import type { Course, CourseKey, CourseSection } from "@/lib/models";
-import { courseKeyOf, creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
+import { courseKeyOf, creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, scheduleSummary, seatsLabel, waitlistLabel } from "@/lib/models";
 import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-course-info";
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
 import { sortedSections as sortSections, type CatalogIndex } from "@/lib/catalog-index";
@@ -276,7 +276,7 @@ export function SectionsGrid({
                     )}
                   </td>
                   <td role="gridcell">
-                    <SeatText remaining={section.seatsRemaining} capacity={section.seatCapacity} waitlisted={sectionHasWaitlist(section)} />
+                    <SeatText section={section} />
                     <div className="text-xs text-muted">{[seatsLabel(section), waitlistLabel(section)].filter(Boolean).join(" · ")}</div>
                   </td>
                   <td role="gridcell">
@@ -321,7 +321,7 @@ export function SectionDetails({ term, section }: { term: string; section: Cours
       <p className="text-sm">{scheduleSummary(section)}</p>
       <p className="text-sm text-muted">{instructorLabel(section)}</p>
       <p className="text-sm">
-        <SeatText remaining={section.seatsRemaining} capacity={section.seatCapacity} waitlisted={sectionHasWaitlist(section)} />
+        <SeatText section={section} />
         {waitlistLabel(section) ? <span className="text-muted"> · {waitlistLabel(section)}</span> : null}
       </p>
       {note ? <p className="text-xs text-muted">{note}</p> : null}

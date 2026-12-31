@@ -8,6 +8,7 @@
  * reimplemented from Northeastern's planner export; no audit-system code is included.
  */
 
+import { graphemePrefix, graphemes } from "./unicode";
 import type { CourseKey } from "./models";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
@@ -138,7 +139,7 @@ export function parseCourseLine(line: string): DegreePlanCourse | null {
   const title = match[3]!.trim();
   const key = parseAuditCourseCode(code);
   if (key) return { id: newId(), key, label: `${key.subject} ${key.number}`, title, credits };
-  if (code.length > 40 || code.includes(":")) return null;
+  if (graphemes(code).length > 40 || code.includes(":")) return null;
   return { id: newId(), key: null, label: code, title, credits };
 }
 
@@ -165,7 +166,7 @@ export function normalizePlanLine(line: string): string {
 }
 
 function categoryFormat(ch: string): boolean {
-  return /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/.test(ch);
+  return /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/.test(ch);
 }
 
 function headerValue(line: string, label: string): string | null {
@@ -227,7 +228,7 @@ export function exportCode(course: DegreePlanCourse): string {
 }
 
 export function courseLine(course: DegreePlanCourse): string {
-  return `${exportCode(course)} ${hoursLabel(course.credits)} ${course.title.slice(0, TITLE_LENGTH)}`;
+  return `${exportCode(course)} ${hoursLabel(course.credits)} ${graphemePrefix(course.title, TITLE_LENGTH)}`;
 }
 
 export function termHeader(term: DegreePlanTerm): string {
