@@ -177,10 +177,10 @@ export function loadUserData(removed?: Set<string>): UserData {
   }
 }
 
-export function saveUserData(data: UserData): string[] {
-  const removed = new Set<string>();
-  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, serializeUserData(data, undefined, removed));
-  return [...removed];
+export function saveUserData(data: UserData): UserData {
+  const saved = mergeUserData(data);
+  if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+  return saved;
 }
 
 export function serializeUserData(data: UserData, space?: number, removed?: Set<string>): string {

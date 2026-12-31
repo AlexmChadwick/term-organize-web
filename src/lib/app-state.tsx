@@ -109,9 +109,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
     if (next === userRef.current) return;
-    if (readyRef.current) saveUserData(next);
-    userRef.current = next;
-    setUserState(next);
+    const saved = readyRef.current ? saveUserData(next) : mergeUserData(next);
+    // Unrelated edits must not invalidate a pending seat check or trigger another push upload.
+    if (typeof updater === "function" && next.watchlist === userRef.current.watchlist) {
+      saved.watchlist = userRef.current.watchlist;
+    }
+    userRef.current = saved;
+    setUserState(saved);
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -267,7 +271,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const replaceUser = useCallback((next: UserData) => {
     freeTextSearch.current = "";
-    setUser(mergeUserData(next));
+    setUser(next);
   }, []);
 
   const setTheme = useCallback((next: ThemeChoice) => {
@@ -455,7 +459,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (stale()) return cancelled;
     const outcome = compareWatchlist(watches, live);
     setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    const changed = () => !readyRef.current || userRef.current.watchlist !== outcome.items;
+    const checked = userRef.current.watchlist;
+    const changed = () => !readyRef.current || userRef.current.watchlist !== checked;
     if (outcome.alerts.length && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {

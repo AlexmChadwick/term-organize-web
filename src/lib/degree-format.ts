@@ -9,7 +9,7 @@
  */
 
 import type { CourseKey } from "./models";
-import { identityLabel, plannerLabel, publicLabel, studentIdentities } from "./privacy";
+import { catalogKey, identityLabel, plannerLabel, publicLabel, studentIdentities } from "./privacy";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
@@ -146,8 +146,7 @@ export function parseCourseLine(line: string): DegreePlanCourse | null {
 
 export function parseAuditCourseCode(code: string): CourseKey | null {
   const match = code.toUpperCase().match(/^([A-Z]{2,5})\s*(\d{4}[A-Z]?)$/);
-  if (!match) return null;
-  return { subject: match[1]!, number: match[2]! };
+  return match ? catalogKey({ subject: match[1], number: match[2] }) : null;
 }
 
 export function normalizePlanLine(line: string): string {
