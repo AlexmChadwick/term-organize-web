@@ -92,6 +92,25 @@ async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
   });
 }
 
+test("the privacy notice describes the program URL sent for an archived edition", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(page.getByLabel("Plan name")).toBeVisible();
+  await page.getByLabel("Catalog year").selectOption("2022");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  const request = page.waitForRequest("**/api/catalog-site?*");
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  expect(new URL((await request).url()).searchParams.get("url")).toBe(
+    "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/",
+  );
+  await page.goto("/legal");
+  const notice = page.getByText("Course codes from your plans", { exact: false });
+  await expect(notice).toContainText("Choosing a program sends its catalog page URL to this server", { timeout: 5000 });
+  await expect(notice).toContainText("in memory");
+  await expect(notice).toContainText("one week");
+});
+
 test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
