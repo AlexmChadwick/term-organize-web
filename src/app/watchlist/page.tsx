@@ -43,8 +43,8 @@ export default function WatchlistPage() {
 
   async function changeClosedAlerts(enabled: boolean) {
     setPushBusy(true);
+    setRemovalError("");
     if (enabled) {
-      setRemovalError("");
       setPushStatus("Asking this browser for push…");
       const { watchlistIntervalMinutes, backgroundRefreshEnabled } = user.preferences;
       const error = await enableClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
@@ -68,7 +68,6 @@ export default function WatchlistPage() {
         setPushStatus("");
         setRemovalError(error);
       } else {
-        setRemovalError("");
         setSubscribed(false);
         setPushStatus("Closed-browser alerts are off.");
       }
@@ -135,9 +134,9 @@ export default function WatchlistPage() {
         />
       ) : null}
       {pushStatus ? <p role="status" className="text-sm text-muted">{pushStatus}</p> : null}
-      {removalError || (subscribed && !pushBusy && !user.preferences.backgroundRefreshEnabled) ? (
-        <div role="alert" className="text-sm text-warn">
-          <p>{removalError || "This browser still has a subscription."} Watchlist sync is paused.</p>
+      {removalError || (subscribed && !user.preferences.backgroundRefreshEnabled) ? (
+        <div className="text-sm text-warn">
+          <p role="alert">{!pushBusy && `${removalError || "This browser still has a subscription."} Watchlist sync is paused.`}</p>
           <Button type="button" variant="ghost" disabled={pushBusy} onClick={() => void changeClosedAlerts(false)}>Retry removal</Button>
         </div>
       ) : null}

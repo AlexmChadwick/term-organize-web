@@ -64,6 +64,8 @@ Search totals, the open-seats filter, and “Hide full sections” use that same
 
 Search by course code, title, instructor, or CRN. Shorthand such as `fundies`, `linalg`, and `orgo` is expanded, and a small typo still matches a longer title word. Filters: All, Undergrad, or Grad (undergrad is a course number below 5000, grad is 5000 and up), plus subject, campus, level, in person or online, open seats, honors, no prerequisites, no corequisites, NUpath, meeting days, start and end times, and a credit range. Sort by relevance, course number, title, or open seats.
 
+Recent searches can include subject and course codes, CRNs and built-in shorthand. The browser checks subject codes against the bundled catalogs and up to 256 additional codes from catalogs opened on this device. JSON backups include recent searches. The extra subject list stays in this browser, so a search for an unfamiliar subject can be omitted when you restore a backup elsewhere.
+
 When restriction lists have been loaded, a CPS-only section is labeled “Restricted to CPS (College of Professional Studies) students”. A course whose loaded sections are mixed is labeled “Some sections are CPS only”.
 
 Course pages show the description, prerequisite and corequisite trees, and “prerequisite for”, and can refresh that course’s sections from Banner.
@@ -111,6 +113,8 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 There are no accounts and no analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores the push subscription, revision, check interval and last run time. For the first 40 watched sections it stores the term, CRN, course subject and number, last seat and waitlist counts and waitlist alert choice. It uses these only for alerts.
 
 Export JSON omits student headers and source filenames. The browser filters recognizable identifiers, email addresses and local file paths from planner text. Keep personal details out of names, labels and notes. Review these fields before sharing a file.
+
+Plan names, program codes, course titles and blocked time labels save when you leave the field or press Enter. If a draft looks personal, a message below it names the field and the saved plan leaves the draft out. You can still correct it in the editor. Substitution notes and professor names that look personal stay in the editor and are not saved. Exports use the saved plan and reloading discards unsaved drafts.
 
 ## Web Push seat alerts
 

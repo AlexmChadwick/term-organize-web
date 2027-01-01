@@ -15,6 +15,7 @@ import {
   mergeUserData,
   newId,
   nextColorIndex,
+  rememberCatalogSubjects,
   saveUserData,
   STORAGE_KEY,
   type SchedulePlan,
@@ -38,7 +39,7 @@ interface AppContextValue extends Omit<ReturnType<typeof useCatalog>, "setIndex"
   ready: boolean;
   user: UserData;
   currentUser: () => UserData;
-  updateUser: (fn: (user: UserData) => UserData) => void;
+  updateUser: (fn: (user: UserData) => UserData) => string[];
   replaceUser: (user: UserData) => void;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
@@ -46,7 +47,7 @@ interface AppContextValue extends Omit<ReturnType<typeof useCatalog>, "setIndex"
   setTermCode: (code: string) => void;
   plan: SchedulePlan | null;
   ensurePlan: () => SchedulePlan;
-  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => void;
+  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => string[];
   addCourseToPlan: (key: CourseKey, planId?: string) => void;
   toggleSaved: (key: CourseKey) => void;
   isSaved: (key: CourseKey) => boolean;
@@ -100,10 +101,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const currentUser = useCallback(() => userRef.current, []);
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
     const next = typeof updater === "function" ? updater(userRef.current) : updater;
-    if (next === userRef.current) return;
-    const saved = readyRef.current ? saveUserData(next) : mergeUserData(next);
-    // Preserve unchanged watches across edits so a pending check can recognize them.
-    // Imports and newly added sections always use the filtered copies.
+    if (next === userRef.current) return [];
+    const removed = new Set<string>();
+    const saved = readyRef.current ? saveUserData(next, removed) : mergeUserData(next, removed);
+    // Preserve unchanged watches across edits so a pending check can recognize them and
+    // unrelated edits do not trigger another push upload. Imports and newly added
+    // sections always use the filtered copies.
     if (typeof updater === "function") {
       const previous = userRef.current.watchlist;
       if (next.watchlist === previous) {
@@ -115,6 +118,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     userRef.current = saved;
     setUserState(saved);
+    return [...removed];
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const termCode = initialTermCode(user.preferences.selectedTermCode);
@@ -148,15 +152,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
+    rememberCatalogSubjects(index.courseCountBySubject.keys());
     setUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
   }, [ready, index, termCode, setUser]);
-
-  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
-    setUser((prev) => fn(prev));
-  }, []);
 
   const replaceUser = useCallback((next: UserData) => {
     freeTextSearch.current = "";
@@ -194,7 +195,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [termCode]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
-    setUser((prev) => ({
+    return setUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
@@ -415,7 +416,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     ready,
     user,
     currentUser,
-    updateUser,
+    updateUser: setUser,
     replaceUser,
     theme,
     setTheme,

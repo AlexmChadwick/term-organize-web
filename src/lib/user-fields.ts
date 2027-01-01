@@ -112,7 +112,7 @@ function select(value: unknown, rule: Rule, privacy: PlannerPrivacy, field = "")
   }
   if (Array.isArray(rule)) {
     if (!Array.isArray(value)) return undefined;
-    return value.map((item) => select(item, rule[0], privacy, field)).filter((item) => item != null);
+    return value.map((item) => select(item, rule[0], privacy, field)).filter((item) => item != null && item !== "");
   }
   if (typeof value !== "object" || Array.isArray(value)) return undefined;
   const source = value as Record<string, unknown>;
