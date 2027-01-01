@@ -6,7 +6,7 @@ import { decodeBackup as stage } from "./backup-import";
 import { scheduleForDegreePlan } from "./degree/plan-edit";
 import { parseDegreePlanText } from "./degree-format";
 import { emptyPreferences } from "./preferences";
-import { emptyUserData, loadUserData, mergeUserData, saveUserData, serializeUserData } from "./user";
+import { emptyUserData, loadUserData, mergeUserData, rememberCatalogSubjects, saveUserData, serializeUserData } from "./user";
 
 function populatedBackup() {
   const data = emptyUserData();
@@ -22,6 +22,40 @@ function populatedBackup() {
 }
 
 describe("web backups", () => {
+  it("preserves a cleared degree name across saves and JSON backups but defaults a missing name", () => {
+    const data = populatedBackup();
+    data.degreePlans[0].name = "";
+    expect.soft(saveUserData(data).degreePlans[0].name).toBe("");
+    expect.soft(decodeBackup(JSON.parse(serializeUserData(data)))?.degreePlans[0].name).toBe("");
+    expect(mergeUserData({ degreePlans: [{}] }).degreePlans[0].name).toBe("Degree Plan");
+  });
+
+  it("reports only removed field names and keeps rejected drafts out of saves and exports", () => {
+    const data = populatedBackup();
+    const plan = data.degreePlans[0];
+    plan.name = "NUID 1234";
+    plan.program = "test@example.invalid";
+    plan.terms[0].courses[0].title = "Workshop test@example.invalid notes";
+    const removed = new Set<string>();
+    const saved = saveUserData(data, removed);
+    expect(removed).toEqual(new Set(["plan name", "program", "course title"]));
+    expect(saved.degreePlans[0]).toMatchObject({ name: "Degree Plan", program: "" });
+    expect(saved.degreePlans[0].terms[0].courses[0].title).toBe("");
+    expect(serializeUserData(data)).not.toMatch(/NUID|example\.invalid/);
+    expect(plan.terms[0].courses[0].title).toBe("Workshop test@example.invalid notes");
+  });
+
+  it("drops rejected instructor names instead of keeping blank entries", () => {
+    const data = populatedBackup();
+    data.plans[0].preferences = emptyPreferences();
+    data.plans[0].preferences.preferredInstructors = ["Smith, Alex", "jane.doe@northeastern.edu", ""];
+    data.plans[0].preferences.avoidedInstructors = ["NUID 1234"];
+    const saved = saveUserData(data);
+    expect(saved.plans[0].preferences?.preferredInstructors).toEqual(["Smith, Alex"]);
+    expect(saved.plans[0].preferences?.avoidedInstructors).toEqual([]);
+    expect(serializeUserData(data)).not.toMatch(/northeastern\.edu|NUID 1234/);
+  });
+
   it("retains catalog searches without a schedule and drops unknown subjects on save and reload", () => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
@@ -31,6 +65,29 @@ describe("web backups", () => {
       saveUserData(data);
       expect(loadUserData().searchHistory).toEqual(["CS", "cs 3000"]);
       expect(decodeBackup(JSON.parse(serializeUserData(data)))?.searchHistory).toEqual(["CS", "cs 3000"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("learns extra subjects only from catalogs and never includes the subject cache in a backup", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+    try {
+      const data = emptyUserData();
+      data.searchHistory = ["ZXQ", "ZXQ 1000", "zxq1000", "CS", "smith1234"];
+      expect(decodeBackup({ ...data, subjects: ["ZXQ", "SMITH"] })?.searchHistory).toEqual(["CS"]);
+      rememberCatalogSubjects(["CS", "ZXQ", "ZXQ", "test@example.invalid"]);
+      rememberCatalogSubjects(["ZXY"]);
+      expect([...storage.values()].map((value) => JSON.parse(value))).toEqual([["ZXQ", "ZXY"]]);
+      saveUserData(data);
+      const saved = loadUserData();
+      expect(saved.searchHistory).toEqual(["ZXQ", "ZXQ 1000", "CS"]);
+      const backup = serializeUserData(saved);
+      expect(backup).not.toContain("ZXY");
+      expect(decodeBackup(JSON.parse(backup))?.searchHistory).toEqual(saved.searchHistory);
+      storage.clear();
+      expect(decodeBackup(JSON.parse(backup))?.searchHistory).toEqual(["CS"]);
     } finally {
       vi.unstubAllGlobals();
     }

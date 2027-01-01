@@ -1427,7 +1427,7 @@ function encodeUserValue(data: UserData): unknown {
     }),
     recents: data.recents.map((recent) => storedFields(recent, stored.recent)),
     saved: data.saved.map(savedJSON),
-    searchHistory: data.searchHistory.map(storedQuery).filter(Boolean),
+    searchHistory: data.searchHistory.map((item) => storedQuery(item)).filter(Boolean),
     version: data.version,
     watchlist: data.watchlist.map(watchJSON),
   };
@@ -1478,7 +1478,7 @@ export const userDataCodec = {
         return [];
       }
     }) : [];
-    data.searchHistory = Array.isArray(o.searchHistory) ? o.searchHistory.map(storedQuery).filter(Boolean) : [];
+    data.searchHistory = Array.isArray(o.searchHistory) ? o.searchHistory.map((item) => storedQuery(item)).filter(Boolean) : [];
     data.degreePlans = Array.isArray(o.degreePlans) ? o.degreePlans.flatMap((item) => {
       try {
         return [decodeDegree(item)];

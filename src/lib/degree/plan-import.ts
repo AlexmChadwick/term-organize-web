@@ -1,13 +1,14 @@
 import { exportCode, normalizePlanLine, TITLE_LENGTH } from "@/lib/degree-format";
 import { planTermMatches } from "@/lib/degree-logic";
 import type { CourseKey } from "@/lib/models";
-import type { DegreePlan, DegreePlanCourse, DegreePlanTerm } from "@/lib/requirements";
+import { DEFAULT_DEGREE_PLAN_NAME, visiblePlanName, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm } from "@/lib/requirements";
 import { refreshRowCredits } from "@/lib/variable-credits";
 
 export function matchingPlan(plans: readonly DegreePlan[], incoming: DegreePlan): DegreePlan | undefined {
   const normalized = (value?: string | null) => value?.trim().toLowerCase() ?? "";
+  const planName = (value?: string | null) => visiblePlanName(value, DEFAULT_DEGREE_PLAN_NAME).trim().toLowerCase();
   return plans
-    .filter((plan) => normalized(plan.name) === normalized(incoming.name) && normalized(plan.program) === normalized(incoming.program))
+    .filter((plan) => planName(plan.name) === planName(incoming.name) && normalized(plan.program) === normalized(incoming.program))
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 }
 

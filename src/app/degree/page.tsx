@@ -2,6 +2,8 @@
 
 import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
+import { PlannerTextInput } from "@/components/planner-text-input";
+import { RejectedEntryStatus } from "@/components/rejected-entry-status";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
@@ -24,10 +26,10 @@ import { catalogKey, privateText } from "@/lib/privacy";
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, retryCourseFacts, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
-import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
+import { catalogYearLabel, completedCredits, concentrationName, DEFAULT_DEGREE_PLAN_NAME, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, visiblePlanName, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summerB", "winter"];
 
@@ -121,7 +123,7 @@ export default function DegreePage() {
   }
 
   function save(next: DegreePlan) {
-    updateUser((prev) => ({
+    return updateUser((prev) => ({
       ...prev,
       degreePlans: prev.degreePlans.some((item) => item.id === next.id)
         ? prev.degreePlans.map((item) => (item.id === next.id ? { ...next, updatedAt: Date.now() } : item))
@@ -302,7 +304,7 @@ export default function DegreePage() {
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (
             <button key={item.id} className={`chip ${item.id === plan?.id ? "border-accent text-accent" : ""}`} type="button" onClick={() => updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree(prev.degreePlans, item.id) }))}>
-              {item.name}
+              {visiblePlanName(item.name, DEFAULT_DEGREE_PLAN_NAME)}
             </button>
           ))}
         </div>
@@ -540,7 +542,7 @@ function PlanEditor({
   plan: DegreePlan;
   duplicates: Set<string>;
   termCode: string;
-  onChange: (plan: DegreePlan) => void;
+  onChange: (plan: DegreePlan) => string[];
   onDelete: () => void;
   onExportText: () => void;
   onExportPDF: () => void;
@@ -581,14 +583,8 @@ function PlanEditor({
   return (
     <section className="card grid gap-4 p-5">
       <div className="grid gap-3 md:grid-cols-2">
-        <label className="label">
-          Plan name
-          <TextInput value={plan.name} onChange={(event) => onChange({ ...plan, name: event.target.value })} />
-        </label>
-        <label className="label">
-          Program code
-          <TextInput value={plan.program ?? ""} onChange={(event) => onChange({ ...plan, program: event.target.value })} placeholder="CS-B-CSCI-BSCS" />
-        </label>
+        <PlannerTextInput label="Plan name" value={plan.name} onSave={(name) => onChange({ ...plan, name })} />
+        <PlannerTextInput label="Program code" value={plan.program ?? ""} onSave={(program) => onChange({ ...plan, program })} placeholder="CS-B-CSCI-BSCS" />
       </div>
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
@@ -729,7 +725,7 @@ function CourseList({
   courses: DegreePlanCourse[];
   duplicates: Set<string>;
   termName?: string;
-  onChange: (courses: DegreePlanCourse[]) => void;
+  onChange: (courses: DegreePlanCourse[]) => string[];
   onRemoveRow: (courseId: string) => void;
   onCredits: (courseId: string, credits: number) => void;
   termCode: string;
@@ -754,11 +750,13 @@ function CourseList({
               <span className="font-semibold">{copy}</span>
             )}
             {course.key && retiredNote(course.key) ? <span className="text-muted">{retiredNote(course.key)}</span> : null}
-            <TextInput
+            <PlannerTextInput
               className="max-w-[220px] py-1"
-              aria-label={`Title for ${copy}`}
+              label={`Title for ${copy}`}
+              hideLabel
+              inRow
               value={course.title}
-              onChange={(event) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title: event.target.value } : item)))}
+              onSave={(title) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title } : item)))}
             />
             {rowIsVariable(course) ? (
               <CreditStepper
@@ -867,7 +865,7 @@ function SubstitutionForm({
 }: {
   plan: DegreePlan;
   requirements: ProgramRequirements;
-  onChange: (plan: DegreePlan) => void;
+  onChange: (plan: DegreePlan) => string[];
   renumberings: LikelyRenumbering[];
   onRenumber: (item: LikelyRenumbering) => void;
   onKeepSubstitution: (item: LikelyRenumbering) => void;
@@ -879,6 +877,9 @@ function SubstitutionForm({
   const [courseError, setCourseError] = useState(false);
   const courseInput = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState("");
+  const [noteRejections, setNoteRejections] = useState(0);
+  const noteInput = useRef<HTMLInputElement>(null);
+  const noteId = useId();
   const [equivFrom, setEquivFrom] = useState("");
   const [equivTo, setEquivTo] = useState("");
   const rows = planRows(plan);
@@ -959,10 +960,21 @@ function SubstitutionForm({
             <TextInput value={courseText} onChange={(event) => setCourseText(event.target.value)} placeholder="CS 2500, CS 2510" />
           </label>
         ) : null}
-        <label className="label md:col-span-2">
+        <label className="label md:col-span-2" htmlFor={noteId}>
           Note
-          <TextInput value={note} onChange={(event) => setNote(event.target.value)} placeholder="Approved by the advisor" />
+          <TextInput
+            id={noteId}
+            ref={noteInput}
+            value={note}
+            onChange={(event) => {
+              setNote(event.target.value);
+              setNoteRejections(0);
+            }}
+            placeholder="Approved by the advisor"
+            aria-describedby={noteRejections ? `${noteId}-warning` : undefined}
+          />
         </label>
+        <RejectedEntryStatus id={`${noteId}-warning`} attempt={noteRejections} className="md:col-span-2" />
       </div>
       <Button
         variant="soft"
@@ -970,6 +982,14 @@ function SubstitutionForm({
         onClick={() => {
           const rule = rules.find((item) => item.id === ruleID);
           if (!rule) return;
+          const rejectNote = () => {
+            setNoteRejections((count) => count + 1);
+            noteInput.current?.focus();
+          };
+          if (note && privateText(note)) {
+            rejectNote();
+            return;
+          }
           let change: SubstitutionChange;
           if (kind === "countCourse") {
             const selected = rows.find((row) => row.id === rowID) ?? rows[0];
@@ -989,14 +1009,19 @@ function SubstitutionForm({
           } else {
             change = { type: kind };
           }
-          onChange({
+          const removed = onChange({
             ...plan,
             substitutions: [
               ...plan.substitutions,
               { id: newId(), ruleID: rule.id, ruleTitle: rule.label, change, note, createdAt: Date.now() },
             ],
           });
+          if (removed.includes("note")) {
+            rejectNote();
+            return;
+          }
           setNote("");
+          setNoteRejections(0);
           setCourseText("");
           setCourseError(false);
         }}

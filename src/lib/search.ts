@@ -86,7 +86,7 @@ const ALIASES: Record<string, string> = {
   lab: "lab",
 };
 
-const knownSubjects = new Set(bundledSubjects);
+export const bundledSubjectCodes: ReadonlySet<string> = new Set(bundledSubjects);
 
 type SearchCatalog = {
   coursesByKey: ReadonlyMap<string, unknown>;
@@ -113,7 +113,7 @@ export function catalogQuery(raw: unknown, index?: SearchCatalog | null, target:
 }
 
 /** Keep spaced legacy codes in their original case. Compact entries may be usernames. */
-export function storedQuery(raw: unknown): string {
+export function storedQuery(raw: unknown, knownSubjects = bundledSubjectCodes): string {
   if (typeof raw !== "string" || privateText(raw)) return "";
   const upper = raw.toUpperCase();
   // Saved history spans terms, so an older CRN need not belong to the active catalog.

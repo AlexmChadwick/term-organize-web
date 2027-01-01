@@ -206,6 +206,15 @@ describe("DegreePlanTests", () => {
     );
   });
 
+  it("labels an unnamed degree plan in text and PDF exports without changing its name", { timeout: 20_000 }, async () => {
+    const plan = parseDegreePlanText(sampleExport).plan;
+    plan.name = "";
+    for (const text of [degreePlanText(plan), await textFromPDF(await renderDegreePlanPDF(plan))]) {
+      expect.soft(parseDegreePlanText(text).plan.name).toBe("Degree Plan");
+    }
+    expect(plan.name).toBe("");
+  });
+
   it("keeps ordinary plan names and titles in text and PDF exports", { timeout: 20_000 }, async () => {
     const plan = parseDegreePlanText([
       "Plan Name: Fall @ Oakland", "Completed Courses:",
@@ -295,6 +304,37 @@ describe("DegreePlanTests", () => {
     expect(beforeSummer.has("CS 3650")).toBe(true);
     expect(beforeSummer.has("CS 1800")).toBe(true);
     expect(beforeSummer.has("CS 4500")).toBe(false);
+  });
+
+  it("identifies an unnamed degree plan in schedule suggestions", () => {
+    const plan = parseDegreePlanText(sampleExport).plan;
+    plan.name = "";
+    const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
+    const [suggestion] = scheduleSuggestions({ term, degreePlans: [plan], schedulePlans: [], index: null });
+    expect(suggestion).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
+    plan.name = "   ";
+    const [spaced] = scheduleSuggestions({ term, degreePlans: [plan], schedulePlans: [], index: null });
+    expect(spaced).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
+  });
+
+  it("labels an unnamed schedule in copy suggestions", () => {
+    const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
+    for (const name of ["", "   "]) {
+      const plan: SchedulePlan = {
+        id: newId(),
+        name,
+        termCode: term.code,
+        courses: [{ key: { subject: "CS", number: "3000" }, isRequired: true, excludedCRNs: [], colorIndex: 0 }],
+        selectedCRNs: [],
+        filters: emptyPlanFilters(),
+        favoriteCombinations: [],
+        isPrimary: true,
+        createdAt: 0,
+        updatedAt: 0,
+      };
+      const [suggestion] = scheduleSuggestions({ term, degreePlans: [], schedulePlans: [plan], index: null });
+      expect(suggestion).toMatchObject({ planName: "My schedule", title: "Copy \u201cMy schedule\u201d" });
+    }
   });
 
   it("autofillPrefersTheExactTermThenTheClosest", () => {

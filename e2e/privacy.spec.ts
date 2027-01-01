@@ -97,6 +97,7 @@ test("audit headers stay out of course requests, logs, local storage and downloa
   expect(payload.keys).toContainEqual({ subject: "CS", number: "3000" });
   expect(payload).not.toHaveProperty("plan");
   await page.getByLabel("Plan name").fill("PrivacyFixture 000000000");
+  await page.getByLabel("Plan name").blur();
   const warning = page.getByRole("alert").filter({ hasText: "excluded from saves" });
   await expect(warning).toContainText("plan name");
   await expect(warning).not.toContainText(sensitive);
@@ -126,9 +127,10 @@ test("schedule exports use catalog data and keep private plan labels out of file
   await page.getByRole("button", { name: "Add blocked time" }).click();
   const block = page.getByLabel("Blocked time name");
   await block.fill(blockLabel);
-  await block.locator("..").getByRole("button", { name: "Mon", exact: true }).click();
+  await page.getByRole("button", { name: "Mon", exact: true }).click();
   await expect(page.getByLabel("Use this blocked time")).toBeChecked();
   await page.getByLabel("Plan name").fill("privacyfixture@example.invalid");
+  await page.getByLabel("Plan name").blur();
   const warning = page.getByRole("alert").filter({ hasText: "excluded from saves" });
   await expect(warning).toContainText("plan name");
   const calendar = await downloadText(page, "Export .ics");
@@ -165,6 +167,7 @@ test("schedule exports use catalog data and keep private plan labels out of file
   expect(labels.join("\n")).not.toMatch(sensitive);
   expect(labels.join("\n")).not.toContain(blockLabel);
   await page.getByLabel("Plan name").fill("Fall @ Oakland");
+  await page.getByLabel("Plan name").blur();
   await expect(warning).toHaveCount(0);
   await page.reload();
   await expect(page.getByLabel("Plan name")).toHaveValue("Fall @ Oakland");

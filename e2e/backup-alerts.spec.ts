@@ -445,7 +445,10 @@ test("closed-browser alerts stay checked until the server confirms removal on re
       await pending.promise;
       return route.fulfill({ status: 503, json: { ok: false } });
     }
-    await retryPending.promise;
+    if (requests.length === 2) {
+      await retryPending.promise;
+      return route.fulfill({ status: 503, json: { ok: false } });
+    }
     return route.fulfill({ json: { ok: true } });
   });
   const uploads = await openWithPush(page, current, "/watchlist");
@@ -468,16 +471,22 @@ test("closed-browser alerts stay checked until the server confirms removal on re
   const count = uploads.length;
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect.poll(async () => (await stored(page)).watchlist).toEqual([]);
-  const retry = error.getByRole("button", { name: "Retry removal" });
+  const retry = page.getByRole("button", { name: "Retry removal" });
   await retry.click();
   await expect.poll(() => requests.length).toBe(2);
   await expect(retry).toBeDisabled();
+  await expect(error).toHaveCount(0, { timeout: 3000 });
   retryPending.resolve();
+  await expect(error).toBeVisible();
+  await expect(error).toContainText("Alerts may still arrive.");
+  await expect(toggle).toBeChecked();
+  await expect(retry).toBeEnabled();
+  await retry.click();
   await expect(off).toBeVisible();
   await expect(toggle).not.toBeChecked();
   await expect(error).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem("unsubscribed"))).toBe("yes");
-  expect(requests).toEqual([{ endpoint: subscription.endpoint }, { endpoint: subscription.endpoint }]);
+  expect(requests).toEqual(Array(3).fill({ endpoint: subscription.endpoint }));
   expect(uploads).toHaveLength(count);
 });
 
@@ -514,7 +523,7 @@ test("a failed save of the sync pause allows removal to be retried", async ({ pa
   await expect(error).not.toContainText("sync is paused");
   await expect(toggle).toBeChecked();
   expect(requests).toBe(0);
-  await error.getByRole("button", { name: "Retry removal" }).click();
+  await page.getByRole("button", { name: "Retry removal" }).click();
   await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
   expect(requests).toBe(1);
   expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
@@ -572,7 +581,7 @@ test("a failed save after enrollment offers a retry and keeps removal available"
   expect(uploads.at(-1)).toEqual(expectedUpload(["12345"]));
   expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
   const failedCount = uploads.length;
-  await error.getByRole("button", { name: "Retry enabling" }).click();
+  await page.getByRole("button", { name: "Retry enabling" }).click();
   await expect(page.getByText("Closed-browser alerts are on.")).toBeVisible();
   await expect(error).toHaveCount(0);
   await expect(toggle).toBeEnabled();
@@ -608,6 +617,7 @@ test("a plan rename in another tab neither uploads watches nor cancels a pending
     });
   }, storageKey);
   await name.fill("Renamed");
+  await name.blur();
   await page.waitForFunction(() => sessionStorage.getItem("renameSeen") === "yes");
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   expect.soft([uploads.length, editorUploads.length]).toEqual(before);

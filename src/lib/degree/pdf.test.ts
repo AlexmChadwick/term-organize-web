@@ -133,6 +133,14 @@ describe("View Plan re-import", () => {
     expect(matchingPlan([other], incoming)).toBeUndefined();
   });
 
+  it("matches an unnamed plan to its View Plan export", () => {
+    const stored = { ...emptyPlan(""), program: "CS" };
+    const incoming = parseDegreePlanText(degreePlanText(stored)).plan;
+    expect(incoming.name).toBe("Degree Plan");
+    expect(matchingPlan([stored], incoming)).toBe(stored);
+    expect(stored.name).toBe("");
+  });
+
   it("preserves fractional credits and audit totals through both export formats", async () => {
     const original = parseDegreePlanText([
       "Plan Name: Hours", "Completed Courses:", "CS 3000 (4 Hours) Algorithms",
