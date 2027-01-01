@@ -353,7 +353,7 @@ for (const label of ["NUID", "NU ID"]) {
       const file = page.getByLabel("Import PDF or text");
       await expect(file).toBeEnabled();
       await file.setInputFiles({ name: "original.txt", mimeType: "text/plain", buffer: Buffer.from("Plan Name: Original") });
-      const status = page.getByRole("status");
+      const status = page.getByRole("status").first();
       await expect(status).toHaveText("Imported Original.");
       const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
       expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Original" }]);
