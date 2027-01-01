@@ -109,7 +109,8 @@ function searchCalendar(first: DegreePlanTerm, finish: DegreePlanTerm, now: numb
   for (let year = first.year; year <= 9999 && (remaining > 0 || year <= lastYear); year++) {
     for (const season of seasons) {
       const term = newTerm(season, year);
-      if (!remaining && (season !== "summerFull" || termSortKey(term) > Math.max(...later.map(termSortKey)))) continue;
+      // Full Summer starts with Summer A, so compare against Summer A's key.
+      if (!remaining && (season !== "summerFull" || termSortKey(newTerm("summerA", year)) > Math.max(...later.map(termSortKey)))) continue;
       if (taken.has(bannerCode(term)) || chronological(term, first) < 0 || hasEnded(term, now) || hasStarted(term, now)) continue;
       (season.startsWith("summer") ? summers : gaps).push(term);
       if (chronological(term, finish) > 0) {
