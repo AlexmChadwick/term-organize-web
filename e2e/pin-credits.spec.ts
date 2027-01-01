@@ -82,6 +82,10 @@ for (const saved of ["padded", "missing"]) {
     await expect.soft(page.locator("body")).toHaveAttribute("data-drawn", "CS 8982, CS 2500", { timeout: 1000 });
     await page.goto("/");
     await expect(page.getByRole("link", { name: /CS 8982 · today/ })).toHaveAttribute("href", "/section/202710/10002", { timeout: 5000 });
+    for (const crn of ["10002", "10003"]) {
+      await page.goto(`/section/202710/${crn}`);
+      await expect(page.getByRole("status").filter({ hasText: "On your week" })).toBeVisible();
+    }
   });
 }
 
@@ -192,7 +196,7 @@ test("keyboard autofill announces unavailable catalogs and keeps saved credits c
   await expect(action).toBeDisabled();
   await expect(status).toContainText("Loading schedule catalogs");
   pending.resolve();
-  await expect(status).toContainText("Some catalogs were unavailable. Check the credits");
+  await expect(status).toContainText("Some catalogs were unavailable, so some courses may be missing. Check credits, then autofill again later.");
   await expect(action).toHaveAttribute("aria-busy", "false");
   await expect(action).toBeFocused();
 

@@ -532,13 +532,15 @@ export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePla
       }
       // Wait for the catalog to distinguish a repeat from an existing attempt.
       if (!source && uniqueUnpinned && unresolved.size && unmatched.some((item) =>
-        !item.autofillScheduleId && item.key && sameKey(item.key, row.key),
+        item.key && sameKey(item.key, row.key),
       )) continue;
       const mark = creditMark(row.key, pin);
       const match = source ? unmatched.indexOf(source) : unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
       const matched = match < 0 ? undefined : unmatched.splice(match, 1)[0];
       const changedSection = source && previous !== pin;
       if (uniqueUnpinned && matched && courses.includes(matched)) matched.autofillScheduleId = plan.id;
+      // A pinned row identifies its section by CRN, so the generated link no longer applies.
+      else if (row.pinnedCRN?.trim() && matched?.autofillScheduleId === plan.id) matched.autofillScheduleId = undefined;
       if (matched && row.credits == null && !changedSection) continue;
       const course = index?.coursesByKey.get(keyId(row.key));
       const section = pin ? index?.sectionsByCRN.get(pin) : null;

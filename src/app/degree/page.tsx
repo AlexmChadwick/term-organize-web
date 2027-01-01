@@ -158,7 +158,7 @@ export default function DegreePage() {
       });
       const missing = eligible.some((item) => !catalogs.has(item.termCode));
       setNotice(missing
-        ? "Some catalogs were unavailable. Check the credits for courses from saved schedules."
+        ? "Some catalogs were unavailable, so some courses may be missing. Check credits, then autofill again later."
         : planId ? "Updated matching semesters from your primary schedules." : null);
     } catch {
       setNotice("Could not load your schedules. Try again.");

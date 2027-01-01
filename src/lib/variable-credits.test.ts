@@ -465,6 +465,11 @@ describe("schedule credits in degree autofill", () => {
     if (completed) draft.completed = [existing];
     const online = structuredClone(draft);
     addScheduleCourses(online, [schedule], () => fall);
+    // New rows get random IDs, so compare everything else.
+    const withoutNewIds = (terms: typeof draft.terms) => terms.map((item) => ({
+      ...item,
+      courses: item.courses.map((row) => (row.id === existing.id ? row : { ...row, id: "new" })),
+    }));
 
     addScheduleCourses(draft, [schedule], () => null);
     expect(draft.terms[0]!.courses).toHaveLength(completed ? 1 : 2);
@@ -475,6 +480,30 @@ describe("schedule credits in degree autofill", () => {
       expect(draft.terms).toEqual(online.terms);
       expect(draft.completed).toEqual(online.completed);
     }
+  });
+
+  it.each([["10001", "same section"], ["10002", "different section"]])("matches online autofill when the offline row came from another schedule (%s, %s)", (crn) => {
+    const schedule = { ...makeSchedule([row("8982")]), id: "schedB", selectedCRNs: [crn] };
+    const draft = emptyPlan("Other schedule");
+    const existing = { ...course("CS 8982", 4), crn: "10001", autofillScheduleId: "schedA" };
+    draft.terms = [term("fall", "fall", 2026, [existing])];
+    const online = structuredClone(draft);
+    addScheduleCourses(online, [schedule], () => fall);
+    // New rows get random IDs, so compare everything else.
+    const withoutNewIds = (terms: typeof draft.terms) => terms.map((item) => ({
+      ...item,
+      courses: item.courses.map((row) => (row.id === existing.id ? row : { ...row, id: "new" })),
+    }));
+
+    addScheduleCourses(draft, [schedule], () => null);
+    expect(draft.terms[0]!.courses).toHaveLength(1);
+    expect(draft.terms[0]!.courses[0]).toMatchObject({ id: existing.id, crn: "10001", credits: 4, autofillScheduleId: "schedA" });
+    for (let pass = 0; pass < 2; pass++) {
+      addScheduleCourses(draft, [schedule], () => fall);
+      expect(withoutNewIds(draft.terms)).toEqual(withoutNewIds(online.terms));
+      expect(runDegreeAudit(draft, requirements()).plannedHours).toBe(runDegreeAudit(online, requirements()).plannedHours);
+    }
+    expect(draft.terms[0]!.courses).toHaveLength(crn === "10001" ? 1 : 2);
   });
 
   it.each([4, undefined])("keeps an untagged planned repeat separate across offline-first autofill and recovery (choice %s)", (credits) => {
@@ -625,6 +654,35 @@ describe("schedule credits in degree autofill", () => {
     expect(second.degreePlans[0]!.terms[0]!.courses).toMatchObject([
       { id: manual.id, credits: 2 }, { id: generated.id, crn: "10001", credits: 3 },
     ]);
+  });
+
+  it("syncs a credit edit on a second pinned section and keeps it through the next autofill", () => {
+    const ranged = CatalogIndex.build(mergeCatalog({
+      term: { code: "202710", bannerDescription: "Fall" },
+      fresh: ["10001", "10002"].map((courseReferenceNumber) => ({ ...base, courseReferenceNumber, creditHourLow: 1, creditHourHigh: 4, creditHours: 4 })),
+    }));
+    const schedule = makeSchedule([row("8982", undefined, [1, 4])]);
+    schedule.selectedCRNs = ["10001"];
+    const draft = emptyPlan("Two sections");
+    addScheduleCourses(draft, [schedule], () => ranged);
+    const first = draft.terms[0]!.courses[0]!;
+    expect(first).toMatchObject({ crn: "10001", autofillScheduleId: schedule.id });
+    schedule.courses = [
+      { ...row("8982", 4, [2, 4]), pinnedCRN: "10001" },
+      { ...row("8982", 4, [2, 4]), pinnedCRN: "10002" },
+    ];
+    schedule.selectedCRNs = ["10001", "10002"];
+    addScheduleCourses(draft, [schedule], () => ranged);
+    const rows = draft.terms[0]!.courses;
+    expect(rows).toMatchObject([{ id: first.id, crn: "10001" }, { crn: "10002" }]);
+    expect(rows[0]!.autofillScheduleId).toBeUndefined();
+
+    const sectionOf = (crn: string) => ranged.sectionByCRN(crn);
+    const edited = setDegreeRowCredits(withData(draft, [schedule]), draft.id, rows[1]!.id, 2, sectionOf);
+    expect(edited.plans[0]!.courses.map((item) => item.credits)).toEqual([4, 2]);
+    addScheduleCourses(edited.degreePlans[0]!, edited.plans, () => ranged);
+    expect(edited.degreePlans[0]!.terms[0]!.courses.map((item) => item.credits)).toEqual([4, 2]);
+    expect(setScheduleRowCredits(edited, schedule.id, 0, 3).degreePlans[0]!.terms[0]!.courses.map((item) => item.credits)).toEqual([3, 2]);
   });
 
   it("writes degree edits through only when the generated section is uniquely resolved", () => {

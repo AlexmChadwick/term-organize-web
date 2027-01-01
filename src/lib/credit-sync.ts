@@ -59,8 +59,10 @@ export function setDegreeRowCredits(
       item.autofillScheduleId === schedule.id && item.key && sameKey(item.key, key),
     );
     // A saved schedule link identifies the attempt even before its CRN is known.
-    if (generated && generated.id !== courseId) return schedule;
-    const index = generated
+    // Another row with its own CRN is matched by course and CRN instead.
+    const linked = generated?.id === courseId;
+    if (generated && !linked && !course.crn?.trim()) return schedule;
+    const index = linked
       ? schedule.courses.findIndex((row) => {
           if (!sameKey(row.key, key)) return false;
           if (row.pinnedCRN?.trim()) return scheduleMark(row) === mark;
