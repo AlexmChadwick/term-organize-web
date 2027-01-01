@@ -459,6 +459,14 @@ describe("DegreeRequirementsTests", () => {
     expect(resultFor(audit, electives.id)?.status).toBe("planned");
   });
 
+  it("bounds elective allocation for large course or requirement values", () => {
+    const plan = emptyPlan();
+    plan.completed = [course("TEST 1000", 3_000_000_000)];
+    const audit = runDegreeAudit(plan, requirements());
+    expect(fewestCreditsChoice(audit.generalElectives, 8)).toBeNull();
+    expect(fewestCreditsChoice(audit.generalElectives, 3_000_000_000)).toBeNull();
+  });
+
   it("hourRequirementsKeepOnlyWhatTheyNeed", () => {
     const req = requirements();
     const electives = rulePrefixed(req, "Complete 8 semester hours of CS");

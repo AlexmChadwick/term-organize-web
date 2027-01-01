@@ -5,6 +5,11 @@ This repository is the **website** port of Term Organize. The iOS and Mac app li
 program in a browser: same AGPL-3.0-only license, same SearchNEU attribution, same rule
 that Northeastern’s course data is not part of the license grant.
 
+The website uses third-party packages, including Zod (MIT) for data validation.
+See [package.json](package.json) for dependencies and [package-lock.json](package-lock.json)
+for resolved versions and license information. The third-party software section in the
+original notice describes the Apple apps.
+
 **Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.**
 
 The original notice follows.

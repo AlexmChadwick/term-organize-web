@@ -5,6 +5,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+export const TERM_CODE_PATTERN = /^\d{6}$/;
+
 export interface TermOption {
   code: string;
   name: string;

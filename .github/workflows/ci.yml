@@ -18,3 +18,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx playwright install --with-deps --only-shell chromium
+        if: github.event_name == 'pull_request'
+      - run: npm run e2e -- --workers=2
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 20

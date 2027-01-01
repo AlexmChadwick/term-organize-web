@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 export default function WatchlistPage() {
-  const { user, updateUser, unwatch, refreshWatchlist, termCode } = useApp();
+  const { user, updateUser, unwatch, refreshWatchlist, canSyncWatchlist, storageStatus, termCode } = useApp();
   const [status, setStatus] = useState<string | null>(null);
   const [pushReady, setPushReady] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
@@ -65,7 +65,7 @@ export default function WatchlistPage() {
         <input
           type="checkbox"
           checked={subscribed}
-          disabled={!pushReady}
+          disabled={!pushReady || (!subscribed && storageStatus !== "saved")}
           onChange={(event) => {
             const enabled = event.target.checked;
             if (!enabled) {
@@ -76,7 +76,7 @@ export default function WatchlistPage() {
               return;
             }
             setStatus("Asking this browser for push…");
-            void enableClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes).then((error) => {
+            void enableClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes, canSyncWatchlist).then((error) => {
               if (error) {
                 setStatus(error);
                 return;

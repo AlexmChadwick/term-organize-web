@@ -1,6 +1,6 @@
 "use client";
 
-import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
+import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, TERM_CODE_PATTERN, type TermOption } from "@/lib/bundled-terms";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
 import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
@@ -13,13 +13,16 @@ import {
   emptyUserData,
   keepOnePrimaryDegree,
   keepOnePrimaryPlan,
-  loadUserData,
-  mergeUserData,
+  readRecentCourseUpdate,
+  readUserStorage,
   newId,
   nextColorIndex,
   saveUserData,
+  storageIsCurrent,
+  USER_STORAGE_KEY,
   type SchedulePlan,
   type UserData,
+  type UserStorage,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
 import { syncClosedAlerts } from "@/lib/push-client";
@@ -31,8 +34,6 @@ export function missingDetails(catalog: TermCatalog): boolean {
   return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
 }
 
-/* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
-
 export type ThemeChoice = "light" | "dark" | "system";
 
 export type { TermOption };
@@ -41,7 +42,9 @@ interface AppContextValue {
   ready: boolean;
   user: UserData;
   updateUser: (fn: (user: UserData) => UserData) => void;
-  replaceUser: (user: UserData) => void;
+  storageStatus: "loading" | "saved" | "failed" | "changed";
+  replacementPending: boolean;
+  replaceUser: (user: UserData) => Promise<boolean>;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
   termCode: string;
@@ -64,6 +67,7 @@ interface AppContextValue {
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
+  canSyncWatchlist: () => boolean;
   refreshWatchlist: () => Promise<string | null>;
 }
 
@@ -96,15 +100,15 @@ function applyTheme(theme: ThemeChoice) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
-  const readyRef = useRef(false);
-  const [user, setUserState] = useState<UserData>(emptyUserData());
-  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
-    setUserState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (readyRef.current) saveUserData(next);
-      return next;
-    });
-  }, []);
+  const storage = useRef<UserStorage | null>(null);
+  const writes = useRef(Promise.resolve(false));
+  const replacing = useRef(false);
+  const [replacementPending, setReplacementPending] = useState(false);
+  const [lastSave, setLastSave] = useState<UserData | "loading" | "failed" | "changed">("loading");
+  const [user, setUser] = useState<UserData>(emptyUserData());
+  const userRef = useRef(user);
+  userRef.current = user;
+  const storageStatus = typeof lastSave === "string" ? lastSave : lastSave === user ? "saved" : "loading";
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
@@ -115,23 +119,70 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const termCode = initialTermCode(user.preferences.selectedTermCode);
 
   useEffect(() => {
-    const stored = loadUserData();
+    storage.current = readUserStorage();
+    const stored = storage.current.data;
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
-    readyRef.current = true;
     setUser(stored);
-    const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) ?? "system";
+    let savedTheme: ThemeChoice = "system";
+    try {
+      const value = localStorage.getItem(THEME_KEY);
+      if (value === "light" || value === "dark") savedTheme = value;
+    } catch {
+      // Storage can be disabled by browser privacy settings.
+    }
     setThemeState(savedTheme);
     applyTheme(savedTheme);
     setReady(true);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== USER_STORAGE_KEY && event.key !== null) return;
+      const previous = storage.current;
+      if (!previous || storageIsCurrent(previous)) return;
+      if (!replacing.current && previous.data === userRef.current) {
+        const updated = readRecentCourseUpdate(previous);
+        if (updated) {
+          storage.current = updated;
+          userRef.current = updated.data;
+          setUser(updated.data);
+          setLastSave(updated.data);
+          return;
+        }
+      }
+      storage.current = null;
+      setLastSave("changed");
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  const persist = useCallback((next: UserData, replace = false) => {
+    // Use the revision from the preceding save in this tab. Skip autosaves
+    // superseded by a newer edit while waiting.
+    writes.current = writes.current.then(async () => {
+      const previous = storage.current;
+      if (!previous || (!replace && next !== userRef.current)) return false;
+      const saved = await saveUserData(next, previous, replace);
+      if (storage.current !== previous) return false;
+      if (!saved) {
+        if (!replace) setLastSave("failed");
+        return false;
+      }
+      storage.current = saved;
+      if (replace) {
+        userRef.current = next;
+        setUser(next);
+      }
+      if (next === userRef.current) setLastSave(next);
+      return true;
+    });
+    return writes.current;
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
-    saveUserData(user);
-  }, [user, ready]);
+    if (ready) void persist(user);
+  }, [user, ready, persist]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -170,11 +221,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setIndex(null);
     (async () => {
       try {
-        const cached = await idbGetCatalog(termCode);
+        let cached = await idbGetCatalog(termCode);
         if (cancelled) return;
         if (cached) {
-          setIndex(CatalogIndex.build(cached));
-          setCatalogStatus("ready");
+          try {
+            setIndex(CatalogIndex.build(cached));
+            setCatalogStatus("ready");
+          } catch {
+            // A malformed nested prerequisite can still fail during indexing.
+            cached = null;
+          }
         }
         let remote: TermCatalog | null = null;
         try {
@@ -226,13 +282,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [termCode, ready]);
 
+  // Guard callbacks immediately, including background work and a second
+  // confirmation before React has rendered the pending state.
+  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
+    if (!replacing.current) setUser(fn);
+  }, []);
+
+  const replaceUser = useCallback(async (next: UserData) => {
+    if (replacing.current) return false;
+    replacing.current = true;
+    setReplacementPending(true);
+    try {
+      return await persist(next, true);
+    } finally {
+      replacing.current = false;
+      setReplacementPending(false);
+    }
+  }, [persist]);
+
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
-    setUser((prev) => {
+    updateUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
-  }, [ready, index, termCode, setUser]);
+  }, [ready, index, termCode, updateUser]);
 
   useEffect(() => {
     let cancelled = false;
@@ -248,23 +322,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
-    setUser((prev) => fn(prev));
-  }, []);
-
-  const replaceUser = useCallback((next: UserData) => {
-    setUser(mergeUserData(next));
-  }, []);
-
   const setTheme = useCallback((next: ThemeChoice) => {
     setThemeState(next);
-    localStorage.setItem(THEME_KEY, next);
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // Still apply the theme for this session.
+    }
     applyTheme(next);
   }, []);
 
   const setTermCode = useCallback((code: string) => {
-    setUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
-  }, []);
+    if (!TERM_CODE_PATTERN.test(code)) return;
+    updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
+  }, [updateUser]);
 
   const rebuildTerm = useCallback(async () => {
     setCatalogStatus("building");
@@ -296,7 +367,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const ensurePlan = useCallback(() => {
     let created: SchedulePlan | null = null;
-    setUser((prev) => {
+    updateUser((prev) => {
       const existing = prev.plans.find((item) => item.termCode === termCode && item.isPrimary) ?? prev.plans.find((item) => item.termCode === termCode);
       if (existing) {
         created = existing;
@@ -307,18 +378,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return { ...prev, plans: keepOnePrimaryPlan([...prev.plans, fresh], termCode, fresh.id) };
     });
     return created ?? makePlan(termCode);
-  }, [termCode]);
+  }, [updateUser, termCode]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
-    setUser((prev) => ({
+    updateUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
-  }, []);
+  }, [updateUser]);
 
   const addCourseToPlan = useCallback(
     (key: CourseKey, planId?: string) => {
-      setUser((prev) => {
+      updateUser((prev) => {
         let plans = prev.plans;
         let target = planId ? plans.find((item) => item.id === planId) : plans.find((item) => item.termCode === termCode && item.isPrimary) ?? plans.find((item) => item.termCode === termCode);
         if (!target) {
@@ -334,12 +405,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return { ...prev, plans: plans.map((item) => (item.id === target!.id ? next : item)) };
       });
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const toggleSaved = useCallback(
     (key: CourseKey) => {
-      setUser((prev) => {
+      updateUser((prev) => {
         const id = `${termCode}|${keyId(key)}`;
         const exists = prev.saved.some((item) => `${item.termCode}|${keyId(item.key)}` === id);
         return {
@@ -348,7 +419,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       });
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const isSaved = useCallback(
@@ -358,33 +429,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const rememberCourse = useCallback(
     (key: CourseKey) => {
-      setUser((prev) => {
+      updateUser((prev) => {
         const rest = prev.recents.filter((item) => !(item.termCode === termCode && sameKey(item.key, key)));
         return { ...prev, recents: [{ termCode, key, viewedAt: Date.now() }, ...rest].slice(0, 24) };
       });
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const rememberSearch = useCallback((query: string) => {
     const text = query.trim();
     if (text.length < 2) return;
-    setUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
-  }, []);
+    updateUser((prev) => ({ ...prev, searchHistory: [text, ...prev.searchHistory.filter((item) => item.toLowerCase() !== text.toLowerCase())].slice(0, 12) }));
+  }, [updateUser]);
 
   const watchSection = useCallback((section: CourseSection) => {
     const item = newWatchItem(section, termCode, Date.now());
-    setUser((prev) => {
+    updateUser((prev) => {
       const rest = prev.watchlist.filter((watched) => !(watched.termCode === termCode && watched.crn === section.crn));
       return { ...prev, watchlist: [item, ...rest] };
     });
-  }, [termCode]);
+  }, [updateUser, termCode]);
 
   const unwatch = useCallback(
     (crn: string) => {
-      setUser((prev) => ({ ...prev, watchlist: prev.watchlist.filter((item) => !(item.termCode === termCode && item.crn === crn)) }));
+      updateUser((prev) => ({ ...prev, watchlist: prev.watchlist.filter((item) => !(item.termCode === termCode && item.crn === crn)) }));
     },
-    [termCode],
+    [updateUser, termCode],
   );
 
   const isWatched = useCallback(
@@ -392,8 +463,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.watchlist, termCode],
   );
 
-  const userRef = useRef(user);
-  userRef.current = user;
+  // Restart automatic work when the relevant changes commit. Recheck the
+  // exact profile after asynchronous subscription lookups and before each tick.
+  const committed = typeof lastSave === "string" ? null : lastSave;
+  const savedWatchlist = committed?.watchlist;
+  const savedInterval = committed?.preferences.watchlistIntervalMinutes;
+  const canSyncWatchlist = useCallback(() => {
+    const saved = storage.current;
+    return !replacing.current && saved?.data === userRef.current && saved.data.watchlist === savedWatchlist &&
+      saved.data.preferences.watchlistIntervalMinutes === savedInterval &&
+      storageIsCurrent(saved);
+  }, [savedWatchlist, savedInterval]);
 
   const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
     setIndex((prev) => {
@@ -445,7 +525,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return error instanceof Error ? error.message : "Seat check failed.";
     }
     const outcome = compareWatchlist(user.watchlist, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
+    // A response for an old watchlist must not undo an import or erase.
+    if (replacing.current || userRef.current.watchlist !== user.watchlist) return null;
+    updateUser((prev) => prev.watchlist === user.watchlist ? { ...prev, watchlist: outcome.items } : prev);
     if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {
@@ -454,26 +536,44 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
     return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
-  }, [user.watchlist, user.preferences.notificationsEnabled]);
+  }, [updateUser, user.watchlist, user.preferences.notificationsEnabled]);
 
   useEffect(() => {
-    if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
-    const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
+    if (!committed?.preferences.autoRefreshSeats || !savedWatchlist?.length) return;
+    const minutes = Math.max(1, savedInterval || 15);
     const id = window.setInterval(() => {
-      void refreshWatchlist();
+      if (canSyncWatchlist()) void refreshWatchlist();
     }, minutes * 60_000);
     return () => window.clearInterval(id);
-  }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
+  }, [canSyncWatchlist, committed?.preferences.autoRefreshSeats, savedInterval, savedWatchlist, refreshWatchlist]);
 
+  const alertRevision = useMemo(() => {
+    if (!committed?.preferences.backgroundRefreshEnabled || !savedWatchlist || !savedInterval) return null;
+    return { watchlist: savedWatchlist, interval: savedInterval };
+  }, [committed?.preferences.backgroundRefreshEnabled, savedInterval, savedWatchlist]);
+  const uploadedAlerts = useRef<typeof alertRevision>(null);
+  const alertWrites = useRef(Promise.resolve());
   useEffect(() => {
-    if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+    // Retry on every commit until the server accepts this revision, even if
+    // the last watch was removed and there is no refresh timer left.
+    if (!alertRevision || replacementPending || uploadedAlerts.current === alertRevision) return;
+    let cancelled = false;
+    const canUpload = () => !cancelled && canSyncWatchlist();
+    // Keep a slow older POST from finishing after a newer removal.
+    alertWrites.current = alertWrites.current.then(async () => {
+      if (uploadedAlerts.current === alertRevision || !canUpload()) return;
+      const sent = await syncClosedAlerts(alertRevision.watchlist, alertRevision.interval, canUpload);
+      if (sent) uploadedAlerts.current = alertRevision;
+    });
+    return () => { cancelled = true; };
+  }, [alertRevision, canSyncWatchlist, committed, replacementPending]);
 
   const value: AppContextValue = {
     ready,
     user,
     updateUser,
+    storageStatus,
+    replacementPending,
     replaceUser,
     theme,
     setTheme,
@@ -497,6 +597,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     unwatch,
     isWatched,
     applyLive,
+    canSyncWatchlist,
     refreshWatchlist,
   };
 

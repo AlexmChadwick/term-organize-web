@@ -11,7 +11,7 @@ import { course, emptyPlan, requirements, substitution, term } from "@/lib/degre
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, removePlanCourseRow } from "@/lib/degree-logic";
 import { keyId, type CourseKey } from "@/lib/models";
 import { allRules } from "@/lib/requirements";
-import type { SchedulePlan } from "@/lib/user";
+import { decodeDegreePlan, type SchedulePlan } from "@/lib/user";
 
 const seminarKey: CourseKey = { subject: "CS", number: "4973" };
 
@@ -133,6 +133,37 @@ describe("degree plan duplicate rows", () => {
     expect(after.unmatchedSubstitutions.some((item) => item.change.type === "countCourse" && item.change.rowID === first.id)).toBe(true);
     expect(plan.terms[0]!.courses.map((course) => course.id)).toEqual([second.id]);
   });
+
+  it.each(["neither", "completed", "planned", "semester"])(
+    "keeps an ambiguous substitution unmatched with damage to %s", (damaged) => {
+      const req = requirements();
+      const software = allRules(req).find((rule) => rule.label === "CS 4500 or CS 4530")!;
+      const plan = emptyPlan("Recovered");
+      const row = course("CS 4973", 4, "Directed Study");
+      plan.completed = [row];
+      plan.terms = [term("fall", "fall", 2026, [{ ...row }])];
+      plan.substitutions = [
+        substitution(software.id, "Software", { type: "countCourse", course: row.key!, rowID: row.id }),
+      ];
+      const raw = {
+        ...plan,
+        completed: [damaged === "completed" ? { ...row, title: {} } : row],
+        terms: [{
+          ...plan.terms[0],
+          year: damaged === "semester" ? "bad" : 2026,
+          courses: [damaged === "planned" ? { ...row, title: null } : row],
+        }],
+      };
+      const recovered = decodeDegreePlan(raw)!;
+      const survivors = [...recovered.completed, ...recovered.terms.flatMap((term) => term.courses)];
+      expect(survivors).toHaveLength(damaged === "neither" ? 2 : 1);
+      expect(survivors.map((item) => item.id)).not.toContain(row.id);
+      expect(raw.completed[0]!.id).toBe(row.id);
+      const audit = runDegreeAudit(recovered, req);
+      expect(audit.unmatchedSubstitutions).toEqual(plan.substitutions);
+      expect(resultFor(audit, software.id)?.used).toEqual([]);
+    },
+  );
 
   it("keeps both rows through a schedule sync and does not invent a CRN", () => {
     const first = course("CS 4973", 4, "Directed Study");

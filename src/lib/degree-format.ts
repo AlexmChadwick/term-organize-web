@@ -12,6 +12,7 @@ import type { CourseKey } from "./models";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
+import { MAX_COURSE_CREDITS } from "./variable-credits";
 
 export const DEGREE_SEPARATOR = "-".repeat(115);
 export const TITLE_LENGTH = 30;
@@ -133,7 +134,7 @@ export function parseCourseLine(line: string): DegreePlanCourse | null {
   const match = line.match(/^(.+?)\s*\(\s*(\d+(?:\.\d+)?)\s*Hours?\s*\)\s*(.*)$/i);
   if (!match) return null;
   const credits = Number(match[2]);
-  if (!Number.isFinite(credits)) return null;
+  if (!Number.isFinite(credits) || credits > MAX_COURSE_CREDITS) return null;
   const code = match[1]!.trim();
   const title = match[3]!.trim();
   const key = parseAuditCourseCode(code);

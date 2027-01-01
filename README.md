@@ -37,7 +37,7 @@ npm start
 
 `npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
 
-`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
+`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. Pull request CI runs this suite against the production build with `npm start`. Locally, Playwright starts `npm run dev` when nothing is already listening on port 43123. Install the browser once with the first command below.
 
 ```bash
 npx playwright install chromium
@@ -72,7 +72,7 @@ A variable-credit course, where Banner’s low and high differ, gets a whole-num
 
 Student name and ID are skipped by default. You can save them for one import and separately include them in one PDF or text export. If the importer cannot separate the student headers, import text with each header on its own line. Check the plan name and course titles before sharing. The plan name also appears in the filename and PDF title. If the PDF font cannot display a character, use Export text. Select student details again if you want them included.
 
-View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
+View Plan files carry repeated course rows and chosen hours. The importer skips course rows over 99 hours and reports the number of skipped lines. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
 
 A course-wide substitution can use the first available copy. Once the course is in the plan, you can bind the substitution to a specific row. Review any substitutions marked "row missing" after changing or removing repeated courses or importing shortened titles.
 
@@ -86,7 +86,9 @@ Free rooms are the classrooms with no meeting in the current snapshot at the tim
 
 Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
-Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
+Settings lets you change appearance and transfer schedules, plans, and saved courses with a JSON backup. Browser profiles live in `localStorage`. The catalog snapshot stays in IndexedDB.
+
+When you open an older profile or import a JSON backup, calendar hours round to the nearest whole hour within the allowed range. Courses saved with more than 99 credits keep their recorded value and show a warning. Review these rows before relying on credit totals. A saved credit value below 0 becomes 0, and a missing one becomes 4 for a degree row. New credit entries are limited to 99.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
@@ -102,7 +104,7 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 No student personal data is collected. There are no accounts and no analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
 
-View Plan imports discard student name and ID headers unless you opt in for that import. Saved details stay in this browser and are never uploaded. Updating a plan without opting in removes any previously saved student headers. Each PDF or text export requires a separate opt-in to include those details. **Export JSON** in Settings creates a full backup that includes any saved student names and IDs regardless of the View Plan export checkbox. Keep the backup private.
+View Plan imports discard student name and ID headers unless you opt in for that import. Saved details stay in this browser and are never uploaded. Updating a plan without opting in removes any previously saved student headers. Each PDF or text export requires a separate opt-in to include those details. JSON export and import in Settings omit student name and ID fields and source filenames regardless of the View Plan export checkbox. Keep the backup private because it can include search history, notes, and watched sections.
 
 ## Web Push seat alerts
 

@@ -10,7 +10,7 @@
 
 import type { CourseKey, LevelBand } from "./models";
 import { COURSE_PALETTE, keyId, sameKey } from "./models";
-import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
+import { userSchemas } from "./user-schema";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan } from "./requirements";
 
@@ -159,75 +159,115 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
   return `${item.termCode}|${keyId(item.key)}`;
 }
 
-const STORAGE_KEY = "term-organize.user.v1";
+export const USER_STORAGE_KEY = "term-organize.user.v1";
+
+const local = userSchemas("local", newId);
+const recovery = userSchemas("recover", newId);
+const portable = userSchemas("portable", newId);
+
+export function portableWatchlist(items: WatchItem[]): WatchItem[] {
+  return portable.watch.array().parse(items);
+}
+
+function portableData(raw: unknown): UserData {
+  const data = portable.data.parse(raw);
+  for (const plan of data.degreePlans) {
+    delete plan.studentName;
+    delete plan.studentID;
+    delete plan.importedFrom;
+  }
+  return data;
+}
+
+export function exportUserData(data: UserData): string {
+  return JSON.stringify(portableData(data), null, 2);
+}
+
+export function importUserData(json: string): UserData {
+  const raw: unknown = JSON.parse(json);
+  if (!recognized(raw) || raw.version !== 1 || !raw.preferences ||
+      !Array.isArray(raw.saved) || !Array.isArray(raw.plans) || !Array.isArray(raw.watchlist)) {
+    throw new Error("Unsupported backup");
+  }
+  return portableData(raw);
+}
+
+export function decodeDegreePlan(raw: unknown): DegreePlan | null {
+  return recovery.degree.safeParse(raw).data ?? null;
+}
+
+export function mergeUserData(raw: unknown): UserData {
+  return local.data.safeParse(raw).data ?? recovery.data.safeParse(raw).data ?? emptyUserData();
+}
+
+function recognized(raw: unknown): raw is Partial<UserData> {
+  return !!raw && typeof raw === "object" && !Array.isArray(raw) &&
+    Object.keys(emptyUserData()).some((key) => key !== "version" && Object.hasOwn(raw, key));
+}
+
+export interface UserStorage {
+  data: UserData;
+  protected: boolean;
+  /** Exact bytes loaded or written by this tab. Null means empty, undefined means unreadable. */
+  revision: string | null | undefined;
+}
+
+export function readUserStorage(): UserStorage {
+  let revision: string | null | undefined;
+  try {
+    revision = localStorage.getItem(USER_STORAGE_KEY);
+    if (revision === null) return { data: emptyUserData(), protected: false, revision };
+    const raw: unknown = JSON.parse(revision);
+    if (recognized(raw)) {
+      const decoded = local.data.safeParse(raw);
+      if (decoded.success) return { data: decoded.data, protected: false, revision };
+      return { data: mergeUserData(raw), protected: true, revision };
+    }
+  } catch {
+    // Even a temporary read failure must not lead to saving an empty profile.
+  }
+  return { data: emptyUserData(), protected: true, revision };
+}
 
 export function loadUserData(): UserData {
-  if (typeof localStorage === "undefined") return emptyUserData();
+  return readUserStorage().data;
+}
+
+export function storageIsCurrent(snapshot: UserStorage): boolean {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return emptyUserData();
-    return mergeUserData(JSON.parse(raw));
+    return snapshot.revision !== undefined && localStorage.getItem(USER_STORAGE_KEY) === snapshot.revision;
   } catch {
-    return emptyUserData();
+    return false;
   }
 }
 
-export function saveUserData(data: UserData): void {
-  if (typeof localStorage === "undefined") return;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+/** Adopt only a recent-course update, keeping local plan and watchlist references stable. */
+export function readRecentCourseUpdate(previous: UserStorage): UserStorage | null {
+  if (previous.protected || !previous.revision) return null;
+  const latest = readUserStorage();
+  if (latest.protected || !latest.revision) return null;
+  const data = { ...previous.data, recents: latest.data.recents };
+  // Compare the exact bytes a save would write, including any additive fields.
+  const parsed = local.data.safeParse(data);
+  if (!parsed.success || JSON.stringify(parsed.data) !== latest.revision) return null;
+  return { ...latest, data };
 }
 
-/**
- * Degree-plan decode matching `DegreePlan.init(from:)`.
- * A present `completed` or `terms` value that is not an array fails the whole plan
- * (the entry is skipped). Missing substitutions and equivalences become empty lists.
- * A missing catalog year stays unset.
- */
-export function decodeDegreePlan(raw: unknown): DegreePlan | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const plan = { ...(raw as DegreePlan) };
-  if (plan.completed != null && !Array.isArray(plan.completed)) return null;
-  if (plan.terms != null && !Array.isArray(plan.terms)) return null;
-  if (plan.catalogYear != null && typeof plan.catalogYear !== "number") return null;
-  if (typeof plan.name !== "string") plan.name = "Degree Plan";
-  if (typeof plan.id !== "string") plan.id = newId();
-  if (!Array.isArray(plan.completed)) plan.completed = [];
-  if (!Array.isArray(plan.terms)) plan.terms = [];
-  if (typeof plan.isPrimary !== "boolean") plan.isPrimary = false;
-  if (typeof plan.createdAt !== "number") plan.createdAt = Date.now() / 1000;
-  if (typeof plan.updatedAt !== "number") plan.updatedAt = Date.now() / 1000;
-  if (!Array.isArray(plan.substitutions)) plan.substitutions = [];
-  if (!Array.isArray(plan.courseEquivalences)) plan.courseEquivalences = [];
-  plan.completed = plan.completed.map((course) => migrateDegreeCourse(course));
-  plan.terms = plan.terms.map((term) => ({ ...term, courses: term.courses.map((course) => migrateDegreeCourse(course)) }));
-  return plan;
-}
-
-/** Tolerant merge: unknown or broken entries are skipped. */
-export function mergeUserData(raw: unknown): UserData {
-  const base = emptyUserData();
-  if (!raw || typeof raw !== "object") return base;
-  const o = raw as Partial<UserData>;
-  base.version = typeof o.version === "number" ? o.version : 1;
-  if (o.preferences && typeof o.preferences === "object") {
-    base.preferences = { ...base.preferences, ...o.preferences };
+/** All tabs, including imports and erases, must check and commit under the same exclusive lock. */
+export async function saveUserData(data: UserData, previous: UserStorage, replace = false): Promise<UserStorage | null> {
+  if (previous.protected && !replace) return null;
+  try {
+    const revision = JSON.stringify(local.data.parse(data));
+    return await navigator.locks.request(USER_STORAGE_KEY, () => {
+      // A storage event from another tab may still be queued.
+      if (!storageIsCurrent(previous)) return null;
+      if (revision !== previous.revision) localStorage.setItem(USER_STORAGE_KEY, revision);
+      return { data, protected: false, revision };
+    });
+  } catch {
+    // If the lock is unavailable, keep the tab exportable without risking another tab's save.
+    return null;
   }
-  base.saved = arrayOf(o.saved);
-  base.recents = arrayOf(o.recents);
-  base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
-    plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
-  );
-  base.watchlist = arrayOf(o.watchlist);
-  base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
-  base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {
-    const decoded = decodeDegreePlan(plan);
-    return decoded ? [decoded] : [];
-  });
-  return base;
-}
-
-function arrayOf<T>(value: unknown): T[] {
-  return Array.isArray(value) ? (value as T[]) : [];
 }
 
 export function keepOnePrimaryPlan(plans: SchedulePlan[], termCode: string, primaryId: string): SchedulePlan[] {

@@ -4,7 +4,7 @@ import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { defaultChosenCredits, importCreditWarning, isVariableCredit, MAX_COURSE_CREDITS, rowIsVariable } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
@@ -769,10 +769,15 @@ function CourseList({
                 className="w-20 py-1"
                 aria-label={`Credits for ${copy}`}
                 aria-describedby={warningID}
-                value={String(course.credits)}
-                onChange={(event) => onChange(courses.map((item) => item.id === course.id
-                  ? { ...item, credits: Number(event.target.value) || 0, creditsFromImport: undefined, creditLow: undefined, creditHigh: undefined }
-                  : item))}
+                type="number" min={0} max={MAX_COURSE_CREDITS} step="any"
+                value={course.credits}
+                onChange={(event) => {
+                  const credits = Number(event.target.value);
+                  if (!Number.isFinite(credits) || credits < 0 || credits > MAX_COURSE_CREDITS) return;
+                  onChange(courses.map((item) => item.id === course.id
+                    ? { ...item, credits, creditsFromImport: undefined, creditLow: undefined, creditHigh: undefined }
+                    : item));
+                }}
               />
             )}
             {creditWarning ? <p id={warningID} className="basis-full text-xs text-warn">{creditWarning}</p> : null}

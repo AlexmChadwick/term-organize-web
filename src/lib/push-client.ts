@@ -1,6 +1,6 @@
 "use client";
 
-import type { WatchItem } from "@/lib/user";
+import { portableWatchlist, type WatchItem } from "@/lib/user";
 
 export async function pushConfigured(): Promise<boolean> {
   const res = await fetch("/api/push/vapid");
@@ -25,7 +25,7 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 }
 
 /** Turns on Web Push and stores the watched sections on this server. Returns an error string, or null. */
-export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, canSync: () => boolean): Promise<string | null> {
   const res = await fetch("/api/push/vapid");
   const body = (await res.json().catch(() => null)) as { configured?: boolean; publicKey?: string | null } | null;
   if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
@@ -40,13 +40,23 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     }));
-  return syncSubscription(subscription, watchlist, intervalMinutes);
+  const error = canSync()
+    ? await syncSubscription(subscription, watchlist, intervalMinutes)
+    : "The watchlist changed or could not be saved. Try again after saving.";
+  // A later profile save retries uploads for any active browser subscription.
+  if (error && !existing) await subscription.unsubscribe().catch(() => false);
+  return error;
 }
 
-export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
-  const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
-  await syncSubscription(subscription, watchlist, intervalMinutes);
+export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, canSync: () => boolean): Promise<boolean> {
+  try {
+    const subscription = await currentSubscription();
+    if (!subscription || !canSync()) return false;
+    return (await syncSubscription(subscription, watchlist, intervalMinutes)) === null;
+  } catch {
+    // A failed lookup or network request leaves this revision pending.
+    return false;
+  }
 }
 
 export async function disableClosedAlerts(): Promise<void> {
@@ -62,11 +72,15 @@ export async function disableClosedAlerts(): Promise<void> {
 }
 
 async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
-  const res = await fetch("/api/push/subscribe", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist, intervalMinutes }),
-  });
-  if (!res.ok) return "Could not save the push subscription.";
-  return null;
+  try {
+    const res = await fetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ subscription: subscription.toJSON(), watchlist: portableWatchlist(watchlist), intervalMinutes }),
+    });
+    if (res.ok) return null;
+  } catch {
+    // A network failure needs the same rollback or retry as a rejected upload.
+  }
+  return "Could not save the push subscription.";
 }

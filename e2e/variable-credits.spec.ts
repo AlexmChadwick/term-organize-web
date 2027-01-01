@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectSavedProfile } from "./persistence";
 
 test("View Plan preserves fractional planned hours after loading the catalog and reloading", async ({ page }) => {
   await page.goto("/degree");
@@ -11,6 +12,7 @@ test("View Plan preserves fractional planned hours after loading the catalog and
   const warning = page.getByText(/Kept 1\.5 imported credits.*1 to 4/);
   await expect(total).toBeVisible();
   await expect(warning).toBeVisible();
+  await expectSavedProfile(page, { degreePlans: [{ terms: [{ courses: [{ credits: 1.5 }] }] }] });
   await page.reload();
   await expect(warning).toBeVisible();
   await expect(total).toBeVisible();
@@ -33,7 +35,7 @@ test("repeated fixed-credit fields name the copy and describe only its own warni
       "Elective (4 Hours) Seminar", "Elective (4 Hours) Workshop",
     ].join("\n")),
   });
-  const field = (name: string) => page.getByRole("textbox", { name, exact: true });
+  const field = (name: string) => page.getByRole(name.startsWith("Credits") ? "spinbutton" : "textbox", { name, exact: true });
   await expect(field("Title for CS 3000")).toHaveValue("First title");
   await expect(field("Title for CS 3000 (2)")).toHaveValue("Second title");
   const first = field("Credits for CS 3000");
@@ -107,7 +109,9 @@ test("variable-credit rows keep a chosen value in light and dark", async ({ page
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   const stepper = page.getByRole("spinbutton", { name: "Credits: 4 (1 to 8)" });
   await expect(stepper).toBeVisible();
-  await expect(page.getByRole("spinbutton")).toHaveCount(1);
+  await expect(page.getByRole("spinbutton", { name: /^Credits:/ })).toHaveCount(1);
+  await expect(page.getByRole("spinbutton", { name: "Credits for CS 1800", exact: true })).toHaveValue("4");
+  await expect(page.getByRole("spinbutton")).toHaveCount(2);
   const semester = page.locator(".rounded-2xl", { has: page.getByRole("link", { name: "CS 8982" }) });
   await expect(semester.getByText("8 credits", { exact: true })).toBeVisible();
 
