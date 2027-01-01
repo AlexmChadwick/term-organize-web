@@ -423,6 +423,31 @@ test("plan field warnings fill a status that is already mounted", async ({ page 
   expect(await warning.sameNode()).toBe(true);
 });
 
+test("a plan field warning leaves the field beside it in place", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  const program = page.getByLabel("Program code");
+  for (const [edited, neighbor] of [[name, program], [program, name]]) {
+    const original = await edited.inputValue();
+    // Measure from the edited field because the browser can scroll to hide a shift.
+    const layout = async () => {
+      const field = (await edited.boundingBox())!;
+      const beside = (await neighbor.boundingBox())!;
+      return [beside.x - field.x, beside.y - field.y, beside.width, beside.height].map(Math.round);
+    };
+    const before = await layout();
+    expect(before[1]).toBe(0);
+    await edited.fill("NUID 1234");
+    await expect(page.getByRole("status").filter({ hasText: "looks personal" })).toBeVisible();
+    expect(await layout()).toEqual(before);
+    await edited.fill(original);
+    await expect(page.getByRole("status").filter({ hasText: "looks personal" })).toHaveCount(0);
+    expect(await layout()).toEqual(before);
+  }
+});
+
 test("a rejected substitution note fills a mounted status and returns focus on each attempt", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
