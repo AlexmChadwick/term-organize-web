@@ -1,12 +1,10 @@
 "use client";
 
-import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
+import { initialTermCode, newestBundledTermCode, type TermOption } from "@/lib/bundled-terms";
 import { refreshCreditsFromCatalog } from "@/lib/credit-sync";
-import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
-import { CatalogIndex } from "@/lib/catalog-index";
-import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
-import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
-import { catalogIsNewer, courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
+import { useCatalog } from "@/lib/use-catalog";
+import type { Course, CourseKey, CourseSection, Term } from "@/lib/models";
+import { courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
 import { emptyPreferences } from "@/lib/preferences";
 import {
   emptyPlanFilters,
@@ -17,19 +15,19 @@ import {
   mergeUserData,
   newId,
   nextColorIndex,
+  rememberCatalogSubjects,
   saveUserData,
+  STORAGE_KEY,
   type SchedulePlan,
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
+import { watchBatches } from "@/lib/watch-data";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-/** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
-export function missingDetails(catalog: TermCatalog): boolean {
-  return catalog.courses.some((course) => !course.detailsLoaded) || catalog.sections.some((section) => section.restrictions == null);
-}
+export { fetchCatalog, missingDetails } from "./use-catalog";
 
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
 
@@ -37,34 +35,33 @@ export type ThemeChoice = "light" | "dark" | "system";
 
 export type { TermOption };
 
-interface AppContextValue {
+interface AppContextValue extends Omit<ReturnType<typeof useCatalog>, "setIndex"> {
   ready: boolean;
   user: UserData;
-  updateUser: (fn: (user: UserData) => UserData) => void;
+  currentUser: () => UserData;
+  updateUser: (fn: (user: UserData) => UserData) => string[];
   replaceUser: (user: UserData) => void;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
   termCode: string;
   setTermCode: (code: string) => void;
-  terms: TermOption[];
-  index: CatalogIndex | null;
-  catalogStatus: "loading" | "building" | "ready" | "missing" | "error";
-  catalogDetail: string | null;
-  catalogError: string | null;
-  rebuildTerm: () => Promise<void>;
   plan: SchedulePlan | null;
   ensurePlan: () => SchedulePlan;
-  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => void;
+  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => string[];
   addCourseToPlan: (key: CourseKey, planId?: string) => void;
   toggleSaved: (key: CourseKey) => void;
   isSaved: (key: CourseKey) => boolean;
   rememberCourse: (key: CourseKey) => void;
+  freeTextSearch: RefObject<string>;
   rememberSearch: (query: string) => void;
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
-  refreshWatchlist: () => Promise<string | null>;
+  refreshWatchlist: () => Promise<void>;
+  alertSync: "error" | "retrying" | null;
+  retryAlertSync: () => void;
+  watchCheck: { state: "loading" | "error" | "done"; message: string } | null;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -98,21 +95,35 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
   const [user, setUserState] = useState<UserData>(emptyUserData());
+  // Keep a synchronous source of truth for continuations that resume before React renders.
+  const userRef = useRef(user);
+  const freeTextSearch = useRef("");
+  const currentUser = useCallback(() => userRef.current, []);
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
-    setUserState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (readyRef.current) saveUserData(next);
-      return next;
-    });
+    const next = typeof updater === "function" ? updater(userRef.current) : updater;
+    if (next === userRef.current) return [];
+    const removed = new Set<string>();
+    const saved = readyRef.current ? saveUserData(next, removed) : mergeUserData(next, removed);
+    // Preserve unchanged watches across edits so a pending check can recognize them and
+    // unrelated edits do not trigger another push upload. Imports and newly added
+    // sections always use the filtered copies.
+    if (typeof updater === "function") {
+      const previous = userRef.current.watchlist;
+      if (next.watchlist === previous) {
+        saved.watchlist = previous;
+      } else if (next.watchlist.length === saved.watchlist.length) {
+        const existing = new Set(previous);
+        saved.watchlist = saved.watchlist.map((watch, i) => existing.has(next.watchlist[i]) ? next.watchlist[i] : watch);
+      }
+    }
+    userRef.current = saved;
+    setUserState(saved);
+    return [...removed];
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
-  const [index, setIndex] = useState<CatalogIndex | null>(null);
-  const [catalogStatus, setCatalogStatus] = useState<AppContextValue["catalogStatus"]>("loading");
-  const [catalogDetail, setCatalogDetail] = useState<string | null>(null);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [terms, setTerms] = useState<TermOption[]>(bundledTermOptions());
-
   const termCode = initialTermCode(user.preferences.selectedTermCode);
+  const { setIndex, ...catalog } = useCatalog(ready, termCode);
+  const { index } = catalog;
 
   useEffect(() => {
     const stored = loadUserData();
@@ -126,134 +137,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== null && event.key !== STORAGE_KEY) return;
+      userRef.current = loadUserData();
+      setUserState(userRef.current);
+    }
+    window.addEventListener("storage", onStorage);
+    return () => {
+      readyRef.current = false;
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
-  useEffect(() => {
-    if (!ready) return;
-    saveUserData(user);
-  }, [user, ready]);
-
-  async function fillDescriptions(code: string, isCancelled: () => boolean) {
-    let previous = Number.POSITIVE_INFINITY;
-    for (let guard = 0; guard < 400; guard += 1) {
-      if (isCancelled()) return;
-      const res = await fetch(`/api/catalog/${code}/details`, { method: "POST" });
-      const body = (await res.json().catch(() => ({}))) as { error?: string; remaining?: number; catalog?: TermCatalog };
-      if (isCancelled()) return;
-      if (!res.ok || !body.catalog) {
-        setCatalogDetail(body.error ?? "Could not load this term's course descriptions.");
-        return;
-      }
-      await idbSetCatalog(code, body.catalog);
-      if (isCancelled()) return;
-      setIndex(CatalogIndex.build(body.catalog));
-      const remaining = body.remaining ?? 0;
-      if (remaining <= 0) {
-        setCatalogDetail(null);
-        return;
-      }
-      if (remaining >= previous) {
-        setCatalogDetail("Some course descriptions could not be read from Banner.");
-        return;
-      }
-      previous = remaining;
-      setCatalogDetail(`Loading this term's course descriptions from Banner… ${remaining} left`);
-    }
-  }
-
-  useEffect(() => {
-    if (!ready) return;
-    let cancelled = false;
-    setCatalogStatus("loading");
-    setCatalogDetail(null);
-    setCatalogError(null);
-    setIndex(null);
-    (async () => {
-      try {
-        const cached = await idbGetCatalog(termCode);
-        if (cancelled) return;
-        if (cached) {
-          setIndex(CatalogIndex.build(cached));
-          setCatalogStatus("ready");
-        }
-        let remote: TermCatalog | null = null;
-        try {
-          remote = await fetchCatalog(termCode);
-        } catch (error) {
-          if (!cached) throw error;
-        }
-        if (cancelled) return;
-        if (remote && (!cached || catalogIsNewer(remote, cached))) {
-          setIndex(CatalogIndex.build(remote));
-          setCatalogStatus("ready");
-          void idbSetCatalog(termCode, remote);
-          if (missingDetails(remote)) void fillDescriptions(termCode, cancelledCheck);
-          return;
-        }
-        const shown = remote ?? cached;
-        if (shown) {
-          if (missingDetails(shown)) void fillDescriptions(termCode, cancelledCheck);
-          return;
-        }
-        await installBuiltCatalog(termCode, cancelledCheck);
-      } catch (error) {
-        if (cancelled) return;
-        setCatalogStatus("error");
-        setCatalogError(error instanceof Error ? error.message : "Couldn't load the catalog.");
-      }
-
-      function cancelledCheck() {
-        return cancelled;
-      }
-
-      async function installBuiltCatalog(code: string, isCancelled: () => boolean) {
-        setCatalogStatus("building");
-        setCatalogDetail("Downloading every section of this term from Banner…");
-        const res = await fetch(`/api/catalog/${code}`, { method: "POST" });
-        const body = (await res.json().catch(() => ({}))) as TermCatalog & { error?: string };
-        if (isCancelled()) return;
-        if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
-        await idbSetCatalog(code, body);
-        if (isCancelled()) return;
-        setIndex(CatalogIndex.build(body));
-        setCatalogStatus("ready");
-        setCatalogDetail(null);
-        if (missingDetails(body)) void fillDescriptions(code, isCancelled);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [termCode, ready]);
 
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
+    rememberCatalogSubjects(index.courseCountBySubject.keys());
     setUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
     });
   }, [ready, index, termCode, setUser]);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/banner/terms")
-      .then((res) => res.json())
-      .then((body: { terms?: { code: string; name: string }[]; bundled?: string[] }) => {
-        if (cancelled || !body.terms?.length) return;
-        setTerms(mergeTermOptions(body.terms, body.bundled?.length ? body.bundled : bundledTermCodes()));
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
-    setUser((prev) => fn(prev));
-  }, []);
-
   const replaceUser = useCallback((next: UserData) => {
-    setUser(mergeUserData(next));
+    freeTextSearch.current = "";
+    setUser(next);
   }, []);
 
   const setTheme = useCallback((next: ThemeChoice) => {
@@ -265,29 +173,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const setTermCode = useCallback((code: string) => {
     setUser((prev) => ({ ...prev, preferences: { ...prev.preferences, selectedTermCode: code } }));
   }, []);
-
-  const rebuildTerm = useCallback(async () => {
-    setCatalogStatus("building");
-    setCatalogDetail("Downloading every section of this term from Banner…");
-    setCatalogError(null);
-    try {
-      const res = await fetch(`/api/catalog/${termCode}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshDetails: true }),
-      });
-      const body = (await res.json().catch(() => ({}))) as TermCatalog & { error?: string };
-      if (!res.ok) throw new Error(body.error ?? "Couldn't download that term.");
-      await idbSetCatalog(termCode, body);
-      setIndex(CatalogIndex.build(body));
-      setCatalogStatus("ready");
-      setCatalogDetail(null);
-      if (missingDetails(body)) void fillDescriptions(termCode, () => false);
-    } catch (error) {
-      setCatalogStatus("error");
-      setCatalogError(error instanceof Error ? error.message : "Couldn't download that term.");
-    }
-  }, [termCode]);
 
   const plan = useMemo(
     () => user.plans.find((item) => item.termCode === termCode && item.isPrimary) ?? user.plans.find((item) => item.termCode === termCode) ?? null,
@@ -310,7 +195,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [termCode]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
-    setUser((prev) => ({
+    return setUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
@@ -392,9 +277,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.watchlist, termCode],
   );
 
-  const userRef = useRef(user);
-  userRef.current = user;
-
   const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
     setIndex((prev) => {
       if (!prev) return prev;
@@ -414,77 +296,133 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const refreshWatchlist = useCallback(async () => {
-    const groups = new Map<string, { subject: string; number: string }[]>();
-    for (const item of user.watchlist) {
-      const list = groups.get(item.termCode) ?? [];
-      if (!list.some((course) => course.subject === item.courseKey.subject && course.number === item.courseKey.number)) {
-        list.push({ subject: item.courseKey.subject, number: item.courseKey.number });
-      }
-      groups.set(item.termCode, list);
-    }
-    if (!groups.size) return null;
-    const live: Record<string, Record<string, CourseSection[]>> = {};
+  const [watchCheck, setWatchCheck] = useState<AppContextValue["watchCheck"]>(null);
+  const checkRequest = useRef<AbortController | null>(null);
+  const refreshWatchlist = useCallback(async (automatic = false) => {
+    const watches = userRef.current.watchlist;
+    if (!watches.length || (automatic && checkRequest.current)) return;
+    checkRequest.current?.abort();
+    const controller = new AbortController();
+    checkRequest.current = controller;
+    const { signal } = controller;
+    const cancelled = () => signal.aborted || !readyRef.current ||
+      (automatic && !userRef.current.preferences.autoRefreshSeats);
+    setWatchCheck({ state: "loading", message: "Checking watched seats with Banner..." });
     try {
-      for (const [term, courses] of groups) {
-        const res = await fetch("/api/banner/watch", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ term, courses }),
-        });
-        const body = (await res.json()) as { sections?: CourseSection[]; error?: string };
-        if (!res.ok) throw new Error(body.error || "Seat check failed.");
-        const byCourse: Record<string, CourseSection[]> = {};
-        for (const section of body.sections ?? []) {
-          const id = keyId(courseKeyOf(section));
-          byCourse[id] = [...(byCourse[id] ?? []), section];
+      const live: Record<string, Record<string, CourseSection[]>> = {};
+      // Edits retain unchanged watch objects. An import or a remove and re-add creates new ones.
+      const dispatched = new Set(watches);
+      for (const batch of watchBatches(watches)) {
+        if (cancelled()) break;
+        const remaining = new Set(userRef.current.watchlist
+          .filter((item) => dispatched.has(item) && item.termCode === batch.term)
+          .map((item) => keyId(item.courseKey)));
+        const courses = batch.courses.filter((key) => remaining.has(keyId(key)));
+        if (!courses.length) continue;
+        try {
+          const res = await fetch("/api/banner/watch", {
+            signal,
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ term: batch.term, courses }),
+          });
+          if (!res.ok) continue;
+          const { sections } = (await res.json()) as { sections: CourseSection[] };
+          if (!Array.isArray(sections)) continue;
+          const checked = Object.fromEntries(courses.map((key) => [keyId(key), [] as CourseSection[]]));
+          for (const section of sections) checked[keyId(courseKeyOf(section))]?.push(section);
+          Object.assign(live[batch.term] ??= {}, checked);
+        } catch {
+          // Leave this batch unchecked and continue with the other courses.
         }
-        live[term] = byCourse;
       }
-    } catch (error) {
-      return error instanceof Error ? error.message : "Seat check failed.";
-    }
-    const outcome = compareWatchlist(user.watchlist, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const registration = await navigator.serviceWorker?.ready.catch(() => null);
-      for (const alert of outcome.alerts) {
-        if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
-        else new Notification(alert.title, { body: alert.body });
+      if (signal.aborted || !readyRef.current) return;
+      const current = userRef.current.watchlist;
+      const surviving = current.filter((item) => dispatched.has(item));
+      if (cancelled() || !surviving.length) {
+        setWatchCheck(null);
+        return;
       }
+      const checked = surviving.filter((item) => live[item.termCode]?.[keyId(item.courseKey)]);
+      if (!checked.length) {
+        setWatchCheck({ state: "error", message: "Banner couldn't check seats. Showing the last known counts." });
+        return;
+      }
+      const outcome = compareWatchlist(checked, live);
+      const updates = new Map(checked.map((item, i) => [item, outcome.items[i]]));
+      const watchlist = current.map((item) => updates.get(item) ?? item);
+      setUser((prev) => ({ ...prev, watchlist }));
+      const savedWatches = userRef.current.watchlist;
+      const changed = () => signal.aborted || !readyRef.current || userRef.current.watchlist !== savedWatches;
+      const count = outcome.alerts.length;
+      const missing = outcome.missingIDs.length;
+      const failed = checked.length < surviving.length;
+      const summary = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "Checked. No new openings.";
+      const unavailable = missing ? ` ${missing} watched section${missing === 1 ? " is" : "s are"} no longer listed.` : "";
+      const message = summary + unavailable + (failed ? " Some sections could not be checked." : "");
+      const state = failed ? "error" : "done";
+      setWatchCheck({ state, message });
+      if (count && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        try {
+          const registration = await navigator.serviceWorker?.getRegistration();
+          for (const alert of outcome.alerts) {
+            if (changed() || !userRef.current.preferences.notificationsEnabled || Notification.permission !== "granted") break;
+            if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
+            else new Notification(alert.title, { body: alert.body });
+          }
+        } catch {
+          if (!changed()) setWatchCheck({ state, message: `${message} The browser couldn't show a notification.` });
+        }
+      }
+    } finally {
+      if (checkRequest.current === controller) checkRequest.current = null;
     }
-    return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
-  }, [user.watchlist, user.preferences.notificationsEnabled]);
+  }, []);
+
+  useEffect(() => () => checkRequest.current?.abort(), []);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
     const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
     const id = window.setInterval(() => {
-      void refreshWatchlist();
+      void refreshWatchlist(true);
     }, minutes * 60_000);
     return () => window.clearInterval(id);
   }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
+  const [alertSync, setAlertSync] = useState<AppContextValue["alertSync"]>(null);
+  const [syncAttempt, setSyncAttempt] = useState(0);
   useEffect(() => {
-    if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+    if (!ready || !user.preferences.backgroundRefreshEnabled) {
+      setAlertSync(null);
+      return;
+    }
+    let active = true;
+    const { watchlistIntervalMinutes } = user.preferences;
+    const currentList = () => {
+      const current = currentUser();
+      return active && readyRef.current && current.preferences.backgroundRefreshEnabled &&
+        current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes && current.watchlist === user.watchlist;
+    };
+    setAlertSync((previous) => previous && "retrying");
+    void syncClosedAlerts(user.watchlist, watchlistIntervalMinutes, currentList).then(
+      () => { if (currentList()) setAlertSync(null); },
+      () => { if (currentList()) setAlertSync("error"); },
+    );
+    return () => { active = false; };
+  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist, syncAttempt]);
 
   const value: AppContextValue = {
     ready,
     user,
-    updateUser,
+    currentUser,
+    updateUser: setUser,
     replaceUser,
     theme,
     setTheme,
     termCode,
     setTermCode,
-    terms,
-    index,
-    catalogStatus,
-    catalogDetail,
-    catalogError,
-    rebuildTerm,
+    ...catalog,
     plan,
     ensurePlan,
     updatePlan,
@@ -492,23 +430,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toggleSaved,
     isSaved,
     rememberCourse,
+    freeTextSearch,
     rememberSearch,
     watchSection,
     unwatch,
     isWatched,
     applyLive,
     refreshWatchlist,
+    watchCheck,
+    alertSync,
+    retryAlertSync: () => setSyncAttempt((value) => value + 1),
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
-}
-
-export async function fetchCatalog(term: string): Promise<TermCatalog | null> {
-  const res = await fetch(`/api/catalog/${term}`);
-  if (res.status === 404) return null;
-  if (!res.ok) throw new Error("The catalog did not load. Refresh the page.");
-  // Filter before the catalog is indexed or written to the cache.
-  return normalizeBundledCatalog((await res.json()) as TermCatalog);
 }
 
 export function useApp(): AppContextValue {

@@ -223,7 +223,9 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
     campuses,
     attributes,
   }));
-  await saveBuiltCatalog(catalog);
+  // A term with no published classes can also be a transient Banner failure.
+  // Report it to the caller without replacing a working snapshot on disk.
+  if (catalog.courses.length && catalog.sections.length) await saveBuiltCatalog(catalog);
   return catalog;
 }
 

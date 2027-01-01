@@ -10,27 +10,20 @@ import Link from "next/link";
 import { useEffect } from "react";
 
 export function SectionView({ term, crn }: { term: string; crn: string }) {
-  const { index, termCode, setTermCode, addCourseToPlan, watchSection, unwatch, isWatched, plan, updatePlan, ensurePlan, catalogStatus, catalogDetail, catalogError } = useApp();
+  const { index, termCode, setTermCode, addCourseToPlan, watchSection, unwatch, isWatched, plan, updatePlan, ensurePlan, retryCatalog } = useApp();
   useEffect(() => {
     if (term !== termCode) setTermCode(term);
   }, [term, termCode, setTermCode]);
   const section = index && index.catalog.term.code === term ? index.sectionByCRN(crn) : undefined;
   if (!index || index.catalog.term.code !== term) {
-    return (
-      <p role={catalogStatus === "error" ? "alert" : "status"} className={catalogStatus === "error" ? "state text-bad" : "state text-muted"}>
-        {catalogStatus === "building"
-          ? (catalogDetail ?? "Downloading every section of this term from Banner…")
-          : catalogStatus === "error"
-            ? (catalogError ?? "The catalog did not load.")
-            : "Loading the catalog…"}
-      </p>
-    );
+    return <h1 className="text-2xl font-semibold">CRN {crn}</h1>;
   }
   if (!section) {
     return (
       <div className="card p-5">
         <h1 className="text-2xl font-semibold">CRN {crn}</h1>
         <p role="status" className="mt-2 text-muted">That CRN is not in this term’s catalog.</p>
+        <Button type="button" className="mt-3" onClick={retryCatalog}>Retry section lookup</Button>
       </div>
     );
   }

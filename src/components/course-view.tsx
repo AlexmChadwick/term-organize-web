@@ -1,6 +1,7 @@
 "use client";
 
 import { NuChips, RequisiteTree, SeatText, courseHref, meetingLabel, sectionHref } from "@/components/bits";
+import { RequestNotice } from "@/components/request-notice";
 import { useRovingRows } from "@/components/roving-selection";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -11,13 +12,15 @@ import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
 import { sortedSections as sortSections, type CatalogIndex } from "@/lib/catalog-index";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 export function CourseView({ term, subject, number }: { term: string; subject: string; number: string }) {
   const { index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
   const key = useMemo(() => ({ subject, number }), [subject, number]);
-  const catalogCourse = index?.course(key);
-  const catalogSections = index?.sectionsOf(key) ?? [];
+  const indexMatches = index?.catalog.term.code === term;
+  const catalogCourse = indexMatches ? index.course(key) : undefined;
+  const catalogSections = indexMatches ? index.sectionsOf(key) : [];
+  const request = useRef<AbortController | null>(null);
   const [liveCourse, setLiveCourse] = useState<Partial<Course> | null>(null);
   const [liveSections, setLiveSections] = useState<CourseSection[] | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "live">("idle");
@@ -28,10 +31,9 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   }, [term, termCode, setTermCode]);
 
   useEffect(() => {
-    rememberCourse(key);
-  }, [key, rememberCourse]);
+    if (term === termCode) rememberCourse(key);
+  }, [key, rememberCourse, term, termCode]);
 
-  const indexMatches = index?.catalog.term.code === term;
   const missingFromTerm = indexMatches && !catalogCourse;
   const facts = useCourseFacts(missingFromTerm ? { keys: [key], attributes: false, suggest: false } : null);
   const entry = facts.info(key);
@@ -42,31 +44,44 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   const termLabel = terms.find((item) => item.code === term)?.name ?? term;
 
   async function refresh() {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
     setStatus("loading");
     setError(null);
     try {
-      const res = await fetch(`/api/banner/course?term=${term}&subject=${subject}&number=${number}`);
-      const body = (await res.json()) as { sections?: CourseSection[]; coursePatch?: Partial<Course>; error?: string };
-      if (!res.ok) throw new Error(body.error || "Banner did not return this course.");
-      setLiveSections(body.sections ?? []);
+      const params = new URLSearchParams({ term, subject, number });
+      const res = await fetch(`/api/banner/course?${params}`, { signal });
+      const body = await res.json() as { sections?: CourseSection[]; coursePatch?: Partial<Course> };
+      if (signal.aborted) return;
+      if (!res.ok || !Array.isArray(body.sections)) throw new Error("Course unavailable");
+      setLiveSections(body.sections);
       setLiveCourse(body.coursePatch ?? {});
-      if (index) applyLive(key, body.coursePatch ?? {}, body.sections ?? []);
+      if (indexMatches) applyLive(key, body.coursePatch ?? {}, body.sections);
       setStatus("live");
-    } catch (err) {
+    } catch {
+      if (signal.aborted) return;
       setStatus("error");
-      setError(err instanceof Error ? err.message : "Couldn't refresh seats.");
+      setError("Banner couldn't refresh seats.");
     }
   }
 
   useEffect(() => {
+    setLiveCourse(null);
+    setLiveSections(null);
     void refresh();
+    return () => request.current?.abort();
     // Refresh once when the course opens so seats are current.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [term, subject, number]);
 
+  const loading = (
+    <RequestNotice pending message={`Asking Banner for ${subject} ${number}...`} label="Retry seats" retry={refresh} />
+  );
   const hasLiveSections = (liveSections?.length ?? 0) > 0;
   if (missingFromTerm && !hasLiveSections) {
-    if (status === "idle" || status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
+    if (status === "idle" || status === "loading") return loading;
     return (
       <CatalogEntry
         courseKey={key}
@@ -83,17 +98,14 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       />
     );
   }
-  if (!course && status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
-  if (!course && status === "error") {
+  if (!course) {
     return (
-      <div className="card p-5">
+      <div className="grid gap-3">
         <h1 className="text-2xl font-semibold">{subject} {number}</h1>
-        <p role="alert" className="mt-2 text-bad">{error}</p>
-        <Button className="mt-3" type="button" onClick={() => void refresh()}>Try again</Button>
+        {error ? <RequestNotice message={error} label="Retry seats" retry={refresh} /> : loading}
       </div>
     );
   }
-  if (!course) return <p role="status" className="state text-muted">Looking up {subject} {number}…</p>;
 
   const saved = isSaved(key);
   const title = course.title || `${subject} ${number}`;
@@ -133,9 +145,12 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
         </div>
       </header>
       <div role="status" className="empty:sr-only">
-        {error ? <p className="text-sm text-bad">{error} Showing the snapshot until Banner answers.</p> : null}
-        {status === "live" ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
+        {status === "loading" ? <p className="text-sm">Refreshing seats from Banner...</p> : null}
+        {status === "live" && hasLiveSections ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
       </div>
+
+      {status === "loading" ? <RequestNotice pending background message="Waiting for Banner to refresh seats." label="Retry seats" retry={refresh} /> : null}
+      {error ? <p role="alert" className="text-sm text-bad">{error} {liveSections === null ? "Showing the snapshot." : "Showing the last Banner result."} Use Refresh seats to retry.</p> : null}
 
       <section className="card p-5">
         <h2 className="font-semibold">Description</h2>
@@ -190,7 +205,11 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
 
       <section>
         <h2 className="mb-2 font-semibold">Sections</h2>
-        {sections.length === 0 ? <p className="text-muted">No sections for this term.</p> : null}
+        {liveSections?.length === 0 ? (
+          <p role="status" className="text-muted">
+            Banner currently lists no sections for this course. Snapshot sections are unconfirmed.
+          </p>
+        ) : !sections.length ? <p className="text-muted">No sections for this term.</p> : null}
         {sections.length ? (
           <SectionsGrid
             term={term}
@@ -360,11 +379,10 @@ function CatalogEntry({
   dependents: CourseKey[];
   onRetry: () => void;
 }) {
-  const [stillFailing, setStillFailing] = useState(false);
   const code = `${courseKey.subject} ${courseKey.number}`;
 
   if (state === "unknown" || state === "loading") {
-    return <p role="status" className="text-muted">Checking Banner&apos;s catalog…</p>;
+    return <RequestNotice pending message="Checking the Banner course catalog..." label="Retry course lookup" retry={onRetry} />;
   }
   if (state === "found" && entry) {
     const credits = courseInfoCreditsLabel(entry.minCredits, entry.maxCredits);
@@ -376,7 +394,7 @@ function CatalogEntry({
           <h1 className="text-3xl font-semibold tracking-tight">{entry.title || code}</h1>
           <p className="mt-1 text-muted">{[credits, availability].filter(Boolean).join(" · ")}</p>
         </header>
-        {sectionError ? <p className="text-sm text-muted">{sectionError}</p> : null}
+        {sectionError ? <RequestNotice message={sectionError} label="Retry seats" retry={onRetry} /> : null}
         <div className="grid gap-4 md:grid-cols-2">
           <section className="card p-5">
             <h2 className="font-semibold">Prerequisites</h2>
@@ -424,30 +442,17 @@ function CatalogEntry({
   }
   if (state === "failed") {
     return (
-      <div className="card p-5">
-        <h1 className="text-balance text-2xl font-semibold">{code} isn&apos;t offered in {termLabel}</h1>
-        <p className="mt-2 text-muted">
-          {stillFailing
-            ? "Banner's course catalog still isn't answering. Try again in a minute."
-            : "Banner's course catalog didn't answer, so the course's details couldn't be checked."}
-        </p>
-        <Button
-          className="mt-3"
-          type="button"
-          onClick={() => {
-            onRetry();
-            setStillFailing(true);
-          }}
-        >
-          Try again
-        </Button>
+      <div className="grid gap-3">
+        <h1 className="text-2xl font-semibold">{code}</h1>
+        <RequestNotice message="Banner couldn't verify this course or its sections." label="Retry course lookup" retry={onRetry} />
       </div>
     );
   }
   return (
     <div className="card p-5">
       <h1 className="text-balance text-2xl font-semibold">{code} isn&apos;t offered in {termLabel}</h1>
-      <p className="mt-2 text-muted">Banner&apos;s recent course catalogs don&apos;t list it either, so the course code may have changed.</p>
+      {sectionError ? <RequestNotice message={sectionError} label="Retry seats" retry={onRetry} /> : null}
+      <p role="status" className="mt-2 text-muted">Banner&apos;s recent course catalogs don&apos;t list it either, so the course code may have changed.</p>
       <Link className="btn mt-3 inline-flex" href={`/search?q=${encodeURIComponent(code)}`}>
         Search for {code}
       </Link>

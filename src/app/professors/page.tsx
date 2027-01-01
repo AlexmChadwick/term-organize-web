@@ -19,7 +19,7 @@ function ProfessorMark({ name }: { name: string }) {
 }
 
 export default function ProfessorsPage() {
-  const { index } = useApp();
+  const { index, retryCatalog } = useApp();
   const [query, setQuery] = useState("");
   const people = useMemo(() => {
     if (!index) return [];
@@ -30,7 +30,7 @@ export default function ProfessorsPage() {
     return list.slice(0, 80);
   }, [index, query]);
 
-  if (!index) return <p className="state text-muted">Loading instructors…</p>;
+  if (!index) return <h1 className="text-3xl font-semibold tracking-tight">Professors</h1>;
 
   return (
     <div className="grid gap-4">
@@ -55,8 +55,14 @@ export default function ProfessorsPage() {
           </li>
         ))}
       </ul>
-      {query && !people.length ? <p className="state text-muted">No instructor matches that name.</p> : null}
-      {!query ? <p className="text-sm text-muted">Showing the first 80. Type a name to narrow the list.</p> : null}
+      {!index.instructors.length ? (
+        <div>
+          <p role="status">No instructors are listed for this term.</p>
+          <button className="btn mt-3" type="button" onClick={retryCatalog}>Retry directory</button>
+        </div>
+      ) : null}
+      {index.instructors.length && query && !people.length ? <p role="status" className="state text-muted">No instructor matches that name.</p> : null}
+      {!query && people.length ? <p className="text-sm text-muted">Showing the first 80. Type a name to narrow the list.</p> : null}
     </div>
   );
 }

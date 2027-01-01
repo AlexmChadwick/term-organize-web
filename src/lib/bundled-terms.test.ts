@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode } from "./bundled-terms";
+import { bundledTermCodes, bundledTermOptions, initialTermCode, mergeTermOptions, newestBundledTermCode } from "./bundled-terms";
+import bundledSubjects from "./bundled-subjects.json";
+import { loadBundledCatalog } from "./catalog-store";
 
 describe("bundled term selection", () => {
+  it("uses all and only the bundled course subjects for stored searches", async () => {
+    const subjects = new Set<string>();
+    for (const term of bundledTermCodes()) {
+      const catalog = await loadBundledCatalog(term);
+      expect(catalog).not.toBeNull();
+      for (const course of catalog!.courses) subjects.add(course.subject);
+    }
+    expect(bundledSubjects, "Run node scripts/bundled-subjects.mjs after updating the snapshots").toEqual([...subjects].sort());
+  });
+
   it("defaults a fresh session to the newest bundled term", () => {
     expect(newestBundledTermCode()).toBe("202730");
     expect(newestBundledTermCode(["202710", "202730"])).toBe("202730");

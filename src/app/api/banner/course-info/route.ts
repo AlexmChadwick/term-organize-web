@@ -1,18 +1,11 @@
+import { COURSE_INFO_LIMIT } from "@/lib/banner-limits";
 import { NextResponse } from "next/server";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
+import { catalogKey } from "@/lib/privacy";
 import { parseCourseKey, type CourseKey } from "@/lib/models";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-const KEY_LIMIT = 80;
-
-function courseKey(value: unknown): CourseKey | null {
-  if (!value || typeof value !== "object") return null;
-  const record = value as { subject?: unknown; number?: unknown };
-  if (typeof record.subject !== "string" || typeof record.number !== "string") return null;
-  return parseCourseKey(`${record.subject} ${record.number}`);
-}
 
 /** Catalog entries, NUpath attributes, and prerequisite evidence for courses the open term may not list. */
 export async function POST(request: Request) {
@@ -30,13 +23,13 @@ export async function POST(request: Request) {
   const seen = new Set<string>();
   const rawKeys = Array.isArray(body.keys) ? body.keys : [];
   for (const item of rawKeys) {
-    const key = typeof item === "string" ? parseCourseKey(item) : courseKey(item);
+    const key = catalogKey(typeof item === "string" ? parseCourseKey(item) : item);
     if (!key) continue;
     const id = `${key.subject} ${key.number}`;
     if (seen.has(id)) continue;
     seen.add(id);
     keys.push(key);
-    if (keys.length >= KEY_LIMIT) break;
+    if (keys.length >= COURSE_INFO_LIMIT) break;
   }
   if (!keys.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
 

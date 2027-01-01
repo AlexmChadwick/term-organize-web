@@ -14,11 +14,17 @@ import { importCreditWarning } from "@/lib/variable-credits";
 describe("View Plan privacy", () => {
   const source = "Student: TEST ONLY\nStudent ID: ID-FIXTURE\nPlan Name: Sample\nCompleted Courses:\nCS 4973 (1 Hour) Seminar";
 
-  it("consumes student headers without keeping them or the filename by default", () => {
-    const result = parseDegreePlanText(source, "ID-FIXTURE.pdf");
-    expect(result.skippedLines).toEqual([]);
+  it("consumes student headers without keeping their values", () => {
+    const result = parseDegreePlanText(source);
+    expect(result.skippedLineCount).toBe(0);
     expect(JSON.stringify(result)).not.toMatch(/TEST ONLY|ID-FIXTURE/);
     expect(result.plan.completed).toHaveLength(1);
+  });
+
+  it("keeps a row with an ID label as an unlinked course", () => {
+    const { plan } = parseDegreePlanText("Plan Name: Sample\nSpring 2027 (4 Hours)\nNUID 1234 (4.0 Hours) Orientation");
+    expect(plan.terms[0].courses[0]).toMatchObject({ key: null, label: "Course", title: "Orientation", credits: 4 });
+    expect(JSON.stringify(plan)).not.toContain("NUID");
   });
 
   it.each(["\r", "\n", "\r\n", "\v", "\f", "\u0085", "\u2028", "\u2029"])(
@@ -27,15 +33,12 @@ describe("View Plan privacy", () => {
       const text = ["Plan Name: Sample", "StudentID: ID-FIXTURE", "Program: CS", "Student: TEST ONLY"].join(separator);
       const result = parseDegreePlanText(text);
       expect(result.plan).toMatchObject({ name: "Sample", program: "CS" });
-      expect(result.skippedLines).toEqual([]);
+      expect(result.skippedLineCount).toBe(0);
       expect(JSON.stringify(result)).not.toMatch(/TEST ONLY|ID-FIXTURE/);
-      expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({
-        name: "Sample", program: "CS", studentName: "TEST ONLY", studentID: "ID-FIXTURE",
-      });
     },
   );
 
-  it.each(["StudentID", "Student ID"])("keeps separate PDF columns for %s and Student", async (label) => {
+  it.each(["StudentID", "Student ID", "NUID", "NU ID", "Email", "E-mail"])("keeps separate PDF columns for %s and Student", async (label) => {
     const doc = await PDFDocument.create();
     const page = doc.addPage();
     page.drawText("Plan Name: Sample", { x: 30, y: 650, size: 12 });
@@ -46,9 +49,6 @@ describe("View Plan privacy", () => {
     const result = parseDegreePlanText(text);
     expect(result.plan).toMatchObject({ name: "Sample", program: "CS" });
     expect(JSON.stringify(result)).not.toMatch(/Student|TEST ONLY|ID-FIXTURE/);
-    expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({
-      name: "Sample", program: "CS", studentName: "TEST ONLY", studentID: "ID-FIXTURE",
-    });
   });
 
   it("joins touching font runs before separating headers and keeps padded course rows together", async () => {
@@ -67,15 +67,16 @@ describe("View Plan privacy", () => {
     split("Sem", "inar", 590);
     const text = await textFromPDF(await doc.save());
     const result = parseDegreePlanText(text);
-    expect(result.skippedLines).toEqual([]);
+    expect(result.skippedLineCount).toBe(0);
     expect(result.plan).toMatchObject({ name: "Sample", program: "CS", completed: [{ title: "Seminar" }] });
     expect(JSON.stringify(result)).not.toMatch(/TEST ONLY|ID-FIXTURE/);
-    expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({
-      studentName: "TEST ONLY", studentID: "ID-FIXTURE",
-    });
   });
 
   it.each([
+    "Plan Name: SampleNUID: 1234",
+    "Plan Name: SampleNU ID: 1234",
+    "Program: SampleE-mail: TEST ONLY",
+    "Student: TEST ONLYEmail: TEST ONLY",
     "Plan Name: SampleStudentID: ID-FIXTURE",
     "Plan Name: Sample Stu dentID: ID-FIXTURE",
     "Program: CS S t u d e n t: TEST ONLY",
@@ -85,31 +86,38 @@ describe("View Plan privacy", () => {
     "CS 4973 (4 Hours) Seminar Student: TEST ONLY",
     "Student: TEST ONLY StudentID: ID-FIXTURE",
   ])("rejects ambiguous combined headers in %s", (line) => {
-    for (const consent of [false, true]) {
-      expect(() => parseDegreePlanText("Plan Name: Sample\n" + line, undefined, consent)).toThrow(/each header on its own line/);
-    }
+    expect(() => parseDegreePlanText("Plan Name: Sample\n" + line)).toThrow(/each header on its own line/);
+  });
+
+  it.each(["NUID", "NU ID"])("rejects a joined %s in a PDF without quoting the value", async (label) => {
+    const doc = await PDFDocument.create();
+    doc.addPage().drawText(`Plan Name: Sample${label}: 1234`);
+    const text = await textFromPDF(await doc.save());
+    expect(() => parseDegreePlanText(text)).toThrow(
+      "Could not separate student details. Import text with each header on its own line.",
+    );
   });
 
   it("checks only selected PDF fields for unsupported characters and keeps the error private", async () => {
     const plan = { ...emptyPlan(), studentName: "TEST ONLY \u738b", studentID: "ID-FIXTURE" };
-    await expect(renderDegreePlanPDF(plan, new Date(), true)).rejects.toThrow(
+    const unsupported = { ...plan, name: "Topic \u738b" };
+    await expect(renderDegreePlanPDF(unsupported)).rejects.toThrow(
       /^The PDF font cannot display some characters\. Choose Export text to keep them\.$/,
     );
     expect(await textFromPDF(await renderDegreePlanPDF(plan))).not.toMatch(/TEST ONLY|ID-FIXTURE|\u738b/);
-    expect(degreePlanText(plan, new Date(), true)).toContain(plan.studentName);
+    expect(degreePlanText(unsupported)).toContain(unsupported.name);
   });
 
-  it("requires independent consent for import and export", async () => {
-    const { plan } = parseDegreePlanText(source, undefined, true);
-    expect(plan).toMatchObject({ studentName: "TEST ONLY", studentID: "ID-FIXTURE" });
+  it("omits student headers from both exported formats and their metadata", async () => {
+    const { plan } = parseDegreePlanText(source);
     const privateFields = /Student|TEST ONLY|ID-FIXTURE/;
     expect(degreePlanText(plan)).not.toMatch(privateFields);
     const pdf = await renderDegreePlanPDF(plan);
     expect(await textFromPDF(pdf)).not.toMatch(privateFields);
     const doc = await PDFDocument.load(pdf);
     expect([doc.getTitle(), doc.getAuthor(), doc.getSubject(), doc.getKeywords()].join()).not.toMatch(privateFields);
-    for (const text of [degreePlanText(plan, new Date(), true), await textFromPDF(await renderDegreePlanPDF(plan, new Date(), true))]) {
-      expect(parseDegreePlanText(text, undefined, true).plan).toMatchObject({ studentName: "TEST ONLY", studentID: "ID-FIXTURE" });
+    for (const text of [degreePlanText(plan), await textFromPDF(pdf)]) {
+      expect(parseDegreePlanText(text).plan.name).toBe("Sample");
       expect(JSON.stringify(parseDegreePlanText(text))).not.toMatch(privateFields);
     }
   });
@@ -137,7 +145,7 @@ describe("View Plan re-import", () => {
       expect(text.match(/\(1\.25 Hours\)/g)).toHaveLength(2);
       expect(text).toContain("(0.0000001 Hours)");
       const parsed = parseDegreePlanText(text);
-      expect(parsed.skippedLines).toEqual([]);
+      expect(parsed.skippedLineCount).toBe(0);
       const imported = preparePlanImport(parsed.plan);
       expect(imported.terms.map((term) => term.courses.map((row) => row.credits))).toEqual([[1.25, 1.25], [0.0000001]]);
       expect(plannedCredits(imported)).toBe(plannedCredits(original));
@@ -303,9 +311,7 @@ describe("View Plan re-import", () => {
   it("keeps identical copies separate and restores local substitutions only on update", async () => {
     const req = requirements();
     const rule = allRules(req).find((item) => item.label === "CS 4500 or CS 4530")!;
-    const plan = emptyPlan();
-    plan.isPrimary = true;
-    plan.studentID = "ID-FIXTURE";
+    const plan = { ...emptyPlan(), isPrimary: true, studentID: "ID-FIXTURE" };
     plan.catalogYear = 2026;
     const first = course("CS 4973", 4, "Seminar");
     const second = { ...course("CS 4973", 4, "Seminar"), creditLow: 1, creditHigh: 4 };
@@ -319,7 +325,7 @@ describe("View Plan re-import", () => {
     expect(new Set(fresh.terms[0].courses.map((row) => row.id)).size).toBe(2);
     const updated = preparePlanImport(incoming, plan);
     expect(updated).toMatchObject({ id: plan.id, isPrimary: true, catalogYear: 2026 });
-    expect(updated.studentID).toBeUndefined();
+    expect(updated).not.toHaveProperty("studentID");
     expect(updated.terms[0].courses.map((row) => row.id)).toEqual([first.id, second.id]);
     expect(updated.terms[0].courses[1].creditLow).toBe(1);
     const audit = runDegreeAudit(updated, req);

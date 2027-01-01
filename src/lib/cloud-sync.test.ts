@@ -237,6 +237,22 @@ describe("cloud sync", () => {
     expect(result.saves[0].preferences.backgroundRefreshEnabled).toBe(false);
   });
 
+  it("omits identities and original filenames from backups and sync records", () => {
+    const data = emptyUserData();
+    const value = degreePlan();
+    value.importedFrom = "SAMPLE STUDENT.pdf";
+    value.name = "SAMPLE STUDENT fall";
+    data.degreePlans = [value];
+    data.searchHistory = ["CS 3000", "sample@example.invalid"];
+    const bytes = userDataCodec.encode(data);
+    for (const encoded of [bytes, CloudSyncCoding.payload({ type: "degreePlan", plan: value })]) {
+      expect(new TextDecoder().decode(encoded)).not.toMatch(/student|000000000|importedFrom|example.invalid/i);
+    }
+    const decoded = userDataCodec.decode(bytes);
+    expect(decoded.degreePlans[0]?.completed[0]?.key).toEqual(cs3000);
+    expect(decoded.searchHistory).toEqual(["CS 3000"]);
+  });
+
   it("degreePlanStudentDetailsStayOnDevice", () => {
     const value = degreePlan();
     const text = new TextDecoder().decode(CloudSyncCoding.payload({ type: "degreePlan", plan: value }));

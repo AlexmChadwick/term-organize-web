@@ -1,5 +1,6 @@
 "use client";
 
+import { RequestNotice } from "@/components/request-notice";
 import { Button } from "@/components/ui";
 import { planCourseKeys, uniquePlanKeys } from "@/lib/degree/suggestions";
 import type { CatalogIndex } from "@/lib/catalog-index";
@@ -23,6 +24,7 @@ export function SemesterMoves({
   index: CatalogIndex | null;
   onApply: (option: MoveOption) => void;
 }) {
+  const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<"loading" | "ready">("loading");
   const [options, setOptions] = useState<MoveOption[]>([]);
   const [historyKnown, setHistoryKnown] = useState(true);
@@ -30,11 +32,12 @@ export function SemesterMoves({
 
   useEffect(() => {
     if (!blockingKey) return;
-    let cancelled = false;
+    const controller = new AbortController();
     setPhase("loading");
     const keys = uniquePlanKeys([...blocking, ...planCourseKeys(plan)]);
     const factsPromise = withTimeout(loadCourseFacts({ keys, attributes: false, suggest: false }), 30_000, snapshotCourseFacts());
     void loadSemesterMoves({
+      signal: controller.signal,
       plan,
       termID,
       blocking,
@@ -45,25 +48,32 @@ export function SemesterMoves({
       }),
       equivalences: factsPromise.then((facts) => facts.equivalences),
     }).then((result) => {
-      if (cancelled) return;
+      if (controller.signal.aborted) return;
       setOptions(result.options);
       setHistoryKnown(result.historyKnown);
       setPhase("ready");
     });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
     // The blocking list and the plan's revision identify a new question. The plan object is read once per question.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blockingKey, termID, plan.updatedAt, index]);
+  }, [blockingKey, termID, plan.updatedAt, index, attempt]);
 
   if (!blocking.length) return null;
-  if (phase === "ready" && options.length === 0) return null;
+  if (phase === "ready" && historyKnown && options.length === 0) return null;
 
   return (
     <section className="mt-3 grid gap-2 rounded-2xl border border-line bg-surface-2/40 p-3" aria-label="Rearrange your degree plan">
       <h3 className="text-sm font-semibold">Rearrange your degree plan</h3>
-      {phase === "loading" ? <p className="text-sm text-muted">Checking when these courses are usually offered…</p> : null}
+      {phase === "loading" || !historyKnown ? (
+        <RequestNotice
+          pending={phase === "loading"}
+          message={phase === "loading" ? "Checking when these courses are usually offered..." : "Banner couldn't verify past offerings. Suggestions may be incomplete."}
+          label="Retry offering history"
+          retry={() => setAttempt((value) => value + 1)}
+        />
+      ) : null}
       {options.map((option) => (
         <article key={option.id} className="grid gap-1">
           <strong className="text-sm">{option.title}</strong>
@@ -78,12 +88,8 @@ export function SemesterMoves({
           </Button>
         </article>
       ))}
-      {phase === "ready" ? (
-        <p className="text-xs text-muted">
-          {historyKnown
-            ? "Based on when these courses have been offered before."
-            : "Couldn’t check when these courses are usually offered, so the suggestions can’t take that into account."}
-        </p>
+      {phase === "ready" && historyKnown ? (
+        <p className="text-xs text-muted">Based on when these courses have been offered before.</p>
       ) : null}
     </section>
   );

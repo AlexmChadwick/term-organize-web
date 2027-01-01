@@ -59,10 +59,12 @@ test("arrow keys move search results and sections only while that list is focuse
   await page.keyboard.press("ArrowDown");
   await expect(second).toHaveAttribute("aria-selected", "true");
 
+  // Keep the bundled rows stable while testing keyboard navigation.
+  await page.route("**/api/banner/course?*", (route) => route.fulfill({ status: 502, json: {} }));
   await page.goto("/course/202710/CS/1800");
   const grid = page.getByRole("grid", { name: "Sections" });
   await expect(grid).toBeVisible();
-  await expect(page.getByText(/Seats refreshed from Banner|Showing the snapshot until Banner answers/)).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Showing the snapshot." })).toBeVisible();
   const body = grid.getByRole("row").filter({ has: page.getByRole("gridcell") });
   await expect(body.nth(1)).toBeVisible();
   await expect(grid.getByRole("row", { selected: true })).toHaveCount(0);

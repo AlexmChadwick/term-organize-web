@@ -11,6 +11,7 @@
 
 "use client";
 
+import { COURSE_INFO_LIMIT } from "./banner-limits";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
 import { keyId, offeringTermLabel, parseCourseKey } from "@/lib/models";
+import { catalogKey } from "@/lib/privacy";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
@@ -98,7 +100,7 @@ export function factsSignature(request: CourseFactsRequest): string {
   });
 }
 
-const inflight = new Map<string, Promise<CourseFactsSnapshot>>();
+const inflight = new Map<string, { controller: AbortController; job: Promise<CourseFactsSnapshot> }>();
 const loadingIds = new Set<string>();
 
 export interface CourseFactsSnapshot {
@@ -174,8 +176,12 @@ const emptyPending = new Set<string>();
 
 /** Drops a failed answer so the next load asks Banner again. */
 export function retryCourseFacts(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
+  const signature = factsSignature(request);
+  inflight.get(signature)?.controller.abort();
+  inflight.delete(signature);
   for (const key of request.keys) {
     const id = keyId(key);
+    if (request.attributes && memory.attributes.get(id)?.type === "failed") memory.attributes.delete(id);
     if (memory.courses.get(id)?.kind === "failed") {
       memory.courses.delete(id);
       memory.at.delete(id);
@@ -187,17 +193,18 @@ export function retryCourseFacts(request: CourseFactsRequest): Promise<CourseFac
 export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
   const signature = factsSignature(request);
   const running = inflight.get(signature);
-  if (running) return running;
-  const job = loadCourseFactsOnce(request).finally(() => {
-    inflight.delete(signature);
+  if (running) return running.job;
+  const controller = new AbortController();
+  const job = loadCourseFactsOnce(request, controller.signal).finally(() => {
+    if (!controller.signal.aborted) inflight.delete(signature);
   });
-  inflight.set(signature, job);
+  inflight.set(signature, { controller, job });
   return job;
 }
 
-async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
+async function loadCourseFactsOnce(request: CourseFactsRequest, signal: AbortSignal): Promise<CourseFactsSnapshot> {
   const now = Date.now();
-  const missing = request.keys.filter((key) => {
+  const missing = request.keys.flatMap((key) => catalogKey(key) ?? []).filter((key) => {
     const id = keyId(key);
     return needsCourse(id, now)
       || (request.suggest && memory.courses.get(id)?.evidence === undefined)
@@ -207,44 +214,73 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
 
   for (const key of missing) loadingIds.add(keyId(key));
   notify();
-  try {
-    const res = await fetch("/api/banner/course-info", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        keys: missing.map((key) => ({ subject: key.subject, number: key.number })),
-        attributes: request.attributes,
-        suggest: request.suggest,
-      }),
-    });
-    if (!res.ok) throw new Error("Banner's course catalog did not answer.");
-    const body = (await res.json()) as {
-      courses?: (CourseAnswer & { id: string })[];
-      attributes?: (AttributeAnswer & { id: string })[];
-      equivalences?: CourseKey[][];
-    };
-    const stamp = Date.now();
-    for (const course of body.courses ?? []) {
+  const batches = [];
+  const failedBatchIds = new Set<string>();
+  for (let start = 0; start < missing.length; start += COURSE_INFO_LIMIT) {
+    const keys = missing.slice(start, start + COURSE_INFO_LIMIT);
+    const body = await fetchCourseBatch({ ...request, keys }, signal).catch(() => null);
+    if (signal.aborted) return snapshotCourseFacts();
+    if (body) {
+      batches.push(body);
+    } else {
+      for (const key of keys) failedBatchIds.add(keyId(key));
+    }
+  }
+
+  const answered = new Set<string>();
+  const stamp = Date.now();
+  for (const body of batches) {
+    for (const course of body.courses) {
+      if (!course || !["found", "notFound", "failed"].includes(course.kind) || (course.kind === "found" && !course.info)) continue;
+      answered.add(course.id);
       const evidence = request.suggest ? course.evidence ?? null : memory.courses.get(course.id)?.evidence;
       memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
       memory.at.set(course.id, stamp);
     }
-    if (request.attributes) {
-      for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
+    if (request.attributes && Array.isArray(body.attributes)) {
+      for (const attribute of body.attributes) {
+        if (!attribute || !["found", "notFound", "failed"].includes(attribute.type)) continue;
+        if (attribute.type === "found" && !Array.isArray(attribute.codes)) continue;
+        memory.attributes.set(attribute.id, attribute);
+      }
     }
-    if (Array.isArray(body.equivalences)) memory.equivalenceGroups = body.equivalences;
-  } catch {
-    const stamp = Date.now();
-    for (const key of missing) {
-      const id = keyId(key);
-      if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
-      memory.at.set(id, stamp);
-    }
-  } finally {
-    for (const key of missing) loadingIds.delete(keyId(key));
+  }
+  const groups = batches.flatMap((batch) => batch.equivalences ?? []);
+  if (batches.some((batch) => batch.equivalences)) memory.equivalenceGroups = groups;
+  for (const key of missing) {
+    const id = keyId(key);
+    loadingIds.delete(id);
+    // A cached course can still be waiting for its first usable NUpath answer.
+    if (request.attributes && !memory.attributes.has(id)) memory.attributes.set(id, { type: "failed" });
+    if (answered.has(id)) continue;
+    // Keep stale answers and their original timestamps only when the whole batch failed.
+    const cached = memory.courses.get(id);
+    if (failedBatchIds.has(id) && cached && cached.kind !== "failed") continue;
+    memory.courses.set(id, { kind: "failed" });
+    memory.at.set(id, stamp);
   }
   notify();
   return snapshotCourseFacts();
+}
+
+async function fetchCourseBatch({ keys, attributes, suggest }: CourseFactsRequest, signal: AbortSignal) {
+  const res = await fetch("/api/banner/course-info", {
+    signal,
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      keys: keys.map(({ subject, number }) => ({ subject, number })),
+      attributes,
+      suggest,
+    }),
+  });
+  if (!res.ok) return null;
+  const body = await res.json() as {
+    courses: (CourseAnswer & { id: string })[];
+    attributes?: (AttributeAnswer & { id: string })[];
+    equivalences?: CourseKey[][];
+  };
+  return Array.isArray(body?.courses) ? body : null;
 }
 
 export function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {

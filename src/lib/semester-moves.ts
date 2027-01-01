@@ -17,6 +17,7 @@ import {
 } from "@/lib/degree/reordering";
 import { CourseEquivalences } from "@/lib/equivalences";
 import type { CourseKey } from "@/lib/models";
+import { catalogKey } from "./privacy";
 import { keyId } from "@/lib/models";
 import { sortPlanTerms, type DegreePlan, type DegreePlanTerm } from "@/lib/requirements";
 
@@ -36,21 +37,22 @@ export interface MoveOption {
 
 const historyCache = new Map<string, { at: number; history: OfferingHistory }>();
 
-export async function fetchOfferingHistory(keys: readonly CourseKey[]): Promise<OfferingHistory> {
-  const ids = [...new Set(keys.map((key) => keyId(key)))].sort();
+export async function fetchOfferingHistory(keys: readonly CourseKey[], signal?: AbortSignal): Promise<OfferingHistory> {
+  const ids = [...new Set(keys.map(catalogKey).flatMap((key) => key ? [keyId(key)] : []))].sort();
   if (!ids.length) return OfferingHistory.empty();
   const cacheKey = ids.join("|");
   const hit = historyCache.get(cacheKey);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.history;
   try {
     const res = await fetch("/api/banner/offerings", {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ keys: ids }),
     });
     if (!res.ok) return OfferingHistory.empty();
     const history = OfferingHistory.fromJSON(await res.json());
-    historyCache.set(cacheKey, { at: Date.now(), history });
+    if (keys.every((key) => history.isChecked(key))) historyCache.set(cacheKey, { at: Date.now(), history });
     return history;
   } catch {
     return OfferingHistory.empty();
@@ -91,6 +93,7 @@ export async function loadSemesterMoves(options: {
   plan: DegreePlan;
   termID: string;
   blocking: readonly CourseKey[];
+  signal?: AbortSignal;
   prerequisites: PrerequisiteLookup | Promise<PrerequisiteLookup>;
   equivalences?: CourseEquivalences | Promise<CourseEquivalences>;
 }): Promise<{ options: MoveOption[]; historyKnown: boolean }> {
@@ -103,13 +106,13 @@ export async function loadSemesterMoves(options: {
   const candidates = options.blocking.filter((key) => inSemester.has(keyId(key)));
   if (!candidates.length) return { options: [], historyKnown: true };
 
-  const historyPromise = fetchOfferingHistory(candidates);
+  const historyPromise = fetchOfferingHistory(candidates, options.signal);
   const [prerequisites, equivalences, historyStart] = await Promise.all([
     Promise.resolve(options.prerequisites),
     Promise.resolve(options.equivalences ?? CourseEquivalences.none()),
     historyPromise,
   ]);
-  let history = historyStart;
+  let historyKnown = candidates.every((key) => historyStart.isChecked(key));
   const later = plan.terms.slice(originIndex + 1).flatMap((term) => term.courses.flatMap((course) => (course.key ? [course.key] : [])));
   const ask = (known: OfferingHistory) =>
     reorderSuggestions({
@@ -120,13 +123,16 @@ export async function loadSemesterMoves(options: {
       prerequisites,
       equivalences,
     });
-  let found = ask(history);
+  let found = ask(historyStart);
   if (found.some((suggestion) => suggestion.moves.length === 1)) found = found.filter((suggestion) => suggestion.moves.length === 1);
   else if (later.length) {
-    history = history.merging(await fetchOfferingHistory(later));
-    found = ask(history);
+    const laterHistory = await fetchOfferingHistory(later, options.signal);
+    historyKnown = historyKnown && later.every((key) => laterHistory.isChecked(key));
+    if (laterHistory.checkedTerms.length) {
+      found = ask(historyStart.checkedTerms.length ? historyStart.merging(laterHistory) : laterHistory);
+    }
   }
-  return { options: found.map((suggestion) => optionFrom(suggestion, origin.id)), historyKnown: history.checkedTerms.length > 0 };
+  return { options: found.map((suggestion) => optionFrom(suggestion, origin.id)), historyKnown };
 }
 
 export function applyMoveToPlan(suggestion: ReorderSuggestion, plan: DegreePlan): DegreePlan {
