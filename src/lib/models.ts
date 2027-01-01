@@ -997,8 +997,8 @@ export function courseMatchesFilters(course: Course, f: SearchFilters): boolean 
  * `prereqs` is none even if a corequisite or later section is still pending.
  * A pending corequisite read leaves `coreqs` unknown. A section sync leaves
  * `detailsLoaded` false and does not write `prereqs` or `coreqs` (or writes null
- * on a section before the requisite pages are fetched). That is unknown, and a
- * null field on an unloaded course is not "none". After the default prerequisite
+ * on a section before the requisite pages are fetched). With no pending state
+ * recorded, both are unknown. After the default prerequisite
  * page loads, `detailsLoaded` is true and the field is null for an empty table
  * or for "No prerequisite information available.", which is none. A requisite
  * tree means the course has that requirement.
