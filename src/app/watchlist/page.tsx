@@ -25,6 +25,8 @@ export default function WatchlistPage() {
   const changing = useRef(false);
   const subscriptionRead = useRef(0);
   const turnedOn = useRef(false);
+  // An enabling attempt failed while this browser had no subscription.
+  const failedWithoutSubscription = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -44,9 +46,11 @@ export default function WatchlistPage() {
       setSubscribed(active);
       setPushStatus((message) => message === (active ? ALERTS_OFF : ALERTS_ON) ? "" : message);
       if (!active) setPushError((error) => error?.retryEnable ? error : null);
-      // Alerts turned on since the last attempt here replace its error. Focus alone keeps it.
-      else if (turnedOn.current) setPushError(null);
+      // Alerts turned on since the last attempt here replace its error. Focus alone keeps it,
+      // unless the attempt failed before any subscription existed and another tab has made one.
+      else if (turnedOn.current || failedWithoutSubscription.current) setPushError(null);
       turnedOn.current = false;
+      if (active) failedWithoutSubscription.current = false;
     }
     void readSubscription();
     window.addEventListener("focus", readSubscription);
@@ -56,6 +60,7 @@ export default function WatchlistPage() {
   async function changeClosedAlerts(enabled: boolean) {
     changing.current = true;
     turnedOn.current = false;
+    failedWithoutSubscription.current = false;
     subscriptionRead.current++;
     setPushBusy(true);
     try {
@@ -74,6 +79,8 @@ export default function WatchlistPage() {
           }).catch(() => "Could not enable closed-browser alerts. Try again.")
         : await disableClosedAlerts().catch(() => "Could not confirm removal.");
       if (error) {
+        // A failed lookup is unknown, so the error stays on any later read.
+        if (enabled) failedWithoutSubscription.current = (await currentSubscription().catch(() => undefined)) === null;
         setPushStatus("");
         setPushError({ message: error, retryEnable: enabled });
         return;
