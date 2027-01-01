@@ -4,7 +4,8 @@ import { SeatText, courseHref } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { pinSectionOnPlan } from "@/lib/schedule/pins";
-import { finalExam, instructorDisplayName, instructorLabel, keyId, meetingLocation, meetingLongLocation, meetingTimeLabel, dayShortLabel, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel, weeklyMeetings } from "@/lib/models";
+import { ResolvedPlan } from "@/lib/schedule/plan-edits";
+import { finalExam, instructorDisplayName, instructorLabel, keyId, meetingAttendance, meetingTimeLabel, dayShortLabel, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel, weeklyMeetings } from "@/lib/models";
 import { sectionCpsNote } from "@/lib/restrictions";
 import Link from "next/link";
 import { useEffect } from "react";
@@ -37,7 +38,7 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
   const key = { subject: section.subject, number: section.number };
   const exam = finalExam(section);
   const watched = isWatched(crn);
-  const selected = plan?.selectedCRNs.includes(crn);
+  const selected = plan && new ResolvedPlan(plan, index).selectedSections.some((item) => item.crn === crn);
 
   return (
     <div className="grid gap-4">
@@ -58,7 +59,7 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
       </header>
       <section className="card p-5">
         <p className="text-lg">{scheduleSummary(section)}</p>
-        <p className="mt-1 text-sm text-muted">{weeklyMeetings(section).map((meeting) => meetingLocation(meeting)).join(" · ") || "Location TBA"}</p>
+        <p className="mt-1 text-sm text-muted">{weeklyMeetings(section).map((meeting) => meetingAttendance(section, meeting).short).join(" · ") || "Location TBA"}</p>
         <p className="mt-3">
           <SeatText remaining={section.seatsRemaining} capacity={section.seatCapacity} waitlisted={sectionHasWaitlist(section)} />
           <span className="text-muted"> · {seatsLabel(section)}</span>
@@ -71,7 +72,7 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
             type="button"
             onClick={() => {
               const current = plan ?? ensurePlan();
-              updatePlan(current.id, (item) => pinSectionOnPlan(item, key, crn));
+              updatePlan(current.id, (item) => pinSectionOnPlan(item, key, crn, index.sectionsOf(key)));
             }}
           >
             Use this section
@@ -85,13 +86,17 @@ export function SectionView({ term, crn }: { term: string; crn: string }) {
       <section className="card p-5">
         <h2 className="font-semibold">Meetings</h2>
         <ul className="mt-2 grid gap-2 text-sm">
-          {section.meetings.map((meeting, index) => (
-            <li key={index}>
-              {meeting.kind}: {dayShortLabel(meeting.days) || "No days"} {meeting.start != null && meeting.end != null ? meetingTimeLabel(meeting) : "Time TBA"} · {meetingLongLocation(meeting)}
-            </li>
-          ))}
+          {section.meetings.map((meeting, index) => {
+            const { long, warning } = meetingAttendance(section, meeting);
+            return (
+              <li key={index}>
+                {meeting.kind}: {dayShortLabel(meeting.days) || "No days"} {meeting.start != null && meeting.end != null ? meetingTimeLabel(meeting) : "Time TBA"} · {long}
+                {warning ? <p className="text-warn">{warning}</p> : null}
+              </li>
+            );
+          })}
         </ul>
-        {exam ? <p className="mt-3 text-sm">Final: {dayShortLabel(exam.days)} {exam.start != null && exam.end != null ? meetingTimeLabel(exam) : ""} {meetingLongLocation(exam)}</p> : null}
+        {exam ? <p className="mt-3 text-sm">Final: {dayShortLabel(exam.days)} {exam.start != null && exam.end != null ? meetingTimeLabel(exam) : ""} {meetingAttendance(section, exam).long}</p> : null}
       </section>
       <section className="card p-5">
         <h2 className="font-semibold">Instructors</h2>

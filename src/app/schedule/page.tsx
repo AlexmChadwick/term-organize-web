@@ -4,18 +4,18 @@ import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type Calenda
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { isVariableCredit, scheduleCreditChoice } from "@/lib/variable-credits";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
-import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
+import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
+import { ScheduleExports } from "@/components/schedule-exports";
 import { generateOffThread } from "@/lib/schedule/generate-client";
 import { courseInputsFor, ScheduleNoResultsText, type ScheduleGenerationResult, type ScheduleNoResults, type ScheduleSortOption } from "@/lib/schedule";
 import { applyCourseMoves, applyGeneratedCRNs, ensureManualPins, placePlanCourse, removePlanEntry, selectSectionOnPlan } from "@/lib/schedule/pins";
@@ -57,18 +57,8 @@ export default function SchedulePage() {
     return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
   }, [index, query]);
 
-  const selected = useMemo(() => {
-    if (!index || !active) return [] as CourseSection[];
-    return active.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, active]);
-
-  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
-
   const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
-
+  const selected = resolved?.selectedSections ?? [];
   const notices = useMemo(() => {
     if (!resolved) return [];
     return scheduleNotices(resolved, index ? termName(index.catalog.term) : termCode, !index);
@@ -79,30 +69,24 @@ export default function SchedulePage() {
   }
 
   function applyNoticeFix(notice: ScheduleNotice) {
-    if (!active || !notice.fix || notice.fix.kind !== "removeSections") return;
+    if (!active || !index || !notice.fix || notice.fix.kind !== "removeSections") return;
     const crns = notice.fix.crns;
-    updatePlan(active.id, (item) => removeStaleCRNs(crns, item));
+    updatePlan(active.id, (item) => removeStaleCRNs(crns, item, index));
   }
 
   function colorFor(section: CourseSection) {
-    const course =
-      active?.courses.find((item) => item.pinnedCRN === section.crn) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number);
+    const course = resolved?.entries.find((entry) => entry.selected.includes(section))?.planCourse;
     return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
   }
 
   function add(key: CourseKey, pinnedCRN?: string | null) {
     const target = current();
     const listed = index?.course(key);
-    const chosen =
-      listed && isVariableCredit(listed.minCredits, listed.maxCredits)
-        ? {
-            credits: defaultChosenCredits({ low: listed.minCredits, high: listed.maxCredits, creditHours: listed.defaultCredits }),
-            creditLow: listed.minCredits,
-            creditHigh: listed.maxCredits,
-          }
-        : undefined;
+    const pin = pinnedCRN ? index?.sectionsOf(key).find((section) => section.crn === pinnedCRN) : undefined;
+    const choice = listed && scheduleCreditChoice(undefined, listed, pin);
+    const chosen = listed && choice && isVariableCredit(listed.minCredits, listed.maxCredits)
+      ? { credits: choice.credits, creditLow: listed.minCredits, creditHigh: listed.maxCredits }
+      : undefined;
     updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
     setQuery("");
   }
@@ -283,17 +267,16 @@ export default function SchedulePage() {
             <h2 className="font-semibold">Courses</h2>
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
-              {(active?.courses ?? []).map((course, courseIndex) => {
-                const listed = index.course(course.key);
-                const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+              {resolved?.entries.map((entry, courseIndex) => {
+                const { planCourse: course, course: listed, allSections: sections, selected, pinnedSection, creditChoice } = entry;
+                const chosen = selected[0];
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
                     <div className="flex items-start justify-between gap-2">
                       <Link className="font-semibold underline" href={courseHref(termCode, course.key)}>
                         {keyId(course.key)}
-                        {course.pinnedCRN ? <span className="text-muted"> · CRN {course.pinnedCRN}</span> : null}
+                        {pinnedSection ? <span className="text-muted"> · CRN {pinnedSection.crn}</span> : null}
                       </Link>
                       <button className="text-sm text-muted" type="button" onClick={() => updatePlan(active!.id, (item) => removePlanEntry(item, courseIndex, sections))}>
                         Remove
@@ -301,13 +284,13 @@ export default function SchedulePage() {
                     </div>
                     <p className="text-sm text-muted">{listed?.title}</p>
                     {courseCpsNote(sections) ? <p className="text-xs text-muted">{courseCpsNote(sections)}</p> : null}
-                    {rowIsVariable(course) ? (
+                    {creditChoice && isVariableCredit(creditChoice.low, creditChoice.high) ? (
                       <CreditStepper
-                        credits={course.credits ?? course.creditLow!}
-                        low={course.creditLow!}
-                        high={course.creditHigh!}
-                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value))}
+                        {...creditChoice}
+                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value, creditChoice))}
                       />
+                    ) : creditChoice && listed && isVariableCredit(listed.minCredits, listed.maxCredits) ? (
+                      <p className="text-sm text-muted">Credits: {creditChoice.credits}</p>
                     ) : null}
                     <label className="mt-1 flex items-center gap-2 text-sm">
                       <input
@@ -402,33 +385,7 @@ export default function SchedulePage() {
             </section>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" onClick={() => copyCrns(selected)}>
-              Copy CRNs
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={!active || !canExport}
-              title={active && !canExport ? NOTHING_TO_EXPORT_NOTICE : undefined}
-              onClick={() => {
-                if (!active || !canExport) return;
-                const name = calendarName(active.name, termName(index.catalog.term));
-                const contents = sectionsToICS(
-                  selected,
-                  name,
-                  active.id,
-                  undefined,
-                  (key) => index.course(key)?.title ?? index.sectionsOf(key)[0]?.title,
-                );
-                downloadText(`${name}.ics`, contents, "text/calendar");
-              }}
-            >
-              Export .ics
-            </Button>
-            {active && !canExport ? <p className="self-center text-sm text-muted">{NOTHING_TO_EXPORT_NOTICE}</p> : null}
-            <Button type="button" variant="ghost" onClick={() => void shareImage(selected, active?.name ?? "Schedule", colorFor, hours.start, hours.end, user.preferences.showWeekends, prefs.blockedTimes)}>
-              Share image
-            </Button>
+            <ScheduleExports key={active?.id} resolved={resolved} index={index} />
           </div>
 
           <section className="card grid gap-3 p-4">
@@ -574,7 +531,7 @@ export default function SchedulePage() {
             </div>
             <ScheduleSurveyExtras
               prefs={prefs}
-              credits={schedulePreferencesContext(active ?? { courses: [] }, index)}
+              credits={schedulePreferencesContext(active ?? { courses: [], selectedCRNs: [] }, index)}
               onChange={(preferences) => updatePlan(current().id, (item) => ({ ...item, preferences }))}
             />
             <label className="label flex-row items-center gap-2">
@@ -590,6 +547,7 @@ export default function SchedulePage() {
             ) : null}
             {results && results.schedules.length ? (
               <ScheduleOption
+                key={active?.id}
                 schedule={results.schedules[Math.min(picked, results.schedules.length - 1)]!}
                 rank={Math.min(picked, results.schedules.length - 1)}
                 total={results.schedules.length}
@@ -672,9 +630,7 @@ function ScheduleOption({
         <Button className="tiny" type="button" onClick={() => onUse(schedule.crns)}>
           Use this week
         </Button>
-        <Button className="tiny" variant="ghost" type="button" onClick={() => copyCrns(schedule.sections)}>
-          Copy CRNs
-        </Button>
+        <ScheduleExports sections={schedule.sections} />
       </div>
     </div>
   );
@@ -730,11 +686,6 @@ function timeToMinutes(value: string): number | null {
   if (!value) return null;
   const [h, m] = value.split(":").map(Number);
   return (h || 0) * 60 + (m || 0);
-}
-
-async function copyCrns(sections: CourseSection[]) {
-  const text = sections.map((section) => section.crn).join(", ");
-  await navigator.clipboard.writeText(text);
 }
 
 const BLOCKED_PAINT = { fill: "var(--blocked-fill)", stroke: "var(--blocked-stroke)", text: "var(--blocked-ink)" };
@@ -894,84 +845,4 @@ function InstructorNames({
       />
     </div>
   );
-}
-
-async function shareImage(
-  sections: CourseSection[],
-  title: string,
-  colorFor: (section: CourseSection) => number,
-  startHour: number,
-  endHour: number,
-  weekends: boolean,
-  blocked: BlockedTime[] = [],
-) {
-  const days = weekends ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5];
-  const width = 120 + days.length * 160;
-  const height = 80 + (endHour - startHour) * 36;
-  const canvas = document.createElement("canvas");
-  canvas.width = width * 2;
-  canvas.height = height * 2;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.scale(2, 2);
-  ctx.fillStyle = "#fffcf8";
-  ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = "#1c1416";
-  ctx.font = "600 18px sans-serif";
-  ctx.fillText(title, 16, 32);
-  ctx.font = "12px sans-serif";
-  ctx.fillStyle = "#6e6164";
-  ctx.fillText("Term Organize · unofficial", 16, 52);
-  const top = 70;
-  const span = (endHour - startHour) * 60;
-  days.forEach((day, column) => {
-    const x = 70 + column * 160;
-    ctx.fillStyle = "#6e6164";
-    ctx.fillText(["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]!, x, top);
-  });
-  for (const block of blocked) {
-    if (!blockedTimeIsValid(block) || !block.isEnabled) continue;
-    for (const day of dayIndices(block.days)) {
-      const column = days.indexOf(day);
-      if (column < 0) continue;
-      const x = 70 + column * 160;
-      const y = top + 8 + ((block.start - startHour * 60) / span) * ((endHour - startHour) * 36);
-      const h = Math.max(18, ((block.end - block.start) / span) * ((endHour - startHour) * 36));
-      ctx.fillStyle = "#6e6164";
-      ctx.globalAlpha = 0.22;
-      ctx.fillRect(x, y, 150, h);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = "#3d3336";
-      ctx.fillText(block.label.trim() || "Blocked", x + 6, y + 14);
-    }
-  }
-  for (const section of sections) {
-    const color = courseColorAt(colorFor(section));
-    for (const meeting of section.meetings) {
-      if (meeting.start == null || meeting.end == null) continue;
-      for (let day = 0; day < 7; day++) {
-        if ((meeting.days & (1 << day)) === 0) continue;
-        const column = days.indexOf(day);
-        if (column < 0) continue;
-        const x = 70 + column * 160;
-        const y = top + 8 + ((meeting.start - startHour * 60) / span) * ((endHour - startHour) * 36);
-        const h = Math.max(18, ((meeting.end - meeting.start) / span) * ((endHour - startHour) * 36));
-        ctx.fillStyle = color.stroke;
-        ctx.globalAlpha = 0.18;
-        ctx.fillRect(x, y, 150, h);
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = color.text;
-        ctx.fillText(`${section.subject} ${section.number}`, x + 6, y + 14);
-        ctx.fillText(timeLabel(meeting.start), x + 6, y + 28);
-      }
-    }
-  }
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) return;
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${title.replace(/[^\w.-]+/g, "-")}.png`;
-  link.click();
-  URL.revokeObjectURL(url);
 }

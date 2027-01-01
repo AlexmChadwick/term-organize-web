@@ -9,7 +9,7 @@
  */
 
 import type { CourseSection } from "./models";
-import { dayIndices, keyId, meetingLocation, sectionKey, weeklyMeetings } from "./models";
+import { dayIndices, keyId, meetingAttendance, sectionKey, weeklyMeetings } from "./models";
 
 export interface UpcomingClass {
   crn: string;
@@ -82,7 +82,7 @@ export function upcomingClasses(sections: CourseSection[], now = new Date(), lim
           crn: section.crn,
           code: keyId(sectionKey(section)),
           title: section.title,
-          location: meetingLocation(meeting),
+          location: meetingAttendance(section, meeting).short,
           classType: section.classType,
           start: meeting.start,
           end: meeting.end,

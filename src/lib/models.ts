@@ -228,7 +228,12 @@ export function hourAxisLabel(hour: number): string {
 }
 
 export function creditNumber(value: number): string {
-  return value % 1 === 0 ? String(Math.trunc(value)) : value.toFixed(1);
+  return String(Number(value.toFixed(6)));
+}
+
+/** Use ASCII hyphens in shared images while keeping the app's display typography. */
+export function withAsciiHyphens(label: string): string {
+  return label.replace(/\p{Dash}/gu, "-");
 }
 
 export function creditsLabel(min: number, max: number): string {
@@ -603,6 +608,23 @@ export function sectionIsOnline(s: CourseSection): boolean {
   );
 }
 
+/** Explicit virtual meetings take priority over room fields. A physical room
+ * overrides a section-wide online label, but both facts matter for attendance. */
+export function meetingAttendance(section: CourseSection, meeting: Meeting) {
+  const onlineSection = sectionIsOnline(section);
+  const hasLocation = meeting.buildingCode || meeting.building || meeting.room;
+  if (meetingIsOnline(meeting) || (onlineSection && !hasLocation)) {
+    return { short: "Online", long: "Online", warning: null };
+  }
+  const roomOnly = !meeting.building && !meeting.buildingCode && meeting.room ? `Room ${meeting.room}` : null;
+  const short = roomOnly ?? meetingLocation(meeting);
+  const long = roomOnly ?? meetingLongLocation(meeting);
+  const warning = onlineSection
+    ? `Online section lists ${short}. Confirm attendance with the instructor.`
+    : null;
+  return { short, long, warning };
+}
+
 export function weeklyMeetings(s: CourseSection): Meeting[] {
   return s.meetings.filter((m) => !isFinalExam(m) && meetingHasTime(m));
 }
@@ -627,7 +649,8 @@ export function instructorLabel(s: CourseSection): string {
 export function scheduleSummary(s: CourseSection): string {
   const weekly = weeklyMeetings(s);
   if (weekly.length === 0) return sectionIsOnline(s) ? "Asynchronous / online" : "Times TBA";
-  return weekly.map((m) => `${dayCompactLabel(m.days)} ${meetingTimeLabel(m)}`).join(" · ");
+  const times = weekly.map((m) => `${dayCompactLabel(m.days)} ${meetingTimeLabel(m)}`);
+  return [...new Set(times)].join(" · ");
 }
 
 export function seatsLabel(s: CourseSection): string {

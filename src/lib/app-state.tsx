@@ -294,20 +294,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.plans, termCode],
   );
 
+  // First edits can be batched before React runs the updater. They must all target the same plan.
+  const editPlan = useMemo(() => plan ?? makePlan(termCode), [plan, termCode]);
   const ensurePlan = useCallback(() => {
-    let created: SchedulePlan | null = null;
+    if (plan) return plan;
     setUser((prev) => {
-      const existing = prev.plans.find((item) => item.termCode === termCode && item.isPrimary) ?? prev.plans.find((item) => item.termCode === termCode);
-      if (existing) {
-        created = existing;
-        return prev;
-      }
-      const fresh = makePlan(termCode);
-      created = fresh;
-      return { ...prev, plans: keepOnePrimaryPlan([...prev.plans, fresh], termCode, fresh.id) };
+      if (prev.plans.some((item) => item.termCode === termCode)) return prev;
+      return { ...prev, plans: [...prev.plans, editPlan] };
     });
-    return created ?? makePlan(termCode);
-  }, [termCode]);
+    return editPlan;
+  }, [editPlan, plan, termCode, setUser]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
     setUser((prev) => ({

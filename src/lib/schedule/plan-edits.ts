@@ -18,6 +18,7 @@ import {
   dayShortLabel,
   isDigit,
   keyId,
+  meetingAttendance,
   meetingOverlaps,
   parseCourseKey,
   rangeLabel,
@@ -35,9 +36,10 @@ import {
   type ScheduleRelaxation,
 } from "@/lib/schedule/generator";
 import { sectionIsFull } from "@/lib/schedule/preference-rules";
-import { canPlacePlanCourse } from "@/lib/schedule/pins";
+import { canPlacePlanCourse, removePlanEntry, resolvePlanSections } from "@/lib/schedule/pins";
 import type { AppPreferences, PlanCourse, SchedulePlan } from "@/lib/user";
 import { emptyPlanFilters, newId, nextColorIndex } from "@/lib/user";
+import type { scheduleCreditChoice } from "@/lib/variable-credits";
 
 const APOSTROPHE = "\u2019";
 const DOT = "\u00b7";
@@ -60,6 +62,8 @@ export interface ScheduleConflict {
 export interface ResolvedEntry {
   planCourse: PlanCourse;
   course: Course | null;
+  pinnedSection: CourseSection | undefined;
+  creditChoice: ReturnType<typeof scheduleCreditChoice> | null;
   allSections: CourseSection[];
   selected: CourseSection[];
   catalogAvailable: boolean;
@@ -132,6 +136,7 @@ export class ResolvedPlan {
   readonly entries: ResolvedEntry[];
   readonly unlistedCRNs: string[];
   readonly orphanedCRNs: string[];
+  readonly reassignedPins: { key: CourseKey; section: CourseSection }[];
   readonly selectedSections: CourseSection[];
   readonly conflicts: ScheduleConflict[];
   /** Selected sections without a fixed weekly time (online / TBA). */
@@ -143,47 +148,18 @@ export class ResolvedPlan {
   constructor(plan: SchedulePlan, index: CatalogIndex | null) {
     this.plan = plan;
     this.hasCatalog = index != null;
-    const bySection = new Map<string, CourseSection>();
-    if (index) {
-      for (const crn of plan.selectedCRNs) {
-        const section = index.sectionByCRN(crn);
-        if (section) bySection.set(crn, section);
-      }
-    }
-    const claimed = new Set<string>();
+    const selections = resolvePlanSections(plan, index);
+    this.reassignedPins = selections.reassignedPins;
+    this.unlistedCRNs = selections.unlistedCRNs;
+    this.orphanedCRNs = selections.orphanedCRNs;
     const entries: ResolvedEntry[] = [];
-    for (const planCourse of plan.courses) {
+    for (const row of selections.rows) {
+      const { planCourse, course, selected } = row;
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const siblingPins = new Set(
-        plan.courses.flatMap((course) => (course !== planCourse && course.pinnedCRN && sameKey(course.key, planCourse.key) ? [course.pinnedCRN] : [])),
-      );
-      const selected = plan.selectedCRNs.flatMap((crn) => {
-        const section = bySection.get(crn);
-        if (!section || !sameKey({ subject: section.subject, number: section.number }, planCourse.key)) return [];
-        if (planCourse.pinnedCRN) {
-          if (crn !== planCourse.pinnedCRN) return [];
-        } else if (siblingPins.has(crn) || claimed.has(crn)) {
-          return [];
-        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key))) {
-          return [];
-        }
-        claimed.add(crn);
-        return [section];
-      });
-      if (planCourse.pinnedCRN && !claimed.has(planCourse.pinnedCRN)) {
-        const section = bySection.get(planCourse.pinnedCRN);
-        if (section) {
-          claimed.add(planCourse.pinnedCRN);
-          selected.push(section);
-        }
-      }
-      const course = index?.course(planCourse.key) ?? null;
       const catalogAvailable = index != null;
       entries.push({
-        planCourse,
-        course,
+        ...row,
         allSections: all,
-        selected,
         catalogAvailable,
         key: planCourse.key,
         isMissing: catalogAvailable && course == null && all.length === 0,
@@ -193,9 +169,6 @@ export class ResolvedPlan {
       });
     }
     this.entries = entries;
-    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn));
-    this.unlistedCRNs = unclaimed.filter((crn) => !bySection.has(crn));
-    this.orphanedCRNs = unclaimed.filter((crn) => bySection.has(crn));
     const sections = entries.flatMap((entry) => entry.selected);
     this.selectedSections = sections;
     this.conflicts = conflictsAmong(sections);
@@ -206,21 +179,14 @@ export class ResolvedPlan {
       entry.selected.filter(sectionIsFull).map((section) => ({ entry, section })),
     );
     this.missingCourses = entries.filter((entry) => entry.isMissing || entry.hasNoSections).map((entry) => entry.key);
-    let low = 0;
-    let high = 0;
+    let total = 0;
     for (const entry of entries) {
       if (!entry.countsTowardsCredits) continue;
-      const chosen = entry.planCourse.credits;
-      if (typeof chosen === "number") {
-        low += chosen;
-        high += chosen;
-        continue;
-      }
-      if (!entry.course) continue;
-      low += entry.course.minCredits;
-      high += entry.course.maxCredits;
+      // Keep saved totals while the catalog loads. Skip unlisted courses once loaded.
+      const credits = this.hasCatalog ? entry.creditChoice?.credits : entry.planCourse.credits;
+      if (credits != null && Number.isFinite(credits)) total += credits;
     }
-    this.credits = { min: low, max: high };
+    this.credits = { min: total, max: total };
   }
 
   get isOverCreditLimit(): boolean {
@@ -309,6 +275,35 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
       fixTitle: null,
     });
   }
+  const reassigned = new Set(resolved.reassignedPins.map(({ section }) => section.crn));
+  if (reassigned.size) {
+    items.push({
+      id: "reassigned",
+      severity: "warning",
+      title: reassigned.size === 1 ? "A pinned CRN changed courses" : "Pinned CRNs changed courses",
+      lines: resolved.reassignedPins.map(({ key, section }) =>
+        `CRN ${section.crn} was pinned to ${keyId(key)} and now belongs to ${keyId(section)}. Remove the old pin or choose the section on its new course.`,
+      ),
+      ...noticeFix([...reassigned]),
+    });
+  }
+  const locations = new Set<string>();
+  for (const section of resolved.selectedSections) {
+    for (const meeting of weeklyMeetings(section)) {
+      const { warning } = meetingAttendance(section, meeting);
+      if (warning) locations.add(`${keyId(section)} (CRN ${section.crn}) · ${warning}`);
+    }
+  }
+  if (locations.size) {
+    items.push({
+      id: "locations",
+      severity: "warning",
+      title: "Check the meeting location",
+      lines: [...locations],
+      fix: null,
+      fixTitle: null,
+    });
+  }
   if (resolved.fullSections.length > 0) {
     items.push({
       id: "full",
@@ -359,17 +354,14 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
       fixTitle: labeled.fixTitle,
     });
   }
-  if (resolved.orphanedCRNs.length > 0) {
-    const orphaned = resolved.orphanedCRNs;
+  const orphaned = resolved.orphanedCRNs.filter((crn) => !reassigned.has(crn));
+  if (orphaned.length > 0) {
     const labeled = noticeFix(orphaned);
     items.push({
       id: "orphaned",
       severity: "info",
-      title:
-        orphaned.length === 1
-          ? "A section from a removed course is still selected"
-          : `${orphaned.length} sections from removed courses are still selected`,
-      lines: [`CRN ${orphaned.join(", ")} doesn${APOSTROPHE}t belong to any course in this schedule.`],
+      title: orphaned.length === 1 ? "A saved section is unused" : `${orphaned.length} saved sections are unused`,
+      lines: [`This schedule and its exports exclude CRN ${orphaned.join(", ")}.`],
       fix: labeled.fix,
       fixTitle: labeled.fixTitle,
     });
@@ -377,12 +369,21 @@ export function scheduleNotices(resolved: ResolvedPlan, termName: string, catalo
   return items;
 }
 
-/** Removes unlisted or orphaned sections from the selection while preserving favorites. */
-export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan): SchedulePlan {
+/** Clear stale pins and selections, keeping favorites and any confirmed pin on the new course. */
+export function removeStaleCRNs(crns: readonly string[], plan: SchedulePlan, index: CatalogIndex): SchedulePlan {
   const stale = new Set(crns);
+  const confirmed = new Set<string>();
+  const courses = plan.courses.map((course) => {
+    if (!course.pinnedCRN || !stale.has(course.pinnedCRN)) return course;
+    const section = index.sectionByCRN(course.pinnedCRN);
+    if (!section || !sameKey(section, course.key)) return { ...course, pinnedCRN: undefined };
+    confirmed.add(section.crn);
+    return course;
+  });
   return {
     ...plan,
-    selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn)),
+    courses,
+    selectedCRNs: plan.selectedCRNs.filter((crn) => !stale.has(crn) || confirmed.has(crn)),
   };
 }
 
@@ -609,18 +610,10 @@ export class PlanDataStore {
    * Other sections of the same course number stay.
    */
   removeCourse(key: CourseKey, planID: string, sectionsOfCourse: readonly string[] = [], pinnedCRN?: string | null): void {
-    const crns = new Set(sectionsOfCourse);
     this.updatePlan(planID, (plan) => {
       const index = plan.courses.findIndex((course) => sameKey(course.key, key) && (pinnedCRN ? course.pinnedCRN === pinnedCRN : !course.pinnedCRN));
       if (index < 0) return;
-      const removed = plan.courses[index]!;
-      if (removed.pinnedCRN) {
-        crns.clear();
-        crns.add(removed.pinnedCRN);
-      }
-      plan.courses = plan.courses.filter((_, offset) => offset !== index);
-      plan.selectedCRNs = plan.selectedCRNs.filter((crn) => !crns.has(crn));
-      plan.favoriteCombinations = plan.favoriteCombinations.filter((combination) => !combination.some((crn) => crns.has(crn)));
+      Object.assign(plan, removePlanEntry(plan, index, sectionsOfCourse.map((crn) => ({ crn }))));
     });
   }
 }
@@ -639,22 +632,17 @@ export function removePlanCourse(
   index: CatalogIndex | null,
   store: PlanDataStore,
 ): PlanCourseRemoval {
-  const siblingPins = new Set(
-    plan.courses.flatMap((course) => (course !== entry.planCourse && course.pinnedCRN ? [course.pinnedCRN] : [])),
-  );
-  const crns = new Set<string>();
-  if (entry.planCourse.pinnedCRN) crns.add(entry.planCourse.pinnedCRN);
-  else if (index) for (const section of index.sectionsOf(entry.key)) if (!siblingPins.has(section.crn)) crns.add(section.crn);
-  for (const section of entry.selected) if (!siblingPins.has(section.crn)) crns.add(section.crn);
   const indexInPlan = plan.courses.indexOf(entry.planCourse);
-  const removal: PlanCourseRemoval = {
+  const { selectedCRNs, favoriteCombinations } = plan;
+  const sections = index?.sectionsOf(entry.key) ?? entry.selected;
+  store.removeCourse(entry.key, plan.id, sections.map(({ crn }) => crn), entry.planCourse.pinnedCRN);
+  const remaining = store.plan(plan.id) ?? plan;
+  return {
     course: entry.planCourse,
     index: indexInPlan < 0 ? plan.courses.length : indexInPlan,
-    selectedCRNs: plan.selectedCRNs.filter((crn) => crns.has(crn)),
-    favoriteCombinations: plan.favoriteCombinations.filter((combination) => combination.some((crn) => crns.has(crn))),
+    selectedCRNs: selectedCRNs.filter((crn) => !remaining.selectedCRNs.includes(crn)),
+    favoriteCombinations: favoriteCombinations.filter((combo) => !remaining.favoriteCombinations.includes(combo)),
   };
-  store.removeCourse(entry.key, plan.id, [...crns], entry.planCourse.pinnedCRN);
-  return removal;
 }
 
 /** Puts back exactly the course that was removed, with its sections and favorites. */

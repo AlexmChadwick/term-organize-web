@@ -8,13 +8,11 @@
 import type { CourseKey, CourseSection, Meeting } from "./models";
 import {
   dayIndices,
-  finalExam,
   instructorLabel,
+  isFinalExam,
   keyId,
+  meetingAttendance,
   meetingHasTime,
-  meetingIsOnline,
-  meetingLongLocation,
-  sectionIsOnline,
   sectionKey,
   weeklyMeetings,
 } from "./models";
@@ -51,9 +49,10 @@ function foldLine(line: string): string {
   return result + current;
 }
 
-function parseIso(iso: string): Date {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y!, (m ?? 1) - 1, d!));
+function validDate(iso: string | null | undefined): iso is string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return false;
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(iso);
 }
 
 function icsDateTime(iso: string, minutes: number): string {
@@ -68,7 +67,7 @@ function dateStamp(iso: string): string {
 }
 
 function nextDay(iso: string): string {
-  const date = parseIso(iso);
+  const date = new Date(iso);
   date.setUTCDate(date.getUTCDate() + 1);
   const yy = date.getUTCFullYear();
   const mm = String(date.getUTCMonth() + 1).padStart(2, "0");
@@ -78,16 +77,16 @@ function nextDay(iso: string): string {
 
 function firstMeetingDate(
   startIso: string,
-  endIso: string | undefined | null,
+  endIso: string,
   weekdays: number[],
 ): string | null {
   if (weekdays.length === 0) return null;
-  const current = parseIso(startIso);
-  const end = endIso ? parseIso(endIso) : null;
+  const current = new Date(startIso);
+  const end = new Date(endIso);
 
   for (let i = 0; i < 7; i++) {
     if (weekdays.includes(current.getUTCDay())) {
-      if (end && current.getTime() > end.getTime()) return null;
+      if (current.getTime() > end.getTime()) return null;
       const y = current.getUTCFullYear();
       const m = String(current.getUTCMonth() + 1).padStart(2, "0");
       const d = String(current.getUTCDate()).padStart(2, "0");
@@ -121,13 +120,7 @@ function utcStamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
-function eventLocation(section: CourseSection, meeting: Meeting): string | null {
-  if (meetingIsOnline(meeting) || sectionIsOnline(section)) return "Online";
-  const location = meetingLongLocation(meeting);
-  return location === "Location TBA" ? null : location;
-}
-
-function eventDescription(section: CourseSection, title: string, final: boolean): string {
+function eventDescription(section: CourseSection, title: string, final: boolean, warning: string | null): string {
   const sectionTitle = section.sectionNumber
     ? `${section.classType} ${section.sectionNumber}`
     : section.classType;
@@ -135,6 +128,7 @@ function eventDescription(section: CourseSection, title: string, final: boolean)
   if (section.instructors?.length) {
     notes.push(`Instructor: ${instructorLabel(section)}`);
   }
+  if (warning) notes.push(warning);
   notes.push("Added from Term Organize");
   if (final) notes.unshift("Final exam");
   return notes.join("\n");
@@ -154,8 +148,8 @@ function eventForWeekly(
     !meetingHasTime(meeting) ||
     meeting.start == null ||
     meeting.end == null ||
-    !meeting.startDate ||
-    !meeting.endDate
+    !validDate(meeting.startDate) ||
+    !validDate(meeting.endDate)
   ) {
     return null;
   }
@@ -170,8 +164,8 @@ function eventForWeekly(
   const code = keyId(sectionKey(section));
   const uid = `${calendarId}-${section.crn}-${index}@neuclasssearch`;
   const summary = escapeText(`${code} ${section.classType}`);
-  const description = escapeText(eventDescription(section, title, false));
-  const location = eventLocation(section, meeting);
+  const { long: location, warning } = meetingAttendance(section, meeting);
+  const description = escapeText(eventDescription(section, title, false, warning));
 
   const lines = [
     "BEGIN:VEVENT",
@@ -181,7 +175,7 @@ function eventForWeekly(
     `DTSTART;TZID=America/New_York:${icsDateTime(firstDate, meeting.start)}`,
     `DTEND;TZID=America/New_York:${icsDateTime(firstDate, meeting.end)}`,
     `RRULE:FREQ=WEEKLY;BYDAY=${days};UNTIL=${untilStamp(meeting.endDate)}`,
-    ...(location ? [`LOCATION:${escapeText(location)}`] : []),
+    ...(location !== "Location TBA" ? [`LOCATION:${escapeText(location)}`] : []),
     `DESCRIPTION:${description}`,
     "TRANSP:OPAQUE",
     "END:VEVENT",
@@ -196,12 +190,12 @@ function eventForFinal(
   stamp: string,
   title: string,
 ): string[] | null {
-  if (!exam.startDate) return null;
+  if (!validDate(exam.startDate)) return null;
   const code = keyId(sectionKey(section));
   const uid = `${calendarId}-${section.crn}-final@neuclasssearch`;
   const summary = escapeText(`${code} Final Exam`);
-  const description = escapeText(eventDescription(section, title, true));
-  const location = eventLocation(section, exam);
+  const { long: location, warning } = meetingAttendance(section, exam);
+  const description = escapeText(eventDescription(section, title, true, warning));
 
   const timed = exam.start != null && exam.end != null;
   const lines = [
@@ -224,7 +218,7 @@ function eventForFinal(
   }
 
   lines.push(
-    ...(location ? [`LOCATION:${escapeText(location)}`] : []),
+    ...(location !== "Location TBA" ? [`LOCATION:${escapeText(location)}`] : []),
     `DESCRIPTION:${description}`,
     "TRANSP:OPAQUE",
     "END:VEVENT",
@@ -234,7 +228,13 @@ function eventForFinal(
 
 /** `Plan - Term`, or the term alone when the plan name is blank. Used for both the calendar name and the file name. */
 export function calendarName(planName: string, termLabel: string): string {
-  return planName.trim() ? `${planName} - ${termLabel}` : termLabel;
+  const name = planName.trim();
+  return name ? `${name} - ${termLabel}` : termLabel;
+}
+
+export function scheduleFileName(name: string, extension: "ics" | "png"): string {
+  const cleaned = name.replace(/[/\\:*?"<>|\r\n]/g, "-").trim();
+  return `${cleaned || "Schedule"}.${extension}`;
 }
 
 export function sectionsToICS(
@@ -282,10 +282,13 @@ export function sectionsToICS(
       if (eventLines) lines.push(...eventLines);
     });
 
-    const exam = finalExam(section);
-    if (exam && exam.startDate) {
+    // A section has one final UID. Skip undated or invalid records before choosing it.
+    for (const exam of section.meetings) {
+      if (!isFinalExam(exam)) continue;
       const examLines = eventForFinal(section, exam, planId, stamp, title);
-      if (examLines) lines.push(...examLines);
+      if (!examLines) continue;
+      lines.push(...examLines);
+      break;
     }
   }
 
@@ -304,16 +307,18 @@ export function exportableEventCount(sections: CourseSection[]): number {
   return ics.split("\r\n").filter((line) => line === "BEGIN:VEVENT").length;
 }
 
-export function downloadText(
-  filename: string,
-  contents: string,
-  type: string,
-): void {
-  const blob = new Blob([contents], { type });
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function downloadText(filename: string, contents: string, type: string): void {
+  downloadBlob(filename, new Blob([contents], { type }));
 }

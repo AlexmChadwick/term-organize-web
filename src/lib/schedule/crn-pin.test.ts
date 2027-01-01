@@ -79,11 +79,8 @@ describe("CRN pins", () => {
 
   it("regeneration keeps pins and only fills entries that have none", () => {
     const plan = schedule([entry("CS", "5976", "111"), entry("MATH", "2331")], ["111"]);
-    const next = applyGeneratedCRNs(plan, ["333", "B2"], (crn) => {
-      if (crn === "333") return { subject: "CS", number: "5976" };
-      if (crn === "B2") return { subject: "MATH", number: "2331" };
-      return null;
-    });
+    const sections = [...topics, section("B2", "MATH", "2331", [2], 9, 10)];
+    const next = applyGeneratedCRNs(plan, ["333", "B2"], (crn) => sections.find((item) => item.crn === crn));
     expect(next.courses[0]!.pinnedCRN).toBe("111");
     expect(next.selectedCRNs).toEqual(["111", "B2"]);
   });
@@ -91,10 +88,10 @@ describe("CRN pins", () => {
   it("auto-pick does not trade a pin for a section with more seats", () => {
     const result = generate([{ ...course("CS", "5976", topics), pinnedCRN: "111" }]);
     expect(result.schedules.every((item) => item.crns.length === 1 && item.crns[0] === "111")).toBe(true);
-    const open = pinSectionOnPlan(schedule([entry("CS", "5976")]), { subject: "CS", number: "5976" }, "222");
+    const open = pinSectionOnPlan(schedule([entry("CS", "5976")]), { subject: "CS", number: "5976" }, "222", topics);
     expect(open.courses).toHaveLength(1);
     expect(open.courses[0]!.pinnedCRN).toBe("222");
-    const second = pinSectionOnPlan(open, { subject: "CS", number: "5976" }, "111");
+    const second = pinSectionOnPlan(open, { subject: "CS", number: "5976" }, "111", topics);
     expect(second.courses.map((item) => item.pinnedCRN)).toEqual(["222", "111"]);
   });
 

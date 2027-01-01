@@ -5,10 +5,10 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  *
  * Banner reports a range (`creditHourLow`/`creditHourHigh`) and a `creditHours`
- * default. The student picks a whole number in that range on each row.
+ * default. Use whole numbers where possible, otherwise offer the endpoints.
  */
 
-import type { CourseKey } from "@/lib/models";
+import type { Course, CourseKey, CourseSection } from "@/lib/models";
 import { keyId } from "@/lib/models";
 import type { DegreePlanCourse } from "@/lib/requirements";
 import type { PlanCourse } from "@/lib/user";
@@ -35,21 +35,62 @@ export function bannerCreditBounds(section: {
   return { low, high, creditHours: section.creditHours ?? null };
 }
 
-/** `creditHours` when it sits in the range, otherwise the low end. Whole numbers. */
+/** Start from `creditHours` when it sits in the range, otherwise the low end. */
 export function defaultChosenCredits(bounds: CreditBounds): number {
   const hours = bounds.creditHours;
   if (hours != null && hours >= bounds.low && hours <= bounds.high) return clampChosenCredits(hours, bounds.low, bounds.high);
   return clampChosenCredits(bounds.low, bounds.low, bounds.high);
 }
 
-/** Whole number inside low through high. */
+/** Nearest whole number in range, or the closer endpoint if no whole number fits. */
 export function clampChosenCredits(value: number, low: number, high: number): number {
   const least = Math.ceil(low);
   const most = Math.floor(high);
-  const fallback = Number.isFinite(least) ? least : 0;
-  if (!Number.isFinite(value)) return fallback;
-  if (most < least) return least;
+  const fallback = most < least ? low : least;
+  if (!Number.isFinite(value)) return Number.isFinite(fallback) ? fallback : 0;
+  if (most < least) return Math.abs(value - low) <= Math.abs(high - value) ? low : high;
   return Math.min(most, Math.max(least, Math.round(value)));
+}
+
+/** From a fractional value, Up goes to the next whole number and Down to the previous one.
+ * A value outside the range moves to the nearest whole number inside it in the key's direction.
+ * A step with no whole number that way keeps the value. */
+export function stepChosenCredits(value: number, direction: 1 | -1, low: number, high: number): number {
+  const target = Number.isInteger(value)
+    ? value + direction
+    : direction > 0
+      ? Math.max(Math.floor(value) + 1, Math.ceil(low))
+      : Math.min(Math.ceil(value) - 1, Math.floor(high));
+  return target < Math.ceil(low) || target > Math.floor(high) ? value : target;
+}
+
+/** The value an arrow key saves from a fractional value, or null when no whole number in the range lies in the key's direction. */
+export function arrowKeyCredits(value: number, key: string, low: number, high: number): number | null {
+  if (Number.isInteger(value) || (key !== "ArrowUp" && key !== "ArrowDown")) return null;
+  const next = stepChosenCredits(value, key === "ArrowUp" ? 1 : -1, low, high);
+  return next === value ? null : next;
+}
+
+/** Endpoint choices for a range without a whole number, plus a saved value between them. */
+export function endpointCreditOptions(credits: number, low: number, high: number): number[] {
+  return credits > low && credits < high ? [low, credits, high] : [low, high];
+}
+
+/** The editor, credit targets and exports all use this choice without changing the saved value. */
+export function scheduleCreditChoice(
+  stored: number | null | undefined,
+  course: Pick<Course, "minCredits" | "maxCredits" | "defaultCredits">,
+  section?: Pick<CourseSection, "creditLow" | "creditHigh" | "creditHours"> | null,
+) {
+  const bounds = section && (section.creditLow != null || section.creditHigh != null || section.creditHours != null)
+    ? bannerCreditBounds({ creditHourLow: section.creditLow, creditHourHigh: section.creditHigh, creditHours: section.creditHours })
+    : { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits };
+  const low = Math.min(bounds.low, bounds.high);
+  const high = Math.max(bounds.low, bounds.high);
+  const credits = stored != null && Number.isFinite(stored)
+    ? clampChosenCredits(stored, low, high)
+    : defaultChosenCredits({ low, high, creditHours: bounds.creditHours });
+  return { low, high, credits };
 }
 
 export function creditsCaption(credits: number, low: number, high: number): string {
@@ -58,6 +99,11 @@ export function creditsCaption(credits: number, low: number, high: number): stri
 
 export function rowIsVariable(row: { creditLow?: number | null; creditHigh?: number | null }): boolean {
   return row.creditLow != null && row.creditHigh != null && isVariableCredit(row.creditLow, row.creditHigh);
+}
+
+/** A section can offer fractional credits even when the catalog range includes whole numbers. */
+function clampSavedCredits(value: number, low: number, high: number): number {
+  return Math.min(high, Math.max(low, value));
 }
 
 /**
@@ -69,14 +115,12 @@ export function applyChosenCredits<T extends { credits?: number; creditLow?: num
   bounds: CreditBounds,
   options?: { fillMissing?: boolean },
 ): T {
-  const variable = isVariableCredit(bounds.low, bounds.high);
-  const had = typeof row.credits === "number" && Number.isFinite(row.credits);
-  if (!variable) {
-    const fixed = clampChosenCredits(bounds.low, bounds.low, bounds.high);
-    const credits = had ? clampChosenCredits(row.credits as number, bounds.low, bounds.high) : options?.fillMissing ? fixed : row.credits;
+  const credits = typeof row.credits === "number" && Number.isFinite(row.credits)
+    ? clampSavedCredits(row.credits, bounds.low, bounds.high)
+    : options?.fillMissing ? defaultChosenCredits(bounds) : row.credits;
+  if (!isVariableCredit(bounds.low, bounds.high)) {
     return { ...row, credits, creditLow: undefined, creditHigh: undefined };
   }
-  const credits = had ? clampChosenCredits(row.credits as number, bounds.low, bounds.high) : options?.fillMissing ? defaultChosenCredits(bounds) : row.credits;
   return { ...row, credits, creditLow: bounds.low, creditHigh: bounds.high };
 }
 
@@ -168,13 +212,13 @@ export function pushCreditsToDegree(degreeCourses: DegreePlanCourse[], scheduleC
 export function migrateDegreeCourse(course: DegreePlanCourse): DegreePlanCourse {
   const credits = Number.isFinite(course.credits) ? course.credits : 4;
   if (course.creditsFromImport || course.creditLow == null || course.creditHigh == null) return { ...course, credits };
-  return { ...course, credits: clampChosenCredits(credits, course.creditLow, course.creditHigh) };
+  return { ...course, credits: clampSavedCredits(credits, course.creditLow, course.creditHigh) };
 }
 
 export function migratePlanCourse(course: PlanCourse): PlanCourse {
   if (course.creditLow == null || course.creditHigh == null) return course;
   if (typeof course.credits === "number" && Number.isFinite(course.credits)) {
-    return { ...course, credits: clampChosenCredits(course.credits, course.creditLow, course.creditHigh) };
+    return { ...course, credits: clampSavedCredits(course.credits, course.creditLow, course.creditHigh) };
   }
   return { ...course, credits: defaultChosenCredits({ low: course.creditLow, high: course.creditHigh, creditHours: null }) };
 }

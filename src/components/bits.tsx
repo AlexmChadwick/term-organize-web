@@ -6,7 +6,6 @@ import {
   courseColorAt,
   creditsLabel,
   dayCompactLabel,
-  dayIndices,
   hourAxisLabel,
   instructorLabel,
   timeLabel,
@@ -15,7 +14,7 @@ import {
   isReqOr,
   isReqTest,
   keyId,
-  meetingLocation,
+  meetingAttendance,
   meetingTimeLabel,
   nupathsFromAttributes,
   scheduleSummary,
@@ -24,6 +23,7 @@ import {
   waitlistLabel,
   weeklyMeetings,
 } from "@/lib/models";
+import { placeColumns, weeklyBlocks } from "@/lib/schedule/calendar-layout";
 import Link from "next/link";
 
 export function courseHref(term: string, key: CourseKey): string {
@@ -95,8 +95,6 @@ export interface CalendarBlock {
   /** Overrides the course palette. Blocked times use a neutral fill. */
   paint?: { fill: string; stroke: string; text: string };
   href?: string;
-  column?: number;
-  columns?: number;
 }
 
 export function WeekCalendar({
@@ -140,8 +138,8 @@ export function WeekCalendar({
                 const top = ((block.start - start) / span) * 100;
                 const height = Math.max(4, ((block.end - block.start) / span) * 100);
                 const color = block.paint ?? courseColorAt(block.colorIndex);
-                const width = 100 / (block.columns || 1);
-                const left = (block.column || 0) * width;
+                const width = 100 / block.columns;
+                const left = block.column * width;
                 const body = (
                   <div
                     className="week-block"
@@ -181,52 +179,18 @@ export function WeekCalendar({
   );
 }
 
-function placeColumns(blocks: CalendarBlock[]): CalendarBlock[] {
-  const byDay = new Map<number, CalendarBlock[]>();
-  for (const block of blocks) {
-    const list = byDay.get(block.day) ?? [];
-    list.push(block);
-    byDay.set(block.day, list);
-  }
-  const out: CalendarBlock[] = [];
-  for (const list of byDay.values()) {
-    const sorted = [...list].sort((a, b) => a.start - b.start || a.end - b.end);
-    const columns: CalendarBlock[][] = [];
-    for (const block of sorted) {
-      let placed = false;
-      for (const column of columns) {
-        const last = column[column.length - 1]!;
-        if (last.end <= block.start) {
-          column.push(block);
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) columns.push([block]);
-    }
-    sorted.forEach((block) => {
-      const column = columns.findIndex((col) => col.includes(block));
-      out.push({ ...block, column, columns: columns.length });
-    });
-  }
-  return out;
-}
-
 export function blocksFromSections(sections: CourseSection[], colorFor: (section: CourseSection) => number, term: string): CalendarBlock[] {
   return sections.flatMap((section) =>
-    weeklyMeetings(section).flatMap((meeting) => {
-      if (meeting.start == null || meeting.end == null) return [];
-      return dayIndices(meeting.days).map((day) => ({
-        id: `${section.crn}-${day}-${meeting.start}`,
-        day,
-        start: meeting.start!,
-        end: meeting.end!,
-        title: keyId({ subject: section.subject, number: section.number }),
-        detail: meetingLocation(meeting),
-        colorIndex: colorFor(section),
-        href: sectionHref(term, section.crn),
-      }));
-    }),
+    weeklyBlocks(section).map(({ day, start, end, location }) => ({
+      id: `${section.crn}-${day}-${start}-${end}-${location}`,
+      day,
+      start,
+      end,
+      title: keyId(section),
+      detail: location,
+      colorIndex: colorFor(section),
+      href: sectionHref(term, section.crn),
+    })),
   );
 }
 
@@ -325,5 +289,5 @@ export function readableInk(text: string, stroke: string, surface: string): stri
 export function meetingLabel(section: CourseSection): string {
   const weekly = weeklyMeetings(section);
   if (!weekly.length) return scheduleSummary(section);
-  return weekly.map((meeting) => `${dayCompactLabel(meeting.days)} ${meetingTimeLabel(meeting)} · ${meetingLocation(meeting)}`).join(" · ");
+  return weekly.map((meeting) => `${dayCompactLabel(meeting.days)} ${meetingTimeLabel(meeting)} · ${meetingAttendance(section, meeting).short}`).join(" · ");
 }

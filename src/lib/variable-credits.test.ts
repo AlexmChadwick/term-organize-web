@@ -1,4 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CreditStepper } from "@/components/credit-stepper";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
 import { runDegreeAudit } from "@/lib/degree/audit";
@@ -8,7 +11,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits } from "@/lib/variable-credits";
+import { arrowKeyCredits, clampChosenCredits, creditsCaption, defaultChosenCredits, scheduleCreditChoice, stepChosenCredits } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -24,6 +27,14 @@ describe("variable credits", () => {
     expect(clampChosenCredits(9, 1, 8)).toBe(8);
     expect(clampChosenCredits(Number.NaN, 2, 4)).toBe(2);
     expect(creditsCaption(4, 1, 8)).toBe("Credits: 4 (1 to 8)");
+  });
+
+  it("keeps fixed fractional credits and the nearer endpoint when no whole number fits", () => {
+    expect(clampChosenCredits(1, 0.5, 0.5)).toBe(0.5);
+    expect(clampChosenCredits(1.4, 1.25, 1.75)).toBe(1.25);
+    expect(clampChosenCredits(1.7, 1.25, 1.75)).toBe(1.75);
+    expect(clampChosenCredits(Number.NaN, 1.25, 1.75)).toBe(1.25);
+    expect(defaultChosenCredits({ low: 1.25, high: 1.75, creditHours: 1.6 })).toBe(1.75);
   });
 
   it("counts each duplicate at its own chosen value", () => {
@@ -74,6 +85,125 @@ describe("variable credits", () => {
       creditHigh: 8,
     }));
     expect(draft.terms[0]!.courses.map((item) => [item.credits, item.creditLow, item.creditHigh])).toEqual([[6, 1, 8]]);
+  });
+
+  it.each(["12345", undefined])("clamps the edit but keeps catalog bounds on both rows with pin %s", (crn) => {
+    const plan = emptyPlan("Readings");
+    const reading = { ...course("CS 8982", 8, "Readings"), crn, creditLow: 1, creditHigh: 8, creditsFromImport: true };
+    plan.terms = [term("fall", "fall", 2026, [reading])];
+    const schedule = makeSchedule([{ ...row("8982", 8, [1, 8]), pinnedCRN: reading.crn }]);
+    schedule.selectedCRNs = ["12345"];
+    const updated = setScheduleRowCredits(withData(plan, [schedule]), schedule.id, 0, 8, { low: 2, high: 4 });
+    const expected = { credits: 4, creditLow: 1, creditHigh: 8 };
+    expect(updated.plans[0].courses[0]).toMatchObject(expected);
+    expect(updated.degreePlans[0].terms[0].courses[0]).toMatchObject(expected);
+    expect(updated.degreePlans[0].terms[0].courses[0].creditsFromImport).toBeUndefined();
+    const widened = setScheduleRowCredits(updated, schedule.id, 0, 7, { low: 1, high: 8 });
+    expect(widened.plans[0].courses[0].credits).toBe(7);
+    expect(widened.degreePlans[0].terms[0].courses[0].credits).toBe(7);
+  });
+
+  it.each([
+    [2.5, 2.75, 2.5],
+    [1.5, 1.75, 1.5],
+    [1.25, 1.75, 1.75],
+  ])("keeps a %s to %s section's %s credits on both rows through reload and refresh", (low, high, credits) => {
+    const plan = emptyPlan("Readings");
+    const catalog = { minCredits: 0, maxCredits: 8 };
+    const reading = { ...course("CS 8982", 8, "Readings"), crn: "12345", creditLow: 0, creditHigh: 8 };
+    plan.terms = [term("fall", "fall", 2026, [reading])];
+    const schedule = makeSchedule([{ ...row("8982", 8, [0, 8]), pinnedCRN: reading.crn }]);
+    schedule.selectedCRNs = [reading.crn];
+    const saved = setScheduleRowCredits(withData(plan, [schedule]), schedule.id, 0, credits, { low, high });
+    const loaded = mergeUserData(JSON.parse(JSON.stringify(saved)));
+    const refreshed = refreshCreditsFromCatalog(loaded, schedule.termCode, () => catalog);
+    for (const data of [saved, loaded, refreshed]) {
+      const scheduled = data.plans[0].courses[0];
+      const expected = { credits, creditLow: 0, creditHigh: 8 };
+      expect(scheduled).toMatchObject(expected);
+      expect(data.degreePlans[0].terms[0].courses[0]).toMatchObject(expected);
+      expect(scheduleCreditChoice(scheduled.credits, catalog, { creditLow: low, creditHigh: high }).credits).toBe(credits);
+    }
+  });
+
+  it("lists a saved value between the endpoints of a fractional-only range and selects it", () => {
+    const html = (credits: number) => renderToStaticMarkup(createElement(CreditStepper, { credits, low: 1.25, high: 1.75, onChange: () => {} }));
+    const between = html(1.5);
+    expect([...between.matchAll(/<option value="([^"]+)"( selected="")?/g)].map((match) => [match[1], Boolean(match[2])]))
+      .toEqual([["1.25", false], ["1.5", true], ["1.75", false]]);
+    expect(between).toContain("Credits: 1.5 (1.25 to 1.75)");
+    expect([...html(1.75).matchAll(/<option value="([^"]+)"/g)].map((match) => match[1])).toEqual(["1.25", "1.75"]);
+  });
+
+  it.each([
+    [2.5, 1, 3],
+    [2.5, -1, 2],
+    [2.25, 1, 3],
+    [2.75, -1, 2],
+    [3, 1, 4],
+    [3, -1, 2],
+    [7.5, 1, 8],
+    [1.5, -1, 1],
+    [0.5, -1, 0],
+    [0.5, 1, 1],
+  ])("steps %s by %s to %s in a 0 to 8 range", (value, direction, expected) => {
+    expect(stepChosenCredits(value, direction as 1 | -1, 0, 8)).toBe(expected);
+  });
+
+  it("keeps a step inside the range", () => {
+    expect(stepChosenCredits(8, 1, 0, 8)).toBe(8);
+    expect(stepChosenCredits(2.5, -1, 2.5, 4)).toBe(2.5);
+    expect(stepChosenCredits(2.5, 1, 1, 2.75)).toBe(2.5);
+    expect(stepChosenCredits(3.5, 1, 1, 3.75)).toBe(3.5);
+  });
+
+  it("steps an out-of-range fractional value toward the range", () => {
+    expect(stepChosenCredits(4.5, -1, 1, 3)).toBe(3);
+    expect(stepChosenCredits(2.5, -1, 0.5, 1)).toBe(1);
+    expect(stepChosenCredits(0.5, 1, 2, 4)).toBe(2);
+    expect(stepChosenCredits(4.5, 1, 1, 3)).toBe(4.5);
+    expect(stepChosenCredits(0.5, -1, 2, 4)).toBe(0.5);
+  });
+
+  it.each([
+    [2.5, "ArrowUp", 1, 2.75],
+    [3.5, "ArrowUp", 1, 3.75],
+    [2.5, "ArrowDown", 2.5, 4],
+    [0.5, "ArrowDown", 0.5, 1],
+    [4.5, "ArrowUp", 1, 3],
+  ])("saves nothing for %s on %s at a limit of %s to %s", (value, key, low, high) => {
+    const saved = { ...course("LAW 7934", value, "Seminar"), creditLow: low, creditHigh: high, creditsFromImport: true };
+    const plan = emptyPlan("Seminar");
+    plan.terms = [term("fall", "fall", 2026, [saved])];
+    const user = withData(plan, []);
+    const next = arrowKeyCredits(value, key, low, high);
+    expect(next).toBeNull();
+    const after = next == null ? user : setDegreeRowCredits(user, plan.id, saved.id, next);
+    expect(after.degreePlans[0]!.terms[0]!.courses[0]).toMatchObject({ credits: value, creditsFromImport: true });
+  });
+
+  it.each([
+    [4.5, "ArrowDown", 1, 3, 3],
+    [2.5, "ArrowDown", 0.5, 1, 1],
+    [0.5, "ArrowUp", 2, 4, 2],
+  ])("moves an imported %s on %s in a %s to %s range to %s", (value, key, low, high, expected) => {
+    const saved = { ...course("LAW 7934", value, "Seminar"), creditLow: low, creditHigh: high, creditsFromImport: true };
+    const plan = emptyPlan("Seminar");
+    plan.terms = [term("fall", "fall", 2026, [saved])];
+    const user = withData(plan, []);
+    const next = arrowKeyCredits(value, key, low, high);
+    expect(next).toBe(expected);
+    const after = next == null ? user : setDegreeRowCredits(user, plan.id, saved.id, next);
+    expect(after.degreePlans[0]!.terms[0]!.courses[0].credits).toBe(expected);
+    expect(after.degreePlans[0]!.terms[0]!.courses[0].creditsFromImport).toBeUndefined();
+  });
+
+  it("returns the next arrow key value only when it changes", () => {
+    expect(arrowKeyCredits(2.5, "ArrowUp", 0, 8)).toBe(3);
+    expect(arrowKeyCredits(2.5, "ArrowDown", 0, 8)).toBe(2);
+    expect(arrowKeyCredits(0.5, "ArrowUp", 0.5, 1)).toBe(1);
+    expect(arrowKeyCredits(3, "ArrowUp", 0, 8)).toBeNull();
+    expect(arrowKeyCredits(2.5, "Enter", 0, 8)).toBeNull();
   });
 
   it("uses the chosen value for schedule totals and overload", () => {

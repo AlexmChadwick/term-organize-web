@@ -19,13 +19,16 @@ vi.mock("@/lib/app-state", () => ({
     terms: [],
     index: {
       catalog: { term: { code: term } },
-      course: () => ({ title: "Example" }),
+      course: () => ({ title: "Example", minCredits: 4, maxCredits: 4 }),
       sectionsOf: () => sections,
       sectionByCRN: (crn: string) => sections.find((section) => section.crn === crn),
     },
     isSaved: () => true,
     isWatched: (crn: string) => crn === "12346",
-    plan: { selectedCRNs: ["12346"] },
+    plan: {
+      courses: [{ key: { subject: "CS", number: "1000" }, isRequired: true, pinnedCRN: "12346" }],
+      selectedCRNs: ["12345", "12346"],
+    },
   }),
 }));
 
@@ -48,5 +51,10 @@ describe("course and section accessibility", () => {
     const html = renderToStaticMarkup(createElement(SectionView, { term, crn: "12346" }));
     expect(html).toMatch(/aria-pressed="true"[^>]*>Watch seats/);
     expect(html).toMatch(/role="status"[^>]*>On your week/);
+  });
+
+  it("does not announce a superseded section as active", () => {
+    const html = renderToStaticMarkup(createElement(SectionView, { term, crn: "12345" }));
+    expect(html).not.toContain("On your week");
   });
 });

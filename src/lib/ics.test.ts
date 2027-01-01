@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { calendarName, exportableEventCount, sectionsToICS } from "./ics";
+import { calendarName, exportableEventCount, scheduleFileName, sectionsToICS } from "./ics";
 import type { CourseSection } from "./models";
 import { Day } from "./models";
 
@@ -331,6 +331,45 @@ describe("iCalendar export", () => {
     expect(unfolded).toContain("Algo\\nrithms\\nand\\nmore");
   });
 
+  it("skips malformed dates without losing a valid weekly meeting", () => {
+    const meeting = makeSection().meetings[0]!;
+    const section = makeSection({ meetings: [
+      { ...meeting, endDate: "TBA" },
+      { ...meeting, startDate: "2026-09-31" },
+      meeting,
+      { days: 0, kind: "Final Exam", startDate: "2026-02-29" },
+    ] });
+    expect(exportableEventCount([section])).toBe(1);
+    expect(sectionsToICS([section], "Fall", "plan", now)).toContain("UID:plan-12345-2@neuclasssearch");
+  });
+
+  it("counts and emits the first valid final after an invalid leap date", () => {
+    const section = makeSection({ meetings: [
+      { days: 0, kind: "Final Exam", startDate: "2026-02-29" },
+      { days: 0, kind: "Final Exam", startDate: "2026-12-15", start: 540, end: 660 },
+      { days: 0, kind: "Final Exam", startDate: "2026-12-16" },
+    ] });
+    expect(exportableEventCount([section])).toBe(1);
+    const ics = sectionsToICS([section], "Fall", "plan", now);
+    expect(ics.match(/^UID:.*$/gm)).toEqual(["UID:plan-12345-final@neuclasssearch"]);
+    expect(ics).toContain("DTSTART;TZID=America/New_York:20261215T090000");
+    expect(ics).toContain("DTEND;TZID=America/New_York:20261215T110000");
+    expect(ics).not.toMatch(/20260229|20261216/);
+  });
+
+  it("exports only the dated final of an asynchronous section, even with a partial time", () => {
+    const section = makeSection({ campus: "Online", meetings: [
+      { days: 0, kind: "Class" },
+      { days: Day.thursday, kind: "Final Exam", startDate: "2026-12-31", start: 540 },
+    ] });
+    const ics = sectionsToICS([section], calendarName("Plan", "Fall 2026"), "plan", now);
+    expect(ics).toContain("X-WR-CALNAME:Plan - Fall 2026\r\n");
+    expect(ics).toContain("DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101");
+    expect(ics).toContain("LOCATION:Online\r\n");
+    expect(ics).not.toContain("FREQ=WEEKLY");
+    expect(exportableEventCount([section])).toBe(1);
+  });
+
   it("counts exportable events and reports zero for empty plans", () => {
     expect(exportableEventCount([])).toBe(0);
     expect(exportableEventCount([makeSection({ meetings: [] })])).toBe(0);
@@ -341,6 +380,7 @@ describe("iCalendar export", () => {
 describe("calendarName", () => {
   it("joins plan and term with a plain hyphen", () => {
     expect(calendarName("Primary", "Fall 2026")).toBe("Primary - Fall 2026");
+    expect(calendarName("  Plan A  ", "Fall 2026")).toBe("Plan A - Fall 2026");
     expect(calendarName("Primary", "Fall 2026")).not.toContain("\u2013");
   });
 
@@ -348,5 +388,12 @@ describe("calendarName", () => {
     expect(calendarName("", "Fall 2026")).toBe("Fall 2026");
     expect(calendarName("   ", "Fall 2026")).toBe("Fall 2026");
     expect(`${calendarName(" \t", "Fall 2026")}.ics`).toBe("Fall 2026.ics");
+  });
+});
+
+describe("scheduleFileName", () => {
+  it("keeps spaces and Unicode but replaces illegal filename characters", () => {
+    expect(scheduleFileName('  Études/A:B - Fall 2026 ', "ics")).toBe("Études-A-B - Fall 2026.ics");
+    expect(scheduleFileName("   ", "png")).toBe("Schedule.png");
   });
 });
