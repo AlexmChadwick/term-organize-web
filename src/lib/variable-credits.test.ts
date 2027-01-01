@@ -465,11 +465,6 @@ describe("schedule credits in degree autofill", () => {
     if (completed) draft.completed = [existing];
     const online = structuredClone(draft);
     addScheduleCourses(online, [schedule], () => fall);
-    // New rows get random IDs, so compare everything else.
-    const withoutNewIds = (terms: typeof draft.terms) => terms.map((item) => ({
-      ...item,
-      courses: item.courses.map((row) => (row.id === existing.id ? row : { ...row, id: "new" })),
-    }));
 
     addScheduleCourses(draft, [schedule], () => null);
     expect(draft.terms[0]!.courses).toHaveLength(completed ? 1 : 2);
