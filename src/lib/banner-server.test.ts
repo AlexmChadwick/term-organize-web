@@ -339,6 +339,27 @@ describe("prerequisite detail refresh", () => {
     expect(filled.catalog.courses[0]?.pendingRequisites).toBeUndefined();
   });
 
+  it("rereads the default prerequisite when a kept rebuild adds a section ahead of the pending CRN", async () => {
+    const term = "202764";
+    const course = {
+      ...fixtureCourse("CS", "3000", false),
+      pendingRequisites: { prereqCRNs: ["91030"], coreqs: false },
+    };
+    store.catalogs.set(term, fixtureCatalog(term, [course], [fixtureSection("91030", "CS", "3000", [])]));
+    const rule = fakeResponse("<table><tbody><tr><td></td><td></td><td></td><td></td><td>CS</td><td>1800</td></tr></tbody></table>");
+    const read = vi.fn((crn: string) => (crn === "91029" ? rule : errorResponse(403)));
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection("91029", "CS", "3000"), bannerSection("91030", "CS", "3000")] }, {}, undefined, read,
+    ));
+    await buildTermCatalog(term, false);
+    const filled = (await fillTermCourseDetails(term))!;
+    // The pending CRN 91030 still exists, but the new first section 91029 supplies the default.
+    expect(read.mock.calls.flat()).toEqual(["91029"]);
+    expect(filled.remaining).toBe(0);
+    expect(filled.catalog.courses[0]).toMatchObject({ prereqs: { s: "CS", n: "1800" }, detailsLoaded: true });
+    expect(filled.catalog.courses[0]?.pendingRequisites).toBeUndefined();
+  });
+
   it.each([
     { outcome: "changes", number: "2100" },
     { outcome: "removes", number: null },
@@ -519,6 +540,141 @@ describe("prerequisite detail refresh", () => {
     const retried = (await fillTermCourseDetails(term))!;
     expect(retried.remaining).toBe(0);
     expect(retried.catalog.courses[0]).toMatchObject({ prereqs: null, detailsLoaded: true });
+  });
+});
+
+describe("live corequisite state", () => {
+  const term = "202763";
+  const target = key("CS 3000");
+  const liveSection = fixtureSection("91042", "CS", "3000", []);
+  // The course page label expression, mirrored from course-view.tsx.
+  const labelOf = (course: Course) => course.pendingRequisites?.coreqs || !course.detailsLoaded ? "Corequisites unavailable." : "None listed.";
+  // The API route serializes the live result, so every patch crosses a JSON round trip.
+  const roundTrip = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+  function indexWith(course: Course) {
+    return CatalogIndex.build(fixtureCatalog(term, [course], [liveSection]));
+  }
+
+  function snapshotWith(course: Course) {
+    return { type: "snapshot", catalog: fixtureCatalog(term, [course], [liveSection]), plans: [] } as const;
+  }
+
+  beforeEach(() => {
+    calls = [];
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    store.catalogs.clear();
+  });
+
+  it("sends a null pendingRequisites clear when a live refresh confirms every read", async () => {
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection("91041", "CS", "3000")] }, {},
+      undefined,
+      () => fakeResponse("<p>No prerequisite information available.</p>"),
+      () => fakeResponse("<p>No corequisites available.</p>"),
+    ));
+    const live = await refreshCourse("202762", "CS", "3000", []);
+    expect(live.coursePatch).toHaveProperty("pendingRequisites", null);
+    const body = roundTrip(live);
+    expect(body.coursePatch).toHaveProperty("pendingRequisites", null);
+  });
+
+  it("clears a saved pending corequisite read when a live refresh confirms none", async () => {
+    const saved = { ...fixtureCourse("CS", "3000", true), pendingRequisites: { prereqCRNs: [], coreqs: true } };
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection("91042", "CS", "3000")] }, {},
+      undefined,
+      () => fakeResponse("<p>No prerequisite information available.</p>"),
+      () => fakeResponse("<p>No corequisites available.</p>"),
+    ));
+    // The patch crosses the same JSON round trip the API route performs.
+    const live = roundTrip(await refreshCourse(term, "CS", "3000", []));
+    const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
+    expect(labelOf(course)).toBe("None listed.");
+    expect(requisiteIsNone(course, "coreqs")).toBe(true);
+  });
+
+  it("keeps a confirmed empty corequisite when a live read fails", () => {
+    const saved = fixtureCourse("CS", "3000", true);
+    const live = roundTrip({
+      fetchedAt: 2,
+      coursePatch: { detailsLoaded: true, pendingRequisites: { prereqCRNs: [], coreqs: true } },
+      sections: [liveSection],
+    });
+    const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
+    expect(labelOf(course)).toBe("None listed.");
+    expect(requisiteIsNone(course, "coreqs")).toBe(true);
+  });
+
+  it("keeps a failed live corequisite read pending when the course was never loaded", () => {
+    const saved = fixtureCourse("CS", "3000", false);
+    const live = roundTrip({
+      fetchedAt: 2,
+      coursePatch: { detailsLoaded: true, pendingRequisites: { prereqCRNs: [], coreqs: true } },
+      sections: [liveSection],
+    });
+    const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
+    expect(labelOf(course)).toBe("Corequisites unavailable.");
+    expect(requisiteIsNone(course, "coreqs")).toBe(false);
+  });
+
+  it("clears the label when a successful refresh follows a failed one, including over later snapshots", () => {
+    const saved = fixtureCourse("CS", "3000", true);
+    const failed = roundTrip({
+      fetchedAt: 2,
+      coursePatch: { detailsLoaded: true, pendingRequisites: { prereqCRNs: [], coreqs: true } },
+      sections: [liveSection],
+    });
+    const confirmed = roundTrip({
+      fetchedAt: 3,
+      coursePatch: { coreqs: null, detailsLoaded: true, pendingRequisites: null },
+      sections: [liveSection],
+    });
+    let state = catalogReducer({ index: null, liveByTerm: new Map() }, snapshotWith(saved));
+    state = catalogReducer(state, { type: "live", term, key: target, live: failed, plans: [] });
+    expect(labelOf(state.index!.course(target)!)).toBe("None listed.");
+    state = catalogReducer(state, { type: "live", term, key: target, live: confirmed, plans: [] });
+    expect(labelOf(state.index!.course(target)!)).toBe("None listed.");
+    // Detail fills keep the section timestamp, so the live updates are reapplied over them.
+    state = catalogReducer(state, snapshotWith(saved));
+    const course = state.index!.course(target)!;
+    expect(labelOf(course)).toBe("None listed.");
+    expect(requisiteIsNone(course, "coreqs")).toBe(true);
+  });
+
+  it("keeps a corequisite confirmed while the prerequisite was still unread", () => {
+    const saved = { ...fixtureCourse("CS", "3000", false), pendingRequisites: { prereqCRNs: ["91042"], coreqs: false } };
+    const live = roundTrip({
+      fetchedAt: 2,
+      coursePatch: { prereqs: null, detailsLoaded: true, pendingRequisites: { prereqCRNs: [], coreqs: true } },
+      sections: [liveSection],
+    });
+    const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
+    expect(course.pendingRequisites).toBeNull();
+    expect(labelOf(course)).toBe("None listed.");
+  });
+
+  it("does not let a later failed read overwrite an earlier confirmed live result", () => {
+    const saved = fixtureCourse("CS", "3000", true);
+    const confirmed = roundTrip({
+      fetchedAt: 2,
+      coursePatch: { coreqs: null, detailsLoaded: true, pendingRequisites: null },
+      sections: [liveSection],
+    });
+    const failed = roundTrip({
+      fetchedAt: 3,
+      coursePatch: { detailsLoaded: true, pendingRequisites: { prereqCRNs: [], coreqs: true } },
+      sections: [liveSection],
+    });
+    let state = catalogReducer({ index: null, liveByTerm: new Map() }, snapshotWith(saved));
+    state = catalogReducer(state, { type: "live", term, key: target, live: confirmed, plans: [] });
+    state = catalogReducer(state, { type: "live", term, key: target, live: failed, plans: [] });
+    state = catalogReducer(state, snapshotWith(saved));
+    const course = state.index!.course(target)!;
+    expect(labelOf(course)).toBe("None listed.");
+    expect(requisiteIsNone(course, "coreqs")).toBe(true);
   });
 });
 
@@ -814,5 +970,50 @@ describe("fillTermCourseDetails restrictions", () => {
     expect(second!.filled).toBe(0);
     expect(restrictionCrns()).toHaveLength(4);
     expect(store.saved.at(-1)!.sections.filter((section) => section.restrictions == null)).toHaveLength(2);
+  });
+
+  it("counts a course whose prerequisite reads while its corequisite fails", async () => {
+    const term = "202766";
+    const course = fixtureCourse("CS", "3000", false);
+    store.catalogs.set(term, fixtureCatalog(term, [course], [fixtureSection("91060", "CS", "3000", [])]));
+    vi.stubGlobal("fetch", mockBannerFetch(
+      { "CS 3000": [bannerSection("91060", "CS", "3000")] }, {}, undefined,
+      () => fakeResponse("<p>No prerequisite information available.</p>"),
+      () => errorResponse(403),
+    ));
+    const first = (await fillTermCourseDetails(term))!;
+    expect(first).toMatchObject({ progressed: 1, remaining: 1, untried: 0 });
+    // The retry reads only the corequisite, so it gains nothing.
+    const second = (await fillTermCourseDetails(term))!;
+    expect(second).toMatchObject({ progressed: 0, remaining: 1, untried: 0 });
+  });
+
+  it("counts the courses in the batch that gained a successful read", async () => {
+    const term = "202765";
+    const courses = ["3000", "4000", "5000"].map((number) => fixtureCourse("CS", number, false));
+    const sections = courses.map((course, i) => fixtureSection(`9105${i}`, "CS", course.number, null));
+    store.catalogs.set(term, fixtureCatalog(term, courses, sections));
+    const expiring = "<html><body>Your session has expired</body></html>";
+    const read = vi.fn((crn: string) => (crn === "91052"
+      ? errorResponse(403)
+      : fakeResponse("<p>No prerequisite information available.</p>")));
+    vi.stubGlobal("fetch", mockBannerFetch(
+      {
+        "CS 3000": [bannerSection("91050", "CS", "3000")],
+        "CS 4000": [bannerSection("91051", "CS", "4000")],
+        "CS 5000": [bannerSection("91052", "CS", "5000")],
+      },
+      { "91052": expiring },
+      undefined,
+      read,
+    ));
+    const first = (await fillTermCourseDetails(term, 24))!;
+    // Two courses load their details; the third fails its prerequisite and restriction reads.
+    expect(first.progressed).toBe(2);
+    expect(first.remaining).toBe(1);
+    // A batch where every read fails reports no progress, so the client can stop.
+    const second = (await fillTermCourseDetails(term, 24))!;
+    expect(second.progressed).toBe(0);
+    expect(second.remaining).toBe(1);
   });
 });

@@ -156,11 +156,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [user, ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
+    let idleBatches = 0;
     let previous = Number.POSITIVE_INFINITY;
     for (let guard = 0; guard < 400; guard += 1) {
       if (isCancelled()) return;
       const res = await fetch(`/api/catalog/${code}/details`, { method: "POST" });
-      const body = (await res.json().catch(() => ({}))) as { error?: string; remaining?: number; untried?: number; catalog?: TermCatalog };
+      const body = (await res.json().catch(() => ({}))) as { error?: string; remaining?: number; untried?: number; progressed?: number; catalog?: TermCatalog };
       if (isCancelled()) return;
       if (!res.ok || !body.catalog) {
         setCatalogDetail(body.error ?? "Could not load this term's course descriptions.");
@@ -174,7 +175,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setCatalogDetail(null);
         return;
       }
-      if (remaining >= previous && (body.untried ?? 0) <= 0) {
+      // Two batches with no readable result mean Banner is refusing the reads. With no
+      // untried course left, retries continue only while they lower `remaining`.
+      idleBatches = (body.progressed ?? 0) > 0 ? 0 : idleBatches + 1;
+      if (idleBatches >= 2 || ((body.untried ?? 0) <= 0 && remaining >= previous)) {
         setCatalogDetail("Some course details could not be read from Banner.");
         return;
       }

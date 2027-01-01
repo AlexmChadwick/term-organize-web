@@ -5,7 +5,7 @@
 
 import type { LiveCourse } from "./banner-server";
 import { CatalogIndex } from "./catalog-index";
-import { keyId, type CourseKey, type CourseSection, type TermCatalog } from "./models";
+import { keyId, type Course, type CourseKey, type CourseSection, type TermCatalog } from "./models";
 import { mergeRefreshedSections } from "./schedule/pins";
 import type { SchedulePlan } from "./user";
 
@@ -15,6 +15,25 @@ export type CourseUpdates = ReadonlyMap<string, CourseUpdate>;
 export interface CatalogState {
   index: CatalogIndex | null;
   liveByTerm: ReadonlyMap<string, CourseUpdates>;
+}
+
+/** True when an earlier state already confirmed the corequisites, as a tree or as none. */
+function confirmedCoreqs(course: Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">): boolean {
+  // A pending state records which reads failed, even while the prerequisite is unread.
+  if (course.coreqs != null) return true;
+  return course.pendingRequisites ? !course.pendingRequisites.coreqs : course.detailsLoaded;
+}
+
+/**
+ * A live patch whose corequisite read failed must not mark a course pending when the
+ * earlier state already confirmed its corequisites. Drop the coreqs flag and keep any
+ * pending prerequisite CRNs; send null when none remain, which also clears CRNs that
+ * this read has since answered. Other patches apply unchanged.
+ */
+function keepConfirmedCoreqs(patch: Partial<Course>, confirmed: boolean): Partial<Course> {
+  const pending = patch.pendingRequisites;
+  if (!confirmed || !pending?.coreqs) return patch;
+  return { ...patch, pendingRequisites: pending.prereqCRNs.length ? { prereqCRNs: pending.prereqCRNs, coreqs: false } : null };
 }
 
 type CatalogAction =
@@ -43,7 +62,10 @@ function combineUpdates(sources: readonly LiveCourse[], pins: string[]): CourseU
   let sections: CourseSection[] = [];
   const coursePatch: LiveCourse["coursePatch"] = {};
   for (const source of sources) {
-    Object.assign(coursePatch, source.coursePatch);
+    // A patch only carries a coreqs key when that read succeeded, so an earlier
+    // source with one has confirmed the corequisites.
+    const confirmed = Object.prototype.hasOwnProperty.call(coursePatch, "coreqs");
+    Object.assign(coursePatch, keepConfirmedCoreqs(source.coursePatch, confirmed));
     for (const field of Object.keys(source.coursePatch)) owners.set(field, source);
     sections = mergeRefreshedSections(sections, source.sections, pins);
     for (const section of source.sections) {
@@ -63,7 +85,8 @@ function buildIndex(catalog: TermCatalog, updates: CourseUpdates | undefined, pl
   if (!updates?.size) return CatalogIndex.build(catalog);
   const courses = catalog.courses.map((course) => {
     const update = updates.get(keyId(course));
-    return update ? { ...course, ...update.coursePatch } : course;
+    if (!update) return course;
+    return { ...course, ...keepConfirmedCoreqs(update.coursePatch, confirmedCoreqs(course)) };
   });
   const previous = new Map<string, CourseSection[]>();
   const sections: CourseSection[] = [];

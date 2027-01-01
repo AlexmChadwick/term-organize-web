@@ -390,8 +390,8 @@ export interface Course {
   college?: string | null;
   department?: string | null;
   detailsLoaded: boolean;
-  /** Failed reads from a partial detail pass, saved alongside the last known rules. */
-  pendingRequisites?: { prereqCRNs: string[]; coreqs: boolean };
+  /** Failed reads from a partial detail pass, saved alongside the last known rules. Null clears a pending state. */
+  pendingRequisites?: { prereqCRNs: string[]; coreqs: boolean } | null;
 }
 
 export function courseKeyOf(course: Pick<Course, "subject" | "number">): CourseKey {
@@ -766,10 +766,13 @@ export function termApproximateWindow(termCode: string): { start: number; end: n
   return { start: first, end: lastDay + 86_400_000 - 1000 };
 }
 
-/** Higher sectionsUpdatedAt wins; equal times keep the catalog with more loaded details. */
+/** Higher sectionsUpdatedAt wins; equal times keep the catalog with more settled courses. */
 export function catalogIsNewer(candidate: TermCatalog, baseline: TermCatalog): boolean {
-  const candidateDetails = candidate.courses.filter((course) => course.detailsLoaded).length;
-  const baselineDetails = baseline.courses.filter((course) => course.detailsLoaded).length;
+  // A pending course counts as loaded for detailsLoaded, so tie-break on courses
+  // that are loaded and have no pending requisite read left.
+  const settled = (catalog: TermCatalog) => catalog.courses.filter((course) => course.detailsLoaded && !course.pendingRequisites).length;
+  const candidateDetails = settled(candidate);
+  const baselineDetails = settled(baseline);
   const candidateAt = candidate.sectionsUpdatedAt ?? 0;
   const baselineAt = baseline.sectionsUpdatedAt ?? 0;
   return candidateAt > baselineAt || (candidateAt === baselineAt && candidateDetails > baselineDetails);

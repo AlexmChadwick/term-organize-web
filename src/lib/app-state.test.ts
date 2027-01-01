@@ -8,7 +8,7 @@ import { makePlan, missingDetails } from "./app-state";
 import { emptyPlan, key } from "./degree/swift-fixtures";
 import { prerequisiteStatus } from "./degree-logic";
 import { catalogReducer, type CatalogState } from "./live-catalog";
-import type { Course, CourseSection, TermCatalog } from "./models";
+import { catalogIsNewer, type Course, type CourseSection, type TermCatalog } from "./models";
 
 function course(detailsLoaded: boolean): Course {
   return {
@@ -82,6 +82,17 @@ describe("missingDetails", () => {
 
   it("is true when a confirmed prerequisite still has a pending corequisite read", () => {
     expect(missingDetails(catalog([{ ...course(true), pendingRequisites: { prereqCRNs: [], coreqs: true } }], [section([])]))).toBe(true);
+  });
+});
+
+describe("catalogIsNewer", () => {
+  it("prefers the catalog with fewer pending reads when timestamps tie", () => {
+    const pending = { ...course(true), pendingRequisites: { prereqCRNs: [], coreqs: true } };
+    const baseline = catalog([pending], [section([])]);
+    const candidate = catalog([course(true)], [section([])]);
+    expect(candidate.sectionsUpdatedAt).toBe(baseline.sectionsUpdatedAt);
+    expect(catalogIsNewer(candidate, baseline)).toBe(true);
+    expect(catalogIsNewer(baseline, candidate)).toBe(false);
   });
 });
 

@@ -56,3 +56,36 @@ for (const [failure, pending] of [
     await expect(page.getByRole("alert").filter({ hasText: message })).toHaveCount(0, { timeout: 5000 });
   });
 }
+
+for (const outcome of ["continues", "stops"] as const) {
+  test(`a detail fill with a flat remaining count ${outcome}`, async ({ page }) => {
+    const course = {
+      subject: "CS", number: "3000", title: "Algorithms and Data", description: "",
+      minCredits: 4, maxCredits: 4, attributes: [], postreqs: [], detailsLoaded: false,
+    };
+    const snapshot = {
+      version: 1, term: { code: "202730", bannerDescription: "Spring 2027 Semester" },
+      generatedAt: 1, sectionsUpdatedAt: 1, courses: [course], sections: [], subjects: [], attributes: [], campuses: [],
+    };
+    let batches = 0;
+    await page.route("**/api/catalog/202730", (route) => route.fulfill({ json: snapshot }));
+    await page.route("**/api/catalog/202730/details", async (route) => {
+      batches += 1;
+      const finished = outcome === "continues" && batches === 4;
+      await route.fulfill({ json: {
+        remaining: finished ? 0 : 30, untried: 5, progressed: outcome === "continues" ? 1 : 0,
+        catalog: finished ? { ...snapshot, courses: [{ ...course, detailsLoaded: true }] } : snapshot,
+      } });
+    });
+    await page.goto("/search");
+    const notice = page.getByText("Some course details could not be read from Banner.");
+    if (outcome === "continues") {
+      await expect.poll(() => batches).toBe(4);
+      await expect(page.getByText(/Loading this term's course descriptions/)).toHaveCount(0);
+      await expect(notice).toHaveCount(0);
+    } else {
+      await expect(notice).toBeVisible();
+      expect(batches).toBe(2);
+    }
+  });
+}

@@ -92,7 +92,7 @@ Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/s
 
 Banner and the academic catalog do not send CORS headers, so Next.js route handlers proxy them. The server caches academic catalog HTML for up to a week. It can reuse a live course result for one minute. A successful rebuild discards older live results for that term in the same server process.
 
-If Banner cannot return a readable prerequisite or corequisite, the app keeps the last known rule. A live course refresh can retry immediately. After a manual rebuild, later detail passes retry failed reads for the course and its section prerequisites. A confirmed empty response clears the corresponding rule.
+If Banner cannot return a readable prerequisite or corequisite, the app keeps the last known rule. A live course refresh can retry immediately. After a manual rebuild, later detail passes retry failed reads for the course and its section prerequisites. A confirmed empty response clears the corresponding rule. A live course refresh that cannot read the corequisite leaves an already confirmed result in place.
 
 See [PARITY.md](PARITY.md) for how this site lines up with the Swift app.
 

@@ -290,7 +290,8 @@ async function loadSectionDetails(term: string, section: CourseSection, lookup: 
   if (prereqs === undefined || coreqs === undefined) {
     patch.pendingRequisites = { prereqCRNs: prereqs === undefined ? [crn] : [], coreqs: coreqs === undefined };
   } else {
-    patch.pendingRequisites = undefined;
+    // Null, not undefined, so the JSON response carries the clear to the browser.
+    patch.pendingRequisites = null;
   }
   const details = parseCatalogDetails(detailsHTML);
   if (details.title && !specialTopics) patch.title = details.title;
@@ -316,12 +317,15 @@ async function mapPool<T>(items: T[], limit: number, run: (item: T) => Promise<v
 /**
  * Reads this term's own course descriptions from Banner for courses that are still stubs.
  * One call covers a batch so the request stays short; call again until `remaining` is 0.
+ * `progressed` counts the courses in the batch that gained at least one readable requisite
+ * or restriction result, or needed no read. `untried` counts the pending courses with no
+ * recorded stall. The caller uses both to stop while Banner refuses the reads.
  */
 export function fillTermCourseDetails(
   termCode: string,
   limit = DETAIL_BATCH,
   restrictionBudget = RESTRICTION_FILL_BUDGET,
-): Promise<{ filled: number; remaining: number; untried: number; catalog: TermCatalog } | null> {
+): Promise<{ filled: number; remaining: number; untried: number; progressed: number; catalog: TermCatalog } | null> {
   return enqueueCatalogUpdate(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
 }
 
@@ -400,7 +404,7 @@ function courseKeysMissingRestrictions(catalog: TermCatalog): Set<string> {
   return missing;
 }
 
-async function fillTermCourseDetailsOnce(termCode: string, limit: number, restrictionBudget: number): Promise<{ filled: number; remaining: number; untried: number; catalog: TermCatalog } | null> {
+async function fillTermCourseDetailsOnce(termCode: string, limit: number, restrictionBudget: number): Promise<{ filled: number; remaining: number; untried: number; progressed: number; catalog: TermCatalog } | null> {
   const source = await loadBestCatalog(termCode);
   if (!source) return null;
   const catalog: TermCatalog = {
@@ -425,11 +429,14 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
     .sort((a, b) => a.stalled - b.stalled || a.index - b.index)
     .map((item) => item.course);
   const batch = pending.slice(0, Math.max(1, limit));
-  if (!batch.length) return { filled: 0, remaining: 0, untried: 0, catalog };
+  if (!batch.length) return { filled: 0, remaining: 0, untried: 0, progressed: 0, catalog };
   const subjects = catalog.subjects.length ? catalog.subjects : await fetchSubjects(termCode).catch(() => [] as Subject[]);
   const lookup = subjectLookup(subjects);
   if (!catalog.subjects.length && subjects.length) catalog.subjects = subjects;
   const unknownBefore = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
+  // Descriptions are not counted as answers: an error page cannot be told apart from one.
+  const answered = new Set<Course>();
+  let progressedCount = 0;
   await mapPool(batch, 4, async (course) => {
     const sections = catalog.sections.filter((section) => section.subject === course.subject && section.number === course.number);
     const detailsBefore = course.detailsLoaded;
@@ -442,15 +449,16 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
       const done = course.detailsLoaded && !course.pendingRequisites && unknownBefore(sections) === 0;
       if (progressed || done) stalls.delete(keyId(course));
       else stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
+      if (answered.has(course) || unknownBefore(sections) < unknown || !sections[0]?.crn) progressedCount += 1;
     }
   });
   async function fillDetails(course: Course, first: CourseSection, sections: CourseSection[]) {
     let retry = course.pendingRequisites;
-    // A rebuild that keeps details can drop a pending CRN. Read the course again
-    // instead of marking it loaded with no matching section left to retry.
+    // A rebuild that keeps details can drop a pending CRN or add a section that sorts
+    // ahead of it. Read the course again instead of marking it loaded with no default read.
     if (retry) {
       const current = new Set(sections.map((section) => section.crn));
-      if (retry.prereqCRNs.some((crn) => !current.has(crn))) {
+      if (retry.prereqCRNs.some((crn) => !current.has(crn)) || (!course.detailsLoaded && !retry.prereqCRNs.includes(first.crn))) {
         delete course.pendingRequisites;
         retry = undefined;
       }
@@ -462,10 +470,14 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
       Object.assign(course, patch);
       if (patch.prereqs === undefined) failed.push(first.crn);
       coreqsFailed = patch.coreqs === undefined;
+      if (patch.prereqs !== undefined || patch.coreqs !== undefined) answered.add(course);
     } else if (retry.coreqs) {
       const coreqs = await loadSectionCorequisites(termCode, first.crn, lookup);
       if (coreqs === undefined) coreqsFailed = true;
-      else course.coreqs = coreqs;
+      else {
+        course.coreqs = coreqs;
+        answered.add(course);
+      }
     }
 
     // The first CRN supplies the course default. Check other known overrides
@@ -475,8 +487,12 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
       : sections.slice(1).filter((section) => section.prereqs || section.prereqsLoaded);
     for (const section of checks) {
       const prereqs = await loadSectionPrerequisites(termCode, section, lookup);
-      if (prereqs === undefined) failed.push(section.crn);
-      else if (section === first) course.prereqs = prereqs;
+      if (prereqs === undefined) {
+        failed.push(section.crn);
+        continue;
+      }
+      answered.add(course);
+      if (section === first) course.prereqs = prereqs;
     }
     course.detailsLoaded = !failed.includes(first.crn);
     if (!coreqsFailed && failed.length === 0) delete course.pendingRequisites;
@@ -513,7 +529,7 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
   const stillPending = catalog.courses.filter((course) => needsPass(course, stillMissing));
   const remaining = stillPending.length;
   const untried = stillPending.filter((course) => (stalls.get(keyId(course)) ?? 0) === 0).length;
-  return { filled: batch.length, remaining, untried, catalog };
+  return { filled: batch.length, remaining, untried, progressed: progressedCount, catalog };
 }
 
 async function fetchOfferedCourses(term: string, courses: CourseKey[]): Promise<CourseKey[]> {

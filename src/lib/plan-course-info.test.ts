@@ -1,4 +1,8 @@
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { CatalogIndex } from "@/lib/catalog-index";
+import { CourseInfoRepository, courseInfoFromLoaded } from "@/lib/course-info";
 import { declareEquivalence, planCourseKeys } from "@/lib/degree/suggestions";
 import { course, emptyPlan } from "@/lib/degree/swift-fixtures";
 import { loadCourseFacts, promptsForPlan } from "@/lib/plan-course-info";
@@ -29,4 +33,29 @@ it("sends only catalog keys and flags, then compares plan titles and declaration
   declareEquivalence(plan, retired.key!, current.key!, "LOCAL-NOTE");
   expect(prompts()).toEqual([]);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it("looks past a stored course whose corequisite read is still pending", async () => {
+  const target = { subject: "CS", number: "3000" };
+  const stored = (term: string, pending: boolean) => CatalogIndex.build({
+    version: 1, term: { code: term, bannerDescription: "Semester" }, generatedAt: 1, sectionsUpdatedAt: 1,
+    subjects: [], attributes: [], campuses: [], sections: [],
+    courses: [{
+      ...target, title: `Title ${term}`, description: "", minCredits: 4, maxCredits: 4, attributes: [], postreqs: [],
+      specialTopics: false, detailsLoaded: true, prereqs: null, coreqs: null,
+      ...(pending ? { pendingRequisites: { prereqCRNs: [], coreqs: true } } : {}),
+    }],
+  });
+  const newer = stored("202730", true);
+  expect(courseInfoFromLoaded(target, [newer])).toBeNull();
+  expect(courseInfoFromLoaded(target, [newer, stored("202710", false)])?.sourceTerm).toBe("202710");
+
+  const catalogEntry = vi.fn(async () => null);
+  const repository = new CourseInfoRepository({
+    fetcher: { terms: async () => [{ code: "202730", bannerDescription: "Spring 2027 Semester" }], catalogEntry },
+    directory: path.join(tmpdir(), `term-organize-pending-coreqs-${process.pid}`),
+  });
+  await repository.lookupOne(target, [newer]);
+  expect(catalogEntry).toHaveBeenCalledTimes(1);
+  repository.clear();
 });
