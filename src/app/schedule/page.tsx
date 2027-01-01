@@ -3,6 +3,7 @@
 import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type CalendarBlock } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { PlannerTextInput } from "@/components/planner-text-input";
+import { RejectedEntryStatus } from "@/components/rejected-entry-status";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
@@ -865,10 +866,7 @@ function InstructorNames({
 }) {
   const id = useId();
   const [draft, setDraft] = useState("");
-  const [rejected, setRejected] = useState(false);
-  const warning = rejected
-    ? "We removed text that looked personal from this unsaved entry. Edit this field to save a replacement."
-    : "";
+  const [rejections, setRejections] = useState(0);
   const visible = names.filter((name) => name);
   return (
     <div className="grid gap-1">
@@ -887,10 +885,10 @@ function InstructorNames({
         aria-label={label}
         value={draft}
         placeholder={placeholder}
-        aria-describedby={warning ? `${id}-warning` : undefined}
+        aria-describedby={rejections ? `${id}-warning` : undefined}
         onChange={(event) => {
           setDraft(event.target.value);
-          setRejected(false);
+          setRejections(0);
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -898,21 +896,19 @@ function InstructorNames({
           const name = draft.trim();
           if (!name || names.some((item) => item.toLowerCase() === name.toLowerCase())) return;
           if (privateText(name)) {
-            setRejected(true);
+            setRejections((count) => count + 1);
             return;
           }
           const removed = onChange([...names, name]);
           if (removed.length) {
-            setRejected(true);
+            setRejections((count) => count + 1);
             return;
           }
           setDraft("");
-          setRejected(false);
+          setRejections(0);
         }}
       />
-      {warning ? (
-        <span id={`${id}-warning`} role="status" className="text-sm text-warn">{warning}</span>
-      ) : null}
+      <RejectedEntryStatus id={`${id}-warning`} attempt={rejections} />
     </div>
   );
 }
