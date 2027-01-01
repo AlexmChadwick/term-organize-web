@@ -102,11 +102,14 @@ function searchCalendar(first: DegreePlanTerm, finish: DegreePlanTerm, now: numb
   const later = active.filter((term) => chronological(term, finish) > 0);
   const seasons: PlanSeason[] = ["spring", "summerA", "summerFull", "summerB", "fall"];
   // Count only new semesters after the original finish. Full Summer shares Summer A's start.
+  // Once the count runs out, an absent full Summer is still tried when it starts no later
+  // than the last finish, for example when Summer A of that year already exists.
   let remaining = 8;
-  for (let year = first.year; year <= 9999 && remaining > 0; year++) {
+  const lastYear = Math.max(first.year, ...later.map((term) => term.year));
+  for (let year = first.year; year <= 9999 && (remaining > 0 || year <= lastYear); year++) {
     for (const season of seasons) {
-      if (!remaining && season !== "summerFull") break;
       const term = newTerm(season, year);
+      if (!remaining && (season !== "summerFull" || termSortKey(term) > Math.max(...later.map(termSortKey)))) continue;
       if (taken.has(bannerCode(term)) || chronological(term, first) < 0 || hasEnded(term, now) || hasStarted(term, now)) continue;
       (season.startsWith("summer") ? summers : gaps).push(term);
       if (chronological(term, finish) > 0) {
@@ -136,9 +139,23 @@ function finishTerm(plan: DegreePlan, milestone: DegreeMilestone | null) {
   return plan.terms.findLast((t) => t.courses.length > 0);
 }
 
+/** True when the requisite is still unmet for a course placed in the destination of the proposed plan. */
+function unmetAtDestination(
+  requisite: Requisite, kind: keyof Requisites, next: DegreePlan, to: DegreePlanTerm, equivalences: CourseEquivalences,
+) {
+  const taken = coursesBefore(next, next.terms.findIndex((term) => term.id === to.id));
+  if (kind === "coreqs") {
+    for (const other of next.terms) {
+      if (!concurrentTerms(to, other)) continue;
+      for (const row of other.courses) if (row.key) taken.add(keyId(row.key));
+    }
+  }
+  return statusOf(requisite, taken, equivalences).kind === "missing";
+}
+
 function description(
   change: Change, reports: SemesterReport[], history: OfferingHistory, input: ReorganizationInput,
-  changes: Change[], unmet: keyof Requisites | undefined,
+  changes: Change[], unmet: keyof Requisites | undefined, next: DegreePlan, equivalences: CourseEquivalences,
 ) {
   const { row, from, to, replacement } = change;
   const name = label(row);
@@ -161,13 +178,19 @@ function description(
     const required = prereqs ? referencedCourses(prereqs).map(keyId) : [];
     const earlier = moved.find((c) => required.includes(label(c.row)) && chronological(c.to, to) < 0 && !concurrentTerms(c.to, to));
     if (earlier) return `${label(earlier.row)} moved, so ${name} moved to ${dest} to come after it.`;
-    if (destination && moved.some((c) => !required.includes(label(c.row)))) {
-      return `${semesterName(from)} and ${dest} list different prerequisites for ${name}.`;
+    const different = `${semesterName(from)} and ${dest} list different prerequisites for ${name}.`;
+    // The original prerequisites are still unmet at the destination, so its own record allowed the move.
+    if (unmet === "prereqs") {
+      return unmetAtDestination(needs.prereqs, "prereqs", next, to, equivalences)
+        ? different : `${name} needs its prerequisites in an earlier semester.`;
     }
-    if (unmet === "prereqs") return `${name} needs its prerequisites in an earlier semester.`;
+    if (destination && moved.some((c) => !required.includes(label(c.row)))) return different;
   }
   if (needs?.coreqs) {
     if (destination && !destination.coreqs) return `${semesterName(from)} lists corequisites for ${name}. ${dest} lists none.`;
+    if (unmet === "coreqs" && unmetAtDestination(needs.coreqs, "coreqs", next, to, equivalences)) {
+      return `${semesterName(from)} and ${dest} list different corequisites for ${name}.`;
+    }
     return `${name} needs its corequisites by ${dest}.`;
   }
   return `${name} moved to ${dest} so the other courses still fit.`;
@@ -290,7 +313,7 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
     const finish = finishTerm(next, after);
     if (finish && termSortKey(finish) > limit) return null;
     for (const change of changes) {
-      change.reason = description(change, reports, history, input, changes, originalMissing.get(change.row.id));
+      change.reason = description(change, reports, history, input, changes, originalMissing.get(change.row.id), next, equivalences);
     }
     const delayed = !!finish && !!originalFinish && chronological(finish, originalFinish) > 0;
     const late = changes.find((c) => originalFinish && chronological(c.to, originalFinish) > 0);
@@ -307,7 +330,10 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
       const beforeFinish = coursesBefore(next, next.terms.findIndex((term) => term.id === originalFinish.id));
       const status = statusOf(requisitesFor(input, originalFinish, lateRow)?.prereqs, beforeFinish, equivalences);
       if (status.kind === "missing") {
-        delay = `${label(lateRow)} needs ${status.text} in an earlier semester.`;
+        const prereqs = requisitesFor(input, originalFinish, lateRow)?.prereqs;
+        delay = prereqs && unmetAtDestination(prereqs, "prereqs", next, late!.to, equivalences)
+          ? `${semesterName(originalFinish)} and ${semesterName(late!.to)} list different prerequisites for ${label(lateRow)}.`
+          : `${label(lateRow)} needs ${status.text} in an earlier semester.`;
       }
     }
     const uncertain = new Set<string>();

@@ -155,7 +155,7 @@ describe("DegreePlanReorganization", () => {
     ctx.requisites.set("CS 4500", {
       byTerm: new Map([
         ["202730", { prereqs: reqCourse(key("CS 9000")) }],
-        ["202710", { prereqs: reqCourse(key("CS 1200")) }],
+        ["202810", { prereqs: reqCourse(key("CS 1200")) }],
       ]),
     });
     const found = propose(ctx);
@@ -170,7 +170,7 @@ describe("DegreePlanReorganization", () => {
     ctx.requisites.set("CS 4500", {
       byTerm: new Map([
         ["202730", { prereqs: reqCourse(key("CS 9000")) }],
-        ["202710", { prereqs: reqCourse(key("CS 1200")) }],
+        ["202810", { prereqs: reqCourse(key("CS 1200")) }],
       ]),
     });
     const found = propose(ctx);
@@ -184,7 +184,7 @@ describe("DegreePlanReorganization", () => {
     ctx.requisites.set("CS 4500", {
       byTerm: new Map([
         ["202730", { coreqs: reqCourse(key("CS 9000")) }],
-        ["202710", { coreqs: reqCourse(key("CS 1200")) }],
+        ["202810", { coreqs: reqCourse(key("CS 1200")) }],
       ]),
     });
     const found = propose(ctx);
