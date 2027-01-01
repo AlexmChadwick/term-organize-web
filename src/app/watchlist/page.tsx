@@ -24,6 +24,7 @@ export default function WatchlistPage() {
   const mounted = useRef(false);
   const changing = useRef(false);
   const subscriptionRead = useRef(0);
+  const turnedOn = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -32,6 +33,7 @@ export default function WatchlistPage() {
     void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
   }, []);
   useEffect(() => {
+    turnedOn.current = user.preferences.backgroundRefreshEnabled;
     // Another tab can change the shared subscription. A change made here reports its own result.
     async function readSubscription() {
       if (changing.current) return;
@@ -42,6 +44,9 @@ export default function WatchlistPage() {
       setSubscribed(active);
       setPushStatus((message) => message === (active ? ALERTS_OFF : ALERTS_ON) ? "" : message);
       if (!active) setPushError((error) => error?.retryEnable ? error : null);
+      // Alerts turned on since the last attempt here replace its error. Focus alone keeps it.
+      else if (turnedOn.current) setPushError(null);
+      turnedOn.current = false;
     }
     void readSubscription();
     window.addEventListener("focus", readSubscription);
@@ -50,6 +55,7 @@ export default function WatchlistPage() {
 
   async function changeClosedAlerts(enabled: boolean) {
     changing.current = true;
+    turnedOn.current = false;
     subscriptionRead.current++;
     setPushBusy(true);
     try {
