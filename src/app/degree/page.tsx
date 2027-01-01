@@ -593,7 +593,7 @@ function PlanEditor({
 
   return (
     <section className="card grid gap-4 p-5">
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid items-start gap-3 md:grid-cols-2">
         <PlannerTextInput label="Plan name" value={plan.name} onSave={(name) => onChange({ ...plan, name })} />
         <PlannerTextInput label="Program code" value={plan.program ?? ""} onSave={(program) => onChange({ ...plan, program })} placeholder="CS-B-CSCI-BSCS" />
       </div>
