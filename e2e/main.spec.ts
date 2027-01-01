@@ -129,10 +129,13 @@ async function checkArchivedProgramRequest(page: Page) {
   await page.getByLabel("Plan name").fill("Local example");
   await page.getByLabel("Catalog year").selectOption("2022");
   await page.getByRole("button", { name: "Load programs" }).click();
-  // The index uses the same endpoint. Wait for its results before listening for the program.
+  // The program list request can still be reported here, so wait for the program page request.
   const program = page.getByRole("button", { name: "Computer Science, BSCS" });
   await expect(program).toBeVisible();
-  const request = page.waitForRequest("**/api/catalog-site?*");
+  const request = page.waitForRequest((sent) => {
+    const url = new URL(sent.url());
+    return url.pathname === "/api/catalog-site" && !url.searchParams.get("url")?.endsWith("/azindex/");
+  });
   await program.click();
   const proxy = new URL((await request).url());
   expect(proxy.pathname).toBe("/api/catalog-site");
@@ -773,6 +776,42 @@ test("a failed save keeps the draft and says so without moving the control being
   await page.mouse.click(...await edge("bottom"), { delay: 100 });
   await download;
   await expect(failure).toHaveCount(0);
+});
+
+test("a failed save is shown after a press that never reports a pointer release", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1") throw new DOMException("quota", "QuotaExceededError");
+      return original(key, value);
+    };
+  });
+  const name = page.getByLabel("Plan name");
+  const failure = page.getByRole("status").filter({ hasText: "This change was not saved." });
+
+  // Chrome on Linux sends pointerdown and contextmenu but no pointerup when a context menu opens.
+  await name.fill("Audit");
+  await name.dispatchEvent("pointerdown");
+  await name.dispatchEvent("contextmenu");
+  await name.press("Tab");
+  await expect(failure).toBeVisible();
+
+  // Right-clicking another control blurs the field first, so the waiting message must still arrive.
+  await name.fill("Audit two");
+  await expect(failure).toHaveCount(0);
+  await name.dispatchEvent("pointerdown");
+  await name.evaluate((field) => (field as HTMLInputElement).blur());
+  await page.getByRole("button", { name: "Export text" }).dispatchEvent("contextmenu");
+  await expect(failure).toBeVisible();
+
+  // A key press also ends a press whose release was lost.
+  await name.fill("Audit three");
+  await expect(failure).toHaveCount(0);
+  await name.dispatchEvent("pointerdown");
+  await name.press("Enter");
+  await expect(failure).toBeVisible();
 });
 
 test("a save that succeeds during the same press leaves no failure message", async ({ page }) => {
