@@ -96,7 +96,7 @@ function mockBannerFetch(
   restrictionsByCrn: Record<string, string>,
   restrictionsStatus?: number,
   prerequisites?: (crn: string) => Response,
-  corequisites?: () => Response,
+  corequisites?: (crn: string) => Response,
 ) {
   return vi.fn(async (input: unknown, init?: { body?: unknown }) => {
     const url = String(input);
@@ -118,7 +118,7 @@ function mockBannerFetch(
       return fakeResponse(restrictionsByCrn[crn] ?? "<p>Not all restrictions are listed for this section.</p>");
     }
     if (path.endsWith("/searchResults/getSectionPrerequisites") && prerequisites) return prerequisites(crn);
-    if (path.endsWith("/searchResults/getCorequisites") && corequisites) return corequisites();
+    if (path.endsWith("/searchResults/getCorequisites") && corequisites) return corequisites(crn);
     if (path.endsWith("/searchResults/getFacultyMeetingTimes")) return fakeResponse("{}");
     return fakeResponse("");
   });
@@ -1006,9 +1006,10 @@ describe("fillTermCourseDetails restrictions", () => {
       { "91052": expiring },
       undefined,
       read,
+      (crn) => (crn === "91052" ? errorResponse(403) : fakeResponse("<p>No corequisites available.</p>")),
     ));
     const first = (await fillTermCourseDetails(term, 24))!;
-    // Two courses load their details; the third fails its prerequisite and restriction reads.
+    // Two courses load their details; every requisite and restriction read fails for the third.
     expect(first.progressed).toBe(2);
     expect(first.remaining).toBe(1);
     // A batch where every read fails reports no progress, so the client can stop.
