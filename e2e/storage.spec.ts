@@ -187,7 +187,6 @@ test.describe("Settings backups", () => {
   const semester = { id: "term", year: 2027, season: "fall", courses: [row] };
   const duplicateTerms = { ...degree, terms: [semester, { ...semester, season: "spring", courses: [] }] };
   const duplicateRows = { ...degree, completed: [row], terms: [semester] };
-  const negativeElective = { ...row, credits: -1 };
   for (const [scenario, json, message, confirmations] of [
     ["unreadable file", JSON.stringify(emptyUserData()), /Could not read.*Try again/, 0],
     ["invalid JSON", "{", /Invalid or unsupported/, 0],
@@ -196,7 +195,6 @@ test.describe("Settings backups", () => {
     ["duplicate degrees", JSON.stringify({ ...emptyUserData(), degreePlans: [degree, degree] }), /Invalid or unsupported/, 0],
     ["duplicate semesters", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateTerms] }), /Invalid or unsupported/, 0],
     ["duplicate rows", JSON.stringify({ ...emptyUserData(), degreePlans: [duplicateRows] }), /Invalid or unsupported/, 0],
-    ["negative elective credits", JSON.stringify({ ...emptyUserData(), degreePlans: [{ ...degree, completed: [negativeElective] }] }), /Invalid or unsupported/, 0],
     ["cancellation", JSON.stringify(emptyUserData()), /Import canceled/, 1],
     ["failed replacement", JSON.stringify(emptyUserData()), /Could not save/, 1],
   ] as const) {
@@ -284,6 +282,30 @@ test("an older degree keeps 128 credits for review until the user corrects them"
   await credits.fill("4");
   await expect(credits).toHaveAccessibleDescription("");
   await expect.poll(async () => JSON.parse((await stored(page))!).degreePlans[0].completed[0].credits).toBe(4);
+});
+
+test("an older degree with negative or missing credits stays editable and keeps both rows", async ({ page }) => {
+  const rows = [
+    { id: "negative", label: "Negative Credit", title: "Example", credits: -4 },
+    { id: "missing", label: "Missing Credit", title: "Example", credits: null },
+  ];
+  const raw = JSON.stringify({ ...emptyUserData(), degreePlans: [{ id: "degree", completed: rows }] });
+  await page.addInitScript(({ key, raw }) => {
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, raw);
+  }, { key: storageKey, raw });
+  await page.goto("/degree");
+  await expect(page.getByLabel("Credits for Negative Credit")).toHaveValue("0");
+  await expect(page.getByLabel("Credits for Missing Credit")).toHaveValue("4");
+  await page.getByLabel("Plan name").fill("Updated");
+  const expected = [{
+    name: "Updated",
+    completed: [{ id: "negative", credits: 0 }, { id: "missing", credits: 4 }],
+  }];
+  await expect.poll(async () => JSON.parse((await stored(page))!).degreePlans).toMatchObject(expected);
+  await page.reload();
+  await expect(page.getByLabel("Plan name")).toHaveValue("Updated");
+  await page.locator('a[href="/settings"]:visible').click();
+  expect((await downloadBackup(page)).degreePlans).toMatchObject(expected);
 });
 
 test("the degree editor rejects unsafe credits and saves a fractional edit", async ({ page }) => {

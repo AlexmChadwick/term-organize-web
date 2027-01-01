@@ -152,7 +152,7 @@ describe("browser persistence", () => {
   });
 
   it.each([
-    { credits: -1 }, { credits: "128" },
+    { credits: "128" },
     { creditLow: -1, creditHigh: 4 }, { creditLow: 1, creditHigh: 100 },
     { creditLow: 4, creditHigh: 1 },
   ])("rejects unsafe elective credits and audits the surviving rows (%#)", async (patch) => {
@@ -173,6 +173,38 @@ describe("browser persistence", () => {
     const schedule = fixture();
     Object.assign(schedule.plans[0]!.courses[0]!, patch);
     expect(() => importUserData(JSON.stringify(schedule))).toThrow();
+  });
+
+  it.each([
+    { saved: -4, repaired: 0 }, { saved: -0.5, repaired: 0 }, { saved: null, repaired: 4 },
+  ])("keeps a degree row and a schedule row saved with $saved credits", async ({ saved, repaired }) => {
+    const user = fixture();
+    const degree = user.degreePlans[0]!;
+    const schedule = user.plans[0]!.courses[0]!;
+    degree.completed[0]!.credits = repaired;
+    schedule.credits = repaired === 4 ? undefined : repaired;
+    schedule.creditLow = schedule.creditHigh = undefined;
+    const written = structuredClone(user);
+    written.degreePlans[0]!.completed[0]!.credits = saved as number;
+    written.plans[0]!.courses[0]!.credits = saved as number;
+    const raw = JSON.stringify(written);
+    const map = install(raw);
+
+    const loaded = readUserStorage();
+    expect(loaded.protected).toBe(false);
+    expect(loaded.data).toEqual(user);
+    expect(importUserData(raw)).toEqual(user);
+    expect(exportUserData(loaded.data)).toBe(exportUserData(user));
+
+    const edited = { ...loaded.data, searchHistory: ["edit"] };
+    expect(await saveUserData(edited, loaded)).not.toBeNull();
+    expect(map.get(storageKey)).not.toBe(raw);
+    const reloaded = readUserStorage();
+    expect(reloaded.protected).toBe(false);
+    expect(reloaded.data).toEqual(edited);
+    expect(importUserData(exportUserData(reloaded.data))).toEqual(edited);
+    expect(reloaded.data.degreePlans[0]!.completed).toHaveLength(1);
+    expect(reloaded.data.degreePlans[0]!.completed[0]!.credits).toBe(repaired);
   });
 
   it("skips oversized rows on a new View Plan import", async () => {
