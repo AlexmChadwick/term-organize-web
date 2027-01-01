@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { emptyPlanFilters, emptyUserData, type UserData, type WatchItem } from "../src/lib/user";
 
 const storageKey = "term-organize.user.v1";
@@ -660,6 +660,73 @@ test("removal waits for a subscription upload in another tab", async ({ page, co
   expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(false);
   await expect.poll(() => order.length).toBe(2);
   expect(order).toEqual(["subscribe", "unsubscribe"]);
+});
+
+async function openTwoAlertTabs(page: Page, context: BrowserContext) {
+  const data = emptyUserData();
+  data.watchlist = [watch("12345")];
+  const removals: unknown[] = [];
+  await context.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true, publicKey: "AQID" } }));
+  await context.route("**/api/push/unsubscribe", (route) => {
+    removals.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  await openWithPush(page, data, "/watchlist");
+  const other = await context.newPage();
+  await openWithPush(other, data, "/watchlist");
+  const label = "Also alert when this browser is closed";
+  const toggle = page.getByLabel(label);
+  const otherToggle = other.getByLabel(label);
+  await expect(toggle).toBeChecked();
+  await expect(otherToggle).toBeChecked();
+  await toggle.click();
+  await expect(page.getByText("Closed-browser alerts are off.")).toBeVisible();
+  await expect(other.getByRole("main").getByRole("alert")).toContainText("Watchlist sync is paused.");
+  // The test subscription is stored per tab. A real browser shares it across tabs.
+  const setOtherSubscribed = (on: boolean) => other.evaluate((on) => {
+    if (on) sessionStorage.removeItem("unsubscribed");
+    else sessionStorage.setItem("unsubscribed", "yes");
+  }, on);
+  return { other, toggle, otherToggle, removals, setOtherSubscribed };
+}
+
+test("Retry removal finishes when another tab already removed the subscription", async ({ page, context }) => {
+  const { other, otherToggle, removals, setOtherSubscribed } = await openTwoAlertTabs(page, context);
+  const error = other.getByRole("main").getByRole("alert");
+  const retry = other.getByRole("button", { name: "Retry removal" });
+  await other.evaluate(async () => {
+    const { pushManager } = await navigator.serviceWorker.ready;
+    const read = pushManager.getSubscription;
+    pushManager.getSubscription = async () => {
+      pushManager.getSubscription = read;
+      throw new DOMException("Lookup failed", "AbortError");
+    };
+  });
+  await retry.click();
+  await expect(error).toContainText("Could not read the browser subscription to confirm removal.", { timeout: 5000 });
+  await expect(otherToggle).toBeChecked();
+
+  await setOtherSubscribed(false);
+  await retry.click();
+  await expect(other.getByText("Closed-browser alerts are off.")).toBeVisible({ timeout: 5000 });
+  await expect(otherToggle).not.toBeChecked();
+  await expect(error).toHaveCount(0);
+  expect(removals).toEqual([{ endpoint: subscription.endpoint }]);
+});
+
+test("a second alerts tab rereads the subscription on focus and when alerts turn on elsewhere", async ({ page, context }) => {
+  const { other, toggle, otherToggle, setOtherSubscribed } = await openTwoAlertTabs(page, context);
+  await setOtherSubscribed(false);
+  await other.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(otherToggle).not.toBeChecked({ timeout: 5000 });
+  await expect(other.getByRole("main").getByRole("alert")).toHaveCount(0);
+  await expect(other.getByRole("button", { name: "Retry removal" })).toHaveCount(0);
+
+  await setOtherSubscribed(true);
+  await toggle.click();
+  await expect(page.getByText("Closed-browser alerts are on.")).toBeVisible();
+  await expect(otherToggle).toBeChecked({ timeout: 5000 });
+  await expect(other.getByRole("main").getByRole("alert")).toHaveCount(0);
 });
 
 test("erasing plans after a failed unsubscribe keeps sync paused through import and reload", async ({ page }) => {
