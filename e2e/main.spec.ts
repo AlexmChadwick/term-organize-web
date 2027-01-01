@@ -29,7 +29,12 @@ test("recent searches retain a subject found only in a downloaded term", async (
   });
   await page.route("**/api/catalog/202810", (route) => route.fulfill({ json: {
     version: 1, term: { code: "202810", bannerDescription: "Fall 2027 Semester" },
-    generatedAt: 1, sectionsUpdatedAt: 1, sections: [], attributes: [], campuses: [],
+    generatedAt: 1, sectionsUpdatedAt: 1, attributes: [], campuses: [],
+    sections: [{
+      crn: "99001", subject: "ZXQ", number: "1000", title: "Example studies", sectionNumber: "01", partOfTerm: "1",
+      seatCapacity: 10, seatsRemaining: 5, enrollment: 5, waitlistCapacity: 0, waitlistCount: 0, waitlistRemaining: 0,
+      classType: "Lecture", honors: false, campus: "Boston", meetings: [], crossListCRNs: [], attributes: [], restrictions: [],
+    }],
     subjects: [{ code: "ZXQ", name: "Example studies" }],
     courses: [{
       subject: "ZXQ", number: "1000", title: "Example studies", description: "", minCredits: 4, maxCredits: 4,
