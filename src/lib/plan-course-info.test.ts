@@ -391,8 +391,10 @@ it("does not renew old evidence when a prerequisite-only lookup keeps it", async
 });
 
 it("reloads evidence at once when a prerequisite-only lookup finds changed course facts", async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
     const { degree, prerequisites, retired, ranked } = overlapFixture("OD");
     const current = { ...retired, info: { ...retired.info, isRetired: false } };
     const fetch = vi.fn<typeof globalThis.fetch>()
@@ -404,6 +406,7 @@ it("reloads evidence at once when a prerequisite-only lookup finds changed cours
     const stop = keepFactsFresh(degree, loaded);
     await vi.advanceTimersByTimeAsync(300);
     expect(fetch).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(start + 5 * 60_000 + 1);
     await loadCourseFacts(prerequisites);
     await vi.advanceTimersByTimeAsync(1);
     expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).suggest)).toEqual([true, false, true]);
