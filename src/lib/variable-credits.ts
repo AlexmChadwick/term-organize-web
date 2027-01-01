@@ -59,6 +59,13 @@ export function stepChosenCredits(value: number, direction: 1 | -1, low: number,
   return target < Math.ceil(low) || target > Math.floor(high) ? value : target;
 }
 
+/** The value an arrow key saves from a fractional value, or null when the step leaves the range. */
+export function arrowKeyCredits(value: number, key: string, low: number, high: number): number | null {
+  if (Number.isInteger(value) || (key !== "ArrowUp" && key !== "ArrowDown")) return null;
+  const next = stepChosenCredits(value, key === "ArrowUp" ? 1 : -1, low, high);
+  return next === value ? null : next;
+}
+
 /** Endpoint choices for a range without a whole number, plus a saved value between them. */
 export function endpointCreditOptions(credits: number, low: number, high: number): number[] {
   return credits > low && credits < high ? [low, credits, high] : [low, high];

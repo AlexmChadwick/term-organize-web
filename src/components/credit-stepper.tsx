@@ -1,6 +1,6 @@
 "use client";
 
-import { clampChosenCredits, creditsCaption, endpointCreditOptions, stepChosenCredits } from "@/lib/variable-credits";
+import { arrowKeyCredits, clampChosenCredits, creditsCaption, endpointCreditOptions } from "@/lib/variable-credits";
 
 /** Offer both endpoints, and a saved value between them, when the range has no whole-number credit choice. */
 export function CreditStepper({
@@ -54,7 +54,8 @@ export function CreditStepper({
           onKeyDown={(event) => {
             if (whole || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
             event.preventDefault();
-            onChange(stepChosenCredits(credits, event.key === "ArrowUp" ? 1 : -1, low, high));
+            const next = arrowKeyCredits(credits, event.key, low, high);
+            if (next != null) onChange(next);
           }}
         />
       )}

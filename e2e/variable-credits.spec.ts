@@ -89,6 +89,19 @@ test("a saved 2.5-credit choice survives reload and a wider catalog on Schedule 
   await expect(whole).toHaveValue("3");
 });
 
+for (const [key, low, high] of [["ArrowUp", 1, 2.75], ["ArrowDown", 2.5, 4]] as const) {
+  test(`${key} at the ${key === "ArrowUp" ? "top" : "bottom"} of a ${low} to ${high} range keeps a fractional choice`, async ({ page }) => {
+    await openReadings(page, "generated", { creditLow: low, creditHigh: high, creditHours: 2.5 });
+    const credits = page.getByRole("spinbutton", { name: `Credits: 2.5 (${low} to ${high})` });
+    await expect(credits).toHaveValue("2.5");
+    await credits.focus();
+    await page.keyboard.press(key);
+    await expect(credits).toHaveValue("2.5");
+    await page.reload();
+    await expect(credits).toHaveValue("2.5");
+  });
+}
+
 test("applying a generated section uses its credit limits without locking future weeks", async ({ page }) => {
   const { wide, narrow, picker } = await openReadings(page, "unselected");
   await expect(picker).toHaveValue("");

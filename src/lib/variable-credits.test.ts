@@ -11,7 +11,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits, scheduleCreditChoice, stepChosenCredits } from "@/lib/variable-credits";
+import { arrowKeyCredits, clampChosenCredits, creditsCaption, defaultChosenCredits, scheduleCreditChoice, stepChosenCredits } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -155,6 +155,30 @@ describe("variable credits", () => {
     expect(stepChosenCredits(2.5, -1, 2.5, 4)).toBe(2.5);
     expect(stepChosenCredits(2.5, 1, 1, 2.75)).toBe(2.5);
     expect(stepChosenCredits(3.5, 1, 1, 3.75)).toBe(3.5);
+  });
+
+  it.each([
+    [2.5, "ArrowUp", 1, 2.75],
+    [3.5, "ArrowUp", 1, 3.75],
+    [2.5, "ArrowDown", 2.5, 4],
+    [0.5, "ArrowDown", 0.5, 1],
+  ])("saves nothing for %s on %s at a limit of %s to %s", (value, key, low, high) => {
+    const saved = { ...course("LAW 7934", value, "Seminar"), creditLow: low, creditHigh: high, creditsFromImport: true };
+    const plan = emptyPlan("Seminar");
+    plan.terms = [term("fall", "fall", 2026, [saved])];
+    const user = withData(plan, []);
+    const next = arrowKeyCredits(value, key, low, high);
+    expect(next).toBeNull();
+    const after = next == null ? user : setDegreeRowCredits(user, plan.id, saved.id, next);
+    expect(after.degreePlans[0]!.terms[0]!.courses[0]).toMatchObject({ credits: value, creditsFromImport: true });
+  });
+
+  it("returns the next arrow key value only when it changes", () => {
+    expect(arrowKeyCredits(2.5, "ArrowUp", 0, 8)).toBe(3);
+    expect(arrowKeyCredits(2.5, "ArrowDown", 0, 8)).toBe(2);
+    expect(arrowKeyCredits(0.5, "ArrowUp", 0.5, 1)).toBe(1);
+    expect(arrowKeyCredits(3, "ArrowUp", 0, 8)).toBeNull();
+    expect(arrowKeyCredits(2.5, "Enter", 0, 8)).toBeNull();
   });
 
   it("uses the chosen value for schedule totals and overload", () => {
