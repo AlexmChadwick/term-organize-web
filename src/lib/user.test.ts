@@ -175,10 +175,10 @@ describe("browser persistence", () => {
     expect(() => importUserData(JSON.stringify(schedule))).toThrow();
   });
 
-  it("points a fixed schedule row to Degree, where its credits can be changed", () => {
+  it("tells a fixed schedule row to be removed and added again", () => {
     expect(savedCreditWarning(128)).toBe("Kept 128 saved credits. Review this row. New entries are limited to 99 credits.");
     expect(savedCreditWarning(128, false)).toBe(
-      "Kept 128 saved credits. Correct it in Degree, then open the semester as a schedule again. New entries are limited to 99 credits.");
+      "Kept 128 saved credits. Remove this course and add it again to use the catalog credits. New entries are limited to 99 credits.");
     expect(savedCreditWarning(99, false)).toBeNull();
   });
 

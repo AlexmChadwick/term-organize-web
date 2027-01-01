@@ -86,10 +86,10 @@ function keepRecordedCredits(row: { credits?: number; creditsFromImport?: boolea
   return !!row.creditsFromImport || (row.credits != null && row.credits > MAX_COURSE_CREDITS);
 }
 
-/** A schedule row with a fixed range has no credit field, so its warning points to Degree. */
+/** A schedule row with a fixed range has no credit field, so its warning says to remove the course and add it again. */
 export function savedCreditWarning(credits?: number, editableHere = true): string | null {
   if (credits == null || credits <= MAX_COURSE_CREDITS) return null;
-  const review = editableHere ? "Review this row." : "Correct it in Degree, then open the semester as a schedule again.";
+  const review = editableHere ? "Review this row." : "Remove this course and add it again to use the catalog credits.";
   return `Kept ${credits} saved credits. ${review} New entries are limited to ${MAX_COURSE_CREDITS} credits.`;
 }
 
