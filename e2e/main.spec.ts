@@ -463,12 +463,20 @@ test("one click selects a day below a private blocked time name", async ({ page 
   await page.getByRole("button", { name: "Add blocked time" }).click();
   const name = page.getByLabel("Blocked time name");
   await name.fill("NUID 1234");
-  await page.getByRole("button", { name: "Mon", exact: true }).click();
+  const day = page.getByRole("button", { name: "Mon", exact: true });
+  // Measure from the field because the browser can scroll to hide a shift.
+  const distance = async () => Math.round((await day.boundingBox())!.y - (await name.boundingBox())!.y);
+  const before = await distance();
+  await name.blur();
+  expect(await distance()).toBe(before);
+  await name.focus();
+  await name.fill("NUID 12345");
+  await day.click();
   await expect(page.getByRole("button", { name: "Mon blocked" })).toBeVisible({ timeout: 5_000 });
-  await expect(name).toHaveValue("NUID 1234");
+  await expect(name).toHaveValue("NUID 12345");
 });
 
-test("course rows stay compact and one click removes a row with a private title", async ({ page }) => {
+async function importCourseRows(page: Page) {
   await page.goto("/degree");
   const file = page.getByLabel("Import PDF or text");
   await expect(file).toBeEnabled();
@@ -480,6 +488,11 @@ test("course rows stay compact and one click removes a row with a private title"
   await expect(title).toHaveValue("Workshop");
   const rows = page.getByRole("listitem").filter({ has: page.getByLabel(/^Title for/) });
   await expect(rows).toHaveCount(3);
+  return { title, rows };
+}
+
+test("course rows without a warning stay compact and aligned", async ({ page }) => {
+  const { rows } = await importCourseRows(page);
   const layout = await rows.evaluateAll((items) => items.map((item) => {
     const box = (node: Element) => node.getBoundingClientRect();
     const middle = (rect: DOMRect) => rect.top + rect.height / 2;
@@ -495,6 +508,10 @@ test("course rows stay compact and one click removes a row with a private title"
     expect(row.blank).toBeLessThanOrEqual(2);
     expect(row.offset).toBeLessThanOrEqual(2);
   }
+});
+
+test("one click removes a course beside a private title", async ({ page }) => {
+  const { title, rows } = await importCourseRows(page);
   const row = rows.filter({ has: title });
   const remove = row.getByRole("button", { name: "Remove" });
   const positions = () => row.evaluate((item) => {
@@ -504,10 +521,13 @@ test("course rows stay compact and one click removes a row with a private title"
       return [rect.x, rect.y - top, rect.width].map(Math.round);
     });
   });
-  const before = await positions();
   await title.fill("NUID 1234");
-  await expect(row.getByRole("status")).toContainText("looks personal");
+  await expect(row.getByText(/looks personal/)).toBeVisible();
+  const before = await positions();
+  await title.blur();
+  await expect(title).toHaveValue("NUID 1234");
   expect(await positions()).toEqual(before);
+  await title.fill("NUID 12345");
   await remove.click();
   await expect(title).toHaveCount(0, { timeout: 5_000 });
   await expect(rows).toHaveCount(2);
