@@ -729,6 +729,40 @@ test("a second alerts tab rereads the subscription on focus and when alerts turn
   await expect(other.getByRole("main").getByRole("alert")).toHaveCount(0);
 });
 
+for (const action of ["enabling", "removal"] as const) {
+  test(`an error from a failed ${action} clears when another tab turns alerts on`, async ({ page, context }) => {
+    const { other, toggle, otherToggle, setOtherSubscribed } = await openTwoAlertTabs(page, context);
+    const focus = () => other.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const error = other.getByRole("main").getByRole("alert");
+    const retry = other.getByRole("button", { name: `Retry ${action}` });
+    const path = action === "enabling" ? "**/api/push/subscribe" : "**/api/push/unsubscribe";
+    const message = action === "enabling" ? "Could not save the push subscription." : "The server did not confirm removal.";
+    await other.route(path, (route) => route.fulfill({ status: 503, json: { ok: false } }));
+    if (action === "enabling") {
+      await setOtherSubscribed(false);
+      await focus();
+      await expect(otherToggle).not.toBeChecked({ timeout: 5000 });
+      await otherToggle.click();
+    } else {
+      await retry.click();
+    }
+    await expect(error).toContainText(message, { timeout: 5000 });
+
+    // Focus alone finds the same subscription and must keep the error from this tab.
+    await focus();
+    await expect(otherToggle).toBeChecked({ timeout: 5000 });
+    await other.waitForTimeout(200);
+    await expect(error).toContainText(message);
+    await expect(retry).toBeVisible();
+
+    await toggle.click();
+    await expect(page.getByText("Closed-browser alerts are on.")).toBeVisible();
+    await expect(error).toHaveCount(0, { timeout: 5000 });
+    await expect(retry).toHaveCount(0);
+    await expect(otherToggle).toBeChecked();
+  });
+}
+
 test("erasing plans after a failed unsubscribe keeps sync paused through import and reload", async ({ page }) => {
   const current = emptyUserData();
   current.watchlist = [watch("12345")];
