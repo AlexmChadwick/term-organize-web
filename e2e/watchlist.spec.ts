@@ -322,6 +322,38 @@ test("removal without a worker reports a lookup failure and keeps the enrollment
   expect(await page.evaluate(() => localStorage.getItem("term-organize.pending-unsubscribe"))).toBeNull();
 });
 
+test("removal finds no subscription once the worker is active and says so", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("term-organize.push-enrollment", "confirmed");
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({ preferences: { backgroundRefreshEnabled: true } }));
+    const registration = { active: {}, pushManager: { getSubscription: async () => null } };
+    Object.defineProperty(window, "PushManager", { value: {} });
+    Object.defineProperty(navigator, "serviceWorker", { value: {
+      register: async () => registration,
+      getRegistration: async () => sessionStorage.getItem("worker-active") ? registration : undefined,
+    } });
+  });
+  let unsubscribes = 0;
+  await page.route("**/api/push/unsubscribe", route => {
+    unsubscribes++;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route("**/api/push/vapid", route => route.fulfill({ json: { configured: true } }));
+  await page.goto("/watchlist");
+  const remove = page.getByRole("button", { name: "Remove subscription" });
+  await expect(remove).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("worker-active", "true"));
+  await remove.click();
+  await expect(page.getByText("This browser has no push subscription.")).toBeVisible();
+  await expect(page.getByText(/Could not look up the browser subscription/)).toHaveCount(0);
+  await expect(remove).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Retry enrollment" })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Also alert when this browser is closed" })).not.toBeChecked();
+  expect(unsubscribes).toBe(0);
+  expect(await page.evaluate(() => localStorage.getItem("term-organize.push-enrollment"))).toBeNull();
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).preferences.backgroundRefreshEnabled)).toBe(false);
+});
+
 test("removal of a replaced endpoint leaves the new subscription enabled after reconciliation", async ({ page }) => {
   const now = Date.now();
   await page.clock.install({ time: now });

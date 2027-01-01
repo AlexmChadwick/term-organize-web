@@ -181,6 +181,24 @@ it("does not report removal when the browser lookup fails or the server does not
   expect(pendingRemoval()).toBe(endpoint);
 });
 
+it("reports a successful lookup with no subscription apart from a failed lookup", async () => {
+  storage.set("term-organize.push-enrollment", "confirmed");
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  getSubscription.mockResolvedValueOnce(null);
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: true, serverRemoved: false, absent: true });
+  expect(storage.has("term-organize.push-enrollment")).toBe(false);
+  expect(pendingRemoval()).toBeNull();
+  storage.set("term-organize.push-enrollment", "confirmed");
+  getSubscription.mockRejectedValueOnce(new Error("Blocked"));
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: false, serverRemoved: false });
+  expect(storage.get("term-organize.push-enrollment")).toBe("confirmed");
+  vi.stubGlobal("navigator", { serviceWorker: { getRegistration: async () => undefined } });
+  expect(await disableClosedAlerts()).toEqual({ browserRemoved: false, serverRemoved: false });
+  expect(storage.get("term-organize.push-enrollment")).toBe("confirmed");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("removes only the saved endpoint when the browser subscription has changed", async () => {
   const oldEndpoint = "https://push.example/old";
   storage.set("term-organize.pending-unsubscribe", oldEndpoint);
