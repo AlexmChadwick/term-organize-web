@@ -436,12 +436,14 @@ test("a plan field warning leaves the field beside it in place", async ({ page }
   const program = page.getByLabel("Program code");
   for (const [edited, neighbor] of [[name, program], [program, name]]) {
     const original = await edited.inputValue();
+    const besideHandle = await neighbor.elementHandle();
     // Measure from the edited field because the browser can scroll to hide a shift.
-    const layout = async () => {
-      const field = (await edited.boundingBox())!;
-      const beside = (await neighbor.boundingBox())!;
+    // Read both boxes at once because a catalog notice above can close between two reads.
+    const layout = () => edited.evaluate((input, other) => {
+      const field = input.getBoundingClientRect();
+      const beside = other!.getBoundingClientRect();
       return [beside.x - field.x, beside.y - field.y, beside.width, beside.height].map(Math.round);
-    };
+    }, besideHandle);
     const before = await layout();
     expect(before[1]).toBe(0);
     await edited.fill("NUID 1234");
