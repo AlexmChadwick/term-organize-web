@@ -17,14 +17,17 @@ import {
   mergeUserData,
   newId,
   nextColorIndex,
+  rememberCatalogSubjects,
   saveUserData,
+  STORAGE_KEY,
   type SchedulePlan,
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
+import { watchBatches } from "@/lib/watch-data";
 import { syncClosedAlerts } from "@/lib/push-client";
 import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
 export function missingDetails(catalog: TermCatalog): boolean {
@@ -40,7 +43,8 @@ export type { TermOption };
 interface AppContextValue {
   ready: boolean;
   user: UserData;
-  updateUser: (fn: (user: UserData) => UserData) => void;
+  currentUser: () => UserData;
+  updateUser: (fn: (user: UserData) => UserData) => string[];
   replaceUser: (user: UserData) => void;
   theme: ThemeChoice;
   setTheme: (theme: ThemeChoice) => void;
@@ -54,11 +58,12 @@ interface AppContextValue {
   rebuildTerm: () => Promise<void>;
   plan: SchedulePlan | null;
   ensurePlan: () => SchedulePlan;
-  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => void;
+  updatePlan: (id: string, fn: (plan: SchedulePlan) => SchedulePlan) => string[];
   addCourseToPlan: (key: CourseKey, planId?: string) => void;
   toggleSaved: (key: CourseKey) => void;
   isSaved: (key: CourseKey) => boolean;
   rememberCourse: (key: CourseKey) => void;
+  freeTextSearch: RefObject<string>;
   rememberSearch: (query: string) => void;
   watchSection: (section: CourseSection) => void;
   unwatch: (crn: string) => void;
@@ -98,12 +103,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const readyRef = useRef(false);
   const [user, setUserState] = useState<UserData>(emptyUserData());
+  // Keep a synchronous source of truth for continuations that resume before React renders.
+  const userRef = useRef(user);
+  const freeTextSearch = useRef("");
+  const currentUser = useCallback(() => userRef.current, []);
   const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
-    setUserState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (readyRef.current) saveUserData(next);
-      return next;
-    });
+    const next = typeof updater === "function" ? updater(userRef.current) : updater;
+    if (next === userRef.current) return [];
+    const removed = new Set<string>();
+    const saved = readyRef.current ? saveUserData(next, removed) : mergeUserData(next, removed);
+    // Unrelated edits must not invalidate a pending seat check or trigger another push upload.
+    if (typeof updater === "function" && next.watchlist === userRef.current.watchlist) {
+      saved.watchlist = userRef.current.watchlist;
+    }
+    userRef.current = saved;
+    setUserState(saved);
+    return [...removed];
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -126,12 +141,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+    function onStorage(event: StorageEvent) {
+      if (event.key !== null && event.key !== STORAGE_KEY) return;
+      userRef.current = loadUserData();
+      setUserState(userRef.current);
+    }
+    window.addEventListener("storage", onStorage);
+    return () => {
+      readyRef.current = false;
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    saveUserData(user);
-  }, [user, ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -228,6 +248,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!ready || !index || index.catalog.term.code !== termCode) return;
+    rememberCatalogSubjects(index.courseCountBySubject.keys());
     setUser((prev) => {
       const next = refreshCreditsFromCatalog(prev, termCode, (key) => index.course(key));
       return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
@@ -248,12 +269,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const updateUser = useCallback((fn: (user: UserData) => UserData) => {
-    setUser((prev) => fn(prev));
-  }, []);
-
   const replaceUser = useCallback((next: UserData) => {
-    setUser(mergeUserData(next));
+    freeTextSearch.current = "";
+    setUser(next);
   }, []);
 
   const setTheme = useCallback((next: ThemeChoice) => {
@@ -310,7 +328,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [termCode]);
 
   const updatePlan = useCallback((id: string, fn: (plan: SchedulePlan) => SchedulePlan) => {
-    setUser((prev) => ({
+    return setUser((prev) => ({
       ...prev,
       plans: prev.plans.map((item) => (item.id === id ? { ...fn(item), updatedAt: Date.now() } : item)),
     }));
@@ -392,9 +410,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [user.watchlist, termCode],
   );
 
-  const userRef = useRef(user);
-  userRef.current = user;
-
   const applyLive = useCallback((key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => {
     setIndex((prev) => {
       if (!prev) return prev;
@@ -414,66 +429,77 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const refreshWatchlist = useCallback(async () => {
-    const groups = new Map<string, { subject: string; number: string }[]>();
-    for (const item of user.watchlist) {
-      const list = groups.get(item.termCode) ?? [];
-      if (!list.some((course) => course.subject === item.courseKey.subject && course.number === item.courseKey.number)) {
-        list.push({ subject: item.courseKey.subject, number: item.courseKey.number });
-      }
-      groups.set(item.termCode, list);
-    }
-    if (!groups.size) return null;
+  const refreshWatchlist = useCallback(async (automatic = false) => {
+    const watches = userRef.current.watchlist;
+    if (!watches.length) return null;
+    // A watchlist is immutable. Its identity changes on every edit, import or successful check.
+    const stale = () => !readyRef.current || userRef.current.watchlist !== watches ||
+      (automatic && !userRef.current.preferences.autoRefreshSeats);
+    const cancelled = "Watchlist changed. Check again for current seats.";
     const live: Record<string, Record<string, CourseSection[]>> = {};
-    try {
-      for (const [term, courses] of groups) {
+    let failed = false;
+    for (const batch of watchBatches(watches)) {
+      if (stale()) return cancelled;
+      try {
         const res = await fetch("/api/banner/watch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ term, courses }),
+          body: JSON.stringify(batch),
         });
-        const body = (await res.json()) as { sections?: CourseSection[]; error?: string };
-        if (!res.ok) throw new Error(body.error || "Seat check failed.");
-        const byCourse: Record<string, CourseSection[]> = {};
-        for (const section of body.sections ?? []) {
-          const id = keyId(courseKeyOf(section));
-          byCourse[id] = [...(byCourse[id] ?? []), section];
+        if (!res.ok) throw new Error("Seat check failed.");
+        const { sections } = (await res.json()) as { sections: CourseSection[] };
+        const byCourse = live[batch.term] ??= {};
+        for (const section of sections) {
+          (byCourse[keyId(courseKeyOf(section))] ??= []).push(section);
         }
-        live[term] = byCourse;
+      } catch {
+        failed = true;
       }
-    } catch (error) {
-      return error instanceof Error ? error.message : "Seat check failed.";
     }
-    const outcome = compareWatchlist(user.watchlist, live);
+    if (stale()) return cancelled;
+    const outcome = compareWatchlist(watches, live);
     setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+    const checked = userRef.current.watchlist;
+    const changed = () => !readyRef.current || userRef.current.watchlist !== checked;
+    if (outcome.alerts.length && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
       const registration = await navigator.serviceWorker?.ready.catch(() => null);
       for (const alert of outcome.alerts) {
+        if (changed() || !userRef.current.preferences.notificationsEnabled || Notification.permission !== "granted") break;
         if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
         else new Notification(alert.title, { body: alert.body });
       }
     }
-    return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
-  }, [user.watchlist, user.preferences.notificationsEnabled]);
+    if (changed()) return cancelled;
+    const count = outcome.alerts.length;
+    const alerts = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "";
+    const incomplete = failed || outcome.missingIDs.length ? "Some sections could not be checked. Try again." : "";
+    return [alerts, incomplete].filter(Boolean).join(" ") || null;
+  }, []);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
     const minutes = Math.max(1, user.preferences.watchlistIntervalMinutes || 15);
     const id = window.setInterval(() => {
-      void refreshWatchlist();
+      void refreshWatchlist(true);
     }, minutes * 60_000);
     return () => window.clearInterval(id);
   }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
     if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
+    const { watchlistIntervalMinutes } = user.preferences;
+    void syncClosedAlerts(user.watchlist, watchlistIntervalMinutes, () => {
+      const current = currentUser();
+      return readyRef.current && current.preferences.backgroundRefreshEnabled &&
+        current.preferences.watchlistIntervalMinutes === watchlistIntervalMinutes && current.watchlist === user.watchlist;
+    });
   }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
 
   const value: AppContextValue = {
     ready,
     user,
-    updateUser,
+    currentUser,
+    updateUser: setUser,
     replaceUser,
     theme,
     setTheme,
@@ -492,6 +518,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     toggleSaved,
     isSaved,
     rememberCourse,
+    freeTextSearch,
     rememberSearch,
     watchSection,
     unwatch,
