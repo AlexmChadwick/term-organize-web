@@ -129,7 +129,11 @@ test("the privacy notice describes the program URL sent for an archived edition"
   await expect(page.getByLabel("Plan name")).toBeVisible();
   await page.getByLabel("Catalog year").selectOption("2022");
   await page.getByRole("button", { name: "Load programs" }).click();
-  const request = page.waitForRequest("**/api/catalog-site?*");
+  // The program list request can still be reported here, so wait for the program page request.
+  const request = page.waitForRequest((sent) => {
+    const url = new URL(sent.url());
+    return url.pathname === "/api/catalog-site" && !url.searchParams.get("url")?.endsWith("/azindex/");
+  });
   await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
   expect(new URL((await request).url()).searchParams.get("url")).toBe(
     "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/",
