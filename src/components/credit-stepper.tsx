@@ -1,8 +1,8 @@
 "use client";
 
-import { clampChosenCredits, creditsCaption } from "@/lib/variable-credits";
+import { clampChosenCredits, creditsCaption, endpointCreditOptions, stepChosenCredits } from "@/lib/variable-credits";
 
-/** Offer both endpoints when the section has no whole-number credit choice. */
+/** Offer both endpoints, and a saved value between them, when the range has no whole-number credit choice. */
 export function CreditStepper({
   courseLabel,
   describedBy,
@@ -35,8 +35,9 @@ export function CreditStepper({
           aria-describedby={describedBy}
           onChange={(event) => onChange(Number(event.target.value))}
         >
-          <option value={low}>{low}</option>
-          <option value={high}>{high}</option>
+          {endpointCreditOptions(credits, low, high).map((option) => (
+            <option key={option} value={option}>{option}</option>
+          ))}
         </select>
       ) : (
         <input
@@ -50,6 +51,11 @@ export function CreditStepper({
           aria-label={label}
           aria-describedby={describedBy}
           onChange={(event) => onChange(clampChosenCredits(Number(event.target.value), low, high))}
+          onKeyDown={(event) => {
+            if (whole || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+            event.preventDefault();
+            onChange(stepChosenCredits(credits, event.key === "ArrowUp" ? 1 : -1, low, high));
+          }}
         />
       )}
     </label>

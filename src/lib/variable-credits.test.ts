@@ -1,4 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CreditStepper } from "@/components/credit-stepper";
 import { scheduleForDegreePlan } from "@/lib/degree/plan-edit";
 import { courseCopyLabel, newDegreePlanDraft } from "@/lib/degree-logic";
 import { runDegreeAudit } from "@/lib/degree/audit";
@@ -8,7 +11,7 @@ import { courseInputsFor } from "@/lib/schedule/generator";
 import { termCredits } from "@/lib/requirements";
 import { emptyPlanFilters, emptyUserData, mergeUserData, type PlanCourse, type SchedulePlan, type UserData } from "@/lib/user";
 import { refreshCreditsFromCatalog, setDegreeRowCredits, setScheduleRowCredits } from "@/lib/credit-sync";
-import { clampChosenCredits, creditsCaption, defaultChosenCredits, scheduleCreditChoice } from "@/lib/variable-credits";
+import { clampChosenCredits, creditsCaption, defaultChosenCredits, scheduleCreditChoice, stepChosenCredits } from "@/lib/variable-credits";
 
 describe("variable credits", () => {
   it("defaults to creditHours inside the range and otherwise the low end", () => {
@@ -121,6 +124,37 @@ describe("variable credits", () => {
       expect(data.degreePlans[0].terms[0].courses[0]).toMatchObject(expected);
       expect(scheduleCreditChoice(scheduled.credits, catalog, { creditLow: low, creditHigh: high }).credits).toBe(credits);
     }
+  });
+
+  it("lists a saved value between the endpoints of a fractional-only range and selects it", () => {
+    const html = (credits: number) => renderToStaticMarkup(createElement(CreditStepper, { credits, low: 1.25, high: 1.75, onChange: () => {} }));
+    const between = html(1.5);
+    expect([...between.matchAll(/<option value="([^"]+)"( selected="")?/g)].map((match) => [match[1], Boolean(match[2])]))
+      .toEqual([["1.25", false], ["1.5", true], ["1.75", false]]);
+    expect(between).toContain("Credits: 1.5 (1.25 to 1.75)");
+    expect([...html(1.75).matchAll(/<option value="([^"]+)"/g)].map((match) => match[1])).toEqual(["1.25", "1.75"]);
+  });
+
+  it.each([
+    [2.5, 1, 3],
+    [2.5, -1, 2],
+    [2.25, 1, 3],
+    [2.75, -1, 2],
+    [3, 1, 4],
+    [3, -1, 2],
+    [7.5, 1, 8],
+    [1.5, -1, 1],
+    [0.5, -1, 0],
+    [0.5, 1, 1],
+  ])("steps %s by %s to %s in a 0 to 8 range", (value, direction, expected) => {
+    expect(stepChosenCredits(value, direction as 1 | -1, 0, 8)).toBe(expected);
+  });
+
+  it("keeps a step inside the range", () => {
+    expect(stepChosenCredits(8, 1, 0, 8)).toBe(8);
+    expect(stepChosenCredits(2.5, -1, 2.5, 4)).toBe(2.5);
+    expect(stepChosenCredits(2.5, 1, 1, 2.75)).toBe(2.5);
+    expect(stepChosenCredits(3.5, 1, 1, 3.75)).toBe(3.5);
   });
 
   it("uses the chosen value for schedule totals and overload", () => {

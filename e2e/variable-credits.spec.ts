@@ -81,6 +81,12 @@ test("a saved 2.5-credit choice survives reload and a wider catalog on Schedule 
   const degree = page.getByRole("spinbutton", { name: "Credits: 2.5 (0 to 8) for CS 8982" });
   await expect(degree).toHaveValue("2.5");
   expect(await degree.evaluate((field: HTMLInputElement) => field.checkValidity())).toBe(true);
+  await degree.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(page.getByRole("spinbutton", { name: "Credits: 3 (0 to 8) for CS 8982" })).toHaveValue("3");
+  await page.reload();
+  const whole = page.getByRole("spinbutton", { name: "Credits: 3 (0 to 8) for CS 8982" });
+  await expect(whole).toHaveValue("3");
 });
 
 test("applying a generated section uses its credit limits without locking future weeks", async ({ page }) => {

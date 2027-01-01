@@ -52,6 +52,18 @@ export function clampChosenCredits(value: number, low: number, high: number): nu
   return Math.min(most, Math.max(least, Math.round(value)));
 }
 
+/** From a fractional value, Up goes to the next whole number and Down to the previous one.
+ * A step past the range keeps the value. */
+export function stepChosenCredits(value: number, direction: 1 | -1, low: number, high: number): number {
+  const target = Number.isInteger(value) ? value + direction : direction > 0 ? Math.floor(value) + 1 : Math.ceil(value) - 1;
+  return target < Math.ceil(low) || target > Math.floor(high) ? value : target;
+}
+
+/** Endpoint choices for a range without a whole number, plus a saved value between them. */
+export function endpointCreditOptions(credits: number, low: number, high: number): number[] {
+  return credits > low && credits < high ? [low, credits, high] : [low, high];
+}
+
 /** The editor, credit targets and exports all use this choice without changing the saved value. */
 export function scheduleCreditChoice(
   stored: number | null | undefined,

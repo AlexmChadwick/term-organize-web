@@ -66,7 +66,7 @@ Course pages show the description, prerequisite and corequisite trees, and “pr
 
 A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
 
-For variable credits, the schedule uses the selected section’s limits when available. Choose a whole number in that range, or either endpoint if no whole number fits. The edit updates matching degree-plan rows. Both plans keep the chosen value through reloads and catalog updates as long as it stays within the course’s catalog range.
+For variable credits, the schedule uses the selected section’s limits when available. Choose a whole number in that range, or either endpoint if no whole number fits. The edit updates matching degree-plan rows. Reloads and catalog updates keep the saved value if it is within the course’s catalog range. If the section’s limits exclude it, the schedule uses the nearest value they allow, so the two plans can differ.
 
 ### Degree plan
 
