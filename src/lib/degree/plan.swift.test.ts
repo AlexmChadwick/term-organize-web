@@ -317,6 +317,26 @@ describe("DegreePlanTests", () => {
     expect(spaced).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
   });
 
+  it("labels an unnamed schedule in copy suggestions", () => {
+    const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
+    for (const name of ["", "   "]) {
+      const plan: SchedulePlan = {
+        id: newId(),
+        name,
+        termCode: term.code,
+        courses: [{ key: { subject: "CS", number: "3000" }, isRequired: true, excludedCRNs: [], colorIndex: 0 }],
+        selectedCRNs: [],
+        filters: emptyPlanFilters(),
+        favoriteCombinations: [],
+        isPrimary: true,
+        createdAt: 0,
+        updatedAt: 0,
+      };
+      const [suggestion] = scheduleSuggestions({ term, degreePlans: [], schedulePlans: [plan], index: null });
+      expect(suggestion).toMatchObject({ planName: "My schedule", title: "Copy \u201cMy schedule\u201d" });
+    }
+  });
+
   it("autofillPrefersTheExactTermThenTheClosest", () => {
     const plan = parseDegreePlanText(sampleExport).plan;
     plan.isPrimary = true;

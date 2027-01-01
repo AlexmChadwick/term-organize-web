@@ -597,6 +597,42 @@ test("a rejected schedule name keeps a labeled plan button", async ({ page }) =>
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
   expect(stored.plans.some((plan: { name: string }) => plan.name === "")).toBe(true);
   expect(JSON.stringify(stored)).not.toContain("NUID 1234");
+  await page.goto("/");
+  const summary = page.locator("section").filter({ has: page.getByRole("heading", { name: "Your schedule" }) });
+  await expect(summary).toContainText("CS 3000");
+  await expect(summary.getByText("My schedule", { exact: true })).toBeVisible();
+});
+
+test("the unsaved text notice covers no controls and keeps its space after a correction", async ({ page }) => {
+  await page.goto("/schedule");
+  const name = page.getByLabel("Plan name");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(name).toHaveCount(1);
+  await name.fill("NUID 1234");
+  await name.blur();
+  const notice = page.getByRole("alert").filter({ hasText: "excluded from saves" });
+  await expect(notice).toBeVisible();
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const button = page.getByRole("button", { name: "New plan" });
+  const savedPlans = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans.length);
+  const count = await savedPlans();
+  const top = (await button.boundingBox())!;
+  await page.mouse.click(top.x + top.width / 2, top.y + top.height / 2);
+  await expect.poll(savedPlans, { timeout: 5_000 }).toBe(count + 1);
+
+  await name.fill("NUID 1234");
+  await name.blur();
+  await expect(notice).toBeVisible();
+  await name.fill("Morning");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const link = page.getByRole("link", { name: "About and license" });
+  const before = (await link.boundingBox())!;
+  await name.evaluate((field) => field.blur());
+  await expect(notice).toHaveCount(0);
+  expect(Math.round((await link.boundingBox())!.y)).toBe(Math.round(before.y));
+  await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+  await expect(page).toHaveURL(/\/legal$/);
 });
 
 test("correcting a rejected title and clicking Export text downloads the plan", async ({ page }) => {
