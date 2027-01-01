@@ -1,8 +1,9 @@
 "use client";
 
 import { TextInput } from "@/components/ui";
+import { afterPress } from "@/lib/after-press";
 import { privateText } from "@/lib/privacy";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 /** A rejected draft belongs only to its editor. Other actions use the filtered plan. */
 export function PlannerTextInput({ label, hideLabel, inRow, className, placeholder, suggestions, value, onSave }: {
@@ -19,20 +20,27 @@ export function PlannerTextInput({ label, hideLabel, inRow, className, placehold
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
   const [saveError, setSaveError] = useState("");
-  // The text depends only on the draft, so saving on blur cannot move the control being clicked.
+  const cancelMessage = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => cancelMessage.current?.(), []);
   const warning = saveError
     || (draft !== null && privateText(draft)
       ? `${label} looks personal, so the saved plan leaves it out. Edit it to save a replacement.`
       : "");
 
+  /** Saving on blur can add or remove this line, so wait until the control being pressed is clicked. */
+  function showSaveError(message: string) {
+    cancelMessage.current?.();
+    cancelMessage.current = afterPress(() => setSaveError(message));
+  }
+
   function save(text: string) {
     try {
       const fields = onSave(text);
-      setSaveError("");
+      showSaveError("");
       setDraft(fields.length ? text : null);
     } catch {
       setDraft(text);
-      setSaveError("This change was not saved.");
+      showSaveError("This change was not saved.");
     }
   }
 
@@ -48,6 +56,7 @@ export function PlannerTextInput({ label, hideLabel, inRow, className, placehold
         value={draft ?? value}
         onChange={(event) => {
           setDraft(event.target.value);
+          cancelMessage.current?.();
           setSaveError("");
         }}
         onKeyDown={(event) => {
