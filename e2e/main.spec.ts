@@ -618,7 +618,8 @@ test("the unsaved text notice covers no controls and keeps its space after a cor
   const savedPlans = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans.length);
   const count = await savedPlans();
   const top = (await button.boundingBox())!;
-  await page.mouse.click(top.x + top.width / 2, top.y + top.height / 2);
+  // The old overlay covered only the upper half of this button on desktop.
+  await page.mouse.click(top.x + top.width / 2, top.y + 6);
   await expect.poll(savedPlans, { timeout: 5_000 }).toBe(count + 1);
 
   await name.fill("NUID 1234");
