@@ -491,6 +491,31 @@ test("plan field warnings fill a status that is already mounted", async ({ page 
   expect(await warning.sameNode()).toBe(true);
 });
 
+test("a plan field warning leaves the field beside it in place", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  const program = page.getByLabel("Program code");
+  for (const [edited, neighbor] of [[name, program], [program, name]]) {
+    const original = await edited.inputValue();
+    // Measure from the edited field because the browser can scroll to hide a shift.
+    const layout = async () => {
+      const field = (await edited.boundingBox())!;
+      const beside = (await neighbor.boundingBox())!;
+      return [beside.x - field.x, beside.y - field.y, beside.width, beside.height].map(Math.round);
+    };
+    const before = await layout();
+    expect(before[1]).toBe(0);
+    await edited.fill("NUID 1234");
+    await expect(page.getByRole("status").filter({ hasText: "looks personal" })).toBeVisible();
+    expect(await layout()).toEqual(before);
+    await edited.fill(original);
+    await expect(page.getByRole("status").filter({ hasText: "looks personal" })).toHaveCount(0);
+    expect(await layout()).toEqual(before);
+  }
+});
+
 test("a rejected substitution note fills a mounted status and returns focus on each attempt", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
@@ -578,7 +603,7 @@ test("course rows without a warning stay compact and aligned", async ({ page }) 
   }
 });
 
-test("one click removes a course beside a private title", async ({ page }) => {
+for (const [kind, edited] of [["private", "NUID 12345"], ["corrected", "Workshop"]]) test(`one click removes a course beside a ${kind} title`, async ({ page }) => {
   const { title, rows } = await importCourseRows(page);
   const row = rows.filter({ has: title });
   const remove = row.getByRole("button", { name: "Remove" });
@@ -595,7 +620,7 @@ test("one click removes a course beside a private title", async ({ page }) => {
   await title.blur();
   await expect(title).toHaveValue("NUID 1234");
   expect(await positions()).toEqual(before);
-  await title.fill("NUID 12345");
+  await title.fill(edited);
   await remove.click();
   await expect(title).toHaveCount(0, { timeout: 5_000 });
   await expect(rows).toHaveCount(2);
@@ -695,21 +720,79 @@ test("correcting a rejected title and clicking Export text downloads the plan", 
   await expect(title).toHaveValue("Studio");
 });
 
-test("a failed save on blur keeps the draft and says it was not saved", async ({ page }) => {
+test("a failed save keeps the draft and says so without moving the control being clicked", async ({ page, hasTouch }) => {
   await page.goto("/degree");
   await page.getByRole("button", { name: "New plan" }).click();
   await page.evaluate(() => {
     const original = localStorage.setItem.bind(localStorage);
     localStorage.setItem = (key, value) => {
-      if (key === "term-organize.user.v1") throw new DOMException("quota", "QuotaExceededError");
+      if (key === "term-organize.user.v1" && document.documentElement.dataset.storage !== "free") {
+        throw new DOMException("quota", "QuotaExceededError");
+      }
       return original(key, value);
     };
   });
   const name = page.getByLabel("Plan name");
+  const failure = page.getByRole("status").filter({ hasText: "This change was not saved." });
+  const button = page.getByRole("button", { name: "Export text" });
+  const edge = async (side: "top" | "bottom") => {
+    const box = (await button.boundingBox())!;
+    return [box.x + box.width / 2, side === "top" ? box.y + 4 : box.y + box.height - 4] as const;
+  };
+
   await name.fill("Audit");
-  await name.blur();
+  await name.press("Tab");
+  await expect(failure).toBeVisible();
   await expect(name).toHaveValue("Audit");
-  await expect(page.getByRole("status").filter({ hasText: "This change was not saved." })).toBeVisible();
+
+  // Press near the edge that would leave the pointer if the message moved the button.
+  await name.fill("Audit by mouse");
+  await expect(failure).toHaveCount(0);
+  await button.scrollIntoViewIfNeeded();
+  let download = page.waitForEvent("download", { timeout: 5_000 });
+  await page.mouse.click(...await edge("top"), { delay: 100 });
+  await download;
+  await expect(failure).toBeVisible();
+  await expect(name).toHaveValue("Audit by mouse");
+
+  if (hasTouch) {
+    await name.fill("Audit by touch");
+    await expect(failure).toHaveCount(0);
+    await button.scrollIntoViewIfNeeded();
+    download = page.waitForEvent("download", { timeout: 5_000 });
+    await page.touchscreen.tap(...await edge("top"));
+    await download;
+    await expect(failure).toBeVisible();
+  }
+
+  // Saving the same draft later removes the message, which must not move the button either.
+  await page.evaluate(() => { document.documentElement.dataset.storage = "free"; });
+  await name.focus();
+  await button.scrollIntoViewIfNeeded();
+  download = page.waitForEvent("download", { timeout: 5_000 });
+  await page.mouse.click(...await edge("bottom"), { delay: 100 });
+  await download;
+  await expect(failure).toHaveCount(0);
+});
+
+test("a save that succeeds during the same press leaves no failure message", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByRole("button", { name: "Add blocked time" }).click();
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    let failures = 1;
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1" && failures-- > 0) throw new DOMException("quota", "QuotaExceededError");
+      return original(key, value);
+    };
+  });
+  const name = page.getByLabel("Blocked time name");
+  await name.fill("Practice");
+  await page.getByRole("button", { name: "Club meeting" }).click({ delay: 100 });
+  await expect(name).toHaveValue("Club meeting");
+  // Let any message held back during the press arrive before checking for it.
+  await page.waitForTimeout(200);
+  await expect(page.getByText("This change was not saved.")).toHaveCount(0);
 });
 
 test("a filtered course title stays editable with a warning until corrected", async ({ page }) => {
