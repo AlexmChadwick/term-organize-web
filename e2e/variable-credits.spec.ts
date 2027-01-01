@@ -92,6 +92,13 @@ test("a saved 2.5-credit choice survives reload and a wider catalog on Schedule 
 for (const [key, low, high] of [["ArrowUp", 1, 2.75], ["ArrowDown", 2.5, 4]] as const) {
   test(`${key} at the ${key === "ArrowUp" ? "top" : "bottom"} of a ${low} to ${high} range keeps a fractional choice`, async ({ page }) => {
     await openReadings(page, "generated", { creditLow: low, creditHigh: high, creditHours: 2.5 });
+    await page.evaluate(() => {
+      const key = "term-organize.user.v1";
+      const data = JSON.parse(localStorage.getItem(key)!);
+      data.plans[0].courses[0].credits = 2.5;
+      localStorage.setItem(key, JSON.stringify(data));
+    });
+    await page.reload();
     const credits = page.getByRole("spinbutton", { name: `Credits: 2.5 (${low} to ${high})` });
     await expect(credits).toHaveValue("2.5");
     await credits.focus();
