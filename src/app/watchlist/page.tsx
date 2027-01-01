@@ -43,10 +43,10 @@ export default function WatchlistPage() {
         const result = await removeClosedAlerts();
         if (result === "unavailable") {
           setStatus("Could not look up the browser subscription. Closed-browser alerts may still be active.");
-        } else if (result === "removed") {
+        } else if (result === "removed" || result === "absent") {
           setRetryEnrollment(false);
           setSubscribed(false);
-          setStatus("Closed-browser alerts are off.");
+          setStatus(result === "absent" ? "This browser has no push subscription." : "Closed-browser alerts are off.");
         } else {
           setStatus(result === "replaced" ? "Previous subscription removed." : null);
         }

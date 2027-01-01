@@ -42,7 +42,7 @@ export function missingDetails(catalog: TermCatalog): boolean {
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
 
 export type ThemeChoice = "light" | "dark" | "system";
-type RemovalStatus = "removed" | "replaced" | "pending" | "unavailable";
+type RemovalStatus = "removed" | "replaced" | "absent" | "pending" | "unavailable";
 
 export type { TermOption };
 
@@ -438,14 +438,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const removing = useRef<Promise<RemovalStatus> | null>(null);
   const removeClosedAlerts = useCallback(() => {
     if (removing.current) return removing.current;
-    removing.current = disableClosedAlerts().then<RemovalStatus>(({ browserRemoved, serverRemoved, replaced }) => {
+    removing.current = disableClosedAlerts().then<RemovalStatus>(({ browserRemoved, serverRemoved, replaced, absent }) => {
       const pending = !!pendingRemoval();
       setRetryRemoval(pending);
       if (pending) return "pending";
       if (replaced) return "replaced";
-      if (!browserRemoved || !serverRemoved) return "unavailable";
+      if (!absent && (!browserRemoved || !serverRemoved)) return "unavailable";
       setUser(prev => ({ ...prev, watchSyncPending: undefined, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
-      return "removed";
+      return absent ? "absent" : "removed";
     }).finally(() => { removing.current = null; });
     return removing.current;
   }, [setUser]);

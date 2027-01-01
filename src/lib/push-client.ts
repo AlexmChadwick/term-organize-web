@@ -253,6 +253,8 @@ interface RemovalResult {
   browserRemoved: boolean;
   serverRemoved: boolean;
   replaced?: boolean;
+  /** The lookup succeeded and this browser has no push subscription. */
+  absent?: boolean;
 }
 
 async function removeFromServer(endpoint: string, revision: number): Promise<boolean> {
@@ -273,7 +275,12 @@ export async function disableClosedAlerts(): Promise<RemovalResult> {
     const lookup = await bounded(lookupSubscription()).catch(() => null);
     const subscription = lookup?.subscription;
     const endpoint = pendingRemoval() ?? subscription?.endpoint;
-    if (!endpoint) return { browserRemoved: subscription === null, serverRemoved: false };
+    if (!endpoint) {
+      if (subscription !== null) return { browserRemoved: false, serverRemoved: false };
+      // Nothing to unsubscribe here and no endpoint to ask the server about.
+      localStorage.removeItem(enrollmentKey);
+      return { browserRemoved: true, serverRemoved: false, absent: true };
+    }
     // Persist only the endpoint, outside exported user data, before the browser
     // can lose it. A reload can then retry a failed server removal.
     localStorage.setItem(removalKey, endpoint);
