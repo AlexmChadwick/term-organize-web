@@ -88,7 +88,7 @@ Watch a section from its course page. While a tab is open, the watchlist refresh
 
 Settings lets you change appearance and transfer schedules, plans, and saved courses with a JSON backup. Browser profiles live in `localStorage`. The catalog snapshot stays in IndexedDB.
 
-When you open an older profile or import a JSON backup, calendar hours round to the nearest whole hour within the allowed range. Courses saved with more than 99 credits keep their recorded value and show a warning. Review these rows before relying on credit totals. New credit entries are limited to 99.
+When you open an older profile or import a JSON backup, calendar hours round to the nearest whole hour within the allowed range. Courses saved with more than 99 credits keep their recorded value and show a warning. Review these rows before relying on credit totals. A saved credit value below 0 becomes 0, and a missing one becomes 4 for a degree row. New credit entries are limited to 99.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 

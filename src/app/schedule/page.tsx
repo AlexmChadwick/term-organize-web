@@ -288,7 +288,7 @@ export default function SchedulePage() {
                 const sections = index.sectionsOf(course.key);
                 const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
                 const color = courseColorAt(course.colorIndex);
-                const creditWarning = savedCreditWarning(course.credits);
+                const creditWarning = savedCreditWarning(course.credits, rowIsVariable(course));
                 const warningID = creditWarning ? `schedule-credit-warning-${courseIndex}` : undefined;
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>

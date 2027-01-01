@@ -13,6 +13,14 @@ const termCode = text.regex(TERM_CODE_PATTERN);
 const strength = z.enum(["preferred", "required"]);
 // Older saves and backups can contain a chosen value above the current input limit.
 const courseCredits = number.min(0);
+// The old credit field could save a negative value, or null after an overflow to Infinity.
+// Keep such rows: a negative value becomes 0 and null becomes the missing value.
+function repairCredits(value: unknown, missing: number | undefined) {
+  if (value === null) return missing;
+  return typeof value === "number" && value < 0 ? 0 : value;
+}
+const savedCredits = z.preprocess((value) => repairCredits(value, undefined), courseCredits.optional());
+const degreeCredits = z.preprocess((value) => repairCredits(value, 4), courseCredits.default(4));
 const creditBound = courseCredits.max(MAX_COURSE_CREDITS).nullish();
 const credits = { creditLow: creditBound, creditHigh: creditBound };
 function orderedCredits({ creditLow, creditHigh }: { creditLow?: number | null; creditHigh?: number | null }) {
@@ -124,7 +132,7 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
     courses: rows(object({
       key, isRequired: bool.default(true), excludedCRNs: collection(text),
       colorIndex: recovering ? colorIndex.catch(0) : colorIndex,
-      pinnedCRN: text.optional(), credits: courseCredits.optional(), ...credits,
+      pinnedCRN: text.optional(), credits: savedCredits, ...credits,
     }).refine(orderedCredits).transform(migratePlanCourse)),
     selectedCRNs: collection(text), filters: filters.prefault({}),
     preferences: (recovering ? schedulePreferences.catch(emptyPreferences) : schedulePreferences).nullish(),
@@ -133,7 +141,7 @@ export function userSchemas(mode: "local" | "recover" | "portable", newId: () =>
   });
 
   const course = object({
-    id, key: key.nullish(), label: text, title: text, credits: courseCredits.default(4), ...credits, crn: text.nullish(),
+    id, key: key.nullish(), label: text, title: text, credits: degreeCredits, ...credits, crn: text.nullish(),
     creditsFromImport: bool.optional(),
   }).refine(orderedCredits).transform(migrateDegreeCourse);
   const replacement = object({

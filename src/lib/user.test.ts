@@ -7,7 +7,7 @@ import { runDegreeAudit } from "./degree/audit";
 import { requirements } from "./degree/swift-fixtures";
 import { courseColorAt } from "./models";
 import { emptyPreferences } from "./preferences";
-import { importCreditWarning, refreshRowCredits } from "./variable-credits";
+import { importCreditWarning, refreshRowCredits, savedCreditWarning } from "./variable-credits";
 import {
   emptyPlanFilters, emptyUserData, exportUserData, importUserData, loadUserData, mergeUserData,
   portableWatchlist, readRecentCourseUpdate, readUserStorage, saveUserData, type UserData,
@@ -173,6 +173,13 @@ describe("browser persistence", () => {
     const schedule = fixture();
     Object.assign(schedule.plans[0]!.courses[0]!, patch);
     expect(() => importUserData(JSON.stringify(schedule))).toThrow();
+  });
+
+  it("points a fixed schedule row to Degree, where its credits can be changed", () => {
+    expect(savedCreditWarning(128)).toBe("Kept 128 saved credits. Review this row. New entries are limited to 99 credits.");
+    expect(savedCreditWarning(128, false)).toBe(
+      "Kept 128 saved credits. Correct it in Degree, then open the semester as a schedule again. New entries are limited to 99 credits.");
+    expect(savedCreditWarning(99, false)).toBeNull();
   });
 
   it.each([
