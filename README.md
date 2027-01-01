@@ -43,9 +43,9 @@ CI checks added text lines for literal U+2013, U+2014, and U+2212. Use an ASCII 
 - Pushes to an existing branch compare the previous and new tips. If a force-push leaves the previous tip outside the checkout, CI fetches it by SHA. If that fails, the check stops and identifies the missing baseline.
 - A new feature branch uses its merge base with `origin/main`. Initial pushes to main, branches without a common ancestor, and branches created before main exists use Git’s empty tree, so every text line is checked.
 
-Run `python3 scripts/check-dashes.py origin/main...HEAD` to check committed branch changes locally. Run `python3 scripts/test-check-dashes.py` to test the comparisons in temporary Git repositories. CI runs both checks before `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
+Run `python3 scripts/check-dashes.py origin/main...HEAD` to check committed branch changes locally. Run `python3 scripts/test-check-dashes.py` to test the comparisons in temporary Git repositories. CI runs both checks before `npm ci`, `typecheck`, `lint`, `test`, `build`, and `e2e` (see `.github/workflows/ci.yml`).
 
-`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
+`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. Locally it starts `npm run dev` when nothing is already listening on port 43123. CI runs the suite against the production build. Install the browser once:
 
 ```bash
 npx playwright install chromium
@@ -116,7 +116,7 @@ Live Banner responses go through that filter. Bundled snapshots and catalogs cac
 
 ## Privacy
 
-There are no accounts or analytics. The browser reads imported PDFs and text files locally. Opening or editing a degree plan can trigger course lookups on the app server. Opening a course page can also trigger a catalog lookup if the selected term does not list that course.
+There are no accounts or analytics. The browser reads imported PDFs and text files locally. Opening or editing a degree plan can trigger course lookups on the app server. Opening a course page can also trigger a catalog lookup if the selected term does not list that course. Checking semester moves for an empty schedule can also send degree plan course codes.
 
 - `POST /api/banner/course-info` sends up to 80 distinct course codes per request and two flags for attributes and prerequisite evidence. Codes can include courses from your plan, degree requirements, and courses you marked as equivalent. While a degree plan is open, the browser refreshes suggestion evidence after five minutes and retries failed lookups automatically. The browser compares titles and applies your equivalences locally.
 - `POST /api/banner/offerings` sends course codes to check when courses are usually offered. The server can query Banner for public course information.

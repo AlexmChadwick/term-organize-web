@@ -78,11 +78,20 @@ const memory: Memory = {
 };
 
 const listeners = new Set<() => void>();
+const invalidations = new Set<() => void>();
 let generation = 0;
 
 function notify(): void {
   generation += 1;
   for (const listener of listeners) listener();
+}
+
+/** Calls back when a prerequisite-only lookup dropped evidence because the course facts changed. */
+function onEvidenceInvalidated(listener: () => void): () => void {
+  invalidations.add(listener);
+  return () => {
+    invalidations.delete(listener);
+  };
 }
 
 const COURSE_TTL = 5 * 60_000;
@@ -99,6 +108,16 @@ function needsCourse(id: string, now: number): boolean {
 function freshEvidence(id: string, now: number) {
   const evidence = memory.courses.get(id)?.evidence;
   return evidence && now - evidence.at < COURSE_TTL ? evidence : undefined;
+}
+
+function sameFacts(previous: CourseAnswer, next: { kind: string; info?: CatalogEntry }): boolean {
+  if (previous.kind !== next.kind) return false;
+  const a = previous.info;
+  const b = next.info;
+  if (!a || !b) return a === b;
+  // `fetchedAt` changes on every lookup and says nothing about the course.
+  return JSON.stringify([a.title, a.minCredits, a.maxCredits, a.prerequisites, a.corequisites, a.equivalents, a.sourceTerm, a.isRetired])
+    === JSON.stringify([b.title, b.minCredits, b.maxCredits, b.prerequisites, b.corequisites, b.equivalents, b.sourceTerm, b.isRetired]);
 }
 
 function nextEvidenceDelay(keys: readonly CourseKey[], startedAt: number): number {
@@ -273,19 +292,27 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
 
     const complete = batches.every((body) => body.courses?.every((course) => course.kind !== "failed"));
     const stamp = Date.now();
+    let invalidated = false;
     for (const body of batches) {
       for (const course of body.courses ?? []) {
         const previous = memory.courses.get(course.id);
         if (course.kind === "failed" && previous && previous.kind !== "failed") {
-          // Keep the last successful facts and timestamp, but retry suggestion evidence.
-          previous.evidence = undefined;
+          // Keep the last successful facts and timestamp. A suggestion lookup retries its own evidence.
+          // A prerequisite-only lookup says nothing about evidence, so it leaves it alone.
+          if (request.suggest) previous.evidence = undefined;
           continue;
         }
         // A missing title can change every ranking. Keep successful facts, but
         // leave evidence undefined so the next suggestion lookup retries.
-        let evidence = freshEvidence(course.id, stamp);
+        let evidence: CourseAnswer["evidence"];
         if (request.suggest) {
           evidence = complete && course.evidence !== undefined ? { at: stamp, value: course.evidence } : undefined;
+        } else if (previous?.evidence && sameFacts(previous, course)) {
+          // Same facts: keep the evidence and its timestamp, so an old ranking is not renewed.
+          evidence = previous.evidence;
+        } else {
+          evidence = undefined;
+          invalidated ||= previous?.evidence !== undefined;
         }
         memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
         memory.at.set(course.id, stamp);
@@ -297,6 +324,7 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
     // Public groups can satisfy the audit even while suggestion rankings are incomplete.
     const groups = new CourseEquivalences(batches.flatMap((body) => body.equivalences ?? []));
     memory.equivalences = complete ? groups : memory.equivalences.merging(groups);
+    if (invalidated) for (const listener of [...invalidations]) listener();
   } finally {
     for (const key of missing) loadingIds.delete(keyId(key));
   }
@@ -320,6 +348,47 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Pr
   });
 }
 
+/**
+ * Loads the request, then reloads suggestion evidence when it expires, when a retry is due
+ * or when a prerequisite-only lookup dropped it. Returns a function that stops all of that.
+ */
+export function keepFactsFresh(request: CourseFactsRequest, onLoaded: () => void): () => void {
+  let cancel = false;
+  let running = false;
+  let again = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const refresh = () => {
+    const startedAt = Date.now();
+    running = true;
+    again = false;
+    void loadCourseFacts(request).finally(() => {
+      running = false;
+      if (cancel) return;
+      onLoaded();
+      if (request.suggest && request.keys.length) {
+        timer = setTimeout(refresh, again ? 0 : nextEvidenceDelay(request.keys, startedAt));
+      }
+    });
+  };
+  timer = setTimeout(refresh, 250);
+  const stopListening = request.suggest
+    ? onEvidenceInvalidated(() => {
+      if (running) {
+        // The running lookup may have started before the evidence was dropped.
+        again = true;
+        return;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 0);
+    })
+    : () => {};
+  return () => {
+    cancel = true;
+    clearTimeout(timer);
+    stopListening();
+  };
+}
+
 /** The degree plan's catalog facts. A null request reads whatever is already cached. */
 export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsSnapshot {
   const signature = request ? factsSignature(request) : "";
@@ -333,22 +402,7 @@ export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsS
   }, []);
   useEffect(() => {
     if (!request || !signature) return;
-    let cancel = false;
-    const refresh = () => {
-      const startedAt = Date.now();
-      void loadCourseFacts(request).finally(() => {
-        if (cancel) return;
-        setTick((value) => value + 1);
-        if (request.suggest && request.keys.length) {
-          timer = window.setTimeout(refresh, nextEvidenceDelay(request.keys, startedAt));
-        }
-      });
-    };
-    let timer = window.setTimeout(refresh, 250);
-    return () => {
-      cancel = true;
-      window.clearTimeout(timer);
-    };
+    return keepFactsFresh(request, () => setTick((value) => value + 1));
     // The signature is the request. A new object with the same courses does not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);

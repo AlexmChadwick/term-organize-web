@@ -11,7 +11,7 @@ import { CourseAttributeRepository } from "./degree/attributes";
 import { declareEquivalence, planCourseKeys } from "./degree/suggestions";
 import { course, emptyPlan } from "./degree/swift-fixtures";
 import { keyId } from "./models";
-import { loadCourseFacts, promptsForPlan } from "./plan-course-info";
+import { keepFactsFresh, loadCourseFacts, promptsForPlan } from "./plan-course-info";
 
 vi.mock("./catalog-store", () => ({
   listStoredTermCodes: async () => ["202710", "202730"],
@@ -248,7 +248,7 @@ it("withholds expired evidence and retries both batches after a failed refresh",
   ]);
 });
 
-it.each(["batch", "course"])("excludes stale titles and retries without suggestions after a %s failure", async (failure) => {
+it.each(["batch", "course"])("keeps the last ranking after a %s failure until a prerequisite lookup changes the course", async (failure) => {
   const start = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(start);
   const plan = emptyPlan();
@@ -278,8 +278,12 @@ it.each(["batch", "course"])("excludes stale titles and retries without suggesti
   clock.mockReturnValue(start + 5 * 60_000 + 1);
   const partial = await loadCourseFacts(request);
   expect(partial.state(candidate)).toBe("found");
-  expect(promptsForPlan({ plan, facts: partial, listed: [] }).forPlanCourses).toEqual([]);
-  expect((await loadCourseFacts(request)).state(candidate)).toBe("notFound");
+  expect(promptsForPlan({ plan, facts: partial, listed: [] }).forPlanCourses).toMatchObject([
+    { course: retired, countsAs: candidate },
+  ]);
+  const changed = await loadCourseFacts(request);
+  expect(changed.state(candidate)).toBe("notFound");
+  expect(promptsForPlan({ plan, facts: changed, listed: [] }).forPlanCourses).toEqual([]);
 });
 
 it("requests fresh evidence after a prerequisite-only refresh finds a current course", async () => {
@@ -320,6 +324,95 @@ it("requests fresh evidence after a prerequisite-only refresh finds a current co
   expect(promptsForPlan({ plan, facts: returned, listed: [], catalogTitles }).forPlanCourses).toEqual([]);
   await loadCourseFacts(degree);
   expect(fetch).toHaveBeenCalledTimes(3);
+});
+
+function overlapFixture(subject: string) {
+  const plan = emptyPlan();
+  plan.completed = [course(`${subject} 1000`)];
+  const keys = planCourseKeys(plan);
+  const id = keyId(keys[0]!);
+  const title = "Software Development";
+  const catalogTitles = { [`${subject} 2000`]: title };
+  const degree = { keys, attributes: false, suggest: true };
+  const prerequisites = { keys, attributes: false, suggest: false };
+  const retired = { id, kind: "found", info: { title, isRetired: true } };
+  const ranked = { ...retired, evidence: { suggestions: [], dependents: 0 } };
+  const prompts = (facts: Awaited<ReturnType<typeof loadCourseFacts>>) =>
+    promptsForPlan({ plan, facts, listed: [], catalogTitles }).forPlanCourses;
+  return { keys, degree, prerequisites, retired, ranked, prompts, countsAs: { subject, number: "2000" } };
+}
+
+it.each([
+  ["OE", "a prerequisite answer first, then the refresh", [["prereq", "ok"], ["suggest", "ok"]]],
+  ["OF", "a refresh first, then a prerequisite answer", [["suggest", "ok"], ["prereq", "ok"]]],
+  ["OG", "a refresh first, then a failed prerequisite lookup", [["suggest", "ok"], ["prereq", "fail"]]],
+  ["OH", "a failed prerequisite lookup first, then the refresh", [["prereq", "fail"], ["suggest", "ok"]]],
+] as const)("keeps the last ranking through overlapping lookups with %s", async (subject, _name, order) => {
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const { keys, degree, prerequisites, retired, ranked, prompts, countsAs } = overlapFixture(subject);
+  const waiting: Partial<Record<"prereq" | "suggest", (response: Response) => void>> = {};
+  let calls = 0;
+  vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>((_, init) => new Promise((resolve) => {
+    if (calls++ === 0) return resolve(Response.json({ courses: [ranked] }));
+    waiting[JSON.parse(String(init?.body)).suggest ? "suggest" : "prereq"] = resolve;
+  })));
+  expect(prompts(await loadCourseFacts(degree))).toMatchObject([{ course: keys[0], countsAs }]);
+
+  clock.mockReturnValue(start + 5 * 60_000 + 1);
+  const lookups = { suggest: loadCourseFacts(degree), prereq: loadCourseFacts(prerequisites) };
+  for (const [which, outcome] of order) {
+    const answer = which === "suggest" ? ranked : retired;
+    waiting[which]!(outcome === "ok" ? Response.json({ courses: [answer] }) : new Response(null, { status: 502 }));
+    const facts = await lookups[which];
+    expect(facts.state(keys[0]!)).toBe("found");
+    expect(prompts(facts)).toMatchObject([{ course: keys[0], countsAs }]);
+  }
+  clock.mockReturnValue(start + 6 * 60_000);
+  expect(prompts(await loadCourseFacts({ keys: [], attributes: false, suggest: false }))).toMatchObject([
+    { course: keys[0], countsAs },
+  ]);
+});
+
+it("does not renew old evidence when a prerequisite-only lookup keeps it", async () => {
+  const start = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+  const { degree, prerequisites, retired, ranked } = overlapFixture("OC");
+  const fetch = vi.fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(Response.json({ courses: [ranked] }))
+    .mockResolvedValueOnce(Response.json({ courses: [retired] }))
+    .mockResolvedValueOnce(Response.json({ courses: [ranked] }));
+  vi.stubGlobal("fetch", fetch);
+  await loadCourseFacts(degree);
+  clock.mockReturnValue(start + 5 * 60_000 + 1);
+  await loadCourseFacts(prerequisites);
+  await loadCourseFacts(degree);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).suggest)).toEqual([true, false, true]);
+});
+
+it("reloads evidence at once when a prerequisite-only lookup finds changed course facts", async () => {
+  vi.useFakeTimers();
+  try {
+    const { degree, prerequisites, retired, ranked } = overlapFixture("OD");
+    const current = { ...retired, info: { ...retired.info, isRetired: false } };
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ courses: [ranked] }))
+      .mockResolvedValueOnce(Response.json({ courses: [current] }))
+      .mockResolvedValueOnce(Response.json({ courses: [{ ...current, evidence: null }] }));
+    vi.stubGlobal("fetch", fetch);
+    const loaded = vi.fn();
+    const stop = keepFactsFresh(degree, loaded);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await loadCourseFacts(prerequisites);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).suggest)).toEqual([true, false, true]);
+    stop();
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("deduplicates prerequisite-only keys and strips extra properties", async () => {
