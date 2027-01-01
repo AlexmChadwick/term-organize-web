@@ -628,9 +628,11 @@ test("schedule names and blocked time labels keep drafts until corrected", async
   await page.goto("/schedule");
   await expect(page.getByText(/Nothing to export\. Choose a section/)).toBeVisible();
   const name = page.getByLabel("Plan name");
-  await name.fill("");
+  await name.press("ControlOrMeta+a");
+  await name.press("Backspace");
   expect(await name.inputValue()).toBe("");
   await name.pressSequentially("Morning");
+  await expect(name).toHaveValue("Morning");
   await page.getByRole("button", { name: "Add blocked time" }).click();
   const label = page.getByLabel("Blocked time name");
   await label.pressSequentially("NUID 1234 meeting");
@@ -640,6 +642,9 @@ test("schedule names and blocked time labels keep drafts until corrected", async
   await expect(warning).toBeVisible();
   await page.reload();
   await expect(name).toHaveValue("Morning");
+  await name.fill("");
+  await name.blur();
+  await expect(name).toHaveValue("My schedule");
   await expect(label).toHaveValue("");
   await label.fill("NUID 1234");
   await label.blur();
