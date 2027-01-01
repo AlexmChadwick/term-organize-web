@@ -1004,9 +1004,23 @@ export function courseMatchesFilters(course: Course, f: SearchFilters): boolean 
  * tree means the course has that requirement.
  */
 export function requisiteIsNone(course: Course, kind: "prereqs" | "coreqs"): boolean {
-  if (!course.detailsLoaded || course[kind] != null) return false;
-  if (kind === "coreqs" && course.pendingRequisites?.coreqs) return false;
-  return true;
+  if (kind === "coreqs") return course.coreqs == null && confirmedCoreqs(course);
+  return course.detailsLoaded && course.prereqs == null;
+}
+
+/**
+ * True when the corequisites are confirmed, as a tree or as none. A pending state
+ * records which reads failed, so a confirmed empty corequisite read counts even
+ * while the default prerequisite read is still unread.
+ */
+export function confirmedCoreqs(course: Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">): boolean {
+  if (course.coreqs != null) return true;
+  return course.pendingRequisites ? !course.pendingRequisites.coreqs : course.detailsLoaded;
+}
+
+/** The course page text for a course with no corequisite tree. */
+export function emptyCorequisitesLabel(course: Course): string {
+  return confirmedCoreqs(course) ? "None listed." : "Corequisites unavailable.";
 }
 
 export function sectionMatchesFilters(s: CourseSection, f: SearchFilters): boolean {

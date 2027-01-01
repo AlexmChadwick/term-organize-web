@@ -9,7 +9,7 @@ import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
 import { course as plannedCourse, emptyPlan, key } from "@/lib/degree/swift-fixtures";
 import { prerequisiteStatus } from "@/lib/degree-logic";
-import { requisiteIsNone, type Course, type CourseSection, type TermCatalog } from "@/lib/models";
+import { emptyCorequisitesLabel, requisiteIsNone, type Course, type CourseSection, type TermCatalog } from "@/lib/models";
 import { sectionIsCpsOnly, type SectionRestriction } from "@/lib/restrictions";
 
 // In-memory catalog store so fillTermCourseDetails never reads or writes data/.
@@ -547,8 +547,6 @@ describe("live corequisite state", () => {
   const term = "202763";
   const target = key("CS 3000");
   const liveSection = fixtureSection("91042", "CS", "3000", []);
-  // The course page label expression, mirrored from course-view.tsx.
-  const labelOf = (course: Course) => course.pendingRequisites?.coreqs || !course.detailsLoaded ? "Corequisites unavailable." : "None listed.";
   // The API route serializes the live result, so every patch crosses a JSON round trip.
   const roundTrip = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -592,7 +590,7 @@ describe("live corequisite state", () => {
     // The patch crosses the same JSON round trip the API route performs.
     const live = roundTrip(await refreshCourse(term, "CS", "3000", []));
     const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
-    expect(labelOf(course)).toBe("None listed.");
+    expect(emptyCorequisitesLabel(course)).toBe("None listed.");
     expect(requisiteIsNone(course, "coreqs")).toBe(true);
   });
 
@@ -604,7 +602,7 @@ describe("live corequisite state", () => {
       sections: [liveSection],
     });
     const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
-    expect(labelOf(course)).toBe("None listed.");
+    expect(emptyCorequisitesLabel(course)).toBe("None listed.");
     expect(requisiteIsNone(course, "coreqs")).toBe(true);
   });
 
@@ -616,7 +614,7 @@ describe("live corequisite state", () => {
       sections: [liveSection],
     });
     const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
-    expect(labelOf(course)).toBe("Corequisites unavailable.");
+    expect(emptyCorequisitesLabel(course)).toBe("Corequisites unavailable.");
     expect(requisiteIsNone(course, "coreqs")).toBe(false);
   });
 
@@ -634,13 +632,13 @@ describe("live corequisite state", () => {
     });
     let state = catalogReducer({ index: null, liveByTerm: new Map() }, snapshotWith(saved));
     state = catalogReducer(state, { type: "live", term, key: target, live: failed, plans: [] });
-    expect(labelOf(state.index!.course(target)!)).toBe("None listed.");
+    expect(emptyCorequisitesLabel(state.index!.course(target)!)).toBe("None listed.");
     state = catalogReducer(state, { type: "live", term, key: target, live: confirmed, plans: [] });
-    expect(labelOf(state.index!.course(target)!)).toBe("None listed.");
+    expect(emptyCorequisitesLabel(state.index!.course(target)!)).toBe("None listed.");
     // Detail fills keep the section timestamp, so the live updates are reapplied over them.
     state = catalogReducer(state, snapshotWith(saved));
     const course = state.index!.course(target)!;
-    expect(labelOf(course)).toBe("None listed.");
+    expect(emptyCorequisitesLabel(course)).toBe("None listed.");
     expect(requisiteIsNone(course, "coreqs")).toBe(true);
   });
 
@@ -653,11 +651,28 @@ describe("live corequisite state", () => {
     });
     const course = applyLiveCourse(indexWith(saved), term, target, live, []).course(target)!;
     expect(course.pendingRequisites).toBeNull();
-    expect(labelOf(course)).toBe("None listed.");
+    expect(emptyCorequisitesLabel(course)).toBe("None listed.");
+  });
+
+  it("reads a confirmed empty corequisite as none while only the prerequisite failed", () => {
+    const course = { ...fixtureCourse("CS", "3000", false), pendingRequisites: { prereqCRNs: ["91042"], coreqs: false } };
+    expect(emptyCorequisitesLabel(course)).toBe("None listed.");
+    expect(requisiteIsNone(course, "coreqs")).toBe(true);
+    expect(requisiteIsNone(course, "prereqs")).toBe(false);
+  });
+
+  it("keeps a corequisite unknown while its own read is pending", () => {
+    const pending = { ...fixtureCourse("CS", "3000", false), pendingRequisites: { prereqCRNs: ["91042"], coreqs: true } };
+    expect(emptyCorequisitesLabel(pending)).toBe("Corequisites unavailable.");
+    expect(requisiteIsNone(pending, "coreqs")).toBe(false);
+    const unread = fixtureCourse("CS", "3000", false);
+    expect(emptyCorequisitesLabel(unread)).toBe("Corequisites unavailable.");
+    expect(requisiteIsNone(unread, "coreqs")).toBe(false);
   });
 
   it("does not let a later failed read overwrite an earlier confirmed live result", () => {
-    const saved = fixtureCourse("CS", "3000", true);
+    // The saved course is still pending, so only the live results can confirm the corequisites.
+    const saved = { ...fixtureCourse("CS", "3000", true), pendingRequisites: { prereqCRNs: [], coreqs: true } };
     const confirmed = roundTrip({
       fetchedAt: 2,
       coursePatch: { coreqs: null, detailsLoaded: true, pendingRequisites: null },
@@ -673,7 +688,7 @@ describe("live corequisite state", () => {
     state = catalogReducer(state, { type: "live", term, key: target, live: failed, plans: [] });
     state = catalogReducer(state, snapshotWith(saved));
     const course = state.index!.course(target)!;
-    expect(labelOf(course)).toBe("None listed.");
+    expect(emptyCorequisitesLabel(course)).toBe("None listed.");
     expect(requisiteIsNone(course, "coreqs")).toBe(true);
   });
 });

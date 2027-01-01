@@ -7,7 +7,7 @@ import { useApp } from "@/lib/app-state";
 import type { LiveCourse } from "@/lib/banner-server";
 import { courseInfoCreditsLabel } from "@/lib/degree-logic";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
+import { creditsLabel, emptyCorequisitesLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
 import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-course-info";
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
 import { sortedSections as sortSections } from "@/lib/catalog-index";
@@ -167,7 +167,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
               </div>
             </>
           ) : (
-            <p className="mt-2 text-sm text-muted">{course.pendingRequisites?.coreqs || !course.detailsLoaded ? "Corequisites unavailable." : "None listed."}</p>
+            <p className="mt-2 text-sm text-muted">{emptyCorequisitesLabel(course)}</p>
           )}
           <DependentCourses term={term} dependents={dependents} titleFor={(item) => index?.course(item)?.title} />
         </section>

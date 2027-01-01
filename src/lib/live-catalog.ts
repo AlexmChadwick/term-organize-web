@@ -5,7 +5,7 @@
 
 import type { LiveCourse } from "./banner-server";
 import { CatalogIndex } from "./catalog-index";
-import { keyId, type Course, type CourseKey, type CourseSection, type TermCatalog } from "./models";
+import { confirmedCoreqs, keyId, type Course, type CourseKey, type CourseSection, type TermCatalog } from "./models";
 import { mergeRefreshedSections } from "./schedule/pins";
 import type { SchedulePlan } from "./user";
 
@@ -15,13 +15,6 @@ export type CourseUpdates = ReadonlyMap<string, CourseUpdate>;
 export interface CatalogState {
   index: CatalogIndex | null;
   liveByTerm: ReadonlyMap<string, CourseUpdates>;
-}
-
-/** True when an earlier state already confirmed the corequisites, as a tree or as none. */
-function confirmedCoreqs(course: Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">): boolean {
-  // A pending state records which reads failed, even while the prerequisite is unread.
-  if (course.coreqs != null) return true;
-  return course.pendingRequisites ? !course.pendingRequisites.coreqs : course.detailsLoaded;
 }
 
 /**
