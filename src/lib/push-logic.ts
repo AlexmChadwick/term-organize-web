@@ -7,6 +7,9 @@
 
 import type { WatchAlert } from "./watchlist";
 import type { WatchItem } from "./user";
+import { isWatchItem } from "./watch-validation";
+
+export const foregroundClaimMs = 30_000;
 
 export interface PushSubscriptionKeys {
   p256dh: string;
@@ -19,6 +22,26 @@ export interface PushSubscriptionRecord {
   watchlist: WatchItem[];
   intervalMinutes: number;
   lastRunAt: number;
+  /** Absent only on records written before browser updates were ordered. */
+  revision?: number;
+  /** Only the winning tab receives its token. Other readers see the opening as pending. */
+  foregroundClaims?: Record<string, { token: string; expiresAt: number }>;
+}
+
+export interface DeliveryReceipt {
+  id: string;
+  token: string;
+  delivered: boolean;
+}
+
+export function isReceipt(value: unknown): value is DeliveryReceipt {
+  const receipt = value as Partial<DeliveryReceipt> | null;
+  return typeof receipt?.id === "string" && /^\d{6}\|\d{5}$/.test(receipt.id) &&
+    typeof receipt.token === "string" && receipt.token.length === 36 && typeof receipt.delivered === "boolean";
+}
+
+export function isPushRevision(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 export interface PushNotificationPayload {
@@ -41,8 +64,9 @@ export function pushPayload(alert: WatchAlert): PushNotificationPayload {
   };
 }
 
-export function normalizeSubscription(input: unknown, watchlist: WatchItem[], intervalMinutes: number, now = Date.now()): PushSubscriptionRecord | null {
+export function normalizeSubscription(input: unknown, watchlist: unknown, intervalMinutes: number, now = Date.now()): PushSubscriptionRecord | null {
   if (!input || typeof input !== "object") return null;
+  if (!Array.isArray(watchlist) || !watchlist.every(isWatchItem) || !Number.isFinite(intervalMinutes)) return null;
   const body = input as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
   if (typeof body.endpoint !== "string" || !body.endpoint.startsWith("https://")) return null;
   const p256dh = body.keys?.p256dh;

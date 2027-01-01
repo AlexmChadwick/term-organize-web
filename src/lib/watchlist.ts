@@ -61,10 +61,45 @@ export function sectionName(section: CourseSection): string {
   return number ? `${section.classType} ${number}` : section.classType;
 }
 
+/** Copy only the check fields. The caller owns membership, labels and preferences. */
+export function withWatchCheck(item: WatchItem, check: WatchItem): WatchItem {
+  return {
+    ...item,
+    checkGeneration: check.checkGeneration,
+    checkVersion: check.checkVersion,
+    pendingDelivery: check.pendingDelivery,
+    lastCheckedAt: check.lastCheckedAt,
+    lastNotifiedAt: check.lastNotifiedAt,
+    lastSeatsRemaining: check.lastSeatsRemaining,
+    lastWaitlistRemaining: check.lastWaitlistRemaining,
+    seatCapacity: check.seatCapacity,
+    missing: check.missing,
+  };
+}
+
+export function reconcileWatchChecks(items: WatchItem[], saved: WatchItem[]): WatchItem[] {
+  const latest = new Map(saved.map(item => [watchId(item), item]));
+  return items.map(item => {
+    const check = latest.get(watchId(item));
+    // The snapshot owns the counts even when a restarted counter happens to match.
+    if (!check?.checkVersion || check.addedAt !== item.addedAt) return item;
+    return withWatchCheck(item, check);
+  });
+}
+
+/** An opening stays eligible while delivery is pending and the space is still available. */
+export function watchOpening(item: WatchItem, seats: number, waitlist: number): WatchItem["pendingDelivery"] {
+  if (seats > 0) return item.lastSeatsRemaining <= 0 || item.pendingDelivery === "seats" ? "seats" : undefined;
+  if (item.notifyOnWaitlist && waitlist > 0 && (item.lastWaitlistRemaining <= 0 || item.pendingDelivery === "waitlist")) {
+    return "waitlist";
+  }
+}
+
 export function compareWatchlist(
   items: WatchItem[],
   live: Record<string, Record<string, CourseSection[]>>,
   now = Date.now(),
+  delivery: "immediate" | "pending" = "immediate",
 ): WatchOutcome {
   const updated = items.map((item) => ({ ...item }));
   const alerts: WatchAlert[] = [];
@@ -75,28 +110,24 @@ export function compareWatchlist(
     const section = (termSections[keyId(item.courseKey)] ?? []).find((s) => s.crn === item.crn);
     if (!section) {
       missingIDs.push(watchId(item));
-      updated[index] = { ...item, lastCheckedAt: now };
+      updated[index] = { ...item, missing: true, lastCheckedAt: now };
       return;
     }
     // Freed seats go to the waitlist first, so a waitlisted section has no open seats.
     const seats = openSeats(section);
-    const seatsOpened = item.lastSeatsRemaining <= 0 && seats > 0;
-    const waitlistOpened =
-      item.notifyOnWaitlist &&
-      !seatsOpened &&
-      seats <= 0 &&
-      item.lastWaitlistRemaining <= 0 &&
-      section.waitlistRemaining > 0;
+    const kind = watchOpening(item, seats, section.waitlistRemaining);
     const next: WatchItem = {
       ...item,
+      missing: false,
+      pendingDelivery: undefined,
       lastSeatsRemaining: seats,
       lastWaitlistRemaining: section.waitlistRemaining,
       seatCapacity: section.seatCapacity,
       lastCheckedAt: now,
     };
-    if (seatsOpened || waitlistOpened) {
-      next.lastNotifiedAt = now;
-      const kind = seatsOpened ? "seats" : "waitlist";
+    if (kind) {
+      if (delivery === "pending") next.pendingDelivery = kind;
+      else next.lastNotifiedAt = now;
       const code = keyId(item.courseKey);
       const name = sectionName(section);
       alerts.push({
@@ -106,13 +137,13 @@ export function compareWatchlist(
         courseKey: item.courseKey,
         courseTitle: item.courseTitle,
         sectionName: name,
-        seatsRemaining: section.seatsRemaining,
+        seatsRemaining: seats,
         seatCapacity: section.seatCapacity,
         waitlistRemaining: section.waitlistRemaining,
         title: kind === "seats" ? `Seats open in ${code}` : `Waitlist spot open in ${code}`,
         body:
           kind === "seats"
-            ? `${section.seatCapacity > 0 ? `${section.seatsRemaining} of ${section.seatCapacity} seats` : `${section.seatsRemaining} seats`} in ${name} (CRN ${item.crn}). Register soon!`
+            ? `${section.seatCapacity > 0 ? `${seats} of ${section.seatCapacity} seats` : seats === 1 ? "1 seat" : `${seats} seats`} in ${name} (CRN ${item.crn}). Register soon!`
             : `${section.waitlistRemaining === 1 ? "1 waitlist spot" : `${section.waitlistRemaining} waitlist spots`} open in ${name} (CRN ${item.crn}). Join soon!`,
         url: `termorganize://section/${item.termCode}/${item.crn}`,
       });
@@ -125,7 +156,7 @@ export function compareWatchlist(
 export type WatchStatus = "open" | "waitlist" | "full" | "missing";
 
 /** Availability of a watched section as of its last check. Missing wins over the last numbers. */
-export function watchlistStatus(item: WatchItem, isMissing: boolean): WatchStatus {
+export function watchlistStatus(item: WatchItem, isMissing = item.missing): WatchStatus {
   if (isMissing) return "missing";
   if (item.lastSeatsRemaining > 0) return "open";
   if (item.lastWaitlistRemaining > 0) return "waitlist";

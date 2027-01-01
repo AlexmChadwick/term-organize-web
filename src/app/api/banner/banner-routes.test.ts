@@ -25,7 +25,10 @@ function mockBanner(searchFaculty: typeof FACULTY = FACULTY) {
     if (url.includes("searchResults/searchResults")) {
       return json({
         totalCount: 1,
-        data: [{ courseReferenceNumber: "12345", subject: "CS", courseNumber: "1000", courseTitle: "Test", meetingsFaculty: [{ faculty: searchFaculty, meetingTime: null }] }],
+        data: [{
+          courseReferenceNumber: "12345", subject: "CS", courseNumber: "1000", courseTitle: "Test",
+          seatsAvailable: 0, waitCount: 0, waitAvailable: 0, meetingsFaculty: [{ faculty: searchFaculty, meetingTime: null }],
+        }],
       });
     }
     if (url.includes("getFacultyMeetingTimes")) return json({ fmt: [{ faculty: FACULTY }] });
@@ -43,6 +46,24 @@ function expectOnlyAllowedAddresses(text: string) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  { term: 202710, courses: [{ subject: "CS", number: "3000" }] },
+  { term: "202710", courses: "CS 3000" },
+  { term: "202710", courses: [null] },
+  { term: "202710", courses: [{ subject: "CS", number: 3000 }] },
+  { term: "202710", courses: [{ subject: "", number: "3000" }] },
+])("rejects malformed watch requests without calling Banner: %j", async body => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const { POST } = await import("./watch/route");
+  const result = await POST(new Request("http://localhost/api/banner/watch", {
+    method: "POST",
+    body: JSON.stringify(body),
+  }));
+  expect(result.status).toBe(400);
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 describe("Banner routes expose only exact institutional emails", () => {
   it("GET /api/banner/course", async () => {

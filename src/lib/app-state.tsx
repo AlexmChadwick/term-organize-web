@@ -6,7 +6,7 @@ import { normalizeBundledCatalog } from "@/lib/catalog-normalize";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { idbGetCatalog, idbSetCatalog } from "@/lib/idb";
 import type { Course, CourseKey, CourseSection, Term, TermCatalog } from "@/lib/models";
-import { catalogIsNewer, courseKeyOf, keyId, sameKey, termName } from "@/lib/models";
+import { catalogIsNewer, keyId, sameKey, termName } from "@/lib/models";
 import { emptyPreferences } from "@/lib/preferences";
 import {
   emptyPlanFilters,
@@ -18,12 +18,20 @@ import {
   newId,
   nextColorIndex,
   saveUserData,
+  STORAGE_KEY,
+  watchId,
   type SchedulePlan,
   type UserData,
 } from "@/lib/user";
 import { canPlacePlanCourse, mergeRefreshedSections } from "@/lib/schedule/pins";
-import { syncClosedAlerts } from "@/lib/push-client";
-import { compareWatchlist, newWatchItem } from "@/lib/watchlist";
+import {
+  disableClosedAlerts, nextRevision, pendingRemoval, readPushState, removalKey, retryUntilConfirmed, syncClosedAlerts,
+} from "@/lib/push-client";
+import { foregroundClaimMs } from "@/lib/push-logic";
+import { compareCurrentWatches, fetchWatchlist, sameWatchBaseline } from "@/lib/watch-refresh";
+import { newWatchItem, withWatchCheck } from "@/lib/watchlist";
+import { deliverOpenings, type ForegroundAlert } from "./watch-foreground";
+import { flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 /** True when a catalog still needs the details fill pass: missing course details or unknown section restrictions (bundled terms ship with restrictions unloaded). */
@@ -34,6 +42,7 @@ export function missingDetails(catalog: TermCatalog): boolean {
 /* eslint-disable react-hooks/exhaustive-deps -- setUser is a stable wrapper around useState. */
 
 export type ThemeChoice = "light" | "dark" | "system";
+type RemovalStatus = "removed" | "replaced" | "absent" | "pending" | "unavailable";
 
 export type { TermOption };
 
@@ -64,7 +73,11 @@ interface AppContextValue {
   unwatch: (crn: string) => void;
   isWatched: (crn: string) => boolean;
   applyLive: (key: CourseKey, patch: Partial<Course>, sections: CourseSection[]) => void;
-  refreshWatchlist: () => Promise<string | null>;
+  refreshWatchlist: () => Promise<boolean>;
+  watchCheckStatus: string;
+  checkingWatches: boolean;
+  retryRemoval: boolean;
+  removeClosedAlerts: () => Promise<RemovalStatus>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -96,14 +109,21 @@ function applyTheme(theme: ThemeChoice) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
-  const readyRef = useRef(false);
   const [user, setUserState] = useState<UserData>(emptyUserData());
-  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData)) => {
-    setUserState((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      if (readyRef.current) saveUserData(next);
-      return next;
-    });
+  const [retryRemoval, setRetryRemoval] = useState(false);
+  // Use the shared snapshot at the point of the edit. React may replay state
+  // updaters, so keep storage and revision allocation outside those callbacks.
+  const setUser = useCallback((updater: UserData | ((prev: UserData) => UserData), source: "edit" | "check" = "edit") => {
+    const prev = loadUserData();
+    const next = typeof updater === "function" ? updater(prev) : updater;
+    if (next === prev) return;
+    if (source === "edit" && (prev.watchlist !== next.watchlist ||
+        prev.preferences.watchlistIntervalMinutes !== next.preferences.watchlistIntervalMinutes)) {
+      next.watchRevision = nextRevision();
+      next.watchSyncPending = next.preferences.backgroundRefreshEnabled || undefined;
+    }
+    saveUserData(next);
+    setUserState(next);
   }, []);
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [index, setIndex] = useState<CatalogIndex | null>(null);
@@ -117,8 +137,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const stored = loadUserData();
     if (!stored.preferences.selectedTermCode) stored.preferences.selectedTermCode = newestBundledTermCode();
-    readyRef.current = true;
-    setUser(stored);
+    setUserState(stored);
+    setRetryRemoval(!!pendingRemoval());
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY || event.key === null) setUserState(loadUserData());
+      if (event.key === removalKey || event.key === null) setRetryRemoval(!!pendingRemoval());
+    };
+    window.addEventListener("storage", onStorage);
     const savedTheme = (localStorage.getItem(THEME_KEY) as ThemeChoice | null) ?? "system";
     setThemeState(savedTheme);
     applyTheme(savedTheme);
@@ -126,12 +151,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
+    return () => window.removeEventListener("storage", onStorage);
   }, []);
-
-  useEffect(() => {
-    if (!ready) return;
-    saveUserData(user);
-  }, [user, ready]);
 
   async function fillDescriptions(code: string, isCancelled: () => boolean) {
     let previous = Number.POSITIVE_INFINITY;
@@ -414,47 +435,143 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const refreshWatchlist = useCallback(async () => {
-    const groups = new Map<string, { subject: string; number: string }[]>();
-    for (const item of user.watchlist) {
-      const list = groups.get(item.termCode) ?? [];
-      if (!list.some((course) => course.subject === item.courseKey.subject && course.number === item.courseKey.number)) {
-        list.push({ subject: item.courseKey.subject, number: item.courseKey.number });
-      }
-      groups.set(item.termCode, list);
-    }
-    if (!groups.size) return null;
-    const live: Record<string, Record<string, CourseSection[]>> = {};
-    try {
-      for (const [term, courses] of groups) {
+  const removing = useRef<Promise<RemovalStatus> | null>(null);
+  const removeClosedAlerts = useCallback(() => {
+    if (removing.current) return removing.current;
+    removing.current = disableClosedAlerts().then<RemovalStatus>(({ browserRemoved, serverRemoved, replaced, absent }) => {
+      const pending = !!pendingRemoval();
+      setRetryRemoval(pending);
+      if (pending) return "pending";
+      if (replaced) return "replaced";
+      if (!absent && (!browserRemoved || !serverRemoved)) return "unavailable";
+      setUser(prev => ({ ...prev, watchSyncPending: undefined, preferences: { ...prev.preferences, backgroundRefreshEnabled: false } }));
+      return absent ? "absent" : "removed";
+    }).finally(() => { removing.current = null; });
+    return removing.current;
+  }, [setUser]);
+
+  useEffect(() => {
+    if (!retryRemoval) return;
+    return retryUntilConfirmed(async () => {
+      if (!pendingRemoval()) return true;
+      return (await removeClosedAlerts()) !== "pending";
+    }, false);
+  }, [retryRemoval, removeClosedAlerts]);
+
+  const [watchCheckStatus, setWatchCheckStatus] = useState("");
+  const [checkingWatches, setCheckingWatches] = useState(false);
+  const [retryCheck, setRetryCheck] = useState<"server" | "delivery" | null>(null);
+  const pendingCheck = useRef<Promise<boolean> | null>(null);
+  const refreshWatchlist = useCallback(() => {
+    if (pendingCheck.current) return pendingCheck.current;
+    const { watchlist: start, preferences } = loadUserData();
+    const check = async () => {
+      const defer = () => {
+        setWatchCheckStatus("Could not confirm seat checks with the server. This tab will retry automatically.");
+        setRetryCheck("server");
+        return false;
+      };
+      const push = start.length && (preferences.backgroundRefreshEnabled || pendingRemoval()) ? await readPushState() : null;
+      if (push?.status === "unavailable") return defer();
+      const snapshot = push?.status === "shared" ? push.snapshot : null;
+      const { live, failedTerms } = await fetchWatchlist(start, async (term, courses) => {
         const res = await fetch("/api/banner/watch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ term, courses }),
         });
-        const body = (await res.json()) as { sections?: CourseSection[]; error?: string };
-        if (!res.ok) throw new Error(body.error || "Seat check failed.");
-        const byCourse: Record<string, CourseSection[]> = {};
-        for (const section of body.sections ?? []) {
-          const id = keyId(courseKeyOf(section));
-          byCourse[id] = [...(byCourse[id] ?? []), section];
-        }
-        live[term] = byCourse;
+        const body = (await res.json()) as { sections?: CourseSection[] };
+        if (!res.ok || !Array.isArray(body.sections)) throw new Error("Seat check failed.");
+        return body.sections;
+      });
+      const outcome = compareCurrentWatches(start, loadUserData().watchlist, live, snapshot?.watchlist);
+      const submitted = snapshot?.watchlist.flatMap(item => {
+        const change = outcome.changes.get(watchId(item));
+        return change?.addedAt === item.addedAt ? [change] : [];
+      }) ?? [];
+      const commit = submitted.length ? await readPushState(submitted) : null;
+      if (commit && commit.status !== "shared") return defer();
+      const saved = commit?.status === "shared" ? commit.snapshot : null;
+      const shared = new Set(submitted.map(watchId));
+      const initial = new Map(start.map(item => [watchId(item), item]));
+      const confirmed = new Map(saved?.watchlist.map(item => [watchId(item), item]));
+      const local = new Set<string>();
+      if (outcome.changes.size) {
+        setUser(prev => {
+          const items = prev.watchlist.map(item => {
+            const id = watchId(item);
+            const change = outcome.changes.get(id);
+            if (!change || !sameWatchBaseline(initial.get(id), item)) return item;
+            if (shared.has(id)) {
+              const server = confirmed.get(id);
+              return server?.addedAt === item.addedAt ? withWatchCheck(item, server) : item;
+            }
+            local.add(id);
+            return change;
+          });
+          return { ...prev, watchlist: items };
+        }, "check");
       }
-    } catch (error) {
-      return error instanceof Error ? error.message : "Seat check failed.";
-    }
-    const outcome = compareWatchlist(user.watchlist, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
-    if (outcome.alerts.length && user.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
-      const registration = await navigator.serviceWorker?.ready.catch(() => null);
+
+      // Another tab can save our accepted snapshot before our response arrives.
+      // Ownership follows the token and confirmed creation, independently of who wrote storage.
+      const current = new Map(loadUserData().watchlist.map(item => [watchId(item), item]));
+      // Another tab may own the claim, or our winning response may have been lost.
+      const awaitingDelivery = submitted.some(item => {
+        const id = watchId(item);
+        const check = confirmed.get(id);
+        return check?.pendingDelivery && !check.missing && !saved?.tokens?.[id] && sameWatchBaseline(current.get(id), check);
+      });
+      const openings: ForegroundAlert[] = [];
       for (const alert of outcome.alerts) {
-        if (registration) await registration.showNotification(alert.title, { body: alert.body, data: { url: alert.url } });
-        else new Notification(alert.title, { body: alert.body });
+        const id = watchId(alert);
+        const token = saved?.tokens?.[id];
+        const check = local.has(id) ? outcome.changes.get(id) : confirmed.get(id);
+        if (!check || check.pendingDelivery !== alert.kind || !sameWatchBaseline(current.get(id), check)) continue;
+        if (!local.has(id) && !(token && saved?.accepted.includes(id))) continue;
+        openings.push({ alert, check, token });
       }
-    }
-    return outcome.alerts.length ? `${outcome.alerts.length} seat alert${outcome.alerts.length === 1 ? "" : "s"}.` : null;
-  }, [user.watchlist, user.preferences.notificationsEnabled]);
+      const announce = (count: number) => {
+        const messages = [];
+        if (count) messages.push(`${count} seat alert${count === 1 ? "" : "s"}.`);
+        if (awaitingDelivery) messages.push("Seat alert delivery is pending. This tab will check again automatically.");
+        if (failedTerms.length) messages.push(`Could not check ${failedTerms.join(", ")}. Try again later.`);
+        const message = messages.join(" ") || "Checked. No new openings.";
+        if (!count || document.hidden || !document.querySelector("[data-watch-status]")) {
+          setWatchCheckStatus(message);
+          return false;
+        }
+        flushSync(() => setWatchCheckStatus(message));
+        const status = document.querySelector("[data-watch-status]");
+        const rect = status?.getBoundingClientRect();
+        return status?.textContent === message && !!rect && rect.height > 0 && rect.bottom > 0 && rect.top < window.innerHeight;
+      };
+      if (openings.length) {
+        const applyDelivery = await deliverOpenings(openings, announce);
+        setUser(prev => ({ ...prev, watchlist: applyDelivery(prev.watchlist) }), "check");
+      } else {
+        announce(0);
+      }
+      setRetryCheck(awaitingDelivery ? "delivery" : null);
+      return true;
+    };
+    setCheckingWatches(true);
+    pendingCheck.current = check().finally(() => {
+      pendingCheck.current = null;
+      setCheckingWatches(false);
+    });
+    return pendingCheck.current;
+  }, [setUser]);
+
+  useEffect(() => {
+    if (retryCheck === "server" && user.watchlist.length) return retryUntilConfirmed(refreshWatchlist, false);
+  }, [retryCheck, user.watchlist.length, refreshWatchlist]);
+
+  useEffect(() => {
+    if (retryCheck !== "delivery" || checkingWatches || !user.watchlist.length) return;
+    const id = window.setTimeout(() => void refreshWatchlist(), foregroundClaimMs);
+    return () => window.clearTimeout(id);
+  }, [retryCheck, checkingWatches, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
     if (!ready || !user.preferences.autoRefreshSeats || !user.watchlist.length) return;
@@ -466,9 +583,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [ready, user.preferences.autoRefreshSeats, user.preferences.watchlistIntervalMinutes, user.watchlist.length, refreshWatchlist]);
 
   useEffect(() => {
-    if (!ready || !user.preferences.backgroundRefreshEnabled) return;
-    void syncClosedAlerts(user.watchlist, user.preferences.watchlistIntervalMinutes);
-  }, [ready, user.preferences.backgroundRefreshEnabled, user.preferences.watchlistIntervalMinutes, user.watchlist]);
+    const revision = user.watchRevision;
+    if (!ready || !user.preferences.backgroundRefreshEnabled || !revision) return;
+    return retryUntilConfirmed(async () => {
+      const current = loadUserData();
+      if (current.watchRevision !== revision || !current.preferences.backgroundRefreshEnabled) return true;
+      const saved = await syncClosedAlerts(revision);
+      if (saved === null) return false;
+      const before = new Map(current.watchlist.map(item => [watchId(item), item]));
+      const baseline = new Map((saved === "inactive" ? [] : saved).map(item => [watchId(item), item]));
+      setUser(prev => {
+        if (prev.watchRevision !== revision || !prev.preferences.backgroundRefreshEnabled) return prev;
+        const watchlist = prev.watchlist.map(item => {
+          const id = watchId(item);
+          const check = baseline.get(id);
+          return check?.addedAt === item.addedAt && sameWatchBaseline(before.get(id), item)
+            ? withWatchCheck(item, check) : item;
+        });
+        return { ...prev, watchSyncPending: undefined, watchlist };
+      }, "check");
+      return true;
+    });
+  }, [ready, user.preferences.backgroundRefreshEnabled, user.watchRevision]);
 
   const value: AppContextValue = {
     ready,
@@ -498,6 +634,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     isWatched,
     applyLive,
     refreshWatchlist,
+    watchCheckStatus,
+    checkingWatches,
+    retryRemoval,
+    removeClosedAlerts,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

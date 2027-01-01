@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const serverDir = process.env.PLAYWRIGHT_SERVER_DIR;
+
 export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
@@ -14,9 +16,11 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 5"] } },
   ],
   webServer: {
-    command: "npm run dev",
+    command: serverDir ? "node server.js" : "npm run dev",
+    cwd: serverDir,
+    env: serverDir ? { HOSTNAME: "127.0.0.1", PORT: "43123" } : undefined,
     url: "http://127.0.0.1:43123",
-    reuseExistingServer: true,
+    reuseExistingServer: !serverDir,
     timeout: 180_000,
   },
 });

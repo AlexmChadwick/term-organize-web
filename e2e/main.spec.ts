@@ -572,3 +572,28 @@ test("waivers and course substitutions update only the selected audit requiremen
   await expect(algorithms).not.toContainText("CS 3200");
   await expect(page.getByRole("link", { name: "CS 3200" })).toBeVisible();
 });
+
+test("missing watches can be removed without affecting the same CRN in another term", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("term-organize.user.v1", JSON.stringify({
+      preferences: { selectedTermCode: "202730", autoRefreshSeats: false },
+      watchlist: ["202710", "202730"].map(termCode => ({
+        termCode, crn: "12345", courseKey: { subject: "CS", number: "3000" },
+        sectionLabel: "Lecture 01", courseTitle: "Algorithms and Data", addedAt: 1,
+        lastSeatsRemaining: 2, lastWaitlistRemaining: 0, seatCapacity: 20, notifyOnWaitlist: true,
+      })),
+    }));
+  });
+  await page.route("**/api/banner/watch", route => route.request().postDataJSON().term === "202710"
+    ? route.fulfill({ status: 502, json: { error: "Unavailable" } })
+    : route.fulfill({ json: { sections: [] } }));
+  await page.goto("/watchlist");
+  await expect(page.getByText("2 of 20 open")).toBeVisible();
+  await page.getByRole("button", { name: "Check now" }).click();
+  await expect(page.getByText("No longer listed")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText("Could not check 202710. Try again later.");
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByText("No longer listed")).toHaveCount(0);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).watchlist);
+  expect(saved).toMatchObject([{ termCode: "202710", crn: "12345", lastSeatsRemaining: 2 }]);
+});

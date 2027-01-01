@@ -13,6 +13,7 @@ import { COURSE_PALETTE, keyId, sameKey } from "./models";
 import { migrateDegreeCourse, migratePlanCourse } from "./variable-credits";
 import type { SchedulePreferences } from "./preferences";
 import type { DegreePlan } from "./requirements";
+import { isWatchItem } from "./watch-validation";
 
 export interface SavedCourse {
   termCode: string;
@@ -78,6 +79,13 @@ export interface WatchItem {
   lastSeatsRemaining: number;
   lastWaitlistRemaining: number;
   seatCapacity: number;
+  missing?: boolean;
+  /** Subscription edit that enrolled this creation. Absent for legacy and local watches. */
+  checkGeneration?: number;
+  /** Server counter within that enrollment. */
+  checkVersion?: number;
+  /** An observed opening still awaiting push acceptance or a foreground alert. */
+  pendingDelivery?: "seats" | "waitlist";
   lastCheckedAt?: number | null;
   notifyOnWaitlist: boolean;
   lastNotifiedAt?: number | null;
@@ -106,6 +114,10 @@ export interface UserData {
   recents: RecentCourse[];
   plans: SchedulePlan[];
   watchlist: WatchItem[];
+  /** Last local membership or interval edit. Checking seats never changes this revision. */
+  watchRevision?: number;
+  /** The latest membership edit still needs confirmation from the push server. */
+  watchSyncPending?: boolean;
   searchHistory: string[];
   degreePlans: DegreePlan[];
 }
@@ -159,7 +171,7 @@ export function savedId(item: Pick<SavedCourse, "termCode" | "key">): string {
   return `${item.termCode}|${keyId(item.key)}`;
 }
 
-const STORAGE_KEY = "term-organize.user.v1";
+export const STORAGE_KEY = "term-organize.user.v1";
 
 export function loadUserData(): UserData {
   if (typeof localStorage === "undefined") return emptyUserData();
@@ -217,7 +229,9 @@ export function mergeUserData(raw: unknown): UserData {
   base.plans = arrayOf<SchedulePlan>(o.plans).map((plan) =>
     plan && Array.isArray(plan.courses) ? { ...plan, courses: plan.courses.map((course) => migratePlanCourse(course)) } : plan,
   );
-  base.watchlist = arrayOf(o.watchlist);
+  if (Number.isSafeInteger(o.watchRevision) && o.watchRevision! > 0) base.watchRevision = o.watchRevision;
+  if (base.watchRevision && o.watchSyncPending === true) base.watchSyncPending = true;
+  base.watchlist = arrayOf<unknown>(o.watchlist).filter(isWatchItem);
   base.searchHistory = arrayOf(o.searchHistory).filter((s) => typeof s === "string");
   base.degreePlans = arrayOf<unknown>(o.degreePlans).flatMap((plan) => {
     const decoded = decodeDegreePlan(plan);

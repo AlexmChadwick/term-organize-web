@@ -69,6 +69,6 @@ Open http://127.0.0.1:3000. \`PORT\` changes the port (\`PORT=43123 node server.
 
 The server needs outbound HTTPS to nubanner.neu.edu and catalog.northeastern.edu. It creates \`data/built/\` for catalogs it downloads later.
 
-Closed-browser seat alerts stay off until \`VAPID_PUBLIC_KEY\`, \`VAPID_PRIVATE_KEY\`, and \`VAPID_SUBJECT\` are set.
+Closed-browser seat alerts require \`VAPID_PUBLIC_KEY\` and \`VAPID_PRIVATE_KEY\`. The optional \`VAPID_SUBJECT\` contact URI defaults to \`mailto:term-organize@localhost\`. Run one server process and keep \`data/built/push-subscriptions.json\` private. After a subscription is removed (when you unsubscribe or the push service returns 404 or 410), the server keeps a SHA-256 fingerprint of the endpoint and the removal revision to reject late updates. This record has no expiry. Enrolling the same endpoint again clears it.
 `;
 }
