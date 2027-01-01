@@ -21,6 +21,7 @@ export default function PrivacyPage() {
         Your browser reads the PDF, text or JSON locally. The file, your name and your student ID are not uploaded.
         The planner discards student headers and source filenames. It saves schedules, degree plans, preferences and
         saved courses in localStorage and caches course catalogs in IndexedDB. It reads schedule requests locally.
+        To recognize course codes in recent searches, localStorage also keeps up to 256 additional subject codes from catalogs you opened.
       </p>
       <p>
         Keep personal details out of names, labels, titles and notes. The filter can miss personal details.
@@ -71,7 +72,7 @@ export default function PrivacyPage() {
         Use <Link className="underline" href="/settings">Settings</Link> to export a JSON backup or choose
         “Erase local data” to clear saved plans and watches. Erasing plans leaves any push subscription in place.
         If sync was paused, it stays paused. Clear site data in your browser to remove cached
-        catalogs as well. Delete downloaded files separately.
+        catalogs and the subject list as well. Delete downloaded files separately.
       </p>
     </article>
   );

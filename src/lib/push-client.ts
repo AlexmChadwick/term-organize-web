@@ -19,7 +19,7 @@ function urlBase64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
-async function currentSubscription(): Promise<PushSubscription | null> {
+export async function currentSubscription(): Promise<PushSubscription | null> {
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
   const registration = await navigator.serviceWorker.ready;
   return registration.pushManager.getSubscription();
@@ -83,7 +83,8 @@ export function disableClosedAlerts(): Promise<string | null> {
 
 /** Keep the browser endpoint available for retries until the server confirms deletion. */
 async function removeSubscription(): Promise<string | null> {
-  const subscription = await currentSubscription().catch(() => null);
+  const subscription = await currentSubscription().catch(() => undefined);
+  if (subscription === null) return null; // Another tab may have finished the removal.
   if (!subscription?.endpoint) return "Could not read the browser subscription to confirm removal.";
   const response = await fetch("/api/push/unsubscribe", {
     method: "POST",
