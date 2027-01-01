@@ -95,6 +95,10 @@ for (const [key, credits, low, high, after] of [
   ["ArrowDown", 0.5, 0.5, 1, 0.5],
   ["ArrowUp", 0.5, 0.5, 1, 1],
   ["ArrowUp", 2.5, 0, 8, 3],
+  ["ArrowDown", 4.5, 1, 3, 3],
+  ["ArrowDown", 2.5, 0.5, 1, 1],
+  ["ArrowUp", 0.5, 2, 4, 2],
+  ["ArrowUp", 4.5, 1, 3, 4.5],
 ] as const) {
   test(`${key} from an imported ${credits} in a ${low} to ${high} range gives ${after}`, async ({ page }) => {
     await page.addInitScript((row) => {
@@ -114,15 +118,15 @@ for (const [key, credits, low, high, after] of [
     const field = (value: number) => page.getByRole("spinbutton", { name: `Credits: ${value} (${low} to ${high}) for LAW 7934` });
     const warning = page.getByText(/^Kept .* imported credits\./);
     await expect(field(credits)).toHaveValue(String(credits));
-    const imported = await warning.count();
+    await expect(warning).toHaveCount(1);
     await field(credits).focus();
     await page.keyboard.press(key);
     await expect(field(after)).toHaveValue(String(after));
+    await expect(warning).toHaveCount(after === credits ? 1 : 0);
     if (after === credits) {
-      await expect(warning).toHaveCount(imported);
       await page.reload();
       await expect(field(credits)).toHaveValue(String(credits));
-      expect(await warning.count()).toBe(imported);
+      await expect(warning).toHaveCount(1);
     }
   });
 }

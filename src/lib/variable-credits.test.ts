@@ -157,11 +157,20 @@ describe("variable credits", () => {
     expect(stepChosenCredits(3.5, 1, 1, 3.75)).toBe(3.5);
   });
 
+  it("steps an out-of-range fractional value toward the range", () => {
+    expect(stepChosenCredits(4.5, -1, 1, 3)).toBe(3);
+    expect(stepChosenCredits(2.5, -1, 0.5, 1)).toBe(1);
+    expect(stepChosenCredits(0.5, 1, 2, 4)).toBe(2);
+    expect(stepChosenCredits(4.5, 1, 1, 3)).toBe(4.5);
+    expect(stepChosenCredits(0.5, -1, 2, 4)).toBe(0.5);
+  });
+
   it.each([
     [2.5, "ArrowUp", 1, 2.75],
     [3.5, "ArrowUp", 1, 3.75],
     [2.5, "ArrowDown", 2.5, 4],
     [0.5, "ArrowDown", 0.5, 1],
+    [4.5, "ArrowUp", 1, 3],
   ])("saves nothing for %s on %s at a limit of %s to %s", (value, key, low, high) => {
     const saved = { ...course("LAW 7934", value, "Seminar"), creditLow: low, creditHigh: high, creditsFromImport: true };
     const plan = emptyPlan("Seminar");
@@ -171,6 +180,22 @@ describe("variable credits", () => {
     expect(next).toBeNull();
     const after = next == null ? user : setDegreeRowCredits(user, plan.id, saved.id, next);
     expect(after.degreePlans[0]!.terms[0]!.courses[0]).toMatchObject({ credits: value, creditsFromImport: true });
+  });
+
+  it.each([
+    [4.5, "ArrowDown", 1, 3, 3],
+    [2.5, "ArrowDown", 0.5, 1, 1],
+    [0.5, "ArrowUp", 2, 4, 2],
+  ])("moves an imported %s on %s in a %s to %s range to %s", (value, key, low, high, expected) => {
+    const saved = { ...course("LAW 7934", value, "Seminar"), creditLow: low, creditHigh: high, creditsFromImport: true };
+    const plan = emptyPlan("Seminar");
+    plan.terms = [term("fall", "fall", 2026, [saved])];
+    const user = withData(plan, []);
+    const next = arrowKeyCredits(value, key, low, high);
+    expect(next).toBe(expected);
+    const after = next == null ? user : setDegreeRowCredits(user, plan.id, saved.id, next);
+    expect(after.degreePlans[0]!.terms[0]!.courses[0].credits).toBe(expected);
+    expect(after.degreePlans[0]!.terms[0]!.courses[0].creditsFromImport).toBeUndefined();
   });
 
   it("returns the next arrow key value only when it changes", () => {

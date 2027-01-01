@@ -53,13 +53,18 @@ export function clampChosenCredits(value: number, low: number, high: number): nu
 }
 
 /** From a fractional value, Up goes to the next whole number and Down to the previous one.
- * A step past the range keeps the value. */
+ * A value outside the range moves to the nearest whole number inside it in the key's direction.
+ * A step with no whole number that way keeps the value. */
 export function stepChosenCredits(value: number, direction: 1 | -1, low: number, high: number): number {
-  const target = Number.isInteger(value) ? value + direction : direction > 0 ? Math.floor(value) + 1 : Math.ceil(value) - 1;
+  const target = Number.isInteger(value)
+    ? value + direction
+    : direction > 0
+      ? Math.max(Math.floor(value) + 1, Math.ceil(low))
+      : Math.min(Math.ceil(value) - 1, Math.floor(high));
   return target < Math.ceil(low) || target > Math.floor(high) ? value : target;
 }
 
-/** The value an arrow key saves from a fractional value, or null when the step leaves the range. */
+/** The value an arrow key saves from a fractional value, or null when no whole number in the range lies in the key's direction. */
 export function arrowKeyCredits(value: number, key: string, low: number, high: number): number | null {
   if (Number.isInteger(value) || (key !== "ArrowUp" && key !== "ArrowDown")) return null;
   const next = stepChosenCredits(value, key === "ArrowUp" ? 1 : -1, low, high);
