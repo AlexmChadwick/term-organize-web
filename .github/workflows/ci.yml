@@ -18,3 +18,11 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+      - name: Test the production build in Chromium
+        if: github.event_name == 'pull_request'
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run e2e -- --reporter=list
+        env:
+          PLAYWRIGHT_PRODUCTION: "1"

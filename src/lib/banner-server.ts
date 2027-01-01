@@ -189,23 +189,25 @@ export function buildTermCatalog(termCode: string, refreshDetails = false): Prom
 }
 
 function clearCourseDetails(catalog: TermCatalog): TermCatalog {
+  // Keep course requisites and section prerequisites until Banner confirms a replacement or removal.
   return {
     ...catalog,
     courses: catalog.courses.map((course) => ({
       ...course,
       description: "",
-      prereqs: null,
-      coreqs: null,
       postreqs: [],
       college: null,
       department: null,
       detailsLoaded: false,
+      pendingRequisites: undefined,
     })),
-    sections: catalog.sections.map((section) => ({ ...section, description: null, prereqs: null, coreqs: null, restrictions: null })),
+    sections: catalog.sections.map((section) => ({ ...section, description: null, coreqs: null, restrictions: null })),
   };
 }
 
 async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): Promise<TermCatalog> {
+  // Compare request starts so a slow rebuild cannot supersede a later course refresh.
+  const startedAt = Date.now() / 1000;
   const listed = await fetchTerms(80).catch(() => [] as Term[]);
   const term = listed.find((item) => item.code === termCode) ?? { code: termCode, bannerDescription: termCode };
   const [subjects, campuses, attributes] = await Promise.all([
@@ -214,28 +216,36 @@ async function buildTermCatalogOnce(termCode: string, refreshDetails: boolean): 
     fetchAttributes(termCode).catch(() => null as AttributeInfo[] | null),
   ]);
   const sections = await fetchAllSections(termCode);
-  const stored = await loadBestCatalog(termCode);
-  const catalog = normalizeBundledCatalog(mergeCatalog({
-    existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
-    fresh: sections,
-    term,
-    subjects,
-    campuses,
-    attributes,
-  }));
-  await saveBuiltCatalog(catalog);
-  return catalog;
+  // Download in parallel with any fill, then serialize the read and write.
+  // A fill working from the old catalog must finish before we replace it.
+  return enqueueCatalogUpdate(termCode, async () => {
+    const stored = await loadBestCatalog(termCode);
+    const catalog = normalizeBundledCatalog(mergeCatalog({
+      now: startedAt,
+      existing: refreshDetails && stored ? clearCourseDetails(stored) : stored,
+      fresh: sections,
+      term,
+      subjects,
+      campuses,
+      attributes,
+    }));
+    await saveBuiltCatalog(catalog);
+    for (const [key, entry] of cache) {
+      if (key.startsWith(`${termCode}|`) && entry.fetchedAt < catalog.sectionsUpdatedAt) cache.delete(key);
+    }
+    return catalog;
+  });
 }
 
 const DETAIL_BATCH = 24;
 /** Consecutive no-progress passes per course, by term, so the fill rotates past unreadable courses. */
 const fillStalls = new Map<string, Map<string, number>>();
-const detailQueues = new Map<string, Promise<unknown>>();
+const catalogQueues = new Map<string, Promise<unknown>>();
 
-function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
-  const previous = detailQueues.get(termCode) ?? Promise.resolve();
+function enqueueCatalogUpdate<T>(termCode: string, job: () => Promise<T>): Promise<T> {
+  const previous = catalogQueues.get(termCode) ?? Promise.resolve();
   const run = previous.then(job, job);
-  detailQueues.set(
+  catalogQueues.set(
     termCode,
     run.then(
       () => undefined,
@@ -245,17 +255,44 @@ function enqueueDetail<T>(termCode: string, job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Description, requisites, and catalog title for one section, from this term's Banner pages. */
-async function loadCourseDetailPatch(term: string, crn: string, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
-  const [descriptionHTML, prereqHTML, coreqHTML, detailsHTML] = await Promise.all([
+async function loadSectionPrerequisites(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>) {
+  const prereqs = await postForm("searchResults/getSectionPrerequisites", term, section.crn)
+    .then((html) => parsePrerequisites(html, lookup))
+    .catch(() => undefined);
+  if (prereqs !== undefined) {
+    section.prereqs = prereqs;
+    section.prereqsLoaded = true;
+  }
+  return prereqs;
+}
+
+function loadSectionCorequisites(term: string, crn: string, lookup: ReturnType<typeof subjectLookup>) {
+  return postForm("searchResults/getCorequisites", term, crn)
+    .then((html) => parseCorequisites(html, lookup))
+    .catch(() => undefined);
+}
+
+/** Update only the queried section's rule and return the details used for the course. */
+async function loadSectionDetails(term: string, section: CourseSection, lookup: ReturnType<typeof subjectLookup>, specialTopics: boolean): Promise<Partial<Course>> {
+  const crn = section.crn;
+  const [descriptionHTML, prereqs, coreqs, detailsHTML] = await Promise.all([
     postForm("searchResults/getCourseDescription", term, crn).catch(() => ""),
-    postForm("searchResults/getSectionPrerequisites", term, crn).catch(() => ""),
-    postForm("searchResults/getCorequisites", term, crn).catch(() => ""),
+    loadSectionPrerequisites(term, section, lookup),
+    loadSectionCorequisites(term, crn, lookup),
     postForm("searchResults/getSectionCatalogDetails", term, crn).catch(() => ""),
   ]);
-  const patch: Partial<Course> = { detailsLoaded: true, description: parseDescription(descriptionHTML) };
-  patch.prereqs = parsePrerequisites(prereqHTML, lookup);
-  patch.coreqs = parseCorequisites(coreqHTML, lookup);
+  const patch: Partial<Course> = { description: parseDescription(descriptionHTML) };
+  if (prereqs !== undefined) patch.prereqs = prereqs;
+  if (coreqs !== undefined) patch.coreqs = coreqs;
+  // The default prerequisite read is what makes the course details known.
+  // A failed corequisite stays pending so a later pass can retry it.
+  if (prereqs !== undefined) patch.detailsLoaded = true;
+  if (prereqs === undefined || coreqs === undefined) {
+    patch.pendingRequisites = { prereqCRNs: prereqs === undefined ? [crn] : [], coreqs: coreqs === undefined };
+  } else {
+    // Null, not undefined, so the JSON response carries the clear to the browser.
+    patch.pendingRequisites = null;
+  }
   const details = parseCatalogDetails(detailsHTML);
   if (details.title && !specialTopics) patch.title = details.title;
   if (details.college) patch.college = details.college;
@@ -280,13 +317,16 @@ async function mapPool<T>(items: T[], limit: number, run: (item: T) => Promise<v
 /**
  * Reads this term's own course descriptions from Banner for courses that are still stubs.
  * One call covers a batch so the request stays short; call again until `remaining` is 0.
+ * `progressed` counts the courses in the batch that gained at least one readable requisite
+ * or restriction result, or needed no read. `untried` counts the pending courses with no
+ * recorded stall. The caller uses both to stop while Banner refuses the reads.
  */
 export function fillTermCourseDetails(
   termCode: string,
   limit = DETAIL_BATCH,
   restrictionBudget = RESTRICTION_FILL_BUDGET,
-): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
-  return enqueueDetail(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
+): Promise<{ filled: number; remaining: number; untried: number; progressed: number; catalog: TermCatalog } | null> {
+  return enqueueCatalogUpdate(termCode, () => fillTermCourseDetailsOnce(termCode, limit, restrictionBudget));
 }
 
 /** At most this many restriction reads per call, so a user-facing GET stays short. */
@@ -364,7 +404,7 @@ function courseKeysMissingRestrictions(catalog: TermCatalog): Set<string> {
   return missing;
 }
 
-async function fillTermCourseDetailsOnce(termCode: string, limit: number, restrictionBudget: number): Promise<{ filled: number; remaining: number; catalog: TermCatalog } | null> {
+async function fillTermCourseDetailsOnce(termCode: string, limit: number, restrictionBudget: number): Promise<{ filled: number; remaining: number; untried: number; progressed: number; catalog: TermCatalog } | null> {
   const source = await loadBestCatalog(termCode);
   if (!source) return null;
   const catalog: TermCatalog = {
@@ -379,7 +419,8 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
   const budgetStart = budget.left;
   const stalls = fillStalls.get(termCode) ?? new Map<string, number>();
   fillStalls.set(termCode, stalls);
-  const needsPass = (course: Course, missing: Set<string>) => !course.detailsLoaded || (budget.left > 0 && missing.has(keyId(course)));
+  const needsRequisites = (course: Course) => !course.detailsLoaded || !!course.pendingRequisites;
+  const needsPass = (course: Course, missing: Set<string>) => needsRequisites(course) || (budget.left > 0 && missing.has(keyId(course)));
   const missingRestrictions = courseKeysMissingRestrictions(catalog);
   // Courses that made no progress in an earlier call go last, so an unreadable head cannot block the rest.
   const pending = catalog.courses
@@ -388,33 +429,86 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
     .sort((a, b) => a.stalled - b.stalled || a.index - b.index)
     .map((item) => item.course);
   const batch = pending.slice(0, Math.max(1, limit));
-  if (!batch.length) return { filled: 0, remaining: 0, catalog };
+  if (!batch.length) return { filled: 0, remaining: 0, untried: 0, progressed: 0, catalog };
   const subjects = catalog.subjects.length ? catalog.subjects : await fetchSubjects(termCode).catch(() => [] as Subject[]);
   const lookup = subjectLookup(subjects);
   if (!catalog.subjects.length && subjects.length) catalog.subjects = subjects;
   const unknownBefore = (sections: CourseSection[]) => sections.filter((section) => section.restrictions == null).length;
+  // Descriptions are not counted as answers: an error page cannot be told apart from one.
+  const answered = new Set<Course>();
+  let progressedCount = 0;
   await mapPool(batch, 4, async (course) => {
     const sections = catalog.sections.filter((section) => section.subject === course.subject && section.number === course.number);
-    const crn = sections[0]?.crn;
     const detailsBefore = course.detailsLoaded;
+    const pendingBefore = !!course.pendingRequisites;
     const unknown = unknownBefore(sections);
     try {
-      await fillCourse(course, sections, crn);
+      await fillCourse(course, sections);
     } finally {
-      const progressed = (!detailsBefore && course.detailsLoaded) || unknownBefore(sections) < unknown;
-      const done = course.detailsLoaded && unknownBefore(sections) === 0;
+      const progressed = (((!detailsBefore && course.detailsLoaded) || pendingBefore) && !course.pendingRequisites) || unknownBefore(sections) < unknown;
+      const done = course.detailsLoaded && !course.pendingRequisites && unknownBefore(sections) === 0;
       if (progressed || done) stalls.delete(keyId(course));
       else stalls.set(keyId(course), (stalls.get(keyId(course)) ?? 0) + 1);
+      if (answered.has(course) || unknownBefore(sections) < unknown || !sections[0]?.crn) progressedCount += 1;
     }
   });
-  async function fillCourse(course: Course, sections: CourseSection[], crn: string | undefined) {
-    if (!crn) {
+  async function fillDetails(course: Course, first: CourseSection, sections: CourseSection[]) {
+    let retry = course.pendingRequisites;
+    // A rebuild that keeps details can drop a pending CRN or add a section that sorts
+    // ahead of it. Read the course again instead of marking it loaded with no default read.
+    if (retry) {
+      const current = new Set(sections.map((section) => section.crn));
+      if (retry.prereqCRNs.some((crn) => !current.has(crn)) || (!course.detailsLoaded && !retry.prereqCRNs.includes(first.crn))) {
+        delete course.pendingRequisites;
+        retry = undefined;
+      }
+    }
+    const failed: string[] = [];
+    let coreqsFailed = false;
+    if (!retry) {
+      const patch = await loadSectionDetails(termCode, first, lookup, course.specialTopics);
+      Object.assign(course, patch);
+      if (patch.prereqs === undefined) failed.push(first.crn);
+      coreqsFailed = patch.coreqs === undefined;
+      if (patch.prereqs !== undefined || patch.coreqs !== undefined) answered.add(course);
+    } else if (retry.coreqs) {
+      const coreqs = await loadSectionCorequisites(termCode, first.crn, lookup);
+      if (coreqs === undefined) coreqsFailed = true;
+      else {
+        course.coreqs = coreqs;
+        answered.add(course);
+      }
+    }
+
+    // The first CRN supplies the course default. Check other known overrides
+    // (including confirmed removals) once, then retry only the unreadable CRNs.
+    const checks = retry
+      ? sections.filter((section) => retry.prereqCRNs.includes(section.crn))
+      : sections.slice(1).filter((section) => section.prereqs || section.prereqsLoaded);
+    for (const section of checks) {
+      const prereqs = await loadSectionPrerequisites(termCode, section, lookup);
+      if (prereqs === undefined) {
+        failed.push(section.crn);
+        continue;
+      }
+      answered.add(course);
+      if (section === first) course.prereqs = prereqs;
+    }
+    course.detailsLoaded = !failed.includes(first.crn);
+    if (!coreqsFailed && failed.length === 0) delete course.pendingRequisites;
+    else course.pendingRequisites = { prereqCRNs: failed, coreqs: coreqsFailed };
+  }
+
+  async function fillCourse(course: Course, sections: CourseSection[]) {
+    const first = sections[0];
+    if (!first?.crn) {
       course.detailsLoaded = true;
+      delete course.pendingRequisites;
       return;
     }
     try {
-      if (!course.detailsLoaded) {
-        Object.assign(course, await loadCourseDetailPatch(termCode, crn, lookup, course.specialTopics));
+      if (!course.detailsLoaded || course.pendingRequisites) {
+        await fillDetails(course, first, sections);
         if (course.specialTopics) {
           for (const section of sections) {
             if (section.description != null) continue;
@@ -425,15 +519,17 @@ async function fillTermCourseDetailsOnce(termCode: string, limit: number, restri
       }
       await loadSectionRestrictions(termCode, sections, budget);
     } catch {
-      course.detailsLoaded = true;
+      // Leave incomplete details eligible for a later pass.
     }
   }
   fillBudgetUsed.set(termCode, (fillBudgetUsed.get(termCode) ?? 0) + (budgetStart - budget.left));
   recomputePostreqs(catalog);
   await saveBuiltCatalog(catalog);
   const stillMissing = courseKeysMissingRestrictions(catalog);
-  const remaining = catalog.courses.filter((course) => needsPass(course, stillMissing)).length;
-  return { filled: batch.length, remaining, catalog };
+  const stillPending = catalog.courses.filter((course) => needsPass(course, stillMissing));
+  const remaining = stillPending.length;
+  const untried = stillPending.filter((course) => (stalls.get(keyId(course)) ?? 0) === 0).length;
+  return { filled: batch.length, remaining, untried, progressed: progressedCount, catalog };
 }
 
 async function fetchOfferedCourses(term: string, courses: CourseKey[]): Promise<CourseKey[]> {
@@ -499,13 +595,17 @@ export async function fetchCatalogEntry(course: CourseKey, term: string): Promis
   ]);
   const lookup = subjectLookup(subjects);
   const details = parseCatalogDetails(detailsHTML);
+  const prerequisites = parsePrerequisites(prerequisitesHTML, lookup);
+  if (prerequisites === undefined) throw new Error("Could not read the course prerequisites from Banner.");
+  const corequisites = parseCorequisites(corequisitesHTML, lookup);
+  if (corequisites === undefined) throw new Error("Could not read the course corequisites from Banner.");
   return {
     key: course,
     title: details.title ?? "",
     minCredits: details.minCredits ?? null,
     maxCredits: details.maxCredits ?? null,
-    prerequisites: parsePrerequisites(prerequisitesHTML, lookup),
-    corequisites: parseCorequisites(corequisitesHTML, lookup),
+    prerequisites,
+    corequisites,
     equivalents: parseMutualExclusions(exclusionsHTML, lookup),
     sourceTerm: term,
     isRetired: null,
@@ -590,38 +690,48 @@ async function postFormOnce(path: string, term: string, crn: string): Promise<st
 }
 
 export interface LiveCourse {
+  /** Server request start in Unix seconds, like TermCatalog.sectionsUpdatedAt. */
+  fetchedAt: number;
   sections: CourseSection[];
   coursePatch: Partial<Course>;
 }
 
-const cache = new Map<string, { at: number; value: LiveCourse }>();
-const inFlight = new Map<string, Promise<LiveCourse>>();
+interface CourseRequest {
+  fetchedAt: number;
+  cachedAt?: number;
+  value: Promise<LiveCourse>;
+}
+
+// Keeping pending requests here lets a rebuild evict a slow refresh before it finishes.
+const cache = new Map<string, CourseRequest>();
 
 export async function refreshCourse(term: string, subject: string, number: string, subjects: { code: string; name: string }[]): Promise<LiveCourse> {
   const key = `${term}|${subject}|${number}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < 60_000) return hit.value;
-  // Dedupe concurrent calls for the same course so parallel UI triggers share one fetch.
-  const running = inFlight.get(key);
-  if (running) return running;
-  const job = refreshCourseOnce(term, subject, number, subjects, key).finally(() => {
-    inFlight.delete(key);
-  });
-  inFlight.set(key, job);
-  return job;
+  if (hit && (hit.cachedAt === undefined || Date.now() - hit.cachedAt < 60_000)) return hit.value;
+  const fetchedAt = Date.now() / 1000;
+  const entry: CourseRequest = { fetchedAt, value: refreshCourseOnce(term, subject, number, subjects, fetchedAt) };
+  cache.set(key, entry);
+  try {
+    const live = await entry.value;
+    if (!live.sections[0]?.crn || (live.coursePatch.detailsLoaded && !live.coursePatch.pendingRequisites)) entry.cachedAt = Date.now();
+    return live;
+  } finally {
+    if (entry.cachedAt === undefined && cache.get(key) === entry) cache.delete(key);
+  }
 }
 
-async function refreshCourseOnce(term: string, subject: string, number: string, subjects: { code: string; name: string }[], key: string): Promise<LiveCourse> {
+async function refreshCourseOnce(term: string, subject: string, number: string, subjects: { code: string; name: string }[], fetchedAt: number): Promise<LiveCourse> {
   const cookie = await openSession(term);
   const raw = (await searchSections(cookie, term, subject, number)).filter((s) => s.subject === subject && s.courseNumber === number);
   const sections = sectionsFromBanner(raw);
   const lookup = subjectLookup(subjects);
-  const crn = sections[0]?.crn;
+  const first = sections[0];
   const patch: Partial<Course> = {};
-  if (crn) {
+  if (first?.crn) {
     const [detail, facultyRes] = await Promise.all([
-      loadCourseDetailPatch(term, crn, lookup, false),
-      bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: crn }))
+      loadSectionDetails(term, first, lookup, false),
+      bannerFetch(endpoint("searchResults/getFacultyMeetingTimes", { term, courseReferenceNumber: first.crn }))
         .then((r) => r.json())
         .catch(() => null),
     ]);
@@ -647,9 +757,7 @@ async function refreshCourseOnce(term: string, subject: string, number: string, 
   // then fetch only the unknown ones (capped per call), so sections past the cap fill in later.
   seedRestrictions(term, sections, await loadBestCatalog(term).catch(() => null));
   await loadSectionRestrictions(term, sections);
-  const value = { sections, coursePatch: patch };
-  cache.set(key, { at: Date.now(), value });
-  return value;
+  return { fetchedAt, sections, coursePatch: patch };
 }
 
 export async function refreshCRNs(term: string, crns: string[]): Promise<CourseSection[]> {

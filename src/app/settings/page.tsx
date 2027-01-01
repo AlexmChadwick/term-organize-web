@@ -12,7 +12,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 export default function SettingsPage() {
-  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildTerm } = useApp();
+  const { user, updateUser, replaceUser, theme, setTheme, termCode, catalogStatus, rebuildError, rebuildTerm } = useApp();
   const [notice, setNotice] = useState<string | null>(null);
   const [eraseOpen, setEraseOpen] = useState(false);
   const prefs = user.preferences;
@@ -74,6 +74,7 @@ export default function SettingsPage() {
         <Button variant="ghost" type="button" onClick={() => void rebuildTerm()} disabled={catalogStatus === "building"}>
           {catalogStatus === "building" ? "Downloading this term…" : "Rebuild this term from Banner"}
         </Button>
+        {rebuildError ? <p role="alert" className="text-sm text-bad">{rebuildError}</p> : null}
       </section>
       <section className="card grid gap-3 p-5">
         <h2 className="font-semibold">Your data</h2>

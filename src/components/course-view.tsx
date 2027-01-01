@@ -4,22 +4,22 @@ import { NuChips, RequisiteTree, SeatText, courseHref, meetingLabel, sectionHref
 import { useRovingRows } from "@/components/roving-selection";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
+import type { LiveCourse } from "@/lib/banner-server";
 import { courseInfoCreditsLabel } from "@/lib/degree-logic";
-import type { Course, CourseKey, CourseSection } from "@/lib/models";
-import { courseKeyOf, creditsLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, referencedCourses, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
+import type { CourseKey, CourseSection } from "@/lib/models";
+import { creditsLabel, emptyCorequisitesLabel, instructorLabel, keyId, nupathsFromAttributes, offeringTermLabel, requisiteSummary, scheduleSummary, sectionHasWaitlist, seatsLabel, waitlistLabel } from "@/lib/models";
 import { retryCourseFacts, useCourseFacts, type CatalogEntry } from "@/lib/plan-course-info";
 import { courseCpsNote, sectionCpsNote } from "@/lib/restrictions";
-import { sortedSections as sortSections, type CatalogIndex } from "@/lib/catalog-index";
+import { sortedSections as sortSections } from "@/lib/catalog-index";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 export function CourseView({ term, subject, number }: { term: string; subject: string; number: string }) {
-  const { index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
+  const { index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, liveCourse, applyLive } = useApp();
   const key = useMemo(() => ({ subject, number }), [subject, number]);
-  const catalogCourse = index?.course(key);
-  const catalogSections = index?.sectionsOf(key) ?? [];
-  const [liveCourse, setLiveCourse] = useState<Partial<Course> | null>(null);
-  const [liveSections, setLiveSections] = useState<CourseSection[] | null>(null);
+  const indexMatches = index?.catalog.term.code === term;
+  const catalogCourse = indexMatches ? index.course(key) : undefined;
+  const live = liveCourse(term, key);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "live">("idle");
   const [error, setError] = useState<string | null>(null);
 
@@ -31,14 +31,13 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     rememberCourse(key);
   }, [key, rememberCourse]);
 
-  const indexMatches = index?.catalog.term.code === term;
   const missingFromTerm = indexMatches && !catalogCourse;
   const facts = useCourseFacts(missingFromTerm ? { keys: [key], attributes: false, suggest: false } : null);
   const entry = facts.info(key);
   const entryState = facts.state(key);
 
-  const course = catalogCourse ? { ...catalogCourse, ...liveCourse } : liveCourse;
-  const sections = sortSections(liveSections ?? catalogSections);
+  const course = catalogCourse ?? live?.coursePatch;
+  const sections = sortSections(indexMatches ? index.sectionsOf(key) : live?.sections ?? []);
   const termLabel = terms.find((item) => item.code === term)?.name ?? term;
 
   async function refresh() {
@@ -46,11 +45,9 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     setError(null);
     try {
       const res = await fetch(`/api/banner/course?term=${term}&subject=${subject}&number=${number}`);
-      const body = (await res.json()) as { sections?: CourseSection[]; coursePatch?: Partial<Course>; error?: string };
+      const body = (await res.json()) as LiveCourse & { error?: string };
       if (!res.ok) throw new Error(body.error || "Banner did not return this course.");
-      setLiveSections(body.sections ?? []);
-      setLiveCourse(body.coursePatch ?? {});
-      if (index) applyLive(key, body.coursePatch ?? {}, body.sections ?? []);
+      applyLive(term, key, body);
       setStatus("live");
     } catch (err) {
       setStatus("error");
@@ -64,18 +61,19 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [term, subject, number]);
 
-  const hasLiveSections = (liveSections?.length ?? 0) > 0;
+  const dependents = indexMatches ? index.dependentsOf(key) : [];
+  const hasLiveSections = (live?.sections.length ?? 0) > 0;
   if (missingFromTerm && !hasLiveSections) {
     if (status === "idle" || status === "loading") return <p role="status" className="state text-muted">Asking Banner for {subject} {number}…</p>;
     return (
-      <CatalogEntry
+      <AbsentCourse
         courseKey={key}
         term={term}
         termLabel={termLabel}
         entry={entry}
         state={entryState}
         sectionError={status === "error" ? error : null}
-        dependents={dependentsOf(key, index)}
+        dependents={dependents}
         onRetry={() => {
           void retryCourseFacts({ keys: [key], attributes: false, suggest: false });
           void refresh();
@@ -134,7 +132,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       </header>
       <div role="status" className="empty:sr-only">
         {error ? <p className="text-sm text-bad">{error} Showing the snapshot until Banner answers.</p> : null}
-        {status === "live" ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
+        {status === "live" && live ? <p className="text-sm text-good">Seats refreshed from Banner.</p> : null}
       </div>
 
       <section className="card p-5">
@@ -156,7 +154,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
               </div>
             </>
           ) : (
-            <p className="mt-2 text-sm text-muted">None listed.</p>
+            <p className="mt-2 text-sm text-muted">{course.detailsLoaded ? "None listed." : "Prerequisites unavailable."}</p>
           )}
         </section>
         <section className="card p-5">
@@ -169,22 +167,9 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
               </div>
             </>
           ) : (
-            <p className="mt-2 text-sm text-muted">None listed.</p>
+            <p className="mt-2 text-sm text-muted">{emptyCorequisitesLabel(course)}</p>
           )}
-          <h3 className="mt-5 font-semibold">Prerequisite for</h3>
-          {course.postreqs?.length ? (
-            <ul className="mt-2 grid gap-1 text-sm">
-              {course.postreqs.map((item) => (
-                <li key={keyId(item)}>
-                  <Link className="underline" href={courseHref(term, item)}>
-                    {keyId(item)} {index?.course(item)?.title}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-2 text-sm text-muted">No later course in this snapshot lists it.</p>
-          )}
+          <DependentCourses term={term} dependents={dependents} titleFor={(item) => index?.course(item)?.title} />
         </section>
       </div>
 
@@ -201,6 +186,37 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
         ) : null}
       </section>
     </div>
+  );
+}
+
+function DependentCourses({
+  term,
+  dependents,
+  titleFor,
+  heading: Heading = "h3",
+}: {
+  term: string;
+  dependents: CourseKey[];
+  titleFor?: (key: CourseKey) => string | undefined;
+  heading?: "h2" | "h3";
+}) {
+  return (
+    <>
+      <Heading className="mt-5 font-semibold">Prerequisite for</Heading>
+      {dependents.length ? (
+        <ul className="mt-2 grid gap-1 text-sm">
+          {dependents.map((item) => (
+            <li key={keyId(item)}>
+              <Link className="underline" href={courseHref(term, item)}>
+                {[keyId(item), titleFor?.(item)].filter(Boolean).join(" ")}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-2 text-sm text-muted">No later course in this snapshot lists it.</p>
+      )}
+    </>
   );
 }
 
@@ -228,7 +244,7 @@ export function SectionsGrid({
               <th role="columnheader">When</th>
               <th role="columnheader">Instructor</th>
               <th role="columnheader">Seats</th>
-              <th role="columnheader">
+              <th role="columnheader" className="relative">
                 <span className="sr-only">Watch</span>
               </th>
             </tr>
@@ -332,16 +348,7 @@ export function SectionDetails({ term, section }: { term: string; section: Cours
   );
 }
 
-function dependentsOf(key: CourseKey, index: CatalogIndex | null): CourseKey[] {
-  if (!index) return [];
-  const id = keyId(key);
-  return index.courses.flatMap((course) => {
-    if (!course.prereqs || !referencedCourses(course.prereqs).some((item) => keyId(item) === id)) return [];
-    return [courseKeyOf(course)];
-  });
-}
-
-function CatalogEntry({
+export function AbsentCourse({
   courseKey,
   term,
   termLabel,
@@ -403,54 +410,42 @@ function CatalogEntry({
             ) : (
               <p className="mt-2 text-sm text-muted">None listed.</p>
             )}
-            <h3 className="mt-5 font-semibold">Prerequisite for</h3>
-            {dependents.length ? (
-              <ul className="mt-2 grid gap-1 text-sm">
-                {dependents.map((item) => (
-                  <li key={keyId(item)}>
-                    <Link className="underline" href={courseHref(term, item)}>
-                      {keyId(item)}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="mt-2 text-sm text-muted">No later course in this snapshot lists it.</p>
-            )}
+            <DependentCourses term={term} dependents={dependents} />
           </section>
         </div>
-      </div>
-    );
-  }
-  if (state === "failed") {
-    return (
-      <div className="card p-5">
-        <h1 className="text-balance text-2xl font-semibold">{code} isn&apos;t offered in {termLabel}</h1>
-        <p className="mt-2 text-muted">
-          {stillFailing
-            ? "Banner's course catalog still isn't answering. Try again in a minute."
-            : "Banner's course catalog didn't answer, so the course's details couldn't be checked."}
-        </p>
-        <Button
-          className="mt-3"
-          type="button"
-          onClick={() => {
-            onRetry();
-            setStillFailing(true);
-          }}
-        >
-          Try again
-        </Button>
       </div>
     );
   }
   return (
     <div className="card p-5">
       <h1 className="text-balance text-2xl font-semibold">{code} isn&apos;t offered in {termLabel}</h1>
-      <p className="mt-2 text-muted">Banner&apos;s recent course catalogs don&apos;t list it either, so the course code may have changed.</p>
-      <Link className="btn mt-3 inline-flex" href={`/search?q=${encodeURIComponent(code)}`}>
-        Search for {code}
-      </Link>
+      {state === "failed" ? (
+        <>
+          <p className="mt-2 text-muted">
+            {stillFailing
+              ? "Banner's course catalog still isn't answering. Try again in a minute."
+              : "Banner's course catalog didn't answer, so the course's details couldn't be checked."}
+          </p>
+          <Button
+            className="mt-3"
+            type="button"
+            onClick={() => {
+              onRetry();
+              setStillFailing(true);
+            }}
+          >
+            Try again
+          </Button>
+        </>
+      ) : (
+        <>
+          <p className="mt-2 text-muted">Banner&apos;s recent course catalogs don&apos;t list it either, so the course code may have changed.</p>
+          <Link className="btn mt-3 inline-flex" href={`/search?q=${encodeURIComponent(code)}`}>
+            Search for {code}
+          </Link>
+        </>
+      )}
+      {dependents.length ? <DependentCourses term={term} dependents={dependents} heading="h2" /> : null}
     </div>
   );
 }

@@ -96,6 +96,8 @@ export function catalogTerms(terms: readonly Term[], maxBack: number): string[] 
 
 function courseInfoFromCourse(course: Course, index: CatalogIndex, isNewest: boolean): CourseInfo | null {
   if (!course.detailsLoaded) return null;
+  // A pending corequisite read with no stored rule is unknown, not confirmed none.
+  if (course.pendingRequisites?.coreqs && course.coreqs == null) return null;
   return {
     key: courseKeyOf(course),
     title: course.title,
@@ -110,7 +112,7 @@ function courseInfoFromCourse(course: Course, index: CatalogIndex, isNewest: boo
   };
 }
 
-/** The entry from the loaded catalogs, newest first. A stub without details is skipped. */
+/** The entry from the loaded catalogs, newest first. A stub without details, or one whose corequisite read is still pending with no stored rule, is skipped. */
 export function courseInfoFromLoaded(key: CourseKey, indexes: readonly CatalogIndex[]): CourseInfo | null {
   for (let position = 0; position < indexes.length; position += 1) {
     const index = indexes[position];

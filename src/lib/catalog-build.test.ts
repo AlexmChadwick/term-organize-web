@@ -133,6 +133,19 @@ describe("mergeCatalog", () => {
     expect(again.sections[0]?.seatsRemaining).toBe(1);
   });
 
+  it("carries a section rule only for the same term, course and CRN", () => {
+    const term = { code: "202710", bannerDescription: "Fall 2026 Semester" };
+    const existing = mergeCatalog({ term, fresh: [section()] });
+    const rule = { s: "CS", n: "1800" };
+    existing.sections[0]!.prereqs = rule;
+    const refresh = (code: string, changes: Partial<BannerSection>) =>
+      mergeCatalog({ existing, term: { ...term, code }, fresh: [section(changes)] }).sections[0]!.prereqs;
+    expect(refresh(term.code, { seatsAvailable: 1 })).toEqual(rule);
+    expect(refresh("202730", {})).toBeNull();
+    expect(refresh(term.code, { subject: "DS" })).toBeNull();
+    expect(refresh(term.code, { courseReferenceNumber: "10002" })).toBeNull();
+  });
+
   it("keeps a credit range, widens it across sections, and keeps loaded restrictions", () => {
     const existing = mergeCatalog({
       fresh: [section({ creditHourLow: 1, creditHourHigh: 8, creditHours: 4, creditHourIndicator: "TO" })],

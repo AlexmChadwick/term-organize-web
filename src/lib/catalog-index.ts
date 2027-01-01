@@ -18,7 +18,6 @@ import {
   meetingIsOnline,
   nupathsFromAttributes,
   numericValue,
-  referencedCourses,
   recomputePostreqs,
   sameKey,
   sectionIsOnline,
@@ -178,23 +177,9 @@ export function sortedSections(list: CourseSection[]): CourseSection[] {
   });
 }
 
-function needsSubjectFix(course: Course): boolean {
-  const check = (r: Course["prereqs"]) => referencedCourses(r ?? { and: [] }).some((k) => k.subject.includes(" ")) && !!r;
-  return check(course.prereqs) || check(course.coreqs);
-}
-
-function normalizedCourse(course: Course, lookup: ReturnType<typeof subjectLookup>): Course {
-  if (!needsSubjectFix(course)) return course;
-  const normalized = (key: CourseKey) => (key.subject.includes(" ") ? { subject: lookup.code(key.subject), number: key.number } : key);
-  return {
-    ...course,
-    prereqs: course.prereqs ? mapRequisiteCourses(course.prereqs, normalized) : course.prereqs,
-    coreqs: course.coreqs ? mapRequisiteCourses(course.coreqs, normalized) : course.coreqs,
-  };
-}
-
 export class CatalogIndex {
   readonly catalog: TermCatalog;
+  private readonly postreqsByKey: Map<string, CourseKey[]>;
   readonly coursesByKey = new Map<string, Course>();
   readonly sectionsByCourse = new Map<string, CourseSection[]>();
   readonly sectionsByCRN = new Map<string, CourseSection>();
@@ -220,6 +205,7 @@ export class CatalogIndex {
     documents: SearchDocument[];
   }) {
     this.catalog = parts.catalog;
+    this.postreqsByKey = recomputePostreqs(this.catalog);
     this.campusNames = parts.campusNames;
     this.classTypes = parts.classTypes;
     this.activeSubjects = parts.activeSubjects;
@@ -238,6 +224,10 @@ export class CatalogIndex {
 
   course(key: CourseKey): Course | undefined {
     return this.coursesByKey.get(keyId(key));
+  }
+
+  dependentsOf(key: CourseKey): CourseKey[] {
+    return this.postreqsByKey.get(keyId(key)) ?? [];
   }
 
   sectionsOf(key: CourseKey): CourseSection[] {
@@ -262,11 +252,14 @@ export class CatalogIndex {
 
   static build(input: TermCatalog): CatalogIndex {
     const catalog: TermCatalog = structuredClone(input);
-    if (catalog.courses.some(needsSubjectFix)) {
-      const lookup = subjectLookup(catalog.subjects);
-      catalog.courses = catalog.courses.map((c) => normalizedCourse(c, lookup));
-      recomputePostreqs(catalog);
-    }
+    const lookup = subjectLookup(catalog.subjects);
+    const normalizeKey = (key: CourseKey) => ({ subject: lookup.code(key.subject), number: key.number });
+    const normalizeRequisites = (item: Course | CourseSection) => {
+      if (item.prereqs) item.prereqs = mapRequisiteCourses(item.prereqs, normalizeKey);
+      if (item.coreqs) item.coreqs = mapRequisiteCourses(item.coreqs, normalizeKey);
+    };
+    catalog.courses.forEach(normalizeRequisites);
+    catalog.sections.forEach(normalizeRequisites);
     const index = new CatalogIndex({
       catalog,
       campusNames: [],

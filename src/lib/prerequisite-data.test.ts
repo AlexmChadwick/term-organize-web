@@ -154,6 +154,31 @@ function index(courses: Course[], sections: CourseSection[] = [], term = "202710
   return CatalogIndex.build(catalog);
 }
 
+describe("Prerequisite for", () => {
+  it("indexes nested alternatives once, including absent courses, and refreshes both sides", () => {
+    const base = catalogCourse("CS 1800");
+    base.postreqs = [key("CS 9999")];
+    const nested = reqOr([
+      requisite("CS 1800"),
+      reqAnd([requisite("CS 1800"), requisite("CS 2100"), { test: "Placement" }]),
+    ]);
+    const later = catalogCourse("CS 4000", "", nested);
+    later.coreqs = requisite("CS 4001");
+    const original = index([later, base, catalogCourse("CS 3000", "", nested)]);
+    const expected = [key("CS 3000"), key("CS 4000")];
+    expect(original.course(key("CS 1800"))?.postreqs).toEqual(expected);
+    expect(original.dependentsOf(key("CS 2100"))).toEqual(expected);
+    expect(original.dependentsOf(key("CS 4001"))).toEqual([]);
+    expect(base.postreqs).toEqual([key("CS 9999")]);
+
+    const updated = original.replaceCourse(key("CS 4000"), { ...later, prereqs: requisite("CS 3000") }, []);
+    expect(updated.course(key("CS 1800"))?.postreqs).toEqual([key("CS 3000")]);
+    expect(updated.dependentsOf(key("CS 2100"))).toEqual([key("CS 3000")]);
+    expect(updated.dependentsOf(key("CS 3000"))).toEqual([key("CS 4000")]);
+    expect(original.dependentsOf(key("CS 1800"))).toEqual(expected);
+  });
+});
+
 let courseN = 0;
 function plannedCourse(code: string, credits = 4, title = code): DegreePlanCourse {
   courseN += 1;
@@ -516,6 +541,38 @@ describe("PrerequisiteCheckTests", () => {
     const stub = index([catalogCourse("CS 3000", "", null, false)]);
     expectStatus(prerequisiteStatus(key("CS 3000"), 0, student, stub), "unknown");
     expectStatus(prerequisiteStatus(key("CS 3000"), 0, student, stub, wrong), "CS 9999");
+  });
+
+  it("only uses a matching section tree and does not count same-term prerequisites", () => {
+    const student = plan([], ["CS 1800", "CS 3000"]);
+    const listed = index([catalogCourse("CS 3000", "", reqCourse(cs1800))], [
+      section("101", "CS 3000"),
+      { ...section("102", "CS 3000"), prereqs: reqCourse(cs2100) },
+      { ...section("103", "CS 4000"), prereqs: reqCourse(cs2510) },
+      { ...section("104", "CS 3000"), prereqs: null, prereqsLoaded: true },
+    ]);
+    const check = (crn: string) => prerequisiteStatus(key("CS 3000"), 0, student, listed, undefined, undefined, crn);
+    expectStatus(check("101"), "CS 1800");
+    expectStatus(check("102"), "CS 2100");
+    expectStatus(check("103"), "CS 1800");
+    expectStatus(check("104"), "met");
+    student.completed.push(plannedCourse("CS 1800"));
+    expectStatus(check("101"), "met");
+  });
+
+  it("normalizes the section subject for CS 4973 even when course subjects already use codes", async () => {
+    const catalog = (await loadBundledCatalog("202710"))!;
+    const topics = key("CS 4973");
+    const section = catalog.sections.find((item) => item.crn === "17236")!;
+    const listed = CatalogIndex.build({
+      ...catalog,
+      courses: [catalogCourse("CS 4973", "", requisite("CS 3000"))],
+      sections: [section],
+    });
+    const student = plan(["CS 310M"], ["CS 4973"]);
+    expectStatus(prerequisiteStatus(topics, 0, student, listed), "CS 3000");
+    expectStatus(prerequisiteStatus(topics, 0, student, listed, undefined, undefined, section.crn), "met");
+    expect(referencedCourses(section.prereqs!).map(keyId)).toContain("Computer Science - MMC 310M");
   });
 
   it("equivalencesApplyToPlannedCourses", () => {

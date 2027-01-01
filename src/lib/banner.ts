@@ -43,78 +43,83 @@ export function subjectLookup(subjects: { code: string; name: string }[]): Subje
   };
 }
 
-export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null {
-  const rows = tableRows(html);
-  if (!rows || rows.length === 0) return null;
+/** Null means confirmed empty. Undefined leaves an unreadable rule eligible for retry. */
+export function parsePrerequisites(html: string, subjects: SubjectLookup): Requisite | null | undefined {
+  const rows = tableRows(html, { requireComplete: true });
+  if (!rows?.length) {
+    if (rows && /basePreqTable/i.test(html)) return null;
+    if (!html.trim() || /^(?:catalog pre-?requisites?\s+)?no prerequisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
+    return undefined;
+  }
 
-  type Item = { leaf: Requisite } | { node: Condition };
-  type Condition = { isAnd: boolean; items: Item[] };
-  const root: Condition = { isAnd: false, items: [] };
-  const stack: Condition[] = [root];
+  // Each parenthesized group is a list of alternatives. AND extends the
+  // current run, while OR starts a new one before any opening parentheses.
+  type Group = { or: { and: Requisite[] }[] };
+  const root: Group = { or: [] };
+  const stack = [root];
   let current = root;
-
-  const build = (node: Condition): Requisite | null => {
-    const built: Requisite[] = [];
-    for (const item of node.items) {
-      if ("leaf" in item) built.push(item.leaf);
-      else {
-        const child = build(item.node);
-        if (child) built.push(child);
-      }
-    }
-    if (built.length === 0) return null;
-    return node.isAnd ? { and: built } : { or: built };
-  };
 
   for (const cells of rows) {
     const cell = (i: number) => (i < cells.length ? cells[i]!.trim() : "");
-    if (cells.length < 6) continue;
-    const andOr = cell(0).toLowerCase();
-    if (andOr === "and") current.isAnd = true;
-    else if (andOr === "or") current.isAnd = false;
-    if (cell(1)) {
-      const child: Condition = { isAnd: false, items: [] };
-      current.items.push({ node: child });
+    if (cells.length < 6) return undefined;
+    const connector = cell(0).toLowerCase();
+    const opens = cell(1).replace(/\s/g, "");
+    const closes = cell(8).replace(/\s/g, "");
+    const testName = cell(2);
+    const subjectName = cell(4);
+    const number = cell(5);
+    if (connector && connector !== "and" && connector !== "or") return undefined;
+    if (/[^(]/.test(opens) || /[^)]/.test(closes)) return undefined;
+    if (!!subjectName !== !!number || (cell(3) && !testName)) return undefined;
+    // Banner also emits standalone opening and closing rows around groups.
+    if (!testName && !subjectName && !opens && (!closes || connector)) return undefined;
+    if (!connector && current.or.length && (testName || subjectName || opens)) return undefined;
+    const add = (item: Requisite) => {
+      const run = current.or.at(-1);
+      if (run && connector === "and") run.and.push(item);
+      else current.or.push({ and: [item] });
+    };
+    for (let i = 0; i < opens.length; i++) {
+      const child: Group = { or: [] };
+      add(child);
       stack.push(child);
       current = child;
     }
-    const testName = cell(2);
     if (testName) {
       const score = cell(3) ? Number(cell(3)) : NaN;
-      current.items.push({ leaf: { test: testName, ...(Number.isFinite(score) ? { score } : {}) } });
+      add({ test: testName, ...(Number.isFinite(score) ? { score } : {}) });
     }
-    const subjectName = cell(4);
-    const number = cell(5);
+    // Swift models course completion only. Level and minimum grade are not leaves.
     if (subjectName && number) {
-      current.items.push({ leaf: reqCourse({ subject: subjects.code(subjectName), number }) });
+      add(reqCourse({ subject: subjects.code(subjectName), number }));
     }
-    if (cell(8) && stack.length > 1) {
+    for (let i = 0; i < closes.length; i++) {
+      if (stack.length === 1 || !current.or.length) return undefined;
       stack.pop();
       current = stack[stack.length - 1]!;
     }
   }
-  const built = build(root);
-  return built ? simplifyRequisite(built) : null;
+  if (stack.length !== 1) return undefined;
+  return simplifyRequisite(root) ?? undefined;
 }
 
-export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null {
-  const rows = tableRows(html);
-  if (!rows) return null;
+/** As with prerequisites, an unreadable response cannot confirm a removal. */
+export function parseCorequisites(html: string, subjects: SubjectLookup): Requisite | null | undefined {
+  const rows = tableRows(html, { requireComplete: true });
+  if (!rows?.length) {
+    if (rows && /basePreqTable/i.test(html)) return null;
+    if (!html.trim() || /^(?:catalog co-?requisites?\s+)?no co-?requisites?(?: information)?(?: (?:is )?available)?[.]?$/i.test(plainText(html))) return null;
+    return undefined;
+  }
   const items: Requisite[] = [];
   for (const cells of rows) {
-    let subjectName = "";
-    let number = "";
-    if (cells.length === 3) {
-      subjectName = cells[0] ?? "";
-      number = cells[1] ?? "";
-    } else if (cells.length >= 4) {
-      subjectName = cells[1] ?? "";
-      number = cells[2] ?? "";
-    } else continue;
-    if (!subjectName || !number) continue;
+    if (cells.length < 3) return undefined;
+    const offset = cells.length === 3 ? 0 : 1;
+    const subjectName = cells[offset];
+    const number = cells[offset + 1];
+    if (!subjectName || !number) return undefined;
     items.push(reqCourse({ subject: subjects.code(subjectName), number }));
   }
-  if (items.length === 0) return null;
   if (items.length === 1) return items[0]!;
   return reqAnd(items);
 }
@@ -387,7 +392,8 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       .flatMap((m) => m.faculty ?? [])
       .map(facultyToInstructor)
       .filter((i): i is Instructor => i != null);
-    const prior = previous.get(s.courseReferenceNumber);
+    const candidate = previous.get(s.courseReferenceNumber);
+    const prior = candidate?.subject === s.subject && candidate.number === s.courseNumber ? candidate : undefined;
     const credits = bannerCreditBounds(s);
     const group = blank(s.crossList);
     const crossList = (group ? crossLists.get(group) ?? [] : []).filter((crn) => crn !== s.courseReferenceNumber);
@@ -414,6 +420,7 @@ export function sectionsFromBanner(banner: BannerSection[], previous: Map<string
       attributes,
       description: prior?.description ?? null,
       prereqs: prior?.prereqs ?? null,
+      prereqsLoaded: prior?.prereqsLoaded,
       coreqs: prior?.coreqs ?? null,
       creditLow: credits.low,
       creditHigh: credits.high,
@@ -489,7 +496,7 @@ export function mergeCatalog(options: {
   now?: number;
 }): TermCatalog {
   const now = options.now ?? Date.now() / 1000;
-  const existing = options.existing ?? null;
+  const existing = options.existing?.term.code === options.term.code ? options.existing : null;
   const previousSections = new Map((existing?.sections ?? []).map((section) => [section.crn, section]));
   const previousCourses = new Map((existing?.courses ?? []).map((course) => [keyId(course), course]));
   const sections = sectionsFromBanner(options.fresh, previousSections);

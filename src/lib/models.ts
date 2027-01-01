@@ -390,6 +390,8 @@ export interface Course {
   college?: string | null;
   department?: string | null;
   detailsLoaded: boolean;
+  /** Failed reads from a partial detail pass, saved alongside the last known rules. Null clears a pending state. */
+  pendingRequisites?: { prereqCRNs: string[]; coreqs: boolean } | null;
 }
 
 export function courseKeyOf(course: Pick<Course, "subject" | "number">): CourseKey {
@@ -543,6 +545,8 @@ export interface CourseSection {
   attributes: string[];
   description?: string | null;
   prereqs?: Requisite | null;
+  /** A null tree clears a prior section rule only after a successful detail read. */
+  prereqsLoaded?: boolean;
   coreqs?: Requisite | null;
   /** Banner credit range for this section. Equal low and high means fixed credit. */
   creditLow?: number | null;
@@ -762,10 +766,13 @@ export function termApproximateWindow(termCode: string): { start: number; end: n
   return { start: first, end: lastDay + 86_400_000 - 1000 };
 }
 
-/** Higher sectionsUpdatedAt wins; equal times keep the catalog with more loaded details. */
+/** Higher sectionsUpdatedAt wins; equal times keep the catalog with more settled courses. */
 export function catalogIsNewer(candidate: TermCatalog, baseline: TermCatalog): boolean {
-  const candidateDetails = candidate.courses.filter((course) => course.detailsLoaded).length;
-  const baselineDetails = baseline.courses.filter((course) => course.detailsLoaded).length;
+  // A pending course counts as loaded for detailsLoaded, so tie-break on courses
+  // that are loaded and have no pending requisite read left.
+  const settled = (catalog: TermCatalog) => catalog.courses.filter((course) => course.detailsLoaded && !course.pendingRequisites).length;
+  const candidateDetails = settled(candidate);
+  const baselineDetails = settled(baseline);
   const candidateAt = candidate.sectionsUpdatedAt ?? 0;
   const baselineAt = baseline.sectionsUpdatedAt ?? 0;
   return candidateAt > baselineAt || (candidateAt === baselineAt && candidateDetails > baselineDetails);
@@ -809,22 +816,23 @@ export interface TermCatalog {
   campuses: Campus[];
 }
 
-export function recomputePostreqs(catalog: TermCatalog): void {
-  const map = new Map<string, CourseKey[]>();
-  const push = (target: CourseKey, from: CourseKey) => {
-    const id = keyId(target);
-    const list = map.get(id) ?? [];
-    if (!list.some((k) => sameKey(k, from))) list.push(from);
-    map.set(id, list);
-  };
+/** Keep reverse links even for prerequisites not offered in this term. */
+export function recomputePostreqs(catalog: TermCatalog): Map<string, CourseKey[]> {
+  const dependents = new Map<string, Map<string, CourseKey>>();
   for (const course of catalog.courses) {
     if (!course.prereqs) continue;
-    for (const key of referencedCourses(course.prereqs)) push(key, courseKeyOf(course));
+    const from = courseKeyOf(course);
+    for (const key of referencedCourses(course.prereqs)) {
+      const id = keyId(key);
+      const courses = dependents.get(id) ?? new Map<string, CourseKey>();
+      courses.set(keyId(from), from);
+      dependents.set(id, courses);
+    }
   }
-  for (const course of catalog.courses) {
-    const list = map.get(keyId(courseKeyOf(course))) ?? [];
-    course.postreqs = [...list].sort(compareCourseKeys);
-  }
+  const result = new Map<string, CourseKey[]>();
+  for (const [id, courses] of dependents) result.set(id, [...courses.values()].sort(compareCourseKeys));
+  for (const course of catalog.courses) course.postreqs = result.get(keyId(courseKeyOf(course))) ?? [];
+  return result;
 }
 
 // MARK: - Course colors (Shared/CourseColor.swift)
@@ -985,16 +993,34 @@ export function courseMatchesFilters(course: Course, f: SearchFilters): boolean 
 /**
  * True when Banner has been read and the course has no requisite of this kind.
  *
- * `detailsLoaded` is what separates none from unknown. A section sync leaves
+ * `detailsLoaded` means the default prerequisite read succeeded, so a null
+ * `prereqs` is none even if a corequisite or later section is still pending.
+ * A pending corequisite read leaves `coreqs` unknown. A section sync leaves
  * `detailsLoaded` false and does not write `prereqs` or `coreqs` (or writes null
- * on a section before the requisite pages are fetched). That is unknown, and a
- * null field on an unloaded course is not "none". After the requisite pages load,
- * `detailsLoaded` is true and the field is null for an empty table or for
- * "No prerequisite information available.", which is none. A requisite tree means
- * the course has that requirement.
+ * on a section before the requisite pages are fetched). With no pending state
+ * recorded, both are unknown. After the default prerequisite
+ * page loads, `detailsLoaded` is true and the field is null for an empty table
+ * or for "No prerequisite information available.", which is none. A requisite
+ * tree means the course has that requirement.
  */
 export function requisiteIsNone(course: Course, kind: "prereqs" | "coreqs"): boolean {
-  return course.detailsLoaded && course[kind] == null;
+  if (kind === "coreqs") return course.coreqs == null && confirmedCoreqs(course);
+  return course.detailsLoaded && course.prereqs == null;
+}
+
+/**
+ * True when the corequisites are confirmed, as a tree or as none. A pending state
+ * records which reads failed, so a confirmed empty corequisite read counts even
+ * while the default prerequisite read is still unread.
+ */
+export function confirmedCoreqs(course: Partial<Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">>): boolean {
+  if (course.coreqs != null) return true;
+  return course.pendingRequisites ? !course.pendingRequisites.coreqs : !!course.detailsLoaded;
+}
+
+/** The course page text for a course with no corequisite tree. */
+export function emptyCorequisitesLabel(course: Partial<Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">>): string {
+  return confirmedCoreqs(course) ? "None listed." : "Corequisites unavailable.";
 }
 
 export function sectionMatchesFilters(s: CourseSection, f: SearchFilters): boolean {

@@ -177,9 +177,14 @@ export function mergeRefreshedSections(
   const arrived = new Set(incoming.map((section) => section.crn));
   const kept = previous.filter((section) => pinnedCRNs.includes(section.crn) && !arrived.has(section.crn));
   const merged = incoming.map((section) => {
-    const prior = previous.find((item) => item.crn === section.crn);
-    if (!prior || section.restrictions != null) return section;
-    return { ...section, restrictions: prior.restrictions };
+    const prior = previous.find((item) => item.crn === section.crn && sameKey(item, section));
+    if (!prior) return section;
+    const keepPrereqs = section.prereqs == null && !section.prereqsLoaded;
+    return {
+      ...section,
+      restrictions: section.restrictions ?? prior.restrictions,
+      ...(keepPrereqs ? { prereqs: prior.prereqs, prereqsLoaded: prior.prereqsLoaded } : {}),
+    };
   });
   return [...merged, ...kept];
 }

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 
 test("View Plan preserves fractional planned hours after loading the catalog and reloading", async ({ page }) => {
   await page.goto("/degree");
