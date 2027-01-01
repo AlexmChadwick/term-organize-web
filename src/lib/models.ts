@@ -1013,13 +1013,13 @@ export function requisiteIsNone(course: Course, kind: "prereqs" | "coreqs"): boo
  * records which reads failed, so a confirmed empty corequisite read counts even
  * while the default prerequisite read is still unread.
  */
-export function confirmedCoreqs(course: Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">): boolean {
+export function confirmedCoreqs(course: Partial<Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">>): boolean {
   if (course.coreqs != null) return true;
-  return course.pendingRequisites ? !course.pendingRequisites.coreqs : course.detailsLoaded;
+  return course.pendingRequisites ? !course.pendingRequisites.coreqs : !!course.detailsLoaded;
 }
 
 /** The course page text for a course with no corequisite tree. */
-export function emptyCorequisitesLabel(course: Course): string {
+export function emptyCorequisitesLabel(course: Partial<Pick<Course, "coreqs" | "detailsLoaded" | "pendingRequisites">>): string {
   return confirmedCoreqs(course) ? "None listed." : "Corequisites unavailable.";
 }
 
