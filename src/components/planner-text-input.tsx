@@ -5,9 +5,11 @@ import { privateText } from "@/lib/privacy";
 import { useId, useState } from "react";
 
 /** A rejected draft belongs only to its editor. Other actions use the filtered plan. */
-export function PlannerTextInput({ label, hideLabel, className, placeholder, suggestions, value, onSave }: {
+export function PlannerTextInput({ label, hideLabel, inRow, className, placeholder, suggestions, value, onSave }: {
   label: string;
   hideLabel?: boolean;
+  /** Join a wrapping flex row and put the warning on its own line below the other controls. */
+  inRow?: boolean;
   className?: string;
   placeholder?: string;
   suggestions?: readonly string[];
@@ -16,21 +18,17 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, sug
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
-  const [removed, setRemoved] = useState<string[]>([]);
-  const warning = removed.length
-    ? `We removed text that looked personal from the saved plan (${removed.join(", ")}). Edit this field to save a replacement.`
-    : draft !== null && privateText(draft)
-      ? "This text looks personal. Remove personal details to save it."
-      : "";
+  // The text depends only on the draft, so saving on blur cannot move the control being clicked.
+  const warning = draft !== null && privateText(draft)
+    ? `${label} looks personal, so the saved plan leaves it out. Edit it to save a replacement.`
+    : "";
 
   function save(text: string) {
-    const fields = onSave(text);
-    setRemoved(fields);
-    setDraft(fields.length ? text : null);
+    setDraft(onSave(text).length ? text : null);
   }
 
   return (
-    <div className={hideLabel ? "grid min-w-0 gap-1" : "label"}>
+    <div className={inRow ? "contents" : hideLabel ? "grid min-w-0 gap-1" : "label"}>
       <label className={hideLabel ? "sr-only" : undefined} htmlFor={id}>{label}</label>
       <TextInput
         id={id}
@@ -58,10 +56,11 @@ export function PlannerTextInput({ label, hideLabel, className, placeholder, sug
           ))}
         </div>
       )}
+      {/* Keep this mounted while empty so screen readers announce the text when it arrives. */}
       <span
         id={`${id}-warning`}
-        role={warning ? "status" : undefined}
-        className="min-h-10 text-sm text-warn"
+        role="status"
+        className={`text-sm text-warn empty:sr-only${inRow ? " order-last basis-full" : ""}`}
       >
         {warning}
       </span>

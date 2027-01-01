@@ -114,7 +114,7 @@ There are no accounts and no analytics. Student addresses such as `husky.neu.edu
 
 Export JSON omits student headers and source filenames. The browser filters recognizable identifiers, email addresses and local file paths from planner text. Keep personal details out of names, labels and notes. Review these fields before sharing a file.
 
-Plan names, program codes, course titles and blocked time labels save when you leave the field or press Enter. If the filter removes a value, a message names the field. You can still correct the draft in the editor. Substitution notes and professor names that look personal stay in the editor and are not saved. Exports use the saved plan and reloading discards unsaved drafts.
+Plan names, program codes, course titles and blocked time labels save when you leave the field or press Enter. If a draft looks personal, a message below it names the field and the saved plan leaves the draft out. You can still correct it in the editor. Substitution notes and professor names that look personal stay in the editor and are not saved. Exports use the saved plan and reloading discards unsaved drafts.
 
 ## Web Push seat alerts
 

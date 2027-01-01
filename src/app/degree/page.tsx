@@ -3,6 +3,7 @@
 import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { PlannerTextInput } from "@/components/planner-text-input";
+import { RejectedEntryStatus } from "@/components/rejected-entry-status";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
@@ -737,6 +738,7 @@ function CourseList({
               className="max-w-[220px] py-1"
               label={`Title for ${copy}`}
               hideLabel
+              inRow
               value={course.title}
               onSave={(title) => onChange(courses.map((item) => (item.id === course.id ? { ...item, title } : item)))}
             />
@@ -850,11 +852,9 @@ function SubstitutionForm({
   const [courseError, setCourseError] = useState(false);
   const courseInput = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState("");
-  const [noteRemoved, setNoteRemoved] = useState(false);
+  const [noteRejections, setNoteRejections] = useState(0);
+  const noteInput = useRef<HTMLInputElement>(null);
   const noteId = useId();
-  const noteWarning = noteRemoved
-    ? "We removed text that looked personal from this unsaved entry. Edit this field to save a replacement."
-    : "";
   const [equivFrom, setEquivFrom] = useState("");
   const [equivTo, setEquivTo] = useState("");
   const rows = planRows(plan);
@@ -939,18 +939,17 @@ function SubstitutionForm({
           Note
           <TextInput
             id={noteId}
+            ref={noteInput}
             value={note}
             onChange={(event) => {
               setNote(event.target.value);
-              setNoteRemoved(false);
+              setNoteRejections(0);
             }}
             placeholder="Approved by the advisor"
-            aria-describedby={noteWarning ? `${noteId}-warning` : undefined}
+            aria-describedby={noteRejections ? `${noteId}-warning` : undefined}
           />
         </label>
-        {noteWarning ? (
-          <span id={`${noteId}-warning`} role="status" className="text-sm text-warn md:col-span-2">{noteWarning}</span>
-        ) : null}
+        <RejectedEntryStatus id={`${noteId}-warning`} attempt={noteRejections} className="md:col-span-2" />
       </div>
       <Button
         variant="soft"
@@ -958,8 +957,12 @@ function SubstitutionForm({
         onClick={() => {
           const rule = rules.find((item) => item.id === ruleID);
           if (!rule) return;
+          const rejectNote = () => {
+            setNoteRejections((count) => count + 1);
+            noteInput.current?.focus();
+          };
           if (note && privateText(note)) {
-            setNoteRemoved(true);
+            rejectNote();
             return;
           }
           let change: SubstitutionChange;
@@ -989,11 +992,11 @@ function SubstitutionForm({
             ],
           });
           if (removed.includes("note")) {
-            setNoteRemoved(true);
+            rejectNote();
             return;
           }
           setNote("");
-          setNoteRemoved(false);
+          setNoteRejections(0);
           setCourseText("");
           setCourseError(false);
         }}
