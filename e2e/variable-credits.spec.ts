@@ -89,23 +89,41 @@ test("a saved 2.5-credit choice survives reload and a wider catalog on Schedule 
   await expect(whole).toHaveValue("3");
 });
 
-for (const [key, low, high] of [["ArrowUp", 1, 2.75], ["ArrowDown", 2.5, 4]] as const) {
-  test(`${key} at the ${key === "ArrowUp" ? "top" : "bottom"} of a ${low} to ${high} range keeps a fractional choice`, async ({ page }) => {
-    await openReadings(page, "generated", { creditLow: low, creditHigh: high, creditHours: 2.5 });
-    await page.evaluate(() => {
-      const key = "term-organize.user.v1";
-      const data = JSON.parse(localStorage.getItem(key)!);
-      data.plans[0].courses[0].credits = 2.5;
-      localStorage.setItem(key, JSON.stringify(data));
-    });
-    await page.reload();
-    const credits = page.getByRole("spinbutton", { name: `Credits: 2.5 (${low} to ${high})` });
-    await expect(credits).toHaveValue("2.5");
-    await credits.focus();
+for (const [key, credits, low, high, after] of [
+  ["ArrowUp", 2.5, 1, 2.75, 2.5],
+  ["ArrowDown", 2.5, 2.5, 4, 2.5],
+  ["ArrowDown", 0.5, 0.5, 1, 0.5],
+  ["ArrowUp", 0.5, 0.5, 1, 1],
+  ["ArrowUp", 2.5, 0, 8, 3],
+] as const) {
+  test(`${key} from an imported ${credits} in a ${low} to ${high} range gives ${after}`, async ({ page }) => {
+    await page.addInitScript((row) => {
+      if (localStorage.getItem("term-organize.user.v1")) return;
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({
+        version: 1,
+        preferences: { selectedTermCode: "202710" },
+        degreePlans: [{
+          id: "plan-limits", name: "Audit", isPrimary: true, completed: [], substitutions: [], courseEquivalences: [], createdAt: 1, updatedAt: 1,
+          terms: [{ id: "spring-2027", season: "spring", year: 2027, courses: [{
+            id: "row-law", key: { subject: "LAW", number: "7934" }, label: "LAW 7934", title: "Seminar", ...row,
+          }] }],
+        }],
+      }));
+    }, { credits, creditLow: low, creditHigh: high, creditsFromImport: true });
+    await page.goto("/degree");
+    const field = (value: number) => page.getByRole("spinbutton", { name: `Credits: ${value} (${low} to ${high}) for LAW 7934` });
+    const warning = page.getByText(/^Kept .* imported credits\./);
+    await expect(field(credits)).toHaveValue(String(credits));
+    const imported = await warning.count();
+    await field(credits).focus();
     await page.keyboard.press(key);
-    await expect(credits).toHaveValue("2.5");
-    await page.reload();
-    await expect(credits).toHaveValue("2.5");
+    await expect(field(after)).toHaveValue(String(after));
+    if (after === credits) {
+      await expect(warning).toHaveCount(imported);
+      await page.reload();
+      await expect(field(credits)).toHaveValue(String(credits));
+      expect(await warning.count()).toBe(imported);
+    }
   });
 }
 

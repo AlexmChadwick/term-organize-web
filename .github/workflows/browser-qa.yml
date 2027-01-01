@@ -32,12 +32,11 @@ jobs:
         run: |
           git restore --source=1ec5feee27e517e421ff1d9e9eeeab593642c650 --worktree -- src/components/credit-stepper.tsx
           trap 'git restore --worktree -- src/components/credit-stepper.tsx' EXIT
-          if npm run e2e -- e2e/variable-credits.spec.ts --grep "keeps a fractional choice" --project=desktop --workers=1 --timeout=120000 --reporter=list > "$RUNNER_TEMP/e2e.log" 2>&1; then
+          if npm run e2e -- e2e/variable-credits.spec.ts --grep "from an imported" --project=desktop --workers=1 --timeout=120000 --reporter=list > "$RUNNER_TEMP/e2e.log" 2>&1; then
             exit 1
           fi
           grep -E 'Expected|Received|failed|Error:' "$RUNNER_TEMP/e2e.log" | head -20
-          grep -q 'Received: "[23]"' "$RUNNER_TEMP/e2e.log"
-          grep -q '2 failed' "$RUNNER_TEMP/e2e.log"
+          grep -q '3 failed' "$RUNNER_TEMP/e2e.log"
       - name: Build the branch tip
         if: always() && !cancelled()
         run: |
