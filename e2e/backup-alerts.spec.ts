@@ -763,6 +763,46 @@ for (const action of ["enabling", "removal"] as const) {
   });
 }
 
+test("an enabling error before any subscription exists clears when another tab enables alerts under default preferences", async ({ page, context }) => {
+  const data = emptyUserData();
+  data.watchlist = [watch("12345")];
+  await context.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true, publicKey: "AQID" } }));
+  await openWithPush(page, data, "/watchlist");
+  const other = await context.newPage();
+  await openWithPush(other, data, "/watchlist");
+  const label = "Also alert when this browser is closed";
+  const toggle = page.getByLabel(label);
+  const otherToggle = other.getByLabel(label);
+  // The test subscription is stored per tab. A real browser shares it across tabs.
+  const setSubscribed = (tab: Page, on: boolean) => tab.evaluate((on) => {
+    if (on) sessionStorage.removeItem("unsubscribed");
+    else sessionStorage.setItem("unsubscribed", "yes");
+    window.dispatchEvent(new Event("focus"));
+  }, on);
+  // Both tabs start with the default preference (on) and no browser subscription.
+  await setSubscribed(page, false);
+  await setSubscribed(other, false);
+  await expect(toggle).not.toBeChecked({ timeout: 5000 });
+  await expect(otherToggle).not.toBeChecked({ timeout: 5000 });
+  expect((await stored(other)).preferences.backgroundRefreshEnabled).toBe(true);
+
+  const error = other.getByRole("main").getByRole("alert");
+  const retry = other.getByRole("button", { name: "Retry enabling" });
+  await other.route("**/api/push/vapid", (route) => route.abort());
+  await otherToggle.click();
+  await expect(error).toContainText("Could not enable closed-browser alerts.", { timeout: 5000 });
+  await expect(retry).toBeVisible();
+  await other.unroute("**/api/push/vapid");
+
+  await toggle.click();
+  await expect(page.getByText("Closed-browser alerts are on.")).toBeVisible();
+  expect((await stored(page)).preferences.backgroundRefreshEnabled).toBe(true);
+  await setSubscribed(other, true);
+  await expect(otherToggle).toBeChecked({ timeout: 5000 });
+  await expect(error).toHaveCount(0, { timeout: 5000 });
+  await expect(retry).toHaveCount(0);
+});
+
 test("erasing plans after a failed unsubscribe keeps sync paused through import and reload", async ({ page }) => {
   const current = emptyUserData();
   current.watchlist = [watch("12345")];
