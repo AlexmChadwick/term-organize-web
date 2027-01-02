@@ -587,6 +587,72 @@ test("a professor change that cannot be saved says so and keeps the typed name",
   await expect(warning.region).toHaveText("");
 });
 
+test("removing a saved professor keeps the warning about an unsaved name", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  const field = page.getByLabel("Prefer these professors");
+  const warning = await warningFor(field);
+  for (const name of ["Ada Lovelace", "Grace Hopper"]) {
+    await field.fill(name);
+    await field.press("Enter");
+    await expect(page.getByRole("button", { name: `${name} ×` })).toBeVisible();
+  }
+  const personal = "This entry was not saved because it looks personal. Edit it and try again.";
+  const expectRejectedDraft = async () => {
+    await expect(warning.region).toHaveText(personal, { timeout: 5_000 });
+    await expect(field).toHaveAttribute("aria-describedby", (await warning.region.getAttribute("id"))!);
+    await expect(field).toHaveValue("test@example.invalid");
+  };
+  await field.fill("test@example.invalid");
+  await field.press("Enter");
+  await page.getByRole("button", { name: "Ada Lovelace ×" }).click();
+  await expect(page.getByRole("button", { name: "Ada Lovelace ×" })).toHaveCount(0);
+  await expectRejectedDraft();
+
+  // A removal that fails and then succeeds leaves the draft warning in place again.
+  const freeStorage = await fillStorage(page);
+  const chip = page.getByRole("button", { name: "Grace Hopper ×" });
+  await chip.click();
+  await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+  await freeStorage();
+  await chip.click();
+  await expect(chip).toHaveCount(0);
+  await expectRejectedDraft();
+});
+
+test("a degree plan import that cannot be saved says so and keeps the import choice", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  const chooseSample = () => file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nCS 3000 (4 Hours) Algorithms"),
+  });
+  const status = page.getByRole("status").filter({ hasText: /import|saved/i });
+  const failure = "This plan was not saved. Check browser storage and try again.";
+  const freeStorage = await fillStorage(page);
+  await chooseSample();
+  await expect(status).toHaveText(failure, { timeout: 5_000 });
+  await freeStorage();
+  await chooseSample();
+  await expect(status).toHaveText("Imported Sample.");
+
+  const choices = page.getByRole("group", { name: "Import options" });
+  for (const [button, imported] of [["Import as new plan", "Imported Sample 2."], ["Update existing plan", "Imported Sample."]]) {
+    await chooseSample();
+    await expect(choices).toBeVisible();
+    await page.evaluate(() => { delete document.documentElement.dataset.storage; });
+    await choices.getByRole("button", { name: button }).click();
+    await expect(status).toHaveText(failure, { timeout: 5_000 });
+    await expect(choices).toBeVisible();
+    await freeStorage();
+    await choices.getByRole("button", { name: button }).click();
+    await expect(status).toHaveText(imported);
+    await expect(choices).toHaveCount(0);
+  }
+});
+
 test("Check now still reports seat alerts when the results cannot be saved", async ({ page }) => {
   await page.route("**/api/banner/watch", (route) => route.fulfill({
     json: {
