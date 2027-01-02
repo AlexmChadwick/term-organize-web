@@ -15,6 +15,7 @@ test("View Plan preserves fractional planned hours after loading the catalog and
   await expect(warning).toBeVisible();
   await expect(total).toBeVisible();
   const credits = page.getByRole("spinbutton", { name: "Credits: 1.5 (1 to 4) for ARTD 3000" });
+  await expect(credits).toHaveValue("1.5");
   await expect(credits).toHaveAccessibleDescription(/Kept 1\.5 imported credits.*1 to 4/);
   await credits.fill("3");
   await expect(warning).toHaveCount(0);

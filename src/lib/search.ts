@@ -113,7 +113,7 @@ export function expandAliases(normalized: string, subjectCodes: Set<string>): st
   return normalized
     .split(" ")
     .filter(Boolean)
-    .map((word) => (subjectCodes.has(word.toUpperCase()) ? word : (ALIASES[word] ?? word)))
+    .map((word) => (subjectCodes.has(word.toUpperCase()) || !Object.hasOwn(ALIASES, word) ? word : ALIASES[word]))
     .join(" ");
 }
 

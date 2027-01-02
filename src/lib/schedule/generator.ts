@@ -20,6 +20,7 @@
  * Modified 2026-10-13: ported from Swift to TypeScript for the web.
  */
 
+import { generatorCredits } from "@/lib/variable-credits";
 import type { Course, CourseKey, CourseSection, Meeting, ScheduleFilters } from "@/lib/models";
 import {
   dayIndices,
@@ -246,13 +247,8 @@ export interface ScheduleCatalogLookup {
   sectionByCrn(crn: string): CourseSection | null | undefined;
 }
 
-function roundCreditsUp(value: number | null | undefined): number {
-  if (value == null || !Number.isFinite(value)) return 0;
-  return Math.ceil(value);
-}
-
 /**
- * One entry per plan course, credits rounded up to whole credits.
+ * One entry per plan course, with the chosen credits rounded to the nearest integer.
  * A pin narrows that entry to its CRN. A pin that is no longer in the catalog
  * leaves the entry empty so generation stays locked to it and reports it unavailable.
  */
@@ -265,18 +261,18 @@ export function courseInputsFor(
   return planCourses.map((planCourse) => {
     const course = index.course(planCourse.key);
     const all = index.sectionsFor(planCourse.key);
-    const pin = planCourse.pinnedCRN ?? null;
+    const pin = planCourse.pinnedCRN?.trim() || null;
     const lookedUp = pin ? index.sectionByCrn?.(pin) : null;
     const pinned = pin
       ? (all.find((section) => section.crn === pin) ??
         (lookedUp && sameKey({ subject: lookedUp.subject, number: lookedUp.number }, planCourse.key) ? lookedUp : null))
       : null;
-    const chosen = typeof planCourse.credits === "number" ? roundCreditsUp(planCourse.credits) : null;
+    const chosen = generatorCredits(planCourse, course, pinned);
     const input = courseInput(planCourse.key, pin ? (pinned ? [pinned] : []) : all, {
       isRequired: planCourse.isRequired,
       excludedCRNs: planCourse.excludedCRNs,
-      minCredits: chosen ?? roundCreditsUp(course?.minCredits ?? 0),
-      maxCredits: chosen ?? roundCreditsUp(course?.maxCredits ?? 0),
+      minCredits: chosen,
+      maxCredits: chosen,
     });
     input.pinnedCRN = pin;
     return input;

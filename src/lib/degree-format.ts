@@ -8,7 +8,7 @@
  * reimplemented from Northeastern's planner export; no audit-system code is included.
  */
 
-import type { CourseKey } from "./models";
+import { creditNumber, type CourseKey } from "./models";
 import { newId } from "./user";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { parsePlanSeason, seasonStartMonth, sortPlanTerms, termCredits } from "./requirements";
@@ -157,9 +157,9 @@ export function normalizePlanLine(line: string): string {
     else text += ch;
   }
   text = text.replace(/ {2,}/g, " ").trim();
-  const bullets = new Set(["-", "•", "–", "—"]);
+  const bullets = new Set(["-", "•", "\u2013", "\u2014"]);
   if (text && bullets.has(text[0]!) && !isSeparator(text)) {
-    text = text.replace(/^[-•–—]+/, "").trim();
+    text = text.replace(/^[-•\u2013\u2014]+/, "").trim();
   }
   return text;
 }
@@ -211,13 +211,11 @@ export function parsePrintedDate(value: string): number | null {
   return utcGuess;
 }
 
-// Keep the audit's decimal point for whole hours. Use plain decimal notation
-// even when Number.toString() would use an exponent the parser cannot read.
-const hoursFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 21 });
-
 export function hoursLabel(credits: number): string {
-  const number = hoursFormat.format(credits) + (Number.isInteger(credits) ? ".0" : "");
-  return `(${number} ${credits === 1 ? "Hour" : "Hours"})`;
+  const formatted = creditNumber(credits);
+  const rounded = Number(formatted);
+  const number = Number.isInteger(rounded) ? rounded.toFixed(1) : formatted;
+  return `(${number} ${rounded === 1 ? "Hour" : "Hours"})`;
 }
 
 export function exportCode(course: DegreePlanCourse): string {

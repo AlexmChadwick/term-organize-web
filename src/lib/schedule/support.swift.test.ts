@@ -130,6 +130,16 @@ describe("ScheduleSupportTests", () => {
     expect(notices.every((item) => item.fix == null)).toBe(true);
   });
 
+  it.each([{ selected: ["A1", " B1 "] }, { selected: ["A1"] }])("includes a padded pin in conflicts and full notices with $selected", ({ selected }) => {
+    const item = plan(["CS 3000", "MATH 2331"], selected);
+    item.courses[1]!.pinnedCRN = " B1 ";
+    const resolved = new ResolvedPlan(item, clashingIndex());
+    expect(resolved.selectedSections.map((section) => section.crn)).toEqual(["A1", "B1"]);
+    expect(resolved.entries[1]?.chosenSection?.crn).toBe("B1");
+    expect(resolved.credits.min).toBe(8);
+    expect(scheduleNotices(resolved, "Fall 2026", false).map((notice) => notice.id)).toEqual(["conflicts", "full"]);
+  });
+
   it("fullNoticeNamesTheQueueOnlyWhenThereIsOne", () => {
     const base = section("B1", "MATH", "2331", [1], 11, 12, { seats: 0 });
     const fullLine = (over: Partial<CourseSection>) => {
@@ -314,11 +324,11 @@ describe("ScheduleSupportTests", () => {
 
   it("blockedTimesReadAsTheyAreConfigured", () => {
     const block = blockedTime("Club", Day.tuesday | Day.thursday, 18 * 60, 20 * 60);
-    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 – 8:00 PM");
+    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 to 8:00 PM");
     block.strength = "preferred";
-    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 – 8:00 PM \u00b7 If I must");
+    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 to 8:00 PM \u00b7 If I must");
     block.isEnabled = false;
-    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 – 8:00 PM \u00b7 Off");
+    expect(blockedTimeListDetail(block)).toBe("Tue, Thu 6:00 to 8:00 PM \u00b7 Off");
     expect(blockedTimeListDetail(blockedTime("", 0, 600, 660))).toBe("Choose the days");
     expect(blockedTimeListDetail(blockedTime("", Day.monday, 700, 660))).toBe("Check the times");
   });

@@ -166,10 +166,10 @@ describe("raw seat reads", () => {
     expect(sectionMatchesFilters(open, searchFilters({ openSeatsOnly: true }))).toBe(true);
   });
 
-  it("the schedule picker line collapses the spaced en dash in times", () => {
+  it("the schedule picker line uses a compact time range", () => {
     const timed = { ...open, meetings: [{ days: 2, start: 540, end: 630, kind: "Class" }] };
-    expect(sectionChoice(timed)).toContain("9:00\u201310:30");
-    expect(sectionChoice(timed)).not.toContain(" \u2013 ");
+    expect(sectionChoice(timed)).toContain("9:00-10:30");
+    expect(sectionChoice(timed)).not.toContain(" to ");
   });
 
   it("seatsLabel reads 0 of 15 seats for a queued section", () => {

@@ -14,10 +14,11 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 export function CourseView({ term, subject, number }: { term: string; subject: string; number: string }) {
-  const { index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
+  const { ready, index, termCode, terms, setTermCode, addCourseToPlan, toggleSaved, isSaved, rememberCourse, watchSection, unwatch, isWatched, applyLive } = useApp();
   const key = useMemo(() => ({ subject, number }), [subject, number]);
-  const catalogCourse = index?.course(key);
-  const catalogSections = index?.sectionsOf(key) ?? [];
+  const indexMatches = index?.catalog.term.code === term;
+  const catalogCourse = indexMatches ? index.course(key) : null;
+  const catalogSections = indexMatches ? index.sectionsOf(key) : [];
   const [liveCourse, setLiveCourse] = useState<Partial<Course> | null>(null);
   const [liveSections, setLiveSections] = useState<CourseSection[] | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error" | "live">("idle");
@@ -31,7 +32,6 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
     rememberCourse(key);
   }, [key, rememberCourse]);
 
-  const indexMatches = index?.catalog.term.code === term;
   const missingFromTerm = indexMatches && !catalogCourse;
   const facts = useCourseFacts(missingFromTerm ? { keys: [key], attributes: false, suggest: false } : null);
   const entry = facts.info(key);
@@ -50,7 +50,7 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
       if (!res.ok) throw new Error(body.error || "Banner did not return this course.");
       setLiveSections(body.sections ?? []);
       setLiveCourse(body.coursePatch ?? {});
-      if (index) applyLive(key, body.coursePatch ?? {}, body.sections ?? []);
+      applyLive(term, key, body.coursePatch ?? {}, body.sections ?? []);
       setStatus("live");
     } catch (err) {
       setStatus("error");
@@ -59,10 +59,10 @@ export function CourseView({ term, subject, number }: { term: string; subject: s
   }
 
   useEffect(() => {
-    void refresh();
+    if (ready && term === termCode) void refresh();
     // Refresh once when the course opens so seats are current.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [term, subject, number]);
+  }, [ready, termCode, term, subject, number]);
 
   const hasLiveSections = (liveSections?.length ?? 0) > 0;
   if (missingFromTerm && !hasLiveSections) {
@@ -219,7 +219,7 @@ export function SectionsGrid({
   const selected = rows.selected != null ? sections[rows.selected] : null;
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-      <div className="table-wrap">
+      <div className="table-wrap relative">
         <table role="grid" aria-label="Sections" className="table">
           <thead>
             <tr role="row">

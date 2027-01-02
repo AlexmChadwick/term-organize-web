@@ -25,7 +25,7 @@ vi.mock("@/lib/app-state", () => ({
     },
     isSaved: () => true,
     isWatched: (crn: string) => crn === "12346",
-    plan: { selectedCRNs: ["12346"] },
+    plan: { selectedCRNs: ["12346"], courses: [] },
   }),
 }));
 

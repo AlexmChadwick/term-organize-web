@@ -10,7 +10,7 @@
  * only keeps a field when the student's words mention it.
  */
 
-import { dayMask, parseDayName, rangeLabel } from "./models";
+import { dayMask, parseDayName, timeLabel } from "./models";
 import type { SchedulePreferences, TimeBand } from "./preferences";
 import { emptyPreferences, normalizePreferences, setBandPreference } from "./preferences";
 
@@ -179,7 +179,7 @@ export function interpretPreferences(description: string, base: SchedulePreferen
     else draft.seats = "openSeatsOnly";
   }
 
-  const blockRe = /(?:my |the )?([a-z][a-z0-9 ]{1,32}?)\s+(?:is |meets |happens |on |from )?((?:(?:mon|tue|wed|thu|fri|sat|sun)\w*(?:,| and | )?)+)\s+(?:from\s+)?(\d{1,2}(?::\d{2})?\s*[ap]m)\s*(?:to|-|–|until)\s*(\d{1,2}(?::\d{2})?\s*[ap]m)/gi;
+  const blockRe = /(?:my |the )?([a-z][a-z0-9 ]{1,32}?)\s+(?:is |meets |happens |on |from )?((?:(?:mon|tue|wed|thu|fri|sat|sun)\w*(?:,| and | )?)+)\s+(?:from\s+)?(\d{1,2}(?::\d{2})?\s*[ap]m)\s*(?:to|\p{Dash_Punctuation}|until)\s*(\d{1,2}(?::\d{2})?\s*[ap]m)/giu;
   for (const match of description.matchAll(blockRe)) {
     const label = match[1]!.trim();
     const dayText = match[2]!.toLowerCase();
@@ -239,8 +239,8 @@ export function interpretPreferences(description: string, base: SchedulePreferen
   const summary: string[] = [];
   if (draft.preferredTimes.length) summary.push(`Prefer ${[...new Set(draft.preferredTimes)].join(", ")}`);
   if (draft.avoidedTimes.length) summary.push(`Avoid ${[...new Set(draft.avoidedTimes)].join(", ")}`);
-  if (preferences.earliestStart) summary.push(`No classes before ${rangeLabel(preferences.earliestStart.minutes, preferences.earliestStart.minutes).split(" – ")[0]}`);
-  if (preferences.latestEnd) summary.push(`Done by ${rangeLabel(preferences.latestEnd.minutes, preferences.latestEnd.minutes).split(" – ")[0]}`);
+  if (preferences.earliestStart) summary.push(`No classes before ${timeLabel(preferences.earliestStart.minutes)}`);
+  if (preferences.latestEnd) summary.push(`Done by ${timeLabel(preferences.latestEnd.minutes)}`);
   if (draft.daysOff.length) summary.push("Days off noted");
   if (draft.blockedTimes.length) summary.push(`${draft.blockedTimes.length} blocked time${draft.blockedTimes.length === 1 ? "" : "s"}`);
   if (draft.format) summary.push(draft.format === "inPerson" ? "In person" : draft.format === "online" ? "Online" : "Hybrid");
@@ -570,7 +570,7 @@ export function assistantFailureMessage(failure: AssistantFailure): string {
     case "timedOut":
       return "Apple Intelligence took too long. Try a shorter description, or fill in the survey yourself.";
     case "nothingFound":
-      return "Couldn’t find any schedule wishes in that. Try mentioning times, days or commitments, like “no classes before 10” or “work Tuesdays 1–5”.";
+      return "Couldn’t find any schedule wishes in that. Try mentioning times, days or commitments, like “no classes before 10” or “work Tuesdays 1 to 5”.";
     case "failed":
       return "Something went wrong reading that. Try again, or fill in the survey yourself.";
   }

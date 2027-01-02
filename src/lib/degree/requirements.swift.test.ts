@@ -140,8 +140,8 @@ describe("DegreeRequirementsTests", () => {
     expect(editionURL(editions, { startYear: 2030 }, path)).toBe(
       "https://catalog.northeastern.edu/archive/2030-2031/undergraduate/computer-information-science/computer-science/bscs/",
     );
-    expect(parseCatalogYear("2030–2031")).toEqual({ startYear: 2030 });
-    expect(parseCatalogYear("2030-31") ? catalogYearLabel(parseCatalogYear("2030-31")!) : undefined).toBe("2030–2031");
+    expect(parseCatalogYear("2030\u20132031")).toEqual({ startYear: 2030 });
+    expect(parseCatalogYear("2030-31") ? catalogYearLabel(parseCatalogYear("2030-31")!) : undefined).toBe("2030-2031");
 
     const june = new Date(2040, 5, 1);
     const october = new Date(2040, 9, 1);
@@ -217,10 +217,11 @@ describe("DegreeRequirementsTests", () => {
 
     const electiveResult = must(resultFor(audit, electives.id), "electives");
     expect(electiveResult.status).toBe("planned");
-    expect(new Set(keyIdsOf(electiveResult.used))).toEqual(new Set(["CS 3000", "CS 3800"]));
+    expect(new Set(keyIdsOf(electiveResult.used))).toEqual(new Set(["DS 3000", "CS 4410"]));
     const scienceResult = must(resultFor(audit, science.id), "science");
     expect(scienceResult.status).toBe("planned");
-    expect(new Set(keyIdsOf(scienceResult.used))).toEqual(new Set(["CS 4100", "DS 3000"]));
+    expect(new Set(keyIdsOf(scienceResult.used))).toEqual(new Set(["CS 3800", "CS 4100"]));
+    expect(ruleResults(audit).flatMap((result) => result.used).every((use) => use.credits > 0)).toBe(true);
     expect(scienceResult.substitutions[0]?.note).toBe("Petition approved");
 
     expect(new Set(audit.unmatchedSubstitutions.map((item) => item.ruleTitle))).toEqual(new Set(["CS 4400", "Electives"]));

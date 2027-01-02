@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { degreeIsGeneralElectives, ruleResults, runDegreeAudit, satisfiedCount, statusIsSatisfied, totalCount } from "@/lib/degree/audit";
-import { SeededGenerator, course, emptyPlan, key, term } from "@/lib/degree/swift-fixtures";
+import { SeededGenerator, course, emptyPlan, key, substitution, term } from "@/lib/degree/swift-fixtures";
 import type { CourseKey } from "@/lib/models";
 import { creditNumber, keyId, sameKey } from "@/lib/models";
 import type { CourseOption, CourseRange, ProgramRequirements, RequirementKind, RequirementRule } from "@/lib/requirements";
@@ -330,5 +330,47 @@ describe("DegreeAuditMatchingTests", () => {
     const audit = runDegreeAudit(plan, makeRequirements(rules));
     expect(Date.now() - start).toBeLessThan(2000);
     expect(totalCount(audit)).toBe(rules.length);
+  });
+});
+
+describe("withdrawn attempts", () => {
+  const core = makeRule("core", { type: "required", option: option([[key("CS 3000")]]) });
+  const elective = makeRule("elective", {
+    type: "choose", count: 2, hours: null, options: [], ranges: [range("CS", 2500, "CS electives")],
+  });
+
+  it("reserves the credited retake for the required course ahead of a range", () => {
+    const plan = emptyPlan("Retake");
+    plan.completed = [course("CS 3000", 0), course("CS 4973")];
+    const retake = course("CS 3000");
+    plan.terms = [term("fall", "fall", 2026, [retake])];
+    const audit = runDegreeAudit(plan, makeRequirements([core, elective]));
+    const [required, choice] = ruleResults(audit);
+    expect(required).toMatchObject({ status: "planned", used: [{ id: retake.id, semester: "Fall 2026", credits: 4 }] });
+    expect(choice).toMatchObject({ status: "partial", remainingCount: 1, used: [{ key: key("CS 4973") }] });
+    expect([audit.completedHours, audit.plannedHours]).toEqual([4, 4]);
+  });
+
+  it("leaves required and named choice slots open even after optimization", () => {
+    const plan = emptyPlan("Withdrawn");
+    plan.completed = [course("CS 3000", 0), course("CS 3000", 0), course("CS 1800", 0)];
+    const named = makeRule("named", {
+      type: "choose", count: 1, hours: null, options: [option([[key("CS 1800")]])], ranges: [],
+    });
+    const audit = runDegreeAudit(plan, makeRequirements([core, named]));
+    expect(ruleResults(audit).map((result) => result.status)).toEqual(["missing", "missing"]);
+    expect(audit.unused).toHaveLength(2);
+  });
+
+  it.each([true, false])("rejects a zero-credit substitution (row selected = %s)", (pinned) => {
+    const plan = emptyPlan("Substitution");
+    const withdrawn = course("CS 4973", 0);
+    plan.completed = [withdrawn];
+    plan.substitutions = [substitution(core.id, core.label, {
+      type: "countCourse", course: withdrawn.key!, rowID: pinned ? withdrawn.id : undefined,
+    })];
+    const audit = runDegreeAudit(plan, makeRequirements([core]));
+    expect(audit.unmatchedSubstitutions).toHaveLength(1);
+    expect(ruleResults(audit)[0]?.used).toEqual([]);
   });
 });

@@ -4,11 +4,11 @@ import { courseHref } from "@/components/bits";
 import { CreditStepper } from "@/components/credit-stepper";
 import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { courseCreditBounds, defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable, type CourseCredits } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
-import { useApp } from "@/lib/app-state";
+import { autofillCatalogs, useApp } from "@/lib/app-state";
 import { courseUseName, degreeOpenListedCourses, ruleResults, runDegreeAudit } from "@/lib/degree/audit";
 import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide, programURL, programsFromIndex, universitywideLink } from "@/lib/degree/catalog-parser";
 import { equivalencesFromDeclarations } from "@/lib/equivalences";
@@ -17,10 +17,10 @@ import { uniqueName } from "@/lib/degree/plan-edit";
 import { courseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, uniquePlanKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
-import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
+import { addScheduleCourses, courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, eligibleForAutofill, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
 import { degreePlanText, parseDegreePlanText, DegreeImportError } from "@/lib/degree-format";
 import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
-import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
+import { creditNumber, keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
 import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
@@ -33,6 +33,7 @@ const SEASONS: PlanSeason[] = ["fall", "spring", "summerA", "summerFull", "summe
 export default function DegreePage() {
   const { user, updateUser, index, termCode } = useApp();
   const plan = user.degreePlans.find((item) => item.isPrimary) ?? user.degreePlans[0] ?? null;
+  const [filling, setFilling] = useState(false);
   const [pending, setPending] = useState<{ incoming: DegreePlan; skipped: number; matchID: string } | null>(null);
   const [keepStudent, setKeepStudent] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -129,20 +130,47 @@ export default function DegreePage() {
     }));
   }
 
-  function createPlan() {
-    const draft = newDegreePlanDraft("My degree plan", null, user.plans, (term, key) => {
-      if (!index || index.catalog.term.code !== term) return null;
-      const course = index.course(key);
-      return course ? catalogChoice(course) : null;
-    });
-    draft.isPrimary = true;
-    updateUser((prev) => ({ ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, draft], draft.id) }));
+  async function fillFromSchedules(planId?: string) {
+    setFilling(true);
+    setNotice("Loading schedule catalogs…");
+    try {
+      const catalogs = await autofillCatalogs(user.plans, index);
+      const eligible = user.plans.filter(eligibleForAutofill);
+      if (planId && !eligible.length) {
+        setNotice("No current or upcoming primary schedules have courses to add.");
+        return;
+      }
+      const indexForTerm = (code: string) => catalogs.get(code);
+      updateUser((prev) => {
+        if (!planId) {
+          const draft = newDegreePlanDraft("My degree plan", null, prev.plans, indexForTerm);
+          return { ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, draft], draft.id) };
+        }
+        // Apply to the latest copy so edits made during the catalog requests survive.
+        const degreePlans = prev.degreePlans.map((current) => {
+          if (current.id !== planId) return current;
+          const draft = structuredClone(current);
+          addScheduleCourses(draft, prev.plans, indexForTerm);
+          draft.updatedAt = Date.now();
+          return draft;
+        });
+        return { ...prev, degreePlans };
+      });
+      const missing = eligible.some((item) => !catalogs.has(item.termCode));
+      setNotice(missing
+        ? "Some catalogs were unavailable, so some courses may be missing. Check credits, then autofill again later."
+        : planId ? "Updated matching semesters from your primary schedules." : null);
+    } catch {
+      setNotice("Could not load your schedules. Try again.");
+    } finally {
+      setFilling(false);
+    }
   }
 
   function importPlan(incoming: DegreePlan, skipped: number, existing?: DegreePlan) {
     const { plans, index, termCode } = importContext.current;
     const imported = preparePlanImport(incoming, existing, index && index.catalog.term.code === termCode
-      ? { termCode, course: (key) => index.course(key) }
+      ? { termCode, course: (key) => index.course(key), section: (crn) => index.sectionByCRN(crn) }
       : undefined);
     if (!existing) imported.name = uniqueName(imported.name, plans.map((item) => item.name));
     updateUser((prev) => {
@@ -237,7 +265,7 @@ export default function DegreePage() {
           <p className="text-muted">Import the degree audit’s View Plan PDF, edit it, and check it against the academic catalog.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" onClick={createPlan}>New plan</Button>
+          <Button type="button" aria-busy={filling} aria-disabled={filling} onClick={filling ? undefined : () => void fillFromSchedules()}>New plan</Button>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={keepStudent} onChange={(event) => setKeepStudent(event.target.checked)} />
             Save student name and ID with the next imported plan
@@ -282,7 +310,7 @@ export default function DegreePage() {
           </div>
         </section>
       ) : null}
-      <p role="status" className="text-sm text-muted empty:sr-only">{notice}</p>
+      <p role="status" aria-live="polite" aria-atomic="true" className="text-sm text-muted empty:sr-only">{notice}</p>
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (
@@ -324,21 +352,16 @@ export default function DegreePage() {
               setNotice(message + (includeStudent ? " To include student details, check the box again." : ""));
             }
           }}
-          onAutofill={() => {
-            const draft = newDegreePlanDraft(plan.name, plan, user.plans, (term, key) => {
-              if (!index || index.catalog.term.code !== term) return null;
-              const course = index.course(key);
-              return course ? catalogChoice(course) : null;
-            });
-            save({ ...plan, terms: draft.terms, updatedAt: Date.now() });
-            setNotice("Added courses from your primary schedules into matching semesters.");
-          }}
+          onAutofill={filling ? undefined : () => void fillFromSchedules(plan.id)}
           lookupPrereq={(key, termIndex, crn) => prerequisiteStatus(key, termIndex, plan, index, core.requisite, core.equivalences, crn)}
           index={index}
           prompts={prompts?.forPlanCourses ?? []}
           retiredNote={(key) => core.retiredNote(key)}
           cpsNote={(key) => courseCpsNote(index?.sectionsOf(key) ?? [])}
-          onCredits={(courseId, credits) => updateUser((prev) => setDegreeRowCredits(prev, plan.id, courseId, credits))}
+          onCredits={(courseId, credits) => updateUser((prev) => setDegreeRowCredits(
+            prev, plan.id, courseId, credits,
+            (crn, code) => index?.catalog.term.code === code ? index.sectionByCRN(crn) : undefined,
+          ))}
           onConfirmEquivalence={confirmEquivalence}
           onDismissEquivalence={(prompt) => {
             core.dismiss(prompt.course, prompt.countsAs);
@@ -453,13 +476,13 @@ export default function DegreePage() {
             {audit ? (
               <ul className="grid gap-2">
                 <li className="text-sm text-muted">
-                  {audit.completedHours} completed credits · {audit.plannedHours} planned
+                  {creditNumber(audit.completedHours)} completed credits · {creditNumber(audit.plannedHours)} planned
                   {audit.requiredHours != null ? ` · ${audit.requiredHours} required` : ""}
                 </li>
                 {audit.noteChecks.map((check) => (
                   <li key={check.id} className="text-sm">
                     <span className={check.status === "complete" || check.status === "waived" ? "text-good" : check.status === "missing" ? "text-bad" : "text-warn"}>{check.status}</span> {check.title}
-                    {check.detail ? <span className="text-muted"> — {check.detail}</span> : null}
+                    {check.detail ? <span className="text-muted"> - {check.detail}</span> : null}
                   </li>
                 ))}
                 {ruleResults(audit).map((rule) => (
@@ -529,7 +552,7 @@ function PlanEditor({
   onDelete: () => void;
   onExportText: (includeStudent: boolean) => void;
   onExportPDF: (includeStudent: boolean) => void;
-  onAutofill: () => void;
+  onAutofill?: () => void;
   lookupPrereq: (key: ReturnType<typeof parseCourseKey> & object, termIndex: number, crn?: string | null) => { kind: string; text?: string };
   index: CatalogIndex | null;
   onMove: (option: MoveOption) => void;
@@ -543,7 +566,8 @@ function PlanEditor({
   const [exportPlan, setExportPlan] = useState<DegreePlan | null>(null);
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
-  const total = completedCredits(plan) + plannedCredits(plan);
+  const completed = completedCredits(plan);
+  const planned = plannedCredits(plan);
   const addMessage = addNote && planCourseRows(plan).filter((course) => course.key && keyId(course.key) === addNote.id).length > 1 ? addNote.text : null;
 
   function exportOnce(download: (includeStudent: boolean) => void) {
@@ -581,7 +605,7 @@ function PlanEditor({
         </label>
       </div>
       <p className="text-sm">
-        {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
+        {creditNumber(completed)} completed · {creditNumber(planned)} planned · {creditNumber(completed + planned)} total credits
       </p>
       {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
       <div className="flex flex-wrap gap-2">
@@ -593,7 +617,7 @@ function PlanEditor({
         ) : null}
         <Button variant="ghost" type="button" onClick={() => exportOnce(onExportPDF)}>Export PDF</Button>
         <Button variant="ghost" type="button" onClick={() => exportOnce(onExportText)}>Export text</Button>
-        <Button variant="soft" type="button" onClick={onAutofill}>Autofill from schedules</Button>
+        <Button variant="soft" type="button" aria-busy={!onAutofill} aria-disabled={!onAutofill} onClick={onAutofill}>Autofill from schedules</Button>
         <Button variant="ghost" type="button" onClick={onDelete}>Delete plan</Button>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -636,7 +660,7 @@ function PlanEditor({
               ))}
             </Select>
             <TextInput className="w-28" value={String(term.year)} onChange={(event) => onChange({ ...plan, terms: plan.terms.map((item) => (item.id === term.id ? { ...item, year: Number(event.target.value) || item.year } : item)) })} />
-            <span className="text-sm text-muted">{termCreditTotal(term.courses)} credits</span>
+            <span className="text-sm text-muted">{creditNumber(termCreditTotal(term.courses))} credits</span>
             <Button className="tiny" variant="ghost" type="button" onClick={() => addCourse(termIndex)}>
               Add course
             </Button>
@@ -697,14 +721,15 @@ function planRows(plan: DegreePlan): { id: string; key: CourseKey; label: string
   ];
 }
 
-function catalogChoice(course: { title: string; minCredits: number; maxCredits: number; defaultCredits?: number | null }): {
+function catalogChoice(course: CourseCredits & { title: string }): {
   title: string;
   credits: number;
   creditLow?: number;
   creditHigh?: number;
 } {
-  const bounds = { low: course.minCredits, high: course.maxCredits, creditHours: course.defaultCredits };
-  if (!isVariableCredit(bounds.low, bounds.high)) return { title: course.title, credits: course.minCredits };
+  const bounds = courseCreditBounds(course);
+  if (!bounds) return { title: course.title, credits: 4 };
+  if (!isVariableCredit(bounds.low, bounds.high)) return { title: course.title, credits: bounds.low };
   return { title: course.title, credits: defaultChosenCredits(bounds), creditLow: bounds.low, creditHigh: bounds.high };
 }
 
@@ -760,6 +785,7 @@ function CourseList({
                 courseLabel={copy}
                 describedBy={warningID}
                 credits={course.credits}
+                creditsFromImport={course.creditsFromImport}
                 low={course.creditLow!}
                 high={course.creditHigh!}
                 onChange={(value) => onCredits(course.id, value)}

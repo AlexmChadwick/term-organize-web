@@ -11,6 +11,7 @@
 
 import type { CatalogIndex } from "@/lib/catalog-index";
 import { planTermMatches, scheduleSuggestions, type AutofillSuggestion } from "@/lib/degree-logic";
+import { savedCreditBounds, scheduleCreditBounds, scheduleCredits, scheduleSelection, type CreditBounds } from "@/lib/variable-credits";
 import type { Course, CourseKey, CourseSection, DaySet, Term } from "@/lib/models";
 import {
   creditsLabel,
@@ -62,6 +63,9 @@ export interface ResolvedEntry {
   course: Course | null;
   allSections: CourseSection[];
   selected: CourseSection[];
+  chosenSection?: CourseSection;
+  creditBounds: CreditBounds | null;
+  credits?: number;
   catalogAvailable: boolean;
   key: CourseKey;
   isMissing: boolean;
@@ -133,6 +137,8 @@ export class ResolvedPlan {
   readonly unlistedCRNs: string[];
   readonly orphanedCRNs: string[];
   readonly selectedSections: CourseSection[];
+  /** The saved week includes orphaned selections until the user removes them. */
+  readonly weekSections: CourseSection[];
   readonly conflicts: ScheduleConflict[];
   /** Selected sections without a fixed weekly time (online / TBA). */
   readonly untimed: { entry: ResolvedEntry; section: CourseSection }[];
@@ -143,61 +149,51 @@ export class ResolvedPlan {
   constructor(plan: SchedulePlan, index: CatalogIndex | null) {
     this.plan = plan;
     this.hasCatalog = index != null;
-    const bySection = new Map<string, CourseSection>();
-    if (index) {
-      for (const crn of plan.selectedCRNs) {
-        const section = index.sectionByCRN(crn);
-        if (section) bySection.set(crn, section);
-      }
-    }
+    const sectionOf = (crn: string) => index?.sectionByCRN(crn.trim());
     const claimed = new Set<string>();
     const entries: ResolvedEntry[] = [];
     for (const planCourse of plan.courses) {
+      const pin = planCourse.pinnedCRN?.trim();
       const all = index?.sectionsOf(planCourse.key) ?? [];
-      const siblingPins = new Set(
-        plan.courses.flatMap((course) => (course !== planCourse && course.pinnedCRN && sameKey(course.key, planCourse.key) ? [course.pinnedCRN] : [])),
-      );
-      const selected = plan.selectedCRNs.flatMap((crn) => {
-        const section = bySection.get(crn);
-        if (!section || !sameKey({ subject: section.subject, number: section.number }, planCourse.key)) return [];
-        if (planCourse.pinnedCRN) {
-          if (crn !== planCourse.pinnedCRN) return [];
-        } else if (siblingPins.has(crn) || claimed.has(crn)) {
-          return [];
-        } else if (plan.courses.some((course) => course !== planCourse && !course.pinnedCRN && sameKey(course.key, planCourse.key))) {
-          return [];
-        }
-        claimed.add(crn);
+      const course = index?.course(planCourse.key) ?? null;
+      const { crn } = scheduleSelection(planCourse, plan, sectionOf);
+      const chosenSection = crn ? all.find((section) => section.crn === crn) : undefined;
+      const siblingPins = plan.courses
+        .filter((other) => other !== planCourse && sameKey(other.key, planCourse.key))
+        .map((other) => other.pinnedCRN?.trim());
+      // A manual pin stays selected even if the generated week omits it.
+      const selected = (pin ? [pin] : plan.selectedCRNs).flatMap((id) => {
+        const section = sectionOf(id);
+        if (!section || !sameKey(section, planCourse.key) || claimed.has(section.crn)) return [];
+        if (!pin && siblingPins.some((sibling) => !sibling || sibling === section.crn)) return [];
+        claimed.add(section.crn);
         return [section];
       });
-      if (planCourse.pinnedCRN && !claimed.has(planCourse.pinnedCRN)) {
-        const section = bySection.get(planCourse.pinnedCRN);
-        if (section) {
-          claimed.add(planCourse.pinnedCRN);
-          selected.push(section);
-        }
-      }
-      const course = index?.course(planCourse.key) ?? null;
       const catalogAvailable = index != null;
       entries.push({
         planCourse,
         course,
         allSections: all,
         selected,
+        chosenSection,
+        creditBounds: scheduleCreditBounds(planCourse, course, chosenSection) ?? savedCreditBounds(planCourse),
+        credits: scheduleCredits(planCourse, course, chosenSection),
         catalogAvailable,
         key: planCourse.key,
         isMissing: catalogAvailable && course == null && all.length === 0,
         hasNoSections: catalogAvailable && course != null && all.length === 0,
         courseCRNs: new Set(all.map((section) => section.crn)),
-        countsTowardsCredits: planCourse.isRequired || selected.length > 0,
+        countsTowardsCredits: planCourse.isRequired || selected.length > 0 || !!chosenSection,
       });
     }
     this.entries = entries;
-    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn));
-    this.unlistedCRNs = unclaimed.filter((crn) => !bySection.has(crn));
-    this.orphanedCRNs = unclaimed.filter((crn) => bySection.has(crn));
+    const unclaimed = index == null ? [] : plan.selectedCRNs.filter((crn) => !claimed.has(crn.trim()));
+    this.unlistedCRNs = unclaimed.filter((crn) => !sectionOf(crn));
+    this.orphanedCRNs = unclaimed.filter((crn) => sectionOf(crn));
     const sections = entries.flatMap((entry) => entry.selected);
     this.selectedSections = sections;
+    const orphans = this.orphanedCRNs.map(sectionOf).filter((section) => section != null);
+    this.weekSections = [...new Set([...sections, ...orphans])];
     this.conflicts = conflictsAmong(sections);
     this.untimed = entries.flatMap((entry) =>
       entry.selected.filter((section) => weeklyMeetings(section).length === 0).map((section) => ({ entry, section })),
@@ -206,21 +202,12 @@ export class ResolvedPlan {
       entry.selected.filter(sectionIsFull).map((section) => ({ entry, section })),
     );
     this.missingCourses = entries.filter((entry) => entry.isMissing || entry.hasNoSections).map((entry) => entry.key);
-    let low = 0;
-    let high = 0;
+    let total = 0;
     for (const entry of entries) {
       if (!entry.countsTowardsCredits) continue;
-      const chosen = entry.planCourse.credits;
-      if (typeof chosen === "number") {
-        low += chosen;
-        high += chosen;
-        continue;
-      }
-      if (!entry.course) continue;
-      low += entry.course.minCredits;
-      high += entry.course.maxCredits;
+      total += entry.credits ?? 0;
     }
-    this.credits = { min: low, max: high };
+    this.credits = { min: total, max: total };
   }
 
   get isOverCreditLimit(): boolean {

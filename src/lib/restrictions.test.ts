@@ -58,3 +58,28 @@ describe("section restrictions", () => {
     expect(courseCpsNote([{ restrictions: cps }, { restrictions: open }])).toBe(CPS_SOME_NOTE);
   });
 });
+
+describe("CPS restriction groups", () => {
+  const levels = (values: string[]) => page("Must be enrolled in one of the following Levels", values);
+  const colleges = (values: string[]) => page("Must be enrolled in one of the following COLLEGES:", values);
+  const only = (html: string) => sectionIsCpsOnly(parseRestrictions(html));
+
+  it("checks all nonempty must lists in each category independently", () => {
+    expect(only(levels([]) + levels([uc]))).toBe(true);
+    expect(only(levels([uc]) + levels(["Graduate"]))).toBe(false);
+    expect(only(colleges(["CPS"]) + colleges(["Engineering"]))).toBe(false);
+    expect(only(levels(["Graduate"]) + colleges(["CPS"]))).toBe(true);
+    expect(only(levels([uc]) + colleges(["Engineering"]))).toBe(true);
+    expect(only(levels([]) + colleges([]))).toBe(false);
+  });
+
+  it.each(["CPS", "cps-Undergraduate", "CPS - Graduate", "NU College of Professional Studies (CPS)"])(
+    "recognizes the college label %s", (name) => expect(only(colleges([name]))).toBe(true),
+  );
+
+  it("keeps college abbreviations separate from the exact level prefix", () => {
+    expect(only(levels(["CPS", "cps - Graduate"]))).toBe(false);
+    expect(only(colleges(["CPSA"]))).toBe(false);
+    expect(only(levels([uc]) + page("Cannot be enrolled in one of the following Levels", ["Graduate"]))).toBe(true);
+  });
+});

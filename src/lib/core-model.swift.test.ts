@@ -73,11 +73,11 @@ describe("CoreModelTests", () => {
     expect(minutesFromHHMM(1435)).toBe(875);
     expect(timeLabel(875)).toBe("2:35 PM");
     expect(timeLabel(0)).toBe("12:00 AM");
-    expect(rangeLabel(630, 695)).toBe("10:30 – 11:35 AM");
-    expect(rangeLabel(705, 805)).toBe("11:45 AM – 1:25 PM");
+    expect(rangeLabel(630, 695)).toBe("10:30 to 11:35 AM");
+    expect(rangeLabel(705, 805)).toBe("11:45 AM to 1:25 PM");
     expect(creditsLabel(4, 4)).toBe("4 credits");
     expect(creditsLabel(1, 1)).toBe("1 credit");
-    expect(creditsLabel(1, 4)).toBe("1–4 credits");
+    expect(creditsLabel(1, 4)).toBe("1 to 4 credits");
   });
 
   it("requisiteHelpers", () => {

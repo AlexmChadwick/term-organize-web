@@ -300,7 +300,7 @@ describe("ShellSupportTests", () => {
 
   it("followUpNotesSayWhatComesNext", () => {
     const today = [booking("CS 3000", 600, 665), booking("MATH 1341", 720, 780)];
-    expect(followUpNote({ kind: "free", until: 600 }, today)).toBe("Next: CS 3000, 10:00 – 11:05 AM");
+    expect(followUpNote({ kind: "free", until: 600 }, today)).toBe("Next: CS 3000, 10:00 to 11:05 AM");
     expect(followUpNote({ kind: "free", until: null }, today)).toBe("No more classes today.");
     expect(followUpNote({ kind: "free", until: null }, [])).toBe("No classes are scheduled here today.");
     const occupancy = statusAt(today, 620);

@@ -4,7 +4,7 @@ import { WeekCalendar, blocksFromSections, courseHref, sectionHref, type Calenda
 import { CreditStepper } from "@/components/credit-stepper";
 import { setScheduleRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
-import { defaultChosenCredits, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
+import { isVariableCredit } from "@/lib/variable-credits";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, TextArea, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -12,7 +12,7 @@ import { planTermMatches, scheduleSuggestions } from "@/lib/degree-logic";
 import { calendarName, sectionsToICS, downloadText, exportableEventCount, NOTHING_TO_EXPORT_NOTICE } from "@/lib/ics";
 import { interpretPreferences } from "@/lib/nl";
 import type { CourseKey, CourseSection } from "@/lib/models";
-import { DAY_SHORT, courseColorAt, courseColorIndex, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
+import { DAY_SHORT, courseColorAt, courseColorIndex, creditsLabel, dayIndices, keyId, scheduleSummary, sectionChoice, sectionIsOnline, termName, timeLabel } from "@/lib/models";
 import { searchCatalog as runSearch } from "@/lib/search";
 import { blockedTimeIsValid, emptyPreferences, schedulePreferencesContext, TIME_BANDS, TIME_BAND_RANGE, bandPreference, setBandPreference, type BlockedTime, type TimeBand, type TimePreference } from "@/lib/preferences";
 import { ScheduleSurveyExtras } from "@/components/schedule-survey";
@@ -57,17 +57,9 @@ export default function SchedulePage() {
     return runSearch(index, query, { subjects: [], nupaths: [], levels: [], campuses: [], classTypes: [], honorsOnly: false, openSeatsOnly: false, noPrerequisites: false, noCorequisites: false, instruction: "any" }, "relevance").results.slice(0, 6);
   }, [index, query]);
 
-  const selected = useMemo(() => {
-    if (!index || !active) return [] as CourseSection[];
-    return active.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, active]);
-
-  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
-
   const resolved = useMemo(() => (active ? new ResolvedPlan(active, index) : null), [active, index]);
+  const selected = useMemo(() => resolved?.weekSections ?? [], [resolved]);
+  const canExport = useMemo(() => exportableEventCount(selected) > 0, [selected]);
 
   const notices = useMemo(() => {
     if (!resolved) return [];
@@ -86,24 +78,15 @@ export default function SchedulePage() {
 
   function colorFor(section: CourseSection) {
     const course =
-      active?.courses.find((item) => item.pinnedCRN === section.crn) ??
-      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN) ??
+      active?.courses.find((item) => item.pinnedCRN?.trim() === section.crn) ??
+      active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number && !item.pinnedCRN?.trim()) ??
       active?.courses.find((item) => item.key.subject === section.subject && item.key.number === section.number);
     return course?.colorIndex ?? courseColorIndex(keyId({ subject: section.subject, number: section.number }));
   }
 
   function add(key: CourseKey, pinnedCRN?: string | null) {
     const target = current();
-    const listed = index?.course(key);
-    const chosen =
-      listed && isVariableCredit(listed.minCredits, listed.maxCredits)
-        ? {
-            credits: defaultChosenCredits({ low: listed.minCredits, high: listed.maxCredits, creditHours: listed.defaultCredits }),
-            creditLow: listed.minCredits,
-            creditHigh: listed.maxCredits,
-          }
-        : undefined;
-    updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN, chosen));
+    updatePlan(target.id, (item) => placePlanCourse(item, key, pinnedCRN));
     setQuery("");
   }
 
@@ -281,12 +264,11 @@ export default function SchedulePage() {
 
           <section className="card p-4">
             <h2 className="font-semibold">Courses</h2>
+            {resolved?.entries.length ? <p className="text-sm text-muted">Schedule total · {creditsLabel(resolved.credits.min, resolved.credits.max)}</p> : null}
             {!active?.courses.length ? <p className="mt-2 text-sm text-muted">Add a course to start a week.</p> : null}
             <ul className="mt-2 grid gap-2">
-              {(active?.courses ?? []).map((course, courseIndex) => {
-                const listed = index.course(course.key);
-                const sections = index.sectionsOf(course.key);
-                const chosen = sections.find((section) => section.crn === course.pinnedCRN) ?? sections.find((section) => active?.selectedCRNs.includes(section.crn) && !active.courses.some((entry, index) => index !== courseIndex && entry.pinnedCRN === section.crn));
+              {resolved?.entries.map((entry, courseIndex) => {
+                const { planCourse: course, course: listed, allSections: sections, chosenSection: chosen, creditBounds: bounds, credits } = entry;
                 const color = courseColorAt(course.colorIndex);
                 return (
                   <li key={`${keyId(course.key)}-${course.pinnedCRN ?? courseIndex}`} className="rounded-2xl border border-line p-3" style={{ borderColor: color.stroke }}>
@@ -301,14 +283,14 @@ export default function SchedulePage() {
                     </div>
                     <p className="text-sm text-muted">{listed?.title}</p>
                     {courseCpsNote(sections) ? <p className="text-xs text-muted">{courseCpsNote(sections)}</p> : null}
-                    {rowIsVariable(course) ? (
+                    {bounds && isVariableCredit(bounds.low, bounds.high) ? (
                       <CreditStepper
-                        credits={course.credits ?? course.creditLow!}
-                        low={course.creditLow!}
-                        high={course.creditHigh!}
-                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value))}
+                        credits={credits ?? bounds.low}
+                        low={bounds.low}
+                        high={bounds.high}
+                        onChange={(value) => updateUser((prev) => setScheduleRowCredits(prev, active!.id, courseIndex, value, chosen?.crn))}
                       />
-                    ) : null}
+                    ) : credits != null ? <p className="text-sm text-muted">{creditsLabel(credits, credits)}</p> : null}
                     <label className="mt-1 flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"
@@ -532,7 +514,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Prefer these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.preferredInstructors}
               onChange={(preferredInstructors) =>
                 updatePlan(current().id, (item) => ({
@@ -543,7 +525,7 @@ export default function SchedulePage() {
             />
             <InstructorNames
               label="Avoid these professors"
-              placeholder="Last, First — press Enter"
+              placeholder="Last, First (press Enter)"
               names={prefs.avoidedInstructors}
               onChange={(avoidedInstructors) =>
                 updatePlan(current().id, (item) => ({

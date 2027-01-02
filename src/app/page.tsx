@@ -5,6 +5,7 @@ import { useApp } from "@/lib/app-state";
 import { UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { keyId, timeLabel } from "@/lib/models";
 import { popularSubjects } from "@/lib/catalog-index";
+import { ResolvedPlan } from "@/lib/schedule/plan-edits";
 import { upcomingClasses } from "@/lib/upcoming";
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
@@ -14,13 +15,7 @@ export default function HomePage() {
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const subjects = index ? popularSubjects(index, 8) : [];
-  const sections = useMemo(() => {
-    if (!index || !plan) return [];
-    return plan.selectedCRNs.flatMap((crn) => {
-      const section = index.sectionByCRN(crn);
-      return section ? [section] : [];
-    });
-  }, [index, plan]);
+  const sections = useMemo(() => index && plan ? new ResolvedPlan(plan, index).weekSections : [], [index, plan]);
   const upcoming = upcomingClasses(sections, new Date(), 3);
 
   return (

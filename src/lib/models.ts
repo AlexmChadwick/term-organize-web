@@ -10,7 +10,7 @@
  * SearchNEU contributors, AGPL-3.0, modified for this app.
  *
  * CourseKey identity is `subject + " " + number`. Use `keyId` / `sameKey` in sets
- * and maps — object identity is not value identity.
+ * and maps. Object identity is not value identity.
  */
 
 export interface CourseKey {
@@ -216,10 +216,10 @@ export function timeLabel(minutes: number, includePeriod = true): string {
   return includePeriod ? `${base} ${period}` : base;
 }
 
-/** `10:30 \u2013 11:35 AM` (en dash). */
+/** `10:30 to 11:35 AM`. */
 export function rangeLabel(start: number, end: number): string {
   const samePeriod = start / 60 < 12 === end / 60 < 12;
-  return `${timeLabel(start, !samePeriod)} \u2013 ${timeLabel(end)}`;
+  return `${timeLabel(start, !samePeriod)} to ${timeLabel(end)}`;
 }
 
 export function hourAxisLabel(hour: number): string {
@@ -227,12 +227,17 @@ export function hourAxisLabel(hour: number): string {
   return `${h12}${hour < 12 || hour === 24 ? "a" : "p"}`;
 }
 
+// Use plain decimal digits even for small fractions. The plan reader accepts no exponents.
+// Twelve significant digits keep exact binary fractions while hiding IEEE 754 sum noise.
+const creditFormat = new Intl.NumberFormat("en-US", { useGrouping: false, maximumSignificantDigits: 12 });
+
 export function creditNumber(value: number): string {
-  return value % 1 === 0 ? String(Math.trunc(value)) : value.toFixed(1);
+  return creditFormat.format(value === 0 ? 0 : value);
 }
 
-export function creditsLabel(min: number, max: number): string {
-  const text = min === max ? creditNumber(min) : `${creditNumber(min)}\u2013${creditNumber(max)}`;
+export function creditsLabel(min: number | null, max: number | null): string {
+  if (min == null || max == null) return "Credits unavailable";
+  const text = min === max ? creditNumber(min) : `${creditNumber(min)} to ${creditNumber(max)}`;
   return `${text} ${max === 1 && min === 1 ? "credit" : "credits"}`;
 }
 
@@ -378,8 +383,9 @@ export interface Course {
   number: string;
   title: string;
   description: string;
-  minCredits: number;
-  maxCredits: number;
+  /** Both are null when no section reported credits. Zero is a real value. */
+  minCredits: number | null;
+  maxCredits: number | null;
   /** Banner `creditHours`, the default when the course has a credit range. */
   defaultCredits?: number | null;
   attributes: string[];
@@ -636,7 +642,7 @@ export function seatsLabel(s: CourseSection): string {
 
 /** One line in the schedule section picker. */
 export function sectionChoice(section: CourseSection): string {
-  const when = scheduleSummary(section).replaceAll(" \u2013 ", "\u2013");
+  const when = scheduleSummary(section).replaceAll(" to ", "-");
   const waitlist = waitlistLabel(section);
   return `${section.crn} · ${when} · ${Math.max(0, openSeats(section))} open${waitlist ? ` · ${waitlist}` : ""}`;
 }
@@ -971,8 +977,8 @@ export function courseMatchesFilters(course: Course, f: SearchFilters): boolean 
     const level = courseLevel(courseKeyOf(course));
     if (level == null || !f.levels.includes(level)) return false;
   }
-  if (f.minCredits != null && course.maxCredits < f.minCredits) return false;
-  if (f.maxCredits != null && course.minCredits > f.maxCredits) return false;
+  if (f.minCredits != null && (course.maxCredits == null || course.maxCredits < f.minCredits)) return false;
+  if (f.maxCredits != null && (course.minCredits == null || course.minCredits > f.maxCredits)) return false;
   if (f.noPrerequisites && !requisiteIsNone(course, "prereqs")) return false;
   if (f.noCorequisites && !requisiteIsNone(course, "coreqs")) return false;
   if (f.levelBand === "undergrad" || f.levelBand === "grad") {

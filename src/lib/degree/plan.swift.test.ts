@@ -1,11 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
+import { course, emptyPlan, term } from "@/lib/degree/swift-fixtures";
 import {
   DEGREE_SEPARATOR,
   DegreeImportError,
+  bodyLines,
   courseLine,
   degreePlanText,
+  hoursLabel,
   parseDegreePlanText,
   termHeader,
 } from "@/lib/degree-format";
@@ -21,6 +24,8 @@ import {
 import { renderDegreePlanPDF } from "@/lib/degree-pdf";
 import { textFromPDF } from "@/lib/pdf-text";
 import {
+  creditNumber,
+  creditsLabel,
   keyId,
   reqAnd,
   reqCourse,
@@ -185,6 +190,57 @@ describe("DegreePlanTests", () => {
     expect(text).toContain("Program:\t\tCS-B-CSCI-BSCS");
   });
 
+  it("preserves fractional choices in course lines, semester headers and text and PDF imports", async () => {
+    const plan = emptyPlan("Fractional credits");
+    plan.completed = [course("CS 2500", 4, "Completed")];
+    plan.terms = [
+      term("spring", "spring", 2027, [course("CS 8982", 0.25, "Readings"), course("CS 8983", 0.75, "Research")]),
+      term("fall", "fall", 2027, [course("CS 8984", 0.125, "Topics")]),
+      term("tenths", "spring", 2028, [course("CS 8985", 0.1, "Lab"), course("CS 8986", 0.2, "Seminar")]),
+    ];
+    const lines = bodyLines(plan).map(({ text }) => text.trim());
+    expect(lines).toEqual(expect.arrayContaining([
+      "CS  2500 (4.0 Hours) Completed",
+      "Spring  2027 (1.0 Hour)",
+      "CS  8982 (0.25 Hours) Readings",
+      "CS  8983 (0.75 Hours) Research",
+      "Fall  2027 (0.125 Hours)",
+      "CS  8984 (0.125 Hours) Topics",
+      "Spring  2028 (0.3 Hours)",
+    ]));
+    const pdfText = await textFromPDF(await renderDegreePlanPDF(plan));
+    for (const text of [degreePlanText(plan), pdfText]) {
+      expect(text).toMatch(/Spring\s+2028 \(0\.3 Hours\)/);
+      const imported = parseDegreePlanText(text);
+      expect(imported.skippedLines).toEqual([]);
+      expect(imported.plan.terms.map((semester) => semester.courses.map((row) => row.credits))).toEqual([[0.25, 0.75], [0.125], [0.1, 0.2]]);
+      expect(imported.plan.terms.map(termCredits)).toEqual([1, 0.125, 0.1 + 0.2]);
+    }
+  });
+
+  it("shows the exact fractional endpoints in search labels", () => {
+    expect(creditsLabel(0.25, 0.75)).toBe("0.25 to 0.75 credits");
+    expect(creditsLabel(0.125, 0.125)).toBe("0.125 credits");
+    expect(creditsLabel(1, 1)).toBe("1 credit");
+  });
+
+  it("formats non-dyadic decimal sums without IEEE 754 noise", () => {
+    expect(creditNumber(0.1 + 0.2)).toBe("0.3");
+    expect(creditNumber(0.1 + 0.7)).toBe("0.8");
+    expect(creditNumber(1.1 + 2.2)).toBe("3.3");
+    expect(creditNumber(-0)).toBe("0");
+    expect(creditNumber(0)).toBe("0");
+    // Exact binary fractions and small decimals keep their plain notation.
+    expect(creditNumber(0.25)).toBe("0.25");
+    expect(creditNumber(0.75)).toBe("0.75");
+    expect(creditNumber(0.125)).toBe("0.125");
+    expect(creditNumber(0.0000001)).toBe("0.0000001");
+    expect(hoursLabel(0.1 + 0.2)).toBe("(0.3 Hours)");
+    expect.soft(hoursLabel(0.2 + 0.7 + 0.1)).toBe("(1.0 Hour)");
+    expect.soft(hoursLabel(0.1 + 2.7 + 0.2)).toBe("(3.0 Hours)");
+    expect(hoursLabel(4)).toBe("(4.0 Hours)");
+  });
+
   it("pdfRoundTrip", async () => {
     const original = parseDegreePlanText(sampleExport, undefined, true).plan;
     const pdf = await renderDegreePlanPDF(original, new Date(), true);
@@ -303,7 +359,9 @@ describe("DegreePlanTests", () => {
     expect(suggestions[0]?.unavailable).toEqual([{ subject: "CS", number: "9999" }]);
   });
 
-  it("newPlanDraftCopiesTheLatestPlanAndAddsSchedules", () => {
+  it("newPlanDraftCopiesTheLatestPlanAndAddsSchedules", ({ onTestFinished }) => {
+    vi.setSystemTime(new Date("2026-11-15T12:00:00-05:00"));
+    onTestFinished(() => { vi.useRealTimers(); });
     const source = parseDegreePlanText(sampleExport).plan;
     const schedule: SchedulePlan = {
       id: newId(),
@@ -360,4 +418,9 @@ describe("DegreePlanTests", () => {
     expect(primary()?.id).toBe(first.id);
     expect(plans.find((plan) => plan.id === first.id)?.isPrimary).toBe(true);
   });
+});
+
+it("counts an empty alternative list as zero missing courses in nested requisites", () => {
+  expect(missingCount({ or: [] }, taken())).toBe(0);
+  expect(missingCount({ and: [{ or: [] }, courseReq("CS 1800")] }, taken())).toBe(1);
 });

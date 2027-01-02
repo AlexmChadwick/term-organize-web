@@ -10,11 +10,12 @@
 import type { CatalogIndex } from "./catalog-index";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
-import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
+import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termApproximateWindow, termCalendarYear, termSeason } from "./models";
 import type { DegreePlan, DegreePlanCourse, DegreePlanTerm, PlanSeason } from "./requirements";
 import { PLAN_SEASON_SHORT, seasonStartMonth, termSortKey } from "./requirements";
 import type { SchedulePlan } from "./user";
 import { newId } from "./user";
+import { applyChosenCredits, courseCreditBounds, creditMark, defaultChosenCredits, savedCreditBounds, scheduleSelection, sectionCreditBounds } from "./variable-credits";
 
 export type PrerequisiteStatus = { kind: "met" } | { kind: "missing"; text: string } | { kind: "unknown" };
 
@@ -70,7 +71,7 @@ export function normalizeEquivalents(course: CourseKey, equivalents: readonly Co
   return unique.sort(compareCourseKeys);
 }
 
-/** `4 credits` or `1–4 credits`. Null when the catalog entry doesn't say. */
+/** `4 credits` or `1 to 4 credits`. Null when the catalog entry doesn't say. */
 export function courseInfoCreditsLabel(min?: number | null, max?: number | null): string | null {
   const low = min ?? max;
   if (low == null) return null;
@@ -139,7 +140,7 @@ function missingCountNode(requisite: Requisite, covered: Set<string>): number {
   if ("s" in requisite && "n" in requisite) return covered.has(`${requisite.s} ${requisite.n}`) ? 0 : 1;
   if ("test" in requisite) return 0;
   if ("and" in requisite) return requisite.and.reduce((s, item) => s + missingCountNode(item, covered), 0);
-  if ("or" in requisite) return Math.min(...requisite.or.map((item) => missingCountNode(item, covered)));
+  if ("or" in requisite && requisite.or.length > 0) return Math.min(...requisite.or.map((item) => missingCountNode(item, covered)));
   return 0;
 }
 
@@ -445,11 +446,21 @@ export function scheduleSuggestions(options: {
   return [...exact, ...copies, ...closest];
 }
 
+export type AutofillCatalog = Pick<CatalogIndex, "coursesByKey" | "sectionsByCRN">;
+type IndexForTerm = (code: string) => AutofillCatalog | null | undefined;
+
+/** Only current and upcoming primary schedules can contribute to a degree plan. */
+export function eligibleForAutofill(plan: SchedulePlan): boolean {
+  if (!plan.isPrimary || !plan.courses.length) return false;
+  const window = termApproximateWindow(plan.termCode);
+  return window != null && Date.now() <= window.end;
+}
+
 export function newDegreePlanDraft(
   name: string,
   source: DegreePlan | null,
   schedulePlans: SchedulePlan[],
-  courseLookup: (term: string, key: CourseKey) => { title: string; credits: number; creditLow?: number | null; creditHigh?: number | null } | null,
+  indexForTerm: IndexForTerm,
 ): DegreePlan {
   const now = Date.now();
   const draft: DegreePlan = {
@@ -476,8 +487,16 @@ export function newDegreePlanDraft(
     draft.completed = source.completed.map((c) => ({ ...c, id: newId() }));
     draft.terms = source.terms.map((term) => ({ ...term, id: newId(), courses: term.courses.map((c) => ({ ...c, id: newId() })) }));
   }
-  for (const plan of schedulePlans) {
-    if (!plan.isPrimary || !plan.courses.length) continue;
+  addScheduleCourses(draft, schedulePlans, indexForTerm);
+  return draft;
+}
+
+/** Update a draft in place so existing row IDs (including petition targets) survive autofill. */
+export function addScheduleCourses(draft: DegreePlan, schedulePlans: SchedulePlan[], indexForTerm: IndexForTerm): void {
+  const eligible = schedulePlans.filter(eligibleForAutofill);
+  if (!eligible.length) return;
+  for (const plan of eligible) {
+    const index = indexForTerm(plan.termCode);
     const banner: Term = { code: plan.termCode, bannerDescription: "" };
     const season = planSeasonFromTerm(banner);
     const year = termCalendarYear(plan.termCode);
@@ -486,36 +505,67 @@ export function newDegreePlanDraft(
       draft.terms.push({ id: newId(), season, year, courses: [] });
       termPosition = draft.terms.length - 1;
     }
-    const unmatched = new Map<string, number>();
-    for (const course of draft.terms[termPosition]!.courses) {
-      if (!course.key) continue;
-      const mark = course.crn ? `${keyId(course.key)}#${course.crn}` : keyId(course.key);
-      unmatched.set(mark, (unmatched.get(mark) ?? 0) + 1);
+    const courses = draft.terms[termPosition]!.courses;
+    // A retake belongs in this semester. Never turn a zero-hour attempt into earned credit.
+    const unmatched = [...courses, ...draft.completed.filter((item) => item.credits > 0)];
+    // Pins already belong to a known row, even without the catalog.
+    const unresolved = new Set(index ? [] : plan.selectedCRNs.map((crn) => crn.trim()).filter(Boolean));
+    for (const { pinnedCRN } of plan.courses) {
+      if (pinnedCRN) unresolved.delete(pinnedCRN.trim());
     }
-    for (const planCourse of plan.courses) {
-      const pin = planCourse.pinnedCRN ?? null;
-      const mark = pin ? `${keyId(planCourse.key)}#${pin}` : keyId(planCourse.key);
-      const left = unmatched.get(mark) ?? 0;
-      if (left > 0) {
-        unmatched.set(mark, left - 1);
+    for (const row of plan.courses) {
+      const { crn: pin, uniqueRow } = scheduleSelection(row, plan, (crn) => index?.sectionsByCRN.get(crn));
+      const uniqueUnpinned = uniqueRow && !row.pinnedCRN?.trim();
+      // Generated CRNs can change or be unavailable. Match the source before consuming
+      // an unrelated attempt with the same course number and no CRN.
+      const source = uniqueRow ? courses.find((item) =>
+        item.autofillScheduleId === plan.id && item.key && sameKey(item.key, row.key),
+      ) : undefined;
+      const previous = source?.crn?.trim();
+      if (!pin && source && previous && unresolved.has(previous)) {
+        // Preserve the last resolved section. Fixed hours beat an offline course choice.
+        const bounds = savedCreditBounds(source);
+        if (bounds && row.credits != null) {
+          Object.assign(source, applyChosenCredits({ credits: row.credits }, bounds), { creditsFromImport: undefined });
+        }
         continue;
       }
-      const course = courseLookup(plan.termCode, planCourse.key);
-      const creditLow = planCourse.creditLow ?? course?.creditLow;
-      const creditHigh = planCourse.creditHigh ?? course?.creditHigh;
-      draft.terms[termPosition]!.courses.push({
+      // Wait for the catalog to distinguish a repeat from an existing attempt.
+      if (!source && uniqueUnpinned && unresolved.size && unmatched.some((item) =>
+        item.key && sameKey(item.key, row.key),
+      )) continue;
+      const mark = creditMark(row.key, pin);
+      const match = source ? unmatched.indexOf(source) : unmatched.findIndex((item) => item.key && creditMark(item.key, item.crn) === mark);
+      const matched = match < 0 ? undefined : unmatched.splice(match, 1)[0];
+      const changedSection = source && previous !== pin;
+      if (uniqueUnpinned && matched && courses.includes(matched)) matched.autofillScheduleId = plan.id;
+      // A pinned row identifies its section by CRN, so the generated link no longer applies.
+      else if (row.pinnedCRN?.trim() && matched?.autofillScheduleId === plan.id) matched.autofillScheduleId = undefined;
+      if (matched && row.credits == null && !changedSection) continue;
+      const course = index?.coursesByKey.get(keyId(row.key));
+      const section = pin ? index?.sectionsByCRN.get(pin) : null;
+      const bounds = sectionCreditBounds(row.key, section) ?? courseCreditBounds(course)
+        ?? savedCreditBounds(row) ?? (matched && !changedSection ? savedCreditBounds(matched) : null);
+      const choice = bounds
+        ? applyChosenCredits({ credits: row.credits ?? defaultChosenCredits(bounds) }, bounds)
+        : { credits: row.credits ?? 4, creditLow: undefined, creditHigh: undefined };
+      if (matched) {
+        if (changedSection) matched.crn = pin;
+        Object.assign(matched, choice, { creditsFromImport: undefined });
+        continue;
+      }
+      courses.push({
         id: newId(),
-        key: planCourse.key,
-        label: keyId(planCourse.key),
-        title: (course?.title ?? keyId(planCourse.key)).slice(0, 30),
-        credits: planCourse.credits ?? course?.credits ?? 4,
-        ...(creditLow != null && creditHigh != null && creditLow !== creditHigh ? { creditLow, creditHigh } : {}),
+        key: row.key,
+        label: keyId(row.key),
+        title: (course?.title ?? keyId(row.key)).slice(0, 30),
+        ...(uniqueUnpinned ? { autofillScheduleId: plan.id } : {}),
+        ...choice,
         ...(pin ? { crn: pin } : {}),
       });
     }
   }
   draft.terms.sort((a, b) => termSortKey(a) - termSortKey(b));
-  return draft;
 }
 
 export function nextSemesters(plan: DegreePlan, count = 4, now = new Date()): DegreePlanTerm[] {

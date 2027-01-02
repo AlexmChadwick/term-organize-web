@@ -600,6 +600,8 @@ class AuditEngine {
         crn: course.crn ?? null,
       };
       const list = this.instances.get(keyId(key)) ?? [];
+      // Keep the first zero-credit row for co-op notes. Only credited repeats are attempts.
+      if (draft.credits <= 0 && list.length > 0) return;
       draft.instance = list.length;
       draft.id = course.id;
       this.pool.set(draft.id, draft);
@@ -906,7 +908,7 @@ class AuditEngine {
       const path = satisfiedThroughCoop(note);
       if (path) {
         const course = this.sortedPool()
-          .filter((use) => this.nupaths(use)?.has(path))
+          .filter((use) => use.credits > 0 && this.nupaths(use)?.has(path))
           .sort((a, b) => (courseUseIsCompleted(a) ? 0 : 1) - (courseUseIsCompleted(b) ? 0 : 1) || a.order - b.order)[0];
         if (course) {
           status = courseUseIsCompleted(course) ? "complete" : "planned";
@@ -943,6 +945,7 @@ class AuditEngine {
     const courses: NUpathCourse[] = [];
     const unknown: CourseUse[] = [];
     for (const use of uses) {
+      if (use.credits <= 0 && !isCoopCourse(use)) continue;
       const paths = this.nupaths(use);
       if (!paths) {
         unknown.push(use);
@@ -1160,7 +1163,7 @@ class AuditEngine {
     const current = this.effective.get(ruleID);
     if (current?.type !== "kind" || current.kind.type !== "choose") return null;
     const { count, options, ranges } = current.kind;
-    if (count == null && use.credits <= 0) return null;
+    if (use.credits <= 0) return null;
     const counted = new Set((this.used.get(ruleID) ?? []).map((item) => keyId(item.satisfies ?? item.key)));
     for (const option of options) {
       if (optionCourses(option).some((key) => counted.has(keyId(key)))) continue;
@@ -1169,7 +1172,7 @@ class AuditEngine {
         if (alternative.length === 1 && only && this.equivalences.areEquivalent(only, use.key)) return only;
       }
     }
-    if (use.credits <= 0 || (count != null && use.credits < 2)) return null;
+    if (count != null && use.credits < 2) return null;
     if (current.anyCourse) return use.key;
     return ranges.length === 0 ? null : this.courseInRange(use.key, ranges);
   }
@@ -1251,12 +1254,12 @@ class AuditEngine {
   private rowStandIn(rowID: string, course: CourseKey): string | null {
     if (!this.available.has(rowID)) return null;
     const use = this.pool.get(rowID);
-    if (!use || !sameKey(use.key, course)) return null;
+    if (!use || use.credits <= 0 || !sameKey(use.key, course)) return null;
     return rowID;
   }
 
   private standIn(required: CourseKey, claimed: ReadonlySet<string> = new Set()): string | null {
-    const free = (id: string) => this.available.has(id) && !claimed.has(id);
+    const free = (id: string) => this.available.has(id) && !claimed.has(id) && (this.pool.get(id)?.credits ?? 0) > 0;
     const own = (this.instances.get(keyId(required)) ?? []).filter(free).sort((a, b) => (this.comesFirst(a, b) ? -1 : 1))[0];
     if (own) return own;
     if (this.equivalences.isEmpty) return null;
@@ -1516,7 +1519,7 @@ class AuditEngine {
       const candidates = [
         ...(this.instances.get(keyId(key)) ?? []),
         ...this.equivalentsSorted(key).flatMap((equivalent) => this.instances.get(keyId(equivalent)) ?? []),
-      ].filter((id) => freeSet.has(id) && !claimed.has(id));
+      ].filter((id) => freeSet.has(id) && !claimed.has(id) && (this.pool.get(id)?.credits ?? 0) > 0);
       for (const id of candidates) {
         current.push({ named: key, taken: id });
         claimed.add(id);

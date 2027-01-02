@@ -19,11 +19,11 @@ export function catalogYearSlug(year: CatalogYear): string {
 }
 
 export function catalogYearLabel(year: CatalogYear): string {
-  return `${year.startYear}–${year.startYear + 1}`;
+  return catalogYearSlug(year);
 }
 
 export function parseCatalogYear(input: string): CatalogYear | null {
-  const m = input.match(/(\d{4})\s*[-–]\s*(\d{2,4})/);
+  const m = input.match(/(\d{4})\s*\p{Dash_Punctuation}\s*(\d{2,4})/u);
   if (!m) return null;
   const start = Number(m[1]);
   const end = Number(m[2]);
@@ -354,13 +354,15 @@ export interface DegreePlanCourse {
   label: string;
   title: string;
   credits: number;
-  /** Keep the printed hours until the user edits them, even if the catalog disagrees. */
+  /** Preserve printed hours until an edit or schedule choice replaces them. */
   creditsFromImport?: boolean;
   /** Banner range when this row is variable credit. Equal or missing values are fixed. */
   creditLow?: number | null;
   creditHigh?: number | null;
   /** Set when the student picked a section. Two entries may share a course number only when these differ. */
   crn?: string | null;
+  /** With the course key, identifies a unique unpinned schedule row across generated section changes. */
+  autofillScheduleId?: string;
 }
 
 export interface DegreePlanTerm {
