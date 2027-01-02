@@ -70,9 +70,18 @@ function lastClause(text: string): string {
   return text.split(/[,;.\n]|\b(?:and|but|or|nor)\b/).at(-1)!;
 }
 
+const NEGATION = "(?:no|nothing|not(?! busy\\b)|don'?t|avoid|skip|never|without|won't|wouldn't|shouldn't|hate|dislike|refuse|unable|unavailable|" +
+  INABILITY.source.replace(/\\b/g, "") + ")";
+
 function hasNegation(clause: string): boolean {
-  return INABILITY.test(clause) || /\b(?:no|nothing|not(?! busy\b)|don'?t|avoid|skip|never|without)\b/.test(clause);
+  return new RegExp("\\b" + NEGATION + "\\b").test(clause);
 }
+
+// These cues are positive on their own. Only a negation that leads straight
+// into one, as in "I don't want to be done by 5", makes it unclear.
+const POSITIVE_CUE = /^(?:(?:done|out|home|finished|finish|end) by|start(?:ing)? (?:at|after))\b/;
+const LEADS_INTO_CUE = new RegExp("\\b" + NEGATION +
+  "(?: (?:want(?:ing)?|to|be|get|have|like|really|even|ever|possibly|actually|going|plan(?:ning)?|willing|able|a|any|my|the|day|that|which))* *$");
 
 function readBands(text: string, draft: PreferenceDraft) {
   const cues = new RegExp(BAND_CUES.map(([, pattern]) => pattern.source).join("|"), "g");
@@ -142,15 +151,23 @@ function extractBounds(text: string, draft: ClockLimits, notes?: string[]): stri
   const bounds = new RegExp("\\b(?:(" + START_CUE + ")|" + END_CUE + ")\\s+" + BOUND_CLOCK, "g");
   let remaining = "";
   let cursor = 0;
+  let skipped = false;
   for (const match of text.matchAll(bounds)) {
     const [words, start, raw, qualifier] = match;
     const prefix = text.slice(cursor, match.index);
     cursor = match.index + words.length;
-    const clause = lastClause(prefix);
-    // Drop the unclear clause along with its clock, or its weekday becomes a full day off.
-    if (!hasNegation(words) && hasNegation(clause)) {
+    // "So" and "because" start a new thought, unlike "so early" or "so late".
+    const clause = lastClause(prefix).split(/\b(?:so(?! (?:early|late|much|soon)\b)|because|since)\b/).at(-1)!;
+    // "Not before 9 or after 5" shares one negation. So does a bare "and after 5".
+    const carried: boolean = skipped && (/^ *,? *(?:or|nor)\b(?:(?!\b(?:so|because|since)\b)[^,;.\n])*$/.test(prefix) ||
+      (/^ *,? *and *$/.test(prefix) && /^(?:before|after|earlier|later)\b/.test(words)));
+    skipped = !hasNegation(words) && (carried || (POSITIVE_CUE.test(words) ? LEADS_INTO_CUE.test(clause) : hasNegation(clause)));
+    if (skipped) {
       notes?.push(`Skipped an unclear time limit at ${raw}.`);
-      remaining += prefix.slice(0, prefix.length - clause.length) + ",";
+      // Keep bands and explicit days off. A weekday tied to the skipped limit
+      // must go with it, or it would become a full day off.
+      const kept = clause.replace(new RegExp(DAY.source + "(?!(?:" + LIST_SEPARATOR.source + DAY.source + ")* (?:off|free)\\b)", "g"), "");
+      remaining += prefix.slice(0, prefix.length - clause.length) + kept + ",";
       continue;
     }
     const clock = scheduleClock(raw, qualifier);
@@ -234,6 +251,17 @@ interface BlockMatch {
   block: PreferenceDraft["blockedTimes"][number];
 }
 
+const COURSE_WISH = "(?:(?:any|a) )?(?:" + MODIFIERS + " )?" + CLASS_NOUN;
+const FORMAT_CONTRAST = new RegExp("(\\b(?:" + FORMAT_CUES.join("|") + "|" + CLASS_NOUN + "),?) not (?:" + FORMAT_CUES.join("|") + ")\\b", "g");
+const WISH_WORD = "(?:want|like|love|prefer|need)";
+// A negation counts against a wish only when it governs the wish or the classes.
+const GOVERNING_NEGATION = new RegExp("\\b(?:" +
+  NEGATION + " (?:(?:really|particularly|ever|actually) )?" + WISH_WORD + "\\b|" +
+  WISH_WORD + " (?:(?:to|really) )?" + NEGATION + "\\b|" +
+  NEGATION + " (?:to )?(?:(?:do|take|have|having|attend|make) )?" + CLASS_PHRASE + "\\b|" +
+  NEGATION + "(?: (?:to )?(?:do|take|have|having|attend|make))?(?: on)?$)");
+const MISS = /\b(?:(?:don't|dont|do not) want to|can't|cannot|can not) miss (?:my |the )?/i;
+
 function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): string {
   const range = "(" + CLOCK_CANDIDATE.source + ") *(?:to|-|\\u2013|until) *(" + CLOCK_CANDIDATE.source + ")(?: (" + QUALIFIER.source + "))?";
   // Stop the name at a connector so "and Choir Tue 6-8pm" leaves prior wishes intact.
@@ -243,7 +271,6 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
   const unavailable = "(?:i'm |i am |i )?(?:" + NEGATED + "|" + busy + ")";
   const available = /\b(?:available|availability|free|not busy|can (?:only )?(?:take|attend|do|have))\b/;
   const open = /\b(?:i'm|am) open\b|\bis open(?=$| (?:on|for|from|to|until|between|most|any|all|part)\b)/;
-  const classNoun = new RegExp("\\b" + CLASS_NOUN + "\\b");
   const event = new RegExp("\\b(?:(" + unavailable + ") (?:on )?(?:" + MODIFIERS + " )?|" + label.source + ")?" +
     DAY_CLASSES + "(?:from )?" + range, "gi");
   const courses = new RegExp("\\b" + courseList, "gi");
@@ -253,9 +280,17 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
     previousEnd = offset + match.length;
     // Commas and conjunctions inside a course list do not start a new request.
     const clause = lastClause(prefix.replace(courses, "course").toLowerCase()).trim();
-    const wish = /\b(?:prefer|want|like)\b/.test(clause) ||
-      (/\b(?:love|need)\b/.test(clause) && (classes || classNoun.test(clause)));
-    const exclusion = negative || (wish && hasNegation(clause));
+    // "Online not hybrid" chooses a format. It does not refuse the hours.
+    const phrase = (clause + " " + (negative ?? "").toLowerCase()).trim();
+    const contrast = phrase.replace(FORMAT_CONTRAST, "$1") !== phrase;
+    const request = clause.replace(FORMAT_CONTRAST, "$1");
+    const missed = MISS.test(request);
+    // "Like" and "love" also name ordinary commitments, so keep their wish forms narrow.
+    const wish = !missed && (/\b(?:prefer|want)\b|\b(?:i'd|id|would) like\b|\blike (?:to )?(?=(?:avoid|skip|not|no)\b)/.test(request) ||
+      new RegExp("\\b" + NEGATION + " like\\b").test(request) ||
+      new RegExp("\\b(?:love|need) " + COURSE_WISH + "\\b").test(request) ||
+      (!!classes && /\b(?:love|need)$/.test(request)));
+    const exclusion = (negative && !contrast) || (wish && GOVERNING_NEGATION.test(request));
     // Leave positive format cues for requestedFormat and keep later block offsets intact.
     const consumed = (!exclusion && classes ? ", " + classes + "," : ",").padEnd(match.length);
     if (!exclusion) {
@@ -271,7 +306,7 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
     const start = qualifier ? scheduleClock(first, qualifier) : rangeStart(first, last);
     const end = scheduleClock(last, qualifier);
     const block = {
-      label: exclusion ? "No classes" : name.trim().replace(/^(?:i have|i've got)\s+/i, ""),
+      label: exclusion ? "No classes" : name.trim().replace(new RegExp("^.*?" + MISS.source, "i"), "").replace(/^(?:i have|i've got)\s+/i, ""),
       days: dayNumbers(list),
       start: start ?? first,
       end: end ?? last,
@@ -318,7 +353,10 @@ function extractExclusions(text: string, blocks: BlockMatch[], notes: string[]):
     // "Start after 10" is a new request. A connected alternative or a parallel
     // phrase like "starting before 9 and starting after 5" keeps the negation.
     const continuedStart = sharesDays && (alternative || /^(?:starting|beginning) /.test(side));
-    if (separator && !days.length && !before && /^(?:start|begin)/.test(side) && !continuedStart) {
+    // "End before 5" is likewise a new request unless "or" or "nor" continues.
+    const newStart = !before && /^(?:start|begin)/.test(side) && !continuedStart;
+    const newEnd = before && /^(?:that )?end/.test(side) && !alternative;
+    if (separator && !days.length && (newStart || newEnd)) {
       cue = undefined;
       continue;
     }
@@ -330,8 +368,16 @@ function extractExclusions(text: string, blocks: BlockMatch[], notes: string[]):
     }
     // Keep opposite global limits together so "ideally" applies to both.
     // Repeating a direction ("nothing after 5 and after 9") starts a new wish.
+    // After a weekday limit, a plain comma before a repeated direction does not
+    // clearly carry the negation. "Before" keeps its positive reading; a positive
+    // "after" would invert the likely meaning, so report it instead.
+    const repeats = previous?.before === before;
+    const restated = repeats && previous!.days.length > 0 && !/\b(?:and|or|nor)\b/.test(separator ?? "");
     let globalWords = words;
-    if (separator && (!previous || previous.days.length || previous.before !== before)) {
+    if (restated && !days.length && !before && separator) {
+      notes.push(`Skipped an unclear time limit${time ? " at " + time : ""}.`);
+      globalWords = ",";
+    } else if (separator && !restated && (!previous || previous.days.length || !repeats)) {
       const join = connected && !previous.days.length ? " or " : separator;
       globalWords = join + cue + " " + words.slice(separator.length);
     }
@@ -379,7 +425,7 @@ function requestedDaysOff(text: string): number[] {
 function requestedFormat(text: string): PreferenceDraft["format"] {
   const formats = new Set<NonNullable<PreferenceDraft["format"]>>();
   const cues = new RegExp("\\b(?:" + GROUND_CUES.format.join("|") + ")\\b", "g");
-  const excluded = /\b(?:no|not|avoid|without|don'?t want|do not want|hate|skip|neither)(?: any)? (?:fully )?$/;
+  const excluded = /\b(?:no|not|avoid|without|don'?t want|do not want|hate|skip|neither)(?: any)? (?:(?:fully|asynchronous) )*$/;
   // Connectors within a weekday list must not split "no Monday and Wednesday online classes".
   const withoutDays = text.replace(new RegExp("\\b(?:on )?" + DAY_LIST + " ", "g"), "");
   for (const { word, prefix } of cueContexts(withoutDays, cues)) {
