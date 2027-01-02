@@ -598,16 +598,16 @@ test("Check now still reports seat alerts when the results cannot be saved", asy
       }],
     },
   }));
-  await page.goto("/watchlist");
-  await page.evaluate(() => localStorage.setItem("term-organize.user.v1", JSON.stringify({
+  // Seed before the app loads, so its first save cannot overwrite the watch.
+  await page.addInitScript(() => localStorage.setItem("term-organize.user.v1", JSON.stringify({
     preferences: { selectedTermCode: "202710" },
     watchlist: [{
       termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" }, courseTitle: "Algorithms and Data",
       sectionLabel: "CS 3000 01", addedAt: 1, seatCapacity: 30, lastSeatsRemaining: 0, lastWaitlistRemaining: 0, notifyOnWaitlist: false,
     }],
   })));
-  await page.reload();
-  await expect(page.getByText("CS 3000").first()).toBeVisible();
+  await page.goto("/watchlist");
+  await expect(page.getByRole("link", { name: "CS 3000 · CRN 12345" })).toBeVisible();
   await fillStorage(page);
   await page.getByRole("button", { name: "Check now" }).click();
   await expect(page.getByRole("status", { name: "Seat check" })).toHaveText("1 seat alert. These results could not be saved.", { timeout: 5_000 });
