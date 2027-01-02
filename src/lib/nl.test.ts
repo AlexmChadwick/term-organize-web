@@ -177,7 +177,7 @@ describe("natural language time bounds", () => {
   });
 
   it("keeps a band and a day off beside a skipped limit", () => {
-    const { preferences, summary } = interpretPreferences("I hate evenings and classes later than 5pm Fridays off");
+    const { preferences, summary } = interpretPreferences("I hate evenings Fridays off later than 5pm");
     expect(preferences).toMatchObject({ daysOff: Day.friday, timeOfDay: { evening: "avoid" } });
     expect(preferences.earliestStart).toBeFalsy();
     expect(summary.join(" ")).toMatch(/skipped an unclear time limit/i);

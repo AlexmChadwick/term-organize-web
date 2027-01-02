@@ -292,7 +292,8 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
       (!!classes && /\b(?:love|need)$/.test(request)));
     const exclusion = (negative && !contrast) || (wish && GOVERNING_NEGATION.test(request));
     // Leave positive format cues for requestedFormat and keep later block offsets intact.
-    const consumed = (!exclusion && classes ? ", " + classes + "," : ",").padEnd(match.length);
+    const formatWords = contrast ? [name, classes].filter(Boolean).join(" ") : classes;
+    const consumed = (!exclusion && formatWords ? ", " + formatWords + "," : ",").padEnd(match.length);
     if (!exclusion) {
       const availability = wish || available.test(clause) || open.test(clause) || (!name && classes);
       if (!name || availability) {
