@@ -496,7 +496,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     if (stale()) return cancelled;
     const outcome = compareWatchlist(watches, live);
-    setUser((prev) => ({ ...prev, watchlist: outcome.items }));
+    let unsaved = "";
+    try {
+      setUser((prev) => ({ ...prev, watchlist: outcome.items }));
+    } catch {
+      // Storage is full or blocked. The alerts from this check still need to be shown.
+      unsaved = "These results could not be saved.";
+    }
     const checked = userRef.current.watchlist;
     const changed = () => !readyRef.current || userRef.current.watchlist !== checked;
     if (outcome.alerts.length && userRef.current.preferences.notificationsEnabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
@@ -511,7 +517,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const count = outcome.alerts.length;
     const alerts = count ? `${count} seat alert${count === 1 ? "" : "s"}.` : "";
     const incomplete = failed || outcome.missingIDs.length ? "Some sections could not be checked. Try again." : "";
-    return [alerts, incomplete].filter(Boolean).join(" ") || null;
+    return [alerts, incomplete, unsaved].filter(Boolean).join(" ") || null;
   }, [setUser]);
 
   useEffect(() => {
