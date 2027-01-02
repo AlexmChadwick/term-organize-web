@@ -145,6 +145,10 @@ describe("natural language time bounds", () => {
     ["No Friday classes done by 5pm", "latestEnd", 1020, {}, Day.friday],
     ["I can't drive because I work nights, start after 10am", "earliestStart", 600, {}, 0],
     ["I have no car since the move and I finish by 5pm", "latestEnd", 1020, {}, 0],
+    ["I don't like mornings because I commute, starting after 10am", "earliestStart", 600, { morning: "avoid", earlyMorning: "avoid" }, 0],
+    ["No Friday classes, starting after 10am", "earliestStart", 600, {}, Day.friday],
+    ["I don't like mornings and start after 10am", "earliestStart", 600, { morning: "avoid", earlyMorning: "avoid" }, 0],
+    ["No evening classes done by 5pm", "latestEnd", 1020, { evening: "avoid", night: "avoid" }, 0],
   ] as const)("keeps a clear limit after an unrelated negation in %s", (text, field, minutes, timeOfDay, daysOff) => {
     const { preferences, summary } = interpretPreferences(text);
     expect(preferences[field]).toEqual({ minutes, strength: "required" });
@@ -171,6 +175,34 @@ describe("natural language time bounds", () => {
     "I hate lectures before 9am, or after 5pm",
     "I hate lectures before 9am and after 5pm",
     "I don't want to be done by 5pm",
+    "No seminars starting after 3pm",
+    "No afternoon labs starting after 3pm",
+    "No Friday lectures starting after 3pm",
+    "I can't take any Monday classes starting after 3pm",
+    "I can't take labs starting after 5pm",
+    "I don't like classes starting after 5pm",
+    "I never want classes starting after 5pm",
+    "No classes that start at 8am",
+    "I don't want classes that start at 8am",
+    "I hate classes that start at 8am",
+    "I hate classes starting after 5pm",
+    "I dislike classes starting after 5pm",
+    "I refuse classes starting after 5pm",
+    "I won't take classes starting after 5pm",
+    "I'm unable to take classes starting after 5pm",
+    "I hate evening classes starting after 5pm",
+    "No classes starting at 8am",
+    "No discussions which start at 8am",
+    "I won't take online classes starting after 5pm",
+    "I can't stand classes starting after 5pm",
+    "I hate long chemistry recitations starting after 5pm",
+    "No labs or seminars starting after 3pm",
+    "No labs and seminars starting after 3pm",
+    "No labs, seminars, or discussions starting after 3pm",
+    "No labs or lectures before 9am",
+    "I hate classes that end by 5pm",
+    "I can't take classes that are done by 5pm",
+    "I hate labs starting after 3pm or classes starting after 5pm",
   ])("skips and reports every limit governed by the negation in %s", (text) => {
     const { preferences, summary } = interpretPreferences(text);
     expect(preferences).toEqual(emptyPreferences());
@@ -570,6 +602,9 @@ describe("days off", () => {
     ["No classes on Fridays before 10am and end before 5pm", 0, 600, 0],
     ["No classes on Fridays before 10am, ending earlier than 5pm", 0, 600, 0],
     ["No classes on Fridays before 10am, Mondays off, before 5pm", 0, 600, Day.monday],
+    ["No classes on Fridays before 10am, Mondays off, and before 5pm", 0, 600, Day.monday],
+    ["No classes on Fridays before 10am, Mondays off and before 5pm", 0, 600, Day.monday],
+    ["No classes on Fridays before 10am, and before 5pm", 0, 600, 0],
   ] as const)("keeps a positive end after a weekday exclusion in %s", (text, start, end, daysOff) => {
     const { preferences } = interpretPreferences(text);
     expect(preferences.earliestStart).toBeFalsy();
@@ -577,6 +612,12 @@ describe("days off", () => {
     expect(preferences.daysOff).toBe(daysOff);
     expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start, end }]);
     expect(preferences.blockedTimes).toHaveLength(1);
+  });
+
+  it.each(["or", "nor"])("keeps the negation across a day off with an explicit %s", (word) => {
+    const { preferences } = interpretPreferences(`No classes on Fridays before 10am, Mondays off, ${word} before 9am`);
+    expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "required" });
+    expect(preferences.latestEnd).toBeFalsy();
   });
 
   it("reports a repeated after limit instead of reversing it", () => {
@@ -834,6 +875,7 @@ describe("class format", () => {
     "No online classes, or hybrid classes", "No online sections, or hybrid sections", "I can't take online or hybrid classes",
     "without online, hybrid, or in-person classes", "I don't want online classes or hybrid sections",
     "no online classes", "avoid hybrid", "I don't want in person", "virtualization",
+    "I won't take online classes", "I refuse to take hybrid classes",
     "zooming", "remotely", "fewer days on campus", "online or in person", ""])(
     "keeps the existing format for %s", (text) => {
       const base = emptyPreferences();
@@ -938,6 +980,22 @@ describe("blocked time feedback", () => {
     "I need some classes Tuesdays 6-8pm",
     "I’d like Tuesdays 6-8pm",
     "I am not busy Tuesdays from 6pm to 8pm",
+    "I like classes Tuesdays 6-8pm",
+    "I like evening classes Tuesdays 6-8pm",
+    "I like online classes Tuesdays 6-8pm",
+    "I like to take classes Tuesdays 6-8pm",
+    "I love taking classes Tuesdays 6-8pm",
+    "I like Tuesdays 6-8pm",
+    "I really like Tuesdays 6-8pm",
+    "I love Tuesdays 6-8pm",
+    "I like Tuesday classes 6-8pm",
+    "I like having classes on Tuesdays 6-8pm",
+    "I like to have my classes Tuesdays 6-8pm",
+    "I like evenings Tuesdays 6-8pm",
+    "I'd love to have an online class Tuesdays 6-8pm",
+    "I'd love to take CS 3000 Tuesdays 6-8pm",
+    "I'd love to be on campus Tuesdays 6-8pm",
+    "I'd love Tuesdays 6-8pm",
   ])("leaves reworded availability unblocked in %s", (text) => {
     const base = interpretPreferences("Mondays off, prefer mornings, " + restriction).preferences;
     const { preferences, draft, offers, summary } = interpretPreferences(text, base);
@@ -984,6 +1042,12 @@ describe("blocked time feedback", () => {
     "I like to swim Tuesdays 6-8pm",
     "I have work like tutoring Tuesdays 6-8pm",
     "My Like Minds club Tuesdays 6-8pm",
+    "I'd love to go to choir Tuesdays 6-8pm",
+    "I'd love to attend choir Tuesdays 6-8pm",
+    "I would love to swim Tuesdays 6-8pm",
+    "I'd really love to go to my dance class Tuesdays 6-8pm",
+    "I like class council Tuesdays 6-8pm",
+    "I love my evening dance class Tuesdays 6-8pm",
   ])("saves the commitment in %s", (text) => {
     const { preferences, summary } = interpretPreferences(text);
     expect(preferences.blockedTimes).toMatchObject([{ days: Day.tuesday, start: 1080, end: 1200, strength: "required" }]);
@@ -1044,6 +1108,9 @@ describe("blocked time feedback", () => {
     "I really don't want classes Tuesdays 6-8pm",
     "Also I'd like to avoid Tuesdays 6-8pm",
     "I like to avoid classes on Tuesdays 6-8pm",
+    "I'd love to avoid Tuesdays 6-8pm",
+    "I'd love to not have classes Tuesdays 6-8pm",
+    "I don't like classes Tuesdays 6-8pm",
     "I'm not available for CS 3000 Tuesdays from 6pm to 8pm",
     "I'm not free for CS 3000 Tuesdays from 6pm to 8pm",
     "I'm not open for CS 3000 Tuesdays from 6pm to 8pm",
