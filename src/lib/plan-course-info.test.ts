@@ -418,6 +418,47 @@ it("reloads evidence at once when a prerequisite-only lookup finds changed cours
   }
 });
 
+it("reloads at once when evidence is dropped while the hook's own refresh is running", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const start = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start);
+    const keys = [{ subject: "OI", number: "1000" }, { subject: "OI", number: "1001" }];
+    const degree = { keys, attributes: false, suggest: true };
+    const retired = (id: string, isRetired: boolean) => ({ id, kind: "found", info: { title: id, isRetired } });
+    const ranked = keys.map((key) => ({
+      ...retired(keyId(key), true), evidence: { suggestions: [], dependents: 0 },
+    }));
+    const waiting: Array<(response: Response) => void> = [];
+    const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise((resolve) => { waiting.push(resolve); }));
+    vi.stubGlobal("fetch", fetch);
+    const bodies = () => fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    const stop = keepFactsFresh(degree, vi.fn());
+
+    await vi.advanceTimersByTimeAsync(300);
+    waiting[0]!(Response.json({ courses: ranked }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    // The refresh for both courses is waiting when a prerequisite-only lookup changes the second one.
+    clock.mockReturnValue(start + 5 * 60_000 + 1);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(bodies()).toEqual([degree, degree]);
+    const lookup = loadCourseFacts({ keys: [keys[1]!], attributes: false, suggest: false });
+    await vi.advanceTimersByTimeAsync(0);
+    waiting[2]!(Response.json({ courses: [retired(keyId(keys[1]!), false)] }));
+    await lookup;
+
+    // The refresh does not bring the evidence back. The hook must not wait for the one minute retry.
+    waiting[1]!(new Response(null, { status: 502 }));
+    await vi.advanceTimersByTimeAsync(1);
+    const prerequisites = { keys: [keys[1]], attributes: false, suggest: false };
+    expect(bodies()).toEqual([degree, degree, prerequisites, degree]);
+    stop();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("deduplicates prerequisite-only keys and strips extra properties", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({}));
   vi.stubGlobal("fetch", fetch);
