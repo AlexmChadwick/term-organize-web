@@ -601,10 +601,6 @@ describe("days off", () => {
     ["No classes on Fridays before 10am, Mondays off, ending before 5pm", 0, 600, Day.monday],
     ["No classes on Fridays before 10am and end before 5pm", 0, 600, 0],
     ["No classes on Fridays before 10am, ending earlier than 5pm", 0, 600, 0],
-    ["No classes on Fridays before 10am, Mondays off, before 5pm", 0, 600, Day.monday],
-    ["No classes on Fridays before 10am, Mondays off, and before 5pm", 0, 600, Day.monday],
-    ["No classes on Fridays before 10am, Mondays off and before 5pm", 0, 600, Day.monday],
-    ["No classes on Fridays before 10am, and before 5pm", 0, 600, 0],
   ] as const)("keeps a positive end after a weekday exclusion in %s", (text, start, end, daysOff) => {
     const { preferences } = interpretPreferences(text);
     expect(preferences.earliestStart).toBeFalsy();
@@ -618,6 +614,20 @@ describe("days off", () => {
     const { preferences } = interpretPreferences(`No classes on Fridays before 10am, Mondays off, ${word} before 9am`);
     expect(preferences.earliestStart).toEqual({ minutes: 540, strength: "required" });
     expect(preferences.latestEnd).toBeFalsy();
+  });
+
+  it.each([
+    ["No classes on Fridays before 10am, Mondays off, before 5pm", Day.monday],
+    ["No classes on Fridays before 10am, Mondays off, and before 5pm", Day.monday],
+    ["No classes on Fridays before 10am, Mondays off and before 5pm", Day.monday],
+    ["No classes on Fridays before 10am, and before 5pm", 0],
+  ] as const)("reports a repeated before limit instead of guessing its direction in %s", (text, daysOff) => {
+    const { preferences, summary } = interpretPreferences(text);
+    expect(preferences.earliestStart).toBeFalsy();
+    expect(preferences.latestEnd).toBeFalsy();
+    expect(preferences.daysOff).toBe(daysOff);
+    expect(preferences.blockedTimes).toMatchObject([{ days: Day.friday, start: 0, end: 600 }]);
+    expect(summary.join(" ")).toMatch(/skipped an unclear time limit at 5pm/i);
   });
 
   it("reports a repeated after limit instead of reversing it", () => {
