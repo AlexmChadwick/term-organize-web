@@ -37,7 +37,7 @@ npm start
 
 `npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
 
-`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
+`npm run e2e` runs the Chromium tests on desktop and emulated mobile. By default, Playwright starts `npm run dev` when nothing is already listening on port 43123. Pull request CI sets `PLAYWRIGHT_PRODUCTION=1` so Playwright starts the production build with `npm start`. For a local run, install Chromium once and run the suite.
 
 ```bash
 npx playwright install chromium

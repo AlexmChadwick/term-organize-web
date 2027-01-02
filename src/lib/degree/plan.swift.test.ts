@@ -32,6 +32,7 @@ import {
 } from "@/lib/models";
 import { PLAN_SEASON_EXPORT, termCredits, type DegreePlan, type DegreePlanTerm } from "@/lib/requirements";
 import { emptyPlanFilters, keepOnePrimaryDegree, newId, type SchedulePlan } from "@/lib/user";
+import { course, emptyPlan, term } from "./swift-fixtures";
 
 const SEPARATOR = "-".repeat(115);
 
@@ -257,6 +258,18 @@ describe("DegreePlanTests", () => {
     expect(beforeSummer.has("CS 3650")).toBe(true);
     expect(beforeSummer.has("CS 1800")).toBe(true);
     expect(beforeSummer.has("CS 4500")).toBe(false);
+  });
+
+  it("excludes overlapping summer courses from the editor's prerequisite check", () => {
+    const plan = emptyPlan();
+    plan.terms = [
+      term("a", "summerA", 2027, [course("CS 3500")]),
+      term("full", "summerFull", 2027, [course("CS 4500")]),
+      term("b", "summerB", 2027),
+    ];
+    expect(coursesBefore(plan, 1).has("CS 3500")).toBe(false);
+    expect(coursesBefore(plan, 2).has("CS 3500")).toBe(true);
+    expect(coursesBefore(plan, 2).has("CS 4500")).toBe(false);
   });
 
   it("autofillPrefersTheExactTermThenTheClosest", () => {

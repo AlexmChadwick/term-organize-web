@@ -6,6 +6,9 @@ import { setDegreeRowCredits } from "@/lib/credit-sync";
 import { courseCpsNote } from "@/lib/restrictions";
 import { defaultChosenCredits, importCreditWarning, isVariableCredit, rowIsVariable } from "@/lib/variable-credits";
 import type { CatalogIndex } from "@/lib/catalog-index";
+import { PlanReview, SemesterFeedback } from "@/components/plan-review";
+import { isCoop } from "@/lib/degree/feasibility";
+import { usePlanReview } from "@/lib/degree/plan-review";
 import { SemesterMoves } from "@/components/semester-moves";
 import { Button, Select, TextInput } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
@@ -14,7 +17,7 @@ import { archivedEditions, currentEdition, parseProgramPage, parseUniversitywide
 import { equivalencesFromDeclarations } from "@/lib/equivalences";
 import { matchingPlan, preparePlanImport } from "@/lib/degree/plan-import";
 import { uniqueName } from "@/lib/degree/plan-edit";
-import { courseAttributes } from "@/lib/degree/nupath";
+import { courseAttributes, EMPTY_ATTRIBUTES, type DegreeCourseAttributes } from "@/lib/degree/nupath";
 import { declareEquivalence, planCourseKeys, uniquePlanKeys, unorderedPairId, type DegreeEquivalencePrompt } from "@/lib/degree/suggestions";
 import { convertRenumbering, coursesToLookUpForRenumbering, likelyRenumberings, type LikelyRenumbering } from "@/lib/degree/substitutions";
 import { courseCopyLabel, duplicateAddNote, duplicateAddPlace, duplicateKeys, duplicatePlanNote, duplicateRowNote, newDegreePlanDraft, planCourseFromDraft, planCourseRows, planTermMatches, prerequisiteStatus, removePlanCourseRow, termCreditTotal } from "@/lib/degree-logic";
@@ -299,6 +302,9 @@ export default function DegreePage() {
         <PlanEditor
           key={plan.id}
           plan={plan}
+          facts={core}
+          attributes={audit?.attributes ?? EMPTY_ATTRIBUTES}
+          requirements={requirements}
           duplicates={duplicates}
           termCode={termCode}
           onChange={save}
@@ -505,6 +511,9 @@ export default function DegreePage() {
 
 function PlanEditor({
   plan,
+  facts,
+  attributes,
+  requirements,
   duplicates,
   termCode,
   onChange,
@@ -523,6 +532,9 @@ function PlanEditor({
   onDismissEquivalence,
 }: {
   plan: DegreePlan;
+  facts: CourseFactsSnapshot;
+  attributes: DegreeCourseAttributes;
+  requirements: ProgramRequirements | null;
   duplicates: Set<string>;
   termCode: string;
   onChange: (plan: DegreePlan) => void;
@@ -540,6 +552,7 @@ function PlanEditor({
   onConfirmEquivalence: (prompt: DegreeEquivalencePrompt) => void;
   onDismissEquivalence: (prompt: DegreeEquivalencePrompt) => void;
 }) {
+  const review = usePlanReview(plan, facts, requirements, attributes);
   const [exportPlan, setExportPlan] = useState<DegreePlan | null>(null);
   const [draft, setDraft] = useState("CS 3000");
   const [addNote, setAddNote] = useState<{ id: string; text: string } | null>(null);
@@ -583,6 +596,7 @@ function PlanEditor({
       <p className="text-sm">
         {completedCredits(plan)} completed · {plannedCredits(plan)} planned · {total} total credits
       </p>
+      <PlanReview plan={plan} review={review} onChange={onChange} />
       {duplicates.size > 0 ? <p className="text-sm text-muted">{duplicatePlanNote(duplicates.size)}</p> : null}
       <div className="flex flex-wrap gap-2">
         {plan.studentName || plan.studentID ? (
@@ -657,6 +671,7 @@ function PlanEditor({
               );
             })}
           </ul>
+          <SemesterFeedback report={review.reports.find((report) => report.termID === term.id)} pending={review.pending} />
           <SemesterMoves plan={plan} termID={term.id} blocking={blockingCourses(term, termIndex, lookupPrereq, index)} index={index} onApply={onMove} />
         </div>
       ))}
@@ -673,7 +688,7 @@ function blockingCourses(
   const seen = new Set<string>();
   const keys: CourseKey[] = [];
   for (const course of term.courses) {
-    if (!course.key) continue;
+    if (!course.key || isCoop(course)) continue;
     const missing = lookupPrereq(course.key, termIndex, course.crn).kind === "missing";
     const unoffered = index != null && planTermMatches(term, index.catalog.term) && index.sectionsOf(course.key).length === 0;
     if (!missing && !unoffered) continue;

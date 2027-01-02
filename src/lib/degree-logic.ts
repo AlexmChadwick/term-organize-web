@@ -8,6 +8,7 @@
  */
 
 import type { CatalogIndex } from "./catalog-index";
+import { concurrentTerms } from "./degree/feasibility";
 import { CourseEquivalences } from "./equivalences";
 import type { CourseKey, Requisite, Term } from "./models";
 import { compareCourseKeys, courseKeyOf, creditsLabel, keyId, parseCourseKey, referencedCourses, sameKey, termCalendarYear, termSeason } from "./models";
@@ -45,7 +46,9 @@ function normalizeTitle(title: string): string {
 export function coursesBefore(plan: DegreePlan, termIndex: number): Set<string> {
   const keys = new Set<string>();
   for (const course of plan.completed) if (course.key) keys.add(keyId(course.key));
+  const target = plan.terms[termIndex];
   for (const term of plan.terms.slice(0, Math.max(0, termIndex))) {
+    if (target && (termSortKey(term) >= termSortKey(target) || concurrentTerms(term, target))) continue;
     for (const course of term.courses) if (course.key) keys.add(keyId(course.key));
   }
   return keys;

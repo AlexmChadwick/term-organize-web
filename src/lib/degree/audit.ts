@@ -42,6 +42,7 @@ import {
   PLAN_SEASON_SHORT,
   applicableSections,
   concentrationName,
+  isCoopCourse,
   optionCourses,
   rangeContains,
   ruleDisplayLabel,
@@ -241,11 +242,7 @@ export function totalHoursIn(note: string): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
-export function isCoopCourse(use: Pick<CourseUse, "key" | "title">): boolean {
-  return use.key.subject === "COOP" || /co-?op\s+(?:work\s+)?experience|cooperative\s+education/i.test(use.title);
-}
-
-export { isCoopNote };
+export { isCoopCourse, isCoopNote };
 
 export function courseCountsSeparately(
   title: string,
