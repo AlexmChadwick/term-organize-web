@@ -4,7 +4,7 @@ import { courseHref, sectionHref, SeatText } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
-import { currentSubscription, disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
+import { currentSubscription, disableClosedAlerts, enableClosedAlerts, pushConfigured, registeredSubscription } from "@/lib/push-client";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +25,7 @@ export default function WatchlistPage() {
   const changing = useRef(false);
   const subscriptionRead = useRef(0);
   const turnedOn = useRef(false);
+  const attempts = useRef(0);
   // An enabling attempt failed while this browser had no subscription.
   const failedWithoutSubscription = useRef(false);
   useEffect(() => {
@@ -59,6 +60,7 @@ export default function WatchlistPage() {
 
   async function changeClosedAlerts(enabled: boolean) {
     changing.current = true;
+    const attempt = ++attempts.current;
     turnedOn.current = false;
     failedWithoutSubscription.current = false;
     subscriptionRead.current++;
@@ -79,10 +81,15 @@ export default function WatchlistPage() {
           }).catch(() => "Could not enable closed-browser alerts. Try again.")
         : await disableClosedAlerts().catch(() => "Could not confirm removal.");
       if (error) {
-        // A failed lookup is unknown, so the error stays on any later read.
-        if (enabled) failedWithoutSubscription.current = (await currentSubscription().catch(() => undefined)) === null;
         setPushStatus("");
         setPushError({ message: error, retryEnable: enabled });
+        // Not awaited, so the error and controls never wait on the browser.
+        // A failed lookup is unknown, so the error stays on any later read.
+        if (enabled) {
+          void registeredSubscription().then((subscription) => {
+            if (attempt === attempts.current) failedWithoutSubscription.current = subscription === null;
+          }).catch(() => undefined);
+        }
         return;
       }
 

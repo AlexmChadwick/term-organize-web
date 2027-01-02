@@ -25,6 +25,13 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
   return registration.pushManager.getSubscription();
 }
 
+/** Like currentSubscription, but also settles when no service worker is active. */
+export async function registeredSubscription(): Promise<PushSubscription | null> {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  const registration = await navigator.serviceWorker.getRegistration();
+  return registration ? registration.pushManager.getSubscription() : null;
+}
+
 /** Turns on Web Push and stores the watched sections on this server. Returns an error string, or null. */
 export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, current: () => boolean): Promise<string | null> {
   const revision = ++syncRevision;
