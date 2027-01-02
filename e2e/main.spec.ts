@@ -554,6 +554,99 @@ test("a rejected professor name fills a mounted status on each attempt", async (
   expect(await warning.sameNode()).toBe(true);
 });
 
+/** Makes every save of the planner fail until the returned function is called. */
+async function fillStorage(page: Page) {
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1" && document.documentElement.dataset.storage !== "free") {
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+      return original(key, value);
+    };
+  });
+  return () => page.evaluate(() => { document.documentElement.dataset.storage = "free"; });
+}
+
+test("a substitution note that cannot be saved stays in the form with a message", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const note = page.getByLabel("Note", { exact: true });
+  const warning = await warningFor(note);
+  await countAnnouncements(warning.region);
+  const freeStorage = await fillStorage(page);
+  await note.fill("Approved by the advisor");
+  for (const attempt of ["1", "2"]) {
+    await page.getByRole("button", { name: "Add to the plan" }).click();
+    await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+    await expect(warning.region).toHaveAttribute("data-additions", attempt);
+    await expect(note).toHaveValue("Approved by the advisor");
+  }
+  expect(await warning.sameNode()).toBe(true);
+  await freeStorage();
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  await expect(note).toHaveValue("");
+  await expect(warning.region).toHaveText("");
+});
+
+test("a professor change that cannot be saved says so and keeps the typed name", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  const field = page.getByLabel("Prefer these professors");
+  const warning = await warningFor(field);
+  await field.fill("Ada Lovelace");
+  await field.press("Enter");
+  const chip = page.getByRole("button", { name: "Ada Lovelace ×" });
+  await expect(chip).toBeVisible();
+  const freeStorage = await fillStorage(page);
+
+  await field.fill("Alan Turing");
+  await field.press("Enter");
+  await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+  await expect(field).toHaveValue("Alan Turing");
+
+  await field.fill("");
+  await expect(warning.region).toHaveText("");
+  await chip.click();
+  await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+  await expect(chip).toBeVisible();
+
+  await freeStorage();
+  await chip.click();
+  await expect(chip).toHaveCount(0);
+  await expect(warning.region).toHaveText("");
+});
+
+test("Check now still reports seat alerts when the results cannot be saved", async ({ page }) => {
+  await page.route("**/api/banner/watch", (route) => route.fulfill({
+    json: {
+      sections: [{
+        crn: "12345", subject: "CS", number: "3000", title: "Algorithms and Data", sectionNumber: "01",
+        partOfTerm: "1", seatCapacity: 30, seatsRemaining: 5, enrollment: 25, waitlistCapacity: 0,
+        waitlistCount: 0, waitlistRemaining: 0, classType: "Lecture", honors: false, campus: "Boston",
+        meetings: [], crossListCRNs: [], attributes: [], restrictions: null,
+      }],
+    },
+  }));
+  // Seed before the app loads, so its first save cannot overwrite the watch.
+  await page.addInitScript(() => localStorage.setItem("term-organize.user.v1", JSON.stringify({
+    preferences: { selectedTermCode: "202710" },
+    watchlist: [{
+      termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" }, courseTitle: "Algorithms and Data",
+      sectionLabel: "CS 3000 01", addedAt: 1, seatCapacity: 30, lastSeatsRemaining: 0, lastWaitlistRemaining: 0, notifyOnWaitlist: false,
+    }],
+  })));
+  await page.goto("/watchlist");
+  await expect(page.getByRole("link", { name: "CS 3000 · CRN 12345" })).toBeVisible();
+  await fillStorage(page);
+  await page.getByRole("button", { name: "Check now" }).click();
+  await expect(page.getByRole("status", { name: "Seat check" })).toHaveText("1 seat alert. These results could not be saved.", { timeout: 5_000 });
+});
+
 test("one click selects a day below a private blocked time name", async ({ page }) => {
   await page.goto("/schedule");
   await page.getByRole("button", { name: "Add blocked time" }).click();
