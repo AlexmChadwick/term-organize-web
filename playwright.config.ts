@@ -15,7 +15,7 @@ export default defineConfig({
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },
     { name: "mobile", use: { ...devices["Pixel 5"] } },
   ],
-  webServer: {
+  webServer: process.env.PLAYWRIGHT_BASE_URL ? undefined : {
     command: standalone ? "node .next/standalone/server.js" : "npm run dev",
     env: { PORT: "43123", HOSTNAME: "127.0.0.1" },
     url: "http://127.0.0.1:43123",

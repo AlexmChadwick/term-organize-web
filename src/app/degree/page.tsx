@@ -24,7 +24,7 @@ import { degreePlanText, parseDegreePlanText, DegreeImportError, type ParseResul
 import { downloadBytes, renderDegreePlanPDF, UnsupportedPDFCharacter } from "@/lib/degree-pdf";
 import { catalogKey, privateText } from "@/lib/privacy";
 import { keyId, parseCourseKey, sameKey, type CourseKey } from "@/lib/models";
-import { promptsForPlan, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
+import { promptsForPlan, retryCourseFacts, useCourseFacts, type CourseFactsSnapshot } from "@/lib/plan-course-info";
 import { applyMoveToPlan, type MoveOption } from "@/lib/semester-moves";
 import { catalogYearLabel, completedCredits, concentrationName, DEFAULT_DEGREE_PLAN_NAME, editionBaseURL, editionsAll, estimatedEditions, plannedCredits, visiblePlanName, type CatalogProgram, type CatalogYear, type DegreePlan, type DegreePlanCourse, type DegreePlanTerm, type PlanSeason, type ProgramRequirements, type SubstitutionChange, PLAN_SEASON_SHORT } from "@/lib/requirements";
 import { keepOnePrimaryDegree, newId } from "@/lib/user";
@@ -204,6 +204,16 @@ export default function DegreePage() {
   }, [plan, audit, index]);
   // Both lookups populate the same catalog cache. Only this browser sees the plan.
   useCourseFacts(listed.length ? { keys: listed, attributes: false, suggest: true } : null);
+  const failedCore = coreRequest?.keys.filter((key) =>
+    core.state(key) === "failed" || core.attribute(key)?.type === "failed",
+  ) ?? [];
+  const failedListed = listed.filter((key) =>
+    core.state(key) === "failed" && !failedCore.some((other) => sameKey(other, key)),
+  );
+  function retryLookups() {
+    if (failedCore.length) void retryCourseFacts({ keys: failedCore, attributes: true, suggest: true });
+    if (failedListed.length) void retryCourseFacts({ keys: failedListed, attributes: false, suggest: true });
+  }
   const prompts = useMemo(() => plan ? promptsForPlan({
     plan, listed, facts: core, catalogTitles: requirements?.courseTitles,
   }) : null, [plan, listed, core, requirements]);
@@ -284,6 +294,12 @@ export default function DegreePage() {
         </section>
       ) : null}
       <p role="status" className="text-sm text-muted empty:sr-only">{notice}</p>
+      {failedCore.length || failedListed.length ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          Some course details could not be loaded. Prerequisite and requirement checks may be incomplete.
+          <Button type="button" variant="ghost" onClick={retryLookups}>Retry course lookups</Button>
+        </div>
+      ) : null}
       {user.degreePlans.length > 1 ? (
         <div className="flex flex-wrap gap-2">
           {user.degreePlans.map((item) => (
@@ -765,7 +781,7 @@ function CourseList({
             {creditWarning ? <p id={warningID} className="basis-full text-xs text-warn">{creditWarning}</p> : null}
             {course.key && cpsNote(course.key) ? <p className="basis-full text-xs text-muted">{cpsNote(course.key)}</p> : null}
             {note ? <p className="basis-full text-xs text-warn">{note}</p> : null}
-            <button type="button" className="text-muted" onClick={() => onRemoveRow(course.id)}>
+            <button type="button" className="text-muted" aria-label={`Remove ${copy}`} onClick={() => onRemoveRow(course.id)}>
               Remove
             </button>
           </li>
@@ -777,26 +793,35 @@ function CourseList({
 
 function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (plan: DegreePlan) => void }) {
   const rows = planRows(plan);
+  const totals = new Map<string, number>();
+  const changes = plan.substitutions.map((item) => {
+    const { change } = item;
+    const copies = change.type === "countCourse" ? rows.filter((row) => sameKey(row.key, change.course)) : [];
+    const name = change.type === "countCourse" ? "Count a course" : change.type === "waive" ? "Waiver" : "Petition";
+    let target = "";
+    if (change.type === "replace") {
+      target = change.replacement.courses.map(keyId).join(", ");
+    } else if (change.type === "countCourse") {
+      target = change.rowID
+        ? copies.find((row) => row.id === change.rowID)?.label ?? `${keyId(change.course)} (row missing)`
+        : `${keyId(change.course)} (course-wide${copies.length ? "" : ", not in plan"})`;
+    }
+    const label = [name, item.ruleTitle, target].filter(Boolean).join(" · ");
+    const copy = (totals.get(label) ?? 0) + 1;
+    totals.set(label, copy);
+    return { item, copies, label, copy };
+  });
   return (
     <div className="grid gap-2">
       <h3 className="font-semibold">Saved requirement changes</h3>
       <ul className="grid gap-2 text-sm">
-        {plan.substitutions.map((item) => {
+        {changes.map(({ item, copies, label, copy }) => {
           const { change } = item;
-          const copies = change.type === "countCourse" ? rows.filter((row) => sameKey(row.key, change.course)) : [];
-          const name = change.type === "countCourse" ? "Count a course" : change.type === "waive" ? "Waiver" : "Petition";
+          const description = totals.get(label) === 1 ? label : `${label} · copy ${copy}`;
           return (
             <li key={item.id} className="flex flex-wrap items-start justify-between gap-2">
               <div className="grid min-w-0 gap-1">
-                <span>
-                  {name} · {item.ruleTitle}
-                  {change.type === "countCourse" && (
-                    <> · {change.rowID
-                      ? copies.find((row) => row.id === change.rowID)?.label ?? `${keyId(change.course)} (row missing)`
-                      : `${keyId(change.course)} (course-wide${copies.length ? "" : ", not in plan"})`}</>
-                  )}
-                  {item.note ? ` · ${item.note}` : ""}
-                </span>
+                <span>{description}{item.note ? ` · ${item.note}` : ""}</span>
                 {change.type === "countCourse" && !change.rowID && copies.length > 0 ? (
                   <label className="label">
                     Choose a copy or let the audit use the first available one.
@@ -819,7 +844,7 @@ function SavedSubstitutions({ plan, onChange }: { plan: DegreePlan; onChange: (p
                   </label>
                 ) : null}
               </div>
-              <button type="button" className="text-muted" onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
+              <button type="button" className="text-muted" aria-label={`Remove ${description}`} onClick={() => onChange({ ...plan, substitutions: plan.substitutions.filter((entry) => entry.id !== item.id) })}>
                 Remove
               </button>
             </li>

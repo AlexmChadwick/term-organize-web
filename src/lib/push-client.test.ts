@@ -42,6 +42,12 @@ it("cannot confirm removal if the browser cannot retrieve the endpoint", async (
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it("treats a subscription already removed by another tab as off", async () => {
+  getSubscription.mockResolvedValueOnce(null);
+  expect(await disableClosedAlerts()).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it("waits for an outstanding upload and discards queued syncs before removal", async () => {
   const started = Promise.withResolvers<void>();
   const upload = Promise.withResolvers<Response>();

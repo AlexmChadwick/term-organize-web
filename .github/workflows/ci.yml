@@ -18,6 +18,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npm run package:release
+      - run: npm run smoke:release
       - name: Test the production server in Chromium
         if: github.event_name == 'pull_request'
         timeout-minutes: 20

@@ -7,6 +7,10 @@
 
 import { PUSH_WATCH_LIMIT } from "./watch-data";
 
+export function isInformationPage(pathname: string) {
+  return pathname === "/privacy" || pathname === "/legal" || pathname === "/license";
+}
+
 export const APP_NAME = "Term Organize";
 
 export const UNOFFICIAL_NOTICE =
@@ -24,13 +28,14 @@ export const NO_WARRANTY =
   "This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.";
 
 export const SOURCE_URL = "https://github.com/AlexmChadwick/term-organize-web";
+export const UPSTREAM_URL = "https://github.com/AlexmChadwick/Northeastern-Term-Organize";
 
 export const SEARCHNEU_URL = "https://github.com/sandboxnu/searchneu";
 
 export const SOURCE_OFFER = `The complete corresponding source code for this website is available under the GNU Affero General Public License v3.0 at ${SOURCE_URL}.`;
 
 export const PRIVACY_NOTICE =
-  `Your audit files, full schedules and full degree plans stay on this device unless you export them. Student headers and source filenames are discarded. Keep personal details out of plan names, course titles and notes. Course codes from your plans are sent to this server for catalog lookups. It requests public course data from Banner. Choosing a program sends its catalog page URL to this server. The URL includes the program path and, for an archived edition, the catalog year. The server caches public pages from Northeastern’s catalog in memory by URL. It reuses each page for up to one week. Seat checks send terms and course codes. If you turn on closed-browser alerts, this server stores your push subscription, check interval, revision and last run time. For the first ${PUSH_WATCH_LIMIT} watched sections across all terms it stores the term, CRN, course code, seat and waitlist counts and waitlist alert choice. The server uses these records for alerts. Term Organize has no accounts or analytics.`;
+  `Your audit files, schedules and degree plans stay on this device. Course codes from your plans are sent to this server for public catalog lookups. Choosing a program sends its catalog page URL to this server. It includes the program path and, for an archived edition, the catalog year. The server caches public pages in memory by URL for up to one week. Your browser compares titles and applies your declared equivalences. If you enable closed-browser alerts, this server stores your push subscription and alert settings for the first ${PUSH_WATCH_LIMIT} watched sections across all terms. Term Organize has no accounts, analytics or tracking.`;
 
 export const DATA_NOTICE =
   "Course information is © Northeastern University and is retrieved from its public class search. Northeastern University and its marks belong to their owners and are used only to say where the data comes from. The AGPL license grant excludes the bundled Fall 2026 and Spring 2027 snapshots.";

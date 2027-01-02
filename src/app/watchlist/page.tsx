@@ -4,10 +4,13 @@ import { courseHref, sectionHref, SeatText } from "@/components/bits";
 import { Button } from "@/components/ui";
 import { useApp } from "@/lib/app-state";
 import { keyId } from "@/lib/models";
-import { disableClosedAlerts, enableClosedAlerts, pushConfigured } from "@/lib/push-client";
+import { currentSubscription, disableClosedAlerts, enableClosedAlerts, pushConfigured, registeredSubscription } from "@/lib/push-client";
 import { PUSH_WATCH_LIMIT } from "@/lib/watch-data";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+
+const ALERTS_ON = "Closed-browser alerts are on.";
+const ALERTS_OFF = "Closed-browser alerts are off.";
 
 export default function WatchlistPage() {
   const { user, currentUser, updateUser, unwatch, refreshWatchlist, termCode } = useApp();
@@ -19,20 +22,48 @@ export default function WatchlistPage() {
   const [pushError, setPushError] = useState<{ message: string; retryEnable: boolean } | null>(null);
   const syncPaused = subscribed && !user.preferences.backgroundRefreshEnabled;
   const mounted = useRef(false);
+  const changing = useRef(false);
+  const subscriptionRead = useRef(0);
+  const turnedOn = useRef(false);
+  const attempts = useRef(0);
+  // An enabling attempt failed while this browser had no subscription.
+  const failedWithoutSubscription = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
   useEffect(() => {
     void pushConfigured().then(setPushReady).catch(() => setPushReady(false));
-    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-    void navigator.serviceWorker.ready
-      .then((registration) => registration.pushManager.getSubscription())
-      .then((subscription) => setSubscribed(!!subscription))
-      .catch(() => setSubscribed(false));
   }, []);
+  useEffect(() => {
+    turnedOn.current = user.preferences.backgroundRefreshEnabled;
+    // Another tab can change the shared subscription. A change made here reports its own result.
+    async function readSubscription() {
+      if (changing.current) return;
+      const read = ++subscriptionRead.current;
+      const subscription = await currentSubscription().catch(() => undefined);
+      if (subscription === undefined || read !== subscriptionRead.current) return;
+      const active = !!subscription;
+      setSubscribed(active);
+      setPushStatus((message) => message === (active ? ALERTS_OFF : ALERTS_ON) ? "" : message);
+      if (!active) setPushError((error) => error?.retryEnable ? error : null);
+      // Alerts turned on since the last attempt here replace its error. Focus alone keeps it,
+      // unless the attempt failed before any subscription existed and another tab has made one.
+      else if (turnedOn.current || failedWithoutSubscription.current) setPushError(null);
+      turnedOn.current = false;
+      if (active) failedWithoutSubscription.current = false;
+    }
+    void readSubscription();
+    window.addEventListener("focus", readSubscription);
+    return () => window.removeEventListener("focus", readSubscription);
+  }, [user.preferences.backgroundRefreshEnabled]);
 
   async function changeClosedAlerts(enabled: boolean) {
+    changing.current = true;
+    const attempt = ++attempts.current;
+    turnedOn.current = false;
+    failedWithoutSubscription.current = false;
+    subscriptionRead.current++;
     setPushBusy(true);
     try {
       // Save the pause before attempting removal. A retry may already be paused.
@@ -52,6 +83,13 @@ export default function WatchlistPage() {
       if (error) {
         setPushStatus("");
         setPushError({ message: error, retryEnable: enabled });
+        // Not awaited, so the error and controls never wait on the browser.
+        // A failed lookup is unknown, so the error stays on any later read.
+        if (enabled) {
+          void registeredSubscription().then((subscription) => {
+            if (attempt === attempts.current) failedWithoutSubscription.current = subscription === null;
+          }).catch(() => undefined);
+        }
         return;
       }
 
@@ -61,12 +99,13 @@ export default function WatchlistPage() {
         updateUser((prev) => ({ ...prev, preferences: { ...prev.preferences, backgroundRefreshEnabled: true, notificationsEnabled: true } }));
       }
       setPushError(null);
-      setPushStatus(enabled ? "Closed-browser alerts are on." : "Closed-browser alerts are off.");
+      setPushStatus(enabled ? ALERTS_ON : ALERTS_OFF);
     } catch {
       setPushStatus("");
       const message = enabled ? "Could not save alert settings." : "Could not pause watchlist sync.";
       setPushError({ message: message + " Alerts may still arrive. Check browser storage and try again.", retryEnable: enabled });
     } finally {
+      changing.current = false;
       setPushBusy(false);
     }
   }
@@ -151,7 +190,11 @@ export default function WatchlistPage() {
               <Link className="font-semibold underline" href={sectionHref(item.termCode, item.crn)}>
                 {keyId(item.courseKey)} · CRN {item.crn}
               </Link>
-              {!covered.has(item) ? <p className="text-sm text-warn">Outside the closed-browser alert limit</p> : null}
+              {subscribed || user.watchlist.length >= PUSH_WATCH_LIMIT ? (
+                covered.has(item)
+                  ? <p className="text-sm text-muted">Within the closed-browser alert limit</p>
+                  : <p className="text-sm text-warn">Outside the closed-browser alert limit</p>
+              ) : null}
               <div className="text-sm text-muted">
                 {item.sectionLabel} · {item.courseTitle}
               </div>

@@ -85,6 +85,15 @@ describe("user storage and backups", () => {
     expect(store.get("unrelated")).toBe("untouched");
   });
 
+  it("uses a watch-only identity before projecting local fields or exporting a backup", () => {
+    const watch = { ...legacy().watchlist[0], courseKey: key, sectionLabel: "Meet Sample Person" };
+    const raw = { ...emptyUserData(), watchlist: [watch], plans: [makePlan("202730", "Sample Person's schedule")] };
+    const backup = decodeBackup(raw);
+    expect(backup?.removed).toEqual(new Set(["section label", "plan name"]));
+    expect(backup?.data.watchlist[0]).toMatchObject({ courseKey: key, sectionLabel: "", courseTitle: "Algorithms" });
+    expect(serializeUserData(raw)).not.toMatch(marker);
+  });
+
   it("preserves both fall terms on the first write and JSON round trip for a short legacy name", () => {
     const first = emptyPlan("Fall");
     const second = emptyPlan("Alternate");
@@ -192,6 +201,7 @@ describe("text and search privacy", () => {
     "sample (at) example.invalid", "sample%2540example.invalid", "000_000_000",
     "sample+alias@sub.example.invalid", "Sample [at] example.invalid", "sample@example dot invalid",
     "Student Name: Sample Person", "Student: Sample Person", "Student ID: 001234567",
+    "SampleNUID: 1234", "SampleNU ID: 1234",
     "Student ID: 1234", "Student Number #1234", "NUID 1234", "NUID1234", "ID 000 000 000", "ID: 000 00 0000",
     "000.000.000", "000-000-000", "000-00-0000", "000000000",
     "０００００００００", "000\u200b000000"])("drops identifying text %s", (value) => {

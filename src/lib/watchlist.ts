@@ -104,7 +104,7 @@ export function compareWatchlist<T extends PushWatch & Partial<WatchItem>>(
         termCode: item.termCode,
         crn: item.crn,
         courseKey: item.courseKey,
-        courseTitle: item.courseTitle ?? section.title,
+        courseTitle: section.title,
         sectionName: name,
         seatsRemaining: section.seatsRemaining,
         seatCapacity: section.seatCapacity,

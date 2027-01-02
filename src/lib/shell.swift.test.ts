@@ -107,6 +107,13 @@ function status(bookings: RoomBooking[], minutes: number, weekday = 2): RoomStat
 }
 
 describe("ShellSupportTests", () => {
+  it("uses the live section for alert text even if local backup labels differ", () => {
+    const item = { ...watchItem(), courseTitle: "Student Name - TEST ONLY", sectionLabel: "(000) 000-0000" };
+    const result = compareWatchlist([item], { "202710": { "CS 3000": [section("12345", 3)] } }, now);
+    expect(result.alerts[0]).toMatchObject({ courseTitle: "Algorithms and Data", sectionName: "Lecture 02" });
+    expect(JSON.stringify(result.alerts)).not.toMatch(/TEST ONLY|000-0000/);
+  });
+
   it("aSectionThatGainsSeatsRaisesOneAlert", () => {
     const item = watchItem({ seats: 0 });
     const outcome = compareWatchlist([item], { "202710": { [keyId(cs3000)]: [section("12345", 3)] } }, now);

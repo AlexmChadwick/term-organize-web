@@ -65,7 +65,7 @@ test("duplicate degree-plan rows count and warn in light and dark", async ({ pag
   const dark = testInfo.outputPath("degree-duplicates-dark.png");
   await editor.screenshot({ path: dark });
 
-  await page.getByRole("button", { name: "Remove", exact: true }).first().click();
+  await page.getByRole("button", { name: "Remove CS 4973", exact: true }).click();
   await expect(page.getByRole("link", { name: "CS 4973", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 4973 (2)", exact: true })).toHaveCount(0);
   await expect(page.getByText(header)).toHaveCount(0);
