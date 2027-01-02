@@ -600,6 +600,7 @@ test("Check now still reports seat alerts when the results cannot be saved", asy
   }));
   await page.goto("/watchlist");
   await page.evaluate(() => localStorage.setItem("term-organize.user.v1", JSON.stringify({
+    preferences: { selectedTermCode: "202710" },
     watchlist: [{
       termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" }, courseTitle: "Algorithms and Data",
       sectionLabel: "CS 3000 01", addedAt: 1, seatCapacity: 30, lastSeatsRemaining: 0, lastWaitlistRemaining: 0, notifyOnWaitlist: false,
