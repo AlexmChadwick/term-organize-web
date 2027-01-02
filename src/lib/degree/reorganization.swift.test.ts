@@ -161,7 +161,144 @@ describe("DegreePlanReorganization", () => {
     const found = propose(ctx);
     expect(found.codes).toEqual([[], ["CS 4500"]]);
     expect(found.changes[0].reason).toBe("Spring 2027 and Fall 2027 list different prerequisites for CS 4500.");
-    expect(found.delay).toBe("Spring 2027 and Fall 2027 list different prerequisites for CS 4500.");
+    expect(found.delay).toBeNull();
+  });
+
+  it("reports missing destination requisites instead of claiming different prerequisites", () => {
+    const ctx = input([semester("spring", ["CS 4500"]), semester("fall", [])], { "CS 4500": both });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.requisites.set("CS 4500", {
+      prereqs: reqCourse(key("CS 1200")),
+      byTerm: new Map([
+        ["202710", { prereqs: reqCourse(key("CS 1200")) }],
+        ["202730", { prereqs: reqCourse(key("CS 9000")) }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["CS 4500"]]);
+    expect(found.changes[0].reason).toBe("Spring 2027 lists prerequisites this plan does not meet. Fall 2027 requisites are not available yet.");
+    expect(found.delay).toBeNull();
+    expect(found.uncertain).toContain("CS 4500");
+  });
+
+  it("reports missing destination requisites when Fall 2027 falls back to Spring 2027", () => {
+    const coop = semester("spring", ["COOP 3945", "CS 5010"]);
+    coop.courses[0].credits = 0;
+    const ctx = input([semester("fall", ["ALY 6980"], 2026), coop, semester("fall", [])],
+      { "ALY 6980": both, "CS 5010": both }, null, Date.parse("2026-08-01T12:00:00Z"));
+    ctx.plan.completed.push(course("ALY 6015"));
+    ctx.requisites.set("ALY 6980", {
+      prereqs: reqCourse(key("ALY 6015")),
+      byTerm: new Map([
+        ["202710", { prereqs: reqCourse(key("ALY 6125")) }],
+        ["202730", { prereqs: reqCourse(key("ALY 6015")) }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["COOP 3945", "CS 5010"], ["ALY 6980"]]);
+    expect(found.changes[0].reason).toBe("Fall 2026 lists prerequisites this plan does not meet. Fall 2027 requisites are not available yet.");
+    expect(found.uncertain).toContain("ALY 6980");
+  });
+
+  it("reports missing destination requisites instead of claiming different corequisites", () => {
+    const ctx = input([semester("spring", ["CS 4500"]), semester("fall", [])], { "CS 4500": both });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.requisites.set("CS 4500", {
+      coreqs: reqCourse(key("CS 1200")),
+      byTerm: new Map([
+        ["202710", { coreqs: reqCourse(key("CS 1200")) }],
+        ["202730", { coreqs: reqCourse(key("CS 9000")) }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["CS 4500"]]);
+    expect(found.changes[0].reason).toBe("Spring 2027 lists corequisites this plan does not meet. Fall 2027 requisites are not available yet.");
+    expect(found.uncertain).toContain("CS 4500");
+  });
+
+  it("says the semesters list different corequisites when the corequisite itself moves later", () => {
+    const ctx = input([semester("spring", ["CS 4500", "CS 9000"]), semester("fall", [])], { "CS 4500": both, "CS 9000": [] });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.catalogs.set("202730", new Map([["CS 4500", [{ crn: "1", weekly: [] }]]]));
+    ctx.catalogs.set("202830", new Map([["CS 9000", [{ crn: "2", weekly: [] }]]]));
+    ctx.requisites.set("CS 4500", {
+      byTerm: new Map([
+        ["202730", { coreqs: reqCourse(key("CS 9000")) }],
+        ["202810", { coreqs: reqCourse(key("CS 1200")) }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["CS 4500"], ["CS 9000"]]);
+    const moved = found.changes.find((change) => change.row.label === "CS 4500");
+    expect(moved?.reason).toBe("Spring 2027 and Fall 2027 list different corequisites for CS 4500.");
+  });
+
+  it("reports missing destination requisites when a corequisite moves later and the destination has no record", () => {
+    const ctx = input([semester("spring", ["CS 4500", "CS 9000"]), semester("fall", [])], { "CS 4500": both, "CS 9000": [] });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.catalogs.set("202730", new Map([["CS 4500", [{ crn: "1", weekly: [] }]]]));
+    ctx.catalogs.set("202830", new Map([["CS 9000", [{ crn: "2", weekly: [] }]]]));
+    ctx.requisites.set("CS 4500", {
+      coreqs: reqCourse(key("CS 1200")),
+      byTerm: new Map([
+        ["202730", { coreqs: reqCourse(key("CS 9000")) }],
+        ["202830", { coreqs: reqCourse(key("CS 1200")) }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["CS 4500"], ["CS 9000"]]);
+    const moved = found.changes.find((change) => change.row.label === "CS 4500");
+    expect(moved?.reason).toBe("Spring 2027 lists corequisites not met in Fall 2027. Fall 2027 requisites are not available yet.");
+    expect(found.uncertain).toContain("CS 4500");
+  });
+
+  it("omits a duplicate delay line when the destination lists no prerequisites", () => {
+    const ctx = input([semester("spring", ["CS 4500"]), semester("fall", [])], { "CS 4500": both });
+    ctx.requisites.set("CS 4500", {
+      byTerm: new Map([
+        ["202730", { prereqs: reqCourse(key("CS 9000")) }],
+        ["202810", { prereqs: null }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["CS 4500"]]);
+    expect(found.changes[0].reason).toBe("Spring 2027 lists prerequisites for CS 4500. Fall 2027 lists none.");
+    expect(found.delay).toBeNull();
+  });
+
+  it("uses accurate destination wording in the delay line when it differs from the change reason", () => {
+    const delayedCtx = input(
+      [semester("spring", ["CS 4500"]), semester("fall", ["CS 1000"])],
+      { "CS 4500": [], "CS 1000": fall },
+    );
+    delayedCtx.plan.completed.push(course("CS 1200"));
+    delayedCtx.catalogs.set("202730", new Map());
+    delayedCtx.catalogs.set("202830", new Map([["CS 4500", [{ crn: "1", weekly: [] }]]]));
+    delayedCtx.requisites.set("CS 4500", {
+      prereqs: reqCourse(key("CS 1200")),
+      byTerm: new Map([
+        ["202730", { prereqs: null }],
+        ["202810", { prereqs: reqCourse(key("CS 9000")) }],
+      ]),
+    });
+    const found = propose(delayedCtx);
+    expect(found.changes[0].to).toMatchObject({ season: "spring", year: 2028 });
+    expect(found.delay).toBe("Fall 2027 lists prerequisites not met in Spring 2028. Spring 2028 requisites are not available yet.");
+  });
+
+  it("reports missing source requisites when only the destination has a stored record", () => {
+    const ctx = input([semester("spring", []), semester("fall", ["CS 4500"])], { "CS 4500": both });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.requisites.set("CS 4500", {
+      prereqs: reqCourse(key("CS 9000")),
+      byTerm: new Map([
+        ["202710", { prereqs: reqCourse(key("CS 9000")) }],
+        ["202730", { prereqs: reqCourse(key("CS 1200")) }],
+      ]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 4500"], []]);
+    expect(found.changes[0].reason).toBe("Fall 2027 requisites are not available yet. Spring 2027 has stored prerequisites for CS 4500.");
   });
 
   it("says the semesters list different prerequisites when the original one stays in the destination semester", () => {
