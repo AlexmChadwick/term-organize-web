@@ -11,6 +11,8 @@
 
 "use client";
 
+import { COURSE_KEY_LIMIT } from "@/lib/course-catalog-limits";
+import type { CourseCatalogLookup } from "@/lib/course-catalog-lookup";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
@@ -18,6 +20,7 @@ import {
   DISMISSED_EQUIVALENCE_KEY,
   dismissPair,
   planCourseKeys,
+  uniquePlanKeys,
   type DegreeEquivalencePrompts,
   rankEquivalenceSuggestions,
   type PrerequisiteEvidence,
@@ -45,7 +48,7 @@ export type CatalogCourseState = "unknown" | "loading" | "found" | "notFound" | 
 interface CourseAnswer {
   kind: "found" | "notFound" | "failed";
   info?: CatalogEntry;
-  evidence?: PrerequisiteEvidence | null;
+  evidence?: { at: number; value: PrerequisiteEvidence | null };
 }
 
 interface AttributeAnswer {
@@ -63,18 +66,19 @@ export interface CourseFactsRequest {
 interface Memory {
   courses: Map<string, CourseAnswer>;
   attributes: Map<string, AttributeAnswer>;
-  equivalenceGroups: CourseKey[][];
+  equivalences: CourseEquivalences;
   at: Map<string, number>;
 }
 
 const memory: Memory = {
   courses: new Map(),
   attributes: new Map(),
-  equivalenceGroups: [],
+  equivalences: CourseEquivalences.none(),
   at: new Map(),
 };
 
 const listeners = new Set<() => void>();
+const invalidations = new Set<() => void>();
 let generation = 0;
 
 function notify(): void {
@@ -82,17 +86,55 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
+/** Calls back when a prerequisite-only lookup dropped evidence because the course facts changed. */
+function onEvidenceInvalidated(listener: () => void): () => void {
+  invalidations.add(listener);
+  return () => {
+    invalidations.delete(listener);
+  };
+}
+
+const COURSE_TTL = 5 * 60_000;
+const RETRY_DELAY = 60_000;
+
 function needsCourse(id: string, now: number): boolean {
   const answer = memory.courses.get(id);
   if (!answer) return true;
   const age = now - (memory.at.get(id) ?? 0);
-  if (answer.kind === "failed") return age > 60_000;
-  return age > 5 * 60_000;
+  return age >= (answer.kind === "failed" ? RETRY_DELAY : COURSE_TTL);
+}
+
+// Prerequisite-only lookups refresh course facts without renewing suggestion evidence.
+function freshEvidence(id: string, now: number) {
+  const evidence = memory.courses.get(id)?.evidence;
+  return evidence && now - evidence.at < COURSE_TTL ? evidence : undefined;
+}
+
+function sameFacts(previous: CourseAnswer, next: { kind: string; info?: CatalogEntry }): boolean {
+  if (previous.kind !== next.kind) return false;
+  const a = previous.info;
+  const b = next.info;
+  if (!a || !b) return a === b;
+  // `fetchedAt` changes on every lookup and says nothing about the course.
+  return JSON.stringify([a.title, a.minCredits, a.maxCredits, a.prerequisites, a.corequisites, a.equivalents, a.sourceTerm, a.isRetired])
+    === JSON.stringify([b.title, b.minCredits, b.maxCredits, b.prerequisites, b.corequisites, b.equivalents, b.sourceTerm, b.isRetired]);
+}
+
+function nextEvidenceDelay(keys: readonly CourseKey[], startedAt: number): number {
+  const now = Date.now();
+  let delay = COURSE_TTL;
+  for (const key of keys) {
+    const evidence = memory.courses.get(keyId(key))?.evidence;
+    const expiresAt = evidence ? evidence.at + COURSE_TTL : 0;
+    // Retry missing answers later. A cache hit can expire while another course loads.
+    delay = Math.min(delay, expiresAt > startedAt ? expiresAt - now : RETRY_DELAY);
+  }
+  return Math.max(0, delay);
 }
 
 export function factsSignature(request: CourseFactsRequest): string {
   return JSON.stringify({
-    keys: request.keys.map((key) => keyId(key)).sort(),
+    keys: uniquePlanKeys(request.keys).map(keyId).sort(),
     attributes: request.attributes,
     suggest: request.suggest,
   });
@@ -111,7 +153,9 @@ export interface CourseFactsSnapshot {
   retiredNote(key: CourseKey): string | null;
   attribute(key: CourseKey): AttributeAnswer | null;
   equivalences: CourseEquivalences;
+  hasSuggestionAnswer(key: CourseKey): boolean;
   evidence(key: CourseKey): PrerequisiteEvidence | null;
+  suggestionTitle(key: CourseKey): string | undefined;
   dismissed: ReadonlySet<string>;
   dismiss(course: CourseKey, countsAs: CourseKey): void;
 }
@@ -156,9 +200,18 @@ export function snapshotCourseFacts(pending: ReadonlySet<string> = new Set()): C
     attribute(key) {
       return memory.attributes.get(keyId(key)) ?? null;
     },
-    equivalences: new CourseEquivalences(memory.equivalenceGroups),
+    equivalences: memory.equivalences,
+    // Age triggers a lookup. Keep the last ranking until a response replaces or invalidates it.
+    hasSuggestionAnswer(key) {
+      // A null value is a complete answer and still supplies a title for other courses.
+      return memory.courses.get(keyId(key))?.evidence !== undefined;
+    },
     evidence(key) {
-      return memory.courses.get(keyId(key))?.evidence ?? null;
+      return memory.courses.get(keyId(key))?.evidence?.value ?? null;
+    },
+    suggestionTitle(key) {
+      const answer = memory.courses.get(keyId(key));
+      return answer?.evidence ? answer.info?.title : undefined;
     },
     dismissed: dismissedSet(),
     dismiss(course, countsAs) {
@@ -195,12 +248,27 @@ export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFact
   return job;
 }
 
+async function fetchCourseBatch({ keys, attributes, suggest }: CourseFactsRequest): Promise<CourseCatalogLookup> {
+  // Imported keys may have extra properties. Only send the two catalog fields.
+  const res = await fetch("/api/banner/course-info", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      keys: keys.map(({ subject, number }) => ({ subject, number })),
+      attributes,
+      suggest,
+    }),
+  });
+  if (!res.ok) throw new Error("Banner's course catalog did not answer.");
+  return res.json();
+}
+
 async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
   const now = Date.now();
-  const missing = request.keys.filter((key) => {
+  const missing = uniquePlanKeys(request.keys).filter((key) => {
     const id = keyId(key);
     return needsCourse(id, now)
-      || (request.suggest && memory.courses.get(id)?.evidence === undefined)
+      || (request.suggest && !freshEvidence(id, now))
       || (request.attributes && !memory.attributes.has(id));
   });
   if (!missing.length) return snapshotCourseFacts();
@@ -208,38 +276,55 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
   for (const key of missing) loadingIds.add(keyId(key));
   notify();
   try {
-    const res = await fetch("/api/banner/course-info", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        keys: missing.map((key) => ({ subject: key.subject, number: key.number })),
-        attributes: request.attributes,
-        suggest: request.suggest,
-      }),
-    });
-    if (!res.ok) throw new Error("Banner's course catalog did not answer.");
-    const body = (await res.json()) as {
-      courses?: (CourseAnswer & { id: string })[];
-      attributes?: (AttributeAnswer & { id: string })[];
-      equivalences?: CourseKey[][];
-    };
+    const batches: CourseCatalogLookup[] = [];
+    for (let i = 0; i < missing.length; i += COURSE_KEY_LIMIT) {
+      const keys = missing.slice(i, i + COURSE_KEY_LIMIT);
+      try {
+        batches.push(await fetchCourseBatch({ ...request, keys }));
+      } catch {
+        batches.push({
+          courses: keys.map((key) => ({ id: keyId(key), kind: "failed" })),
+          attributes: [],
+          equivalences: [],
+        });
+      }
+    }
+
+    const complete = batches.every((body) => body.courses?.every((course) => course.kind !== "failed"));
     const stamp = Date.now();
-    for (const course of body.courses ?? []) {
-      const evidence = request.suggest ? course.evidence ?? null : memory.courses.get(course.id)?.evidence;
-      memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
-      memory.at.set(course.id, stamp);
+    let invalidated = false;
+    for (const body of batches) {
+      for (const course of body.courses ?? []) {
+        const previous = memory.courses.get(course.id);
+        if (course.kind === "failed" && previous && previous.kind !== "failed") {
+          // Keep the last successful facts and timestamp. A suggestion lookup retries its own evidence.
+          // A prerequisite-only lookup says nothing about evidence, so it leaves it alone.
+          if (request.suggest) previous.evidence = undefined;
+          continue;
+        }
+        // A missing title can change every ranking. Keep successful facts, but
+        // leave evidence undefined so the next suggestion lookup retries.
+        let evidence: CourseAnswer["evidence"];
+        if (request.suggest) {
+          evidence = complete && course.evidence !== undefined ? { at: stamp, value: course.evidence } : undefined;
+        } else if (previous?.evidence && sameFacts(previous, course)) {
+          // Same facts: keep the evidence and its timestamp, so an old ranking is not renewed.
+          evidence = previous.evidence;
+        } else {
+          evidence = undefined;
+          invalidated ||= previous?.evidence !== undefined;
+        }
+        memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
+        memory.at.set(course.id, stamp);
+      }
+      if (request.attributes) {
+        for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
+      }
     }
-    if (request.attributes) {
-      for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
-    }
-    if (Array.isArray(body.equivalences)) memory.equivalenceGroups = body.equivalences;
-  } catch {
-    const stamp = Date.now();
-    for (const key of missing) {
-      const id = keyId(key);
-      if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
-      memory.at.set(id, stamp);
-    }
+    // Public groups can satisfy the audit even while suggestion rankings are incomplete.
+    const groups = new CourseEquivalences(batches.flatMap((body) => body.equivalences ?? []));
+    memory.equivalences = complete ? groups : memory.equivalences.merging(groups);
+    if (invalidated) for (const listener of [...invalidations]) listener();
   } finally {
     for (const key of missing) loadingIds.delete(keyId(key));
   }
@@ -263,6 +348,47 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Pr
   });
 }
 
+/**
+ * Loads the request, then reloads suggestion evidence when it expires, when a retry is due
+ * or when a prerequisite-only lookup dropped it. Returns a function that stops all of that.
+ */
+export function keepFactsFresh(request: CourseFactsRequest, onLoaded: () => void): () => void {
+  let cancel = false;
+  let running = false;
+  let again = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const refresh = () => {
+    const startedAt = Date.now();
+    running = true;
+    again = false;
+    void loadCourseFacts(request).finally(() => {
+      running = false;
+      if (cancel) return;
+      onLoaded();
+      if (request.suggest && request.keys.length) {
+        timer = setTimeout(refresh, again ? 0 : nextEvidenceDelay(request.keys, startedAt));
+      }
+    });
+  };
+  timer = setTimeout(refresh, 250);
+  const stopListening = request.suggest
+    ? onEvidenceInvalidated(() => {
+      if (running) {
+        // The running lookup may have started before the evidence was dropped.
+        again = true;
+        return;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(refresh, 0);
+    })
+    : () => {};
+  return () => {
+    cancel = true;
+    clearTimeout(timer);
+    stopListening();
+  };
+}
+
 /** The degree plan's catalog facts. A null request reads whatever is already cached. */
 export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsSnapshot {
   const signature = request ? factsSignature(request) : "";
@@ -276,16 +402,7 @@ export function useCourseFacts(request: CourseFactsRequest | null): CourseFactsS
   }, []);
   useEffect(() => {
     if (!request || !signature) return;
-    let cancel = false;
-    const timer = window.setTimeout(() => {
-      void loadCourseFacts(request).finally(() => {
-        if (!cancel) setTick((value) => value + 1);
-      });
-    }, 250);
-    return () => {
-      cancel = true;
-      window.clearTimeout(timer);
-    };
+    return keepFactsFresh(request, () => setTick((value) => value + 1));
     // The signature is the request. A new object with the same courses does not refetch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
@@ -302,6 +419,8 @@ export function promptsForPlan(options: {
 }): DegreeEquivalencePrompts {
   const { plan, facts, catalogTitles = {} } = options;
   const planKeys = planCourseKeys(plan);
+  // A new plan course can outrank a cached match for any retired course.
+  const titlesReady = planKeys.every(facts.hasSuggestionAnswer);
   const eligible = new Set([...planKeys, ...options.listed].map(keyId));
   const known = facts.equivalences.merging(equivalencesFromDeclarations(plan.courseEquivalences));
   const titles = new Map<string, string>();
@@ -315,13 +434,14 @@ export function promptsForPlan(options: {
     eligible,
     dismissed: facts.dismissed,
     suggestions(retired) {
+      if (!titlesReady) return [];
       const evidence = facts.evidence(retired);
       if (!evidence) return [];
       return rankEquivalenceSuggestions(evidence, {
         retired,
         known,
         titleCandidates,
-        title: (key) => catalogTitles[keyId(key)]?.trim() || facts.info(key)?.title.trim() || titles.get(keyId(key)),
+        title: (key) => catalogTitles[keyId(key)]?.trim() || facts.suggestionTitle(key)?.trim() || titles.get(keyId(key)),
       });
     },
   });

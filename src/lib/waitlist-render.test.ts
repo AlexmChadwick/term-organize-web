@@ -46,6 +46,11 @@ describe("openSeats", () => {
 });
 
 describe("rendered seat status", () => {
+  it("shows zero of zero when both seat capacity and remaining seats are zero", () => {
+    const out = html(sectionOf({ maximumEnrollment: 0, enrollment: 0, seatsAvailable: 0 }));
+    expect(out).toContain(">0 of 0 open<");
+  });
+
   it("INAM 1925 reads Full with Waitlist 7/10", () => {
     const out = html(full);
     expect(out).toContain("seat-full");

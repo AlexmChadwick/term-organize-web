@@ -28,7 +28,18 @@ export const SEARCHNEU_URL = "https://github.com/sandboxnu/searchneu";
 export const SOURCE_OFFER = `Term Organize is free software licensed under the GNU Affero General Public License v3.0. Its complete corresponding source code is available at ${SOURCE_URL}. This website is a browser port of that project, released under the same license.`;
 
 export const PRIVACY_NOTICE =
-  "No accounts, no analytics, no tracking. Your schedules and degree plans stay in this browser (localStorage). You can export them as a JSON file and import that file in another browser. Degree-audit PDFs are read in the browser. Words you type for schedule preferences are parsed in the browser by a deterministic reader; they are not sent to an assistant. If you turn on seat alerts for a closed browser, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts. The site contacts Northeastern only through this app’s server, which requests public pages from nubanner.neu.edu and catalog.northeastern.edu.";
+  "No accounts, no analytics, no tracking. This browser saves schedules and degree plans in localStorage and reads imported files locally. " +
+  "Course checks send course codes to this app’s server. Catalog lookups also send flags for attributes and prerequisite evidence. " +
+  "While a degree plan is open, the browser refreshes suggestion evidence after five minutes and retries failed lookups automatically. " +
+  "The browser compares titles and applies your declared equivalences locally. These requests exclude the file, filename, student name and ID, course titles, and notes. " +
+  "View Plan imports skip student names and IDs unless you choose to save them for that import. Each PDF or text export includes saved student details only if you select them for that export. " +
+  "Export JSON in Settings always includes any saved student names and IDs. Keep that backup private. " +
+  "The browser interprets schedule preferences locally. " +
+  "If you turn on closed-browser seat alerts, your browser sends its push subscription, polling interval and watchlist to the server. " +
+  "The server stores the subscription, interval and first 40 watched sections to check for openings and send alerts. " +
+  "Each section record includes its identifiers, course title, seat capacity, waitlist alert preference and watch history. " +
+  "The history includes when you added the section, the last check and alert times, and the last known seat and waitlist availability. " +
+  "The site contacts Northeastern only through this app’s server, which requests public pages from nubanner.neu.edu and catalog.northeastern.edu.";
 
 export const DATA_NOTICE =
   "Course information is © Northeastern University and is retrieved from its public class search. Northeastern University and its marks belong to their owners and are used only to say where the data comes from. The bundled Fall 2026 snapshot is not covered by the AGPL license grant.";

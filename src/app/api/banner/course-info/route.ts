@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
+import { COURSE_KEY_LIMIT } from "@/lib/course-catalog-limits";
 import { lookupCourseCatalog } from "@/lib/course-catalog-lookup";
 import { parseCourseKey, type CourseKey } from "@/lib/models";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
-
-const KEY_LIMIT = 80;
 
 function courseKey(value: unknown): CourseKey | null {
   if (!value || typeof value !== "object") return null;
@@ -36,7 +35,7 @@ export async function POST(request: Request) {
     if (seen.has(id)) continue;
     seen.add(id);
     keys.push(key);
-    if (keys.length >= KEY_LIMIT) break;
+    if (keys.length >= COURSE_KEY_LIMIT) break;
   }
   if (!keys.length) return NextResponse.json({ error: "Name at least one course." }, { status: 400 });
 

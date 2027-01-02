@@ -35,9 +35,17 @@ npm run build
 npm start
 ```
 
-`npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers. CI runs `npm ci`, `typecheck`, `lint`, `test`, and `build` (see `.github/workflows/ci.yml`).
+`npm start` serves the production build on the same port. Next.js prints a warning because `next.config.ts` sets `output: "standalone"`. The server still answers.
 
-`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. It starts `npm run dev` when nothing is already listening on port 43123. CI does not run this suite. Install the browser once:
+CI checks added text lines for literal U+2013, U+2014, and U+2212. Use an ASCII hyphen or an explicit escape such as `\u2013` in code.
+
+- Pull requests compare the PR head with its merge base with the target branch.
+- Pushes to an existing branch compare the previous and new tips. If a force-push leaves the previous tip outside the checkout, CI fetches it by SHA. If that fails, the check stops and identifies the missing baseline.
+- A new feature branch uses its merge base with `origin/main`. Initial pushes to main, branches without a common ancestor, and branches created before main exists use Git’s empty tree, so every text line is checked.
+
+Run `python3 scripts/check-dashes.py origin/main...HEAD` to check committed branch changes locally. Run `python3 scripts/test-check-dashes.py` to test the comparisons in temporary Git repositories. CI runs both checks before `npm ci`, `typecheck`, `lint`, `test`, `build`, and `e2e` (see `.github/workflows/ci.yml`).
+
+`npm run e2e` drives the flows in Chromium, once at desktop size and once at phone size. Locally it starts `npm run dev` when nothing is already listening on port 43123. CI runs the suite against the production build. Install the browser once:
 
 ```bash
 npx playwright install chromium
@@ -46,11 +54,13 @@ npm run e2e
 
 ## What it does
 
-Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. Any other term Banner lists is downloaded the first time you open it, with that term’s course descriptions, then cached in this browser (IndexedDB).
+Search, a week schedule, a degree plan, free rooms, professor calendars, and seat alerts. The header picks the term. Fall 2026 and Spring 2027 are already on disk. For other terms, the server downloads sections from Banner on demand and stores them on disk. Course details load in batches. The browser caches the catalog in IndexedDB.
 
 ### Seats and waitlists
 
-The seat line reads **Full** or **N of M open**. A section with people waiting is treated as having no seats a student can take, so it reads Full, or `0 of M open` when Banner still reports leftover seats. The waitlist size is added only when the section has a waitlist: `Waitlist 7/10` when a capacity is reported, or `Waitlist 7` when people are waiting and no capacity was reported. Sections with no waitlist do not show one.
+The section seat line shows **N of M open**. When no seats remain, it reads **Full** for a positive seat capacity and `0 of 0 open` for zero capacity. If Banner reports seats left but people are waiting, those seats go to the queue first and the line reads `0 of M open`.
+
+The waitlist label shows the count and capacity, such as `Waitlist 7/10`, even when the count is zero. If there is no positive waitlist capacity, only a positive count gets a label, such as `Waitlist 7`.
 
 Search totals, the open-seats filter, and “Hide full sections” use that same rule. On a schedule you can ask for any section, “Waitlist is fine”, or “Open seats only”.
 
@@ -58,25 +68,29 @@ Search totals, the open-seats filter, and “Hide full sections” use that same
 
 Search by course code, title, instructor, or CRN. Shorthand such as `fundies`, `linalg`, and `orgo` is expanded, and a small typo still matches a longer title word. Filters: All, Undergrad, or Grad (undergrad is a course number below 5000, grad is 5000 and up), plus subject, campus, level, in person or online, open seats, honors, no prerequisites, no corequisites, NUpath, meeting days, start and end times, and a credit range. Sort by relevance, course number, title, or open seats.
 
-When restriction lists have been loaded, a CPS-only section is labeled “Restricted to CPS (College of Professional Studies) students”. A course whose loaded sections are mixed is labeled “Some sections are CPS only”.
+The app checks Banner restrictions in batches, including for the bundled terms. A section marked “Restricted to CPS (College of Professional Studies) students” has a known CPS-only restriction. A course gets that label only when every section is known to be CPS only. If at least one is CPS only and the rest include other or unknown restrictions, the course says “Some sections are CPS only”. Missing labels do not guarantee eligibility.
 
-Course pages show the description, prerequisite and corequisite trees, and “prerequisite for”, and can refresh that course’s sections from Banner.
+Course pages show descriptions, prerequisites, corequisites, and courses that require this one. They try to refresh seats from Banner on opening and show the snapshot if the refresh fails.
+
+With focus on a search result or section row, use Up and Down to move between rows and update the details panel. Arrow keys in the search field, filters, links, and buttons leave the row selection alone.
 
 ### Schedules
 
-A week calendar, overlap warnings, and a generator. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. Results are ranked, with reasons, and the page says why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
+The weekly calendar shows timed meetings. Chosen sections without weekly times appear under **Online / TBA**. Schedule notices flag conflicts and full sections. When a notice offers removal, the button names the affected CRNs for screen readers.
+
+The generator ranks schedules using your preferences. The survey covers days, times, format, campus, professors, blocked times, breaks, and workload. A plain-language box is parsed in the browser and is not sent to an assistant. The page explains the rankings or why nothing fits. Copy CRNs, export an `.ics` file (America/New_York, including a final when the section has one), or save a PNG with Share image.
 
 A variable-credit course, where Banner’s low and high differ, gets a whole-number stepper on that row. The default is Banner’s `creditHours` when it falls inside the range, otherwise the low end.
 
 ### Degree plan
+
+Import a degree-audit View Plan PDF or a text file, or start a blank plan. The editor totals credits, flags missing prerequisites, and marks duplicate rows individually. Removing one copy leaves the others in place. Export the plan as an A4 PDF in Helvetica or as plain text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
 Student name and ID are skipped by default. You can save them for one import and separately include them in one PDF or text export. If the importer cannot separate the student headers, import text with each header on its own line. Check the plan name and course titles before sharing. The plan name also appears in the filename and PDF title. If the PDF font cannot display a character, use Export text. Select student details again if you want them included.
 
 View Plan files carry repeated course rows and chosen hours. Credit ranges, substitutions, and equivalences are local to the app. When the name and program match a saved plan, choose whether to create a new copy or update the existing plan. Updating keeps the requirement setup, substitutions, and equivalences. View Plan exports shorten course titles to 30 characters. An update keeps the saved full title when a shortened title uniquely matches it in the same section.
 
 A course-wide substitution can use the first available copy. Once the course is in the plan, you can bind the substitution to a specific row. Review any substitutions marked "row missing" after changing or removing repeated courses or importing shortened titles.
-
-Import a degree-audit View Plan PDF or a text file, or start a blank plan. Edit it, flag duplicate rows and missing prerequisites, total the credits, and export the same A4 Helvetica layout as a PDF or as text. A blank plan can pull courses in from the primary schedule. The same credit stepper is on variable-credit rows.
 
 A catalog audit loads a year, program, and concentration from the academic catalog. It checks substitutions, petitions, waivers, equivalences, NUpath, and university-wide minimums. When a course is missing a prerequisite, the page can suggest another semester, using about two years of offering history.
 
@@ -86,7 +100,7 @@ Free rooms are the classrooms with no meeting in the current snapshot at the tim
 
 Watch a section from its course page. While a tab is open, the watchlist refreshes on a timer, or when you press Check now. Browser notifications are optional. Alerts after the browser is closed need Web Push, below.
 
-Settings stores appearance and a JSON export and import of schedules, plans, and saved courses. Those stay in `localStorage`. The catalog snapshot stays in IndexedDB.
+Settings lets you change appearance and export or import schedules, plans, and saved courses as JSON. The browser saves these settings and records in `localStorage` and caches the catalog snapshot in IndexedDB.
 
 Deep links: `/search?q=`, `/course/202730/CS/3000`, `/section/202730/<crn>`, `/schedule`, `/degree`, `/rooms`, `/professors`, `/watchlist`, `/settings`, `/legal`.
 
@@ -100,9 +114,18 @@ An instructor email is kept only when the domain is exactly `northeastern.edu` o
 
 Live Banner responses go through that filter. Bundled snapshots and catalogs cached on disk are normalized with the same filter when they are loaded or saved.
 
-No student personal data is collected. There are no accounts and no analytics. Student addresses such as `husky.neu.edu` are not stored with instructor emails. Schedules and degree plans stay in this browser. Automatic course lookups send course subjects and numbers and request flags for attributes and prerequisite evidence to the app server. It can query Banner for catalog data. The browser compares course titles and applies your declared equivalences locally. If you turn on closed-browser seat alerts, this server stores that browser’s push subscription and the sections you are watching, and uses them only to send those alerts.
+## Privacy
+
+There are no accounts or analytics. The browser reads imported PDFs and text files locally. Opening or editing a degree plan can trigger course lookups on the app server. Opening a course page can also trigger a catalog lookup if the selected term does not list that course. Checking semester moves for an empty schedule can also send degree plan course codes.
+
+- `POST /api/banner/course-info` sends up to 80 distinct course codes per request and two flags for attributes and prerequisite evidence. Codes can include courses from your plan, degree requirements, and courses you marked as equivalent. While a degree plan is open, the browser refreshes suggestion evidence after five minutes and retries failed lookups automatically. The browser compares titles and applies your equivalences locally.
+- `POST /api/banner/offerings` sends course codes to check when courses are usually offered. The server can query Banner for public course information.
+
+These lookups exclude the imported file and filename, student name and ID, plan name, course titles, semester assignments, credits, and notes.
 
 View Plan imports discard student name and ID headers unless you opt in for that import. Saved details stay in this browser and are never uploaded. Updating a plan without opting in removes any previously saved student headers. Each PDF or text export requires a separate opt-in to include those details. **Export JSON** in Settings creates a full backup that includes any saved student names and IDs regardless of the View Plan export checkbox. Keep the backup private.
+
+If you turn on closed-browser seat alerts, your browser sends its push subscription, polling interval and watchlist to the server. The server stores the subscription, interval and first 40 watched sections to check for openings and send alerts. Each section record includes its identifiers, course title, seat capacity, waitlist alert preference and watch history. The history includes when you added the section, the last check and alert times, and the last known seat and waitlist availability.
 
 ## Web Push seat alerts
 
