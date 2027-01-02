@@ -9,6 +9,8 @@
  * must match.
  */
 
+import { isCRN, privateText } from "./privacy";
+import bundledSubjects from "./bundled-subjects.json";
 import type { CatalogIndex } from "./catalog-index";
 import type { Course, CourseKey, CourseSection, SearchFilters, SearchSort, Subject } from "./models";
 import {
@@ -83,6 +85,41 @@ const ALIASES: Record<string, string> = {
   comms: "communication",
   lab: "lab",
 };
+
+export const bundledSubjectCodes: ReadonlySet<string> = new Set(bundledSubjects);
+
+type SearchCatalog = {
+  coursesByKey: ReadonlyMap<string, unknown>;
+  courseCountBySubject: ReadonlyMap<string, number>;
+  sectionByCRN: CatalogIndex["sectionByCRN"];
+};
+
+function courseCode(query: string): string {
+  const match = /^([a-z]{2,5})[ -]?(\d{3,4}[a-z]?)$/i.exec(query);
+  return match ? (match[1] + " " + match[2]).toUpperCase() : "";
+}
+
+/** A partial ID or username can look like a CRN or course. Wait for a match in the loaded term. */
+export function catalogQuery(raw: unknown, index?: SearchCatalog | null, target: "link" | "history" = "link"): string {
+  if (typeof raw !== "string") return "";
+  const query = raw.trim();
+  if (!query || privateText(query)) return "";
+  if (isCRN(query)) return index?.sectionByCRN(query) ? query : "";
+  if (Object.hasOwn(ALIASES, query.toLowerCase())) return query;
+  const code = courseCode(query);
+  if (code && index?.coursesByKey.has(code)) return target === "link" ? query : code;
+  if (target === "history" || !/^[a-z]{2,5}$/i.test(query)) return "";
+  return index?.courseCountBySubject.has(query.toUpperCase()) ? query : "";
+}
+
+/** Keep spaced legacy codes in their original case. Compact entries may be usernames. */
+export function storedQuery(raw: unknown, knownSubjects = bundledSubjectCodes): string {
+  if (typeof raw !== "string" || privateText(raw)) return "";
+  const upper = raw.toUpperCase();
+  // Saved history spans terms, so an older CRN need not belong to the active catalog.
+  if (isCRN(raw) || Object.hasOwn(ALIASES, raw.toLowerCase()) || knownSubjects.has(upper)) return raw;
+  return upper === courseCode(raw) && knownSubjects.has(upper.split(" ")[0]) ? raw : "";
+}
 
 export function normalizeSearch(s: string): string {
   const folded = s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();

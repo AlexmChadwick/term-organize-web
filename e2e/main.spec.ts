@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
 import { textFromPDF } from "../src/lib/pdf-text";
 
@@ -19,6 +19,36 @@ test("home, search, and a course page", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Algorithms and Data" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Prerequisites" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Sections" })).toBeVisible();
+});
+
+test("recent searches retain a verified course found only in a downloaded term", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("term-organize.user.v1")) {
+      localStorage.setItem("term-organize.user.v1", JSON.stringify({ preferences: { selectedTermCode: "202810" } }));
+    }
+  });
+  await page.route("**/api/catalog/202810", (route) => route.fulfill({ json: {
+    version: 1, term: { code: "202810", bannerDescription: "Fall 2027 Semester" },
+    generatedAt: 1, sectionsUpdatedAt: 1, sections: [], attributes: [], campuses: [],
+    subjects: [{ code: "ZXQ", name: "Example studies" }],
+    courses: [{
+      subject: "ZXQ", number: "1000", title: "Example studies", description: "", minCredits: 4, maxCredits: 4,
+      attributes: [], prereqs: null, coreqs: null, postreqs: [], specialTopics: false, detailsLoaded: true,
+    }],
+  } }));
+  await page.goto("/search");
+  await expect(page.getByRole("button", { name: "Filters" })).toBeEnabled();
+  const input = page.getByPlaceholder("fundies, orgo, CS 3000, 12345");
+  await input.fill("ZXQ");
+  await expect(page).toHaveURL(/\?q=ZXQ$/);
+  await input.fill("zxq1000");
+  await expect(page).toHaveURL(/\?q=zxq1000$/);
+  await input.fill("");
+  await expect(page).toHaveURL(/\/search$/);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Filters" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "ZXQ 1000", exact: true })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByRole("button", { name: "ZXQ", exact: true })).toHaveCount(0);
 });
 
 test("deep link to a section and the schedule builder", async ({ page }) => {
@@ -44,13 +74,16 @@ test("rooms, settings, and the license", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   const backup = page.getByRole("button", { name: "Export JSON" });
   await expect(backup).toBeVisible();
-  await expect(backup).toHaveAccessibleDescription(/full backup.*student names and IDs.*checkbox does not apply/);
+  await expect(backup).toHaveAccessibleDescription(/omits student headers and source filenames/);
+  const source = "https://github.com/AlexmChadwick/term-organize-web";
+  await expect(page.getByRole("main").getByRole("link", { name: "Source code" })).toHaveAttribute("href", source);
   await page.goto("/legal");
+  await expect(page.locator("p").filter({ hasText: "The complete corresponding source code" }).getByRole("link")).toHaveAttribute("href", source);
   await expect(page.getByText(NOTICE).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "GNU Affero General Public License v3.0" })).toBeVisible();
 });
 
-test("schedule generator and natural-language preferences", async ({ page }) => {
+test("schedule generator and natural-language preferences", async ({ page, request }) => {
   await page.goto("/schedule");
   await expect(page.getByRole("heading", { name: "Schedule" })).toBeVisible();
   await page.getByLabel("Add a course").fill("CS 3000");
@@ -59,7 +92,11 @@ test("schedule generator and natural-language preferences", async ({ page }) => 
   await page.getByLabel("Describe the week").fill("no classes before 10am, Fridays off, prefer afternoons");
   await page.getByRole("button", { name: "Read that into preferences" }).click();
   await expect(page.getByText(/No classes before/)).toBeVisible();
+  const worker = page.waitForEvent("worker");
   await page.getByRole("button", { name: "Generate schedules" }).click();
+  const chunk = await request.head((await worker).url());
+  expect(chunk.ok()).toBe(true);
+  expect(chunk.headers()["content-security-policy"]).toContain("connect-src 'self'");
   await expect(page.getByText(/\d+ schedules? fit\.|don't share a conflict-free week|No section/)).toBeVisible();
 });
 
@@ -85,6 +122,29 @@ async function mockAuditCatalog(page: Page, waitForProgram?: Promise<void>) {
   });
 }
 
+test("the privacy notice describes the program URL sent for an archived edition", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(page.getByLabel("Plan name")).toBeVisible();
+  await page.getByLabel("Catalog year").selectOption("2022");
+  await page.getByRole("button", { name: "Load programs" }).click();
+  // The program list request can still be reported here, so wait for the program page request.
+  const request = page.waitForRequest((sent) => {
+    const url = new URL(sent.url());
+    return url.pathname === "/api/catalog-site" && !url.searchParams.get("url")?.endsWith("/azindex/");
+  });
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  expect(new URL((await request).url()).searchParams.get("url")).toBe(
+    "https://catalog.northeastern.edu/archive/2022-2023/undergraduate/computer-information-science/computer-science/bscs/",
+  );
+  await page.goto("/legal");
+  const notice = page.getByText("Course codes from your plans", { exact: false });
+  await expect(notice).toContainText("Choosing a program sends its catalog page URL to this server", { timeout: 5000 });
+  await expect(notice).toContainText("in memory");
+  await expect(notice).toContainText("one week");
+});
+
 test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
   await mockAuditCatalog(page);
   await page.goto("/degree");
@@ -103,7 +163,7 @@ test("degree plan PDF round-trip and a catalog audit", async ({ page }) => {
 
   await page.locator('input[type="file"]').setInputFiles(pdfPath!);
   await page.getByRole("button", { name: "Import as new plan" }).click();
-  await expect(page.getByRole("status")).toHaveText("Imported Audit plan 2.");
+  await expect(page.getByRole("status").first()).toHaveText("Imported Audit plan 2.");
   await expect(page.getByLabel("Plan name")).toHaveValue("Audit plan 2");
   await expect(page.getByRole("link", { name: "CS 3000" }).first()).toBeVisible();
 
@@ -162,26 +222,21 @@ test("degree plan, professors, and the watchlist", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Seat alerts" })).toBeVisible();
 });
 
-async function checkPlanDownload(page: Page, format: "PDF" | "text", name: string, includeStudent: boolean) {
+async function checkPlanDownload(page: Page, format: "PDF" | "text", name: string) {
   const pending = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export " + format }).click();
   const downloaded = await pending;
-  expect(downloaded.suggestedFilename()).toBe(name + (format === "PDF" ? ".pdf" : ".txt"));
+  expect(downloaded.suggestedFilename()).toBe("degree-plan" + (format === "PDF" ? ".pdf" : ".txt"));
   const path = await downloaded.path();
   const bytes = await readFile(path);
   if (format === "PDF") {
     const doc = await PDFDocument.load(bytes);
-    expect(doc.getTitle()).toContain(name);
+    expect(doc.getTitle()).toBe("Degree Audit Plan");
     expect([doc.getTitle(), doc.getAuthor(), doc.getSubject(), doc.getKeywords(), doc.getCreator()].join()).not.toMatch(/ID-FIXTURE|TEST ONLY/);
   }
   const text = format === "PDF" ? await textFromPDF(bytes) : bytes.toString("utf8");
   expect(text).toContain(name);
-  if (includeStudent) {
-    expect(text).toMatch(/Student:\s+TEST ONLY/);
-    expect(text).toMatch(/StudentID:\s+ID-FIXTURE/);
-  } else {
-    expect(text).not.toMatch(/Student|ID-FIXTURE|TEST ONLY/);
-  }
+  expect(text).not.toMatch(/Student|ID-FIXTURE|TEST ONLY/);
   return path;
 }
 
@@ -192,20 +247,21 @@ test("keyboard import focuses the choices and announces the saved name, cancella
   });
   await page.goto("/degree");
   const file = page.getByLabel("Import PDF or text");
-  const status = page.getByRole("status");
+  const status = page.getByRole("status").first();
   const choices = page.getByRole("group", { name: "Import options" });
   const chooseSample = async () => {
     await expect(file).toBeFocused();
     await page.keyboard.press("Enter");
   };
-  await page.getByLabel("Save student name and ID").focus();
+  await expect(file).toBeEnabled();
+  await page.getByRole("button", { name: "New plan" }).focus();
   await page.keyboard.press("Tab");
   await expect(page.locator("label").filter({ has: file })).toHaveCSS("outline-style", "solid");
   await chooseSample();
   await expect(status).toHaveText("Imported Sample.");
   await chooseSample();
   await expect(choices).toBeFocused();
-  await expect(choices).toHaveAccessibleDescription(/Updating replaces its courses and student details/);
+  await expect(choices).toHaveAccessibleDescription(/Updating replaces its courses and keeps requirements/);
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Import as new plan" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -222,6 +278,7 @@ test("keyboard import focuses the choices and announces the saved name, cancella
 
 test("private headers after a carriage return stay out of saved plans and downloads", async ({ page }) => {
   await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
   await page.locator('input[type="file"]').setInputFiles({
     name: "ID-FIXTURE.txt",
     mimeType: "text/plain",
@@ -231,8 +288,8 @@ test("private headers after a carriage return stay out of saved plans and downlo
   const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
   expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample" }]);
   expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
-  await checkPlanDownload(page, "PDF", "Sample", false);
-  await checkPlanDownload(page, "text", "Sample", false);
+  await checkPlanDownload(page, "PDF", "Sample");
+  await checkPlanDownload(page, "text", "Sample");
 });
 
 async function columnPDF(label: string, fragmentGap?: number) {
@@ -265,34 +322,752 @@ for (const { label, gap } of [
   test(`side-by-side PDF fields keep ${gap === 0 ? "mixed-font " : ""}${label} out of storage, notices and both downloads`, async ({ page }) => {
     await page.goto("/degree");
     const file = page.getByLabel("Import PDF or text");
-    await expect(page.getByLabel("Save student name and ID")).not.toBeChecked();
+    await expect(file).toBeEnabled();
     await file.setInputFiles(await columnPDF(label, gap));
-    await expect(page.getByRole("status")).toHaveText("Imported Sample.");
+    await expect(page.getByRole("status").first()).toHaveText("Imported Sample.");
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
     const stored = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
     expect(JSON.parse(stored!).degreePlans).toMatchObject([{ name: "Sample", program: "CS" }]);
     expect(stored).not.toMatch(/TEST ONLY|ID-FIXTURE/);
-    await checkPlanDownload(page, "PDF", "Sample", false);
-    await checkPlanDownload(page, "text", "Sample", false);
+    await checkPlanDownload(page, "PDF", "Sample");
+    await checkPlanDownload(page, "text", "Sample");
 
     await file.setInputFiles(gap === 0 ? await columnPDF(label, 4) : {
       name: "combined.txt", mimeType: "text/plain", buffer: Buffer.from(`Plan Name: Other ${label}: ID-FIXTURE`),
     });
-    await expect(page.getByRole("status")).toHaveText(/each header on its own line/);
+    await expect(page.getByRole("status").first()).toHaveText(/each header on its own line/);
     await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
     expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).toBe(stored);
   });
 }
 
-test("course lookups send only catalog keys and flags after opt-in, reload and update", async ({ page }) => {
+test("an old ID link opens the missing page without refreshing a course", async ({ page }) => {
+  const requests: string[] = [];
+  await page.route("**/api/banner/course?*", (route) => {
+    requests.push(route.request().method());
+    return route.fulfill({ status: 400, json: {} });
+  });
+  await page.goto("/course/202730/NUID/1234");
+  await expect(page.getByRole("heading", { name: "That page is not in the catalog." })).toBeVisible();
+  expect(requests).toEqual([]);
+});
+
+test("View Plan keeps an ID row unlinked immediately and after reload", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "orientation.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nSpring 2027 (4 Hours)\nNUID 1234 (4.0 Hours) Orientation"),
+  });
+  const checkRow = async () => {
+    await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
+    await expect(page.getByRole("link", { name: "NUID 1234" })).toHaveCount(0);
+    await expect(page.getByLabel("Title for Course", { exact: true })).toHaveValue("Orientation");
+    const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+    expect(stored.degreePlans[0].terms[0].courses[0]).toMatchObject({ key: null, label: "Course" });
+  };
+  await checkRow();
+  await page.reload();
+  await checkRow();
+});
+
+test("a degree plan name can be cleared and retyped one character at a time", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  await name.press("ControlOrMeta+a");
+  await name.press("Backspace");
+  expect(await name.inputValue()).toBe("");
+  await name.pressSequentially("Audit");
+  await expect(name).toHaveValue("Audit");
+  await name.press("Tab");
+  await page.reload();
+  await expect(name).toHaveValue("Audit");
+});
+
+test("a cleared degree plan name stays blank across saves and has a readable plan button", async ({ page }) => {
+  await page.goto("/degree");
+  const create = page.getByRole("button", { name: "New plan" });
+  await create.click();
+  const name = page.getByLabel("Plan name");
+  await name.press("ControlOrMeta+a");
+  await name.press("Backspace");
+  await name.press("Tab");
+  expect(await name.inputValue()).toBe("");
+  await page.reload();
+  await expect(name).toHaveValue("");
+  await create.click();
+  await expect(name).toHaveValue("My degree plan");
+  await page.getByRole("button", { name: "Degree Plan", exact: true }).click();
+  await expect(name).toHaveValue("");
+});
+
+test("Enter saves a plan name", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  await name.fill("Audit");
+  await name.press("Enter");
+  await page.reload();
+  await expect(name).toHaveValue("Audit");
+});
+
+test("clicking a control below a private plan name still works", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  await name.fill("NUID 1234");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export text" }).click();
+  await pending;
+  await expect(name).toHaveValue("NUID 1234");
+  await expect(page.getByRole("status").filter({ hasText: "Plan name looks personal" })).toBeVisible();
+});
+
+/** Find a field's warning region and keep its node for identity checks. */
+async function warningFor(field: Locator) {
+  const region = field.page().locator(`[id="${await field.getAttribute("id")}-warning"]`);
+  await expect(region).toHaveAttribute("role", "status");
+  await expect(region).toHaveText("");
+  const node = await region.elementHandle();
+  return { region, sameNode: () => region.evaluate((now, before) => now === before, node) };
+}
+
+async function countAnnouncements(region: Locator) {
+  await region.evaluate((node) => {
+    node.setAttribute("data-additions", "0");
+    new MutationObserver((records) => {
+      const added = records.filter((record) => record.addedNodes.length).length;
+      node.setAttribute("data-additions", String(Number(node.getAttribute("data-additions")) + added));
+    }).observe(node, { childList: true, subtree: true });
+  });
+}
+
+test("plan field warnings fill a status that is already mounted", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  const warning = await warningFor(name);
+  await name.fill("NUID 1234");
+  await expect(warning.region).toContainText("looks personal");
+  const text = await warning.region.textContent();
+  await name.blur();
+  await expect(warning.region).toHaveText(text!);
+  expect(await warning.sameNode()).toBe(true);
+  await name.fill("Audit");
+  await expect(warning.region).toHaveText("");
+  expect(await warning.sameNode()).toBe(true);
+});
+
+test("a plan field warning leaves the field beside it in place", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  const program = page.getByLabel("Program code");
+  for (const [edited, neighbor] of [[name, program], [program, name]]) {
+    const original = await edited.inputValue();
+    // Measure from the edited field because the browser can scroll to hide a shift.
+    const layout = async () => {
+      const field = (await edited.boundingBox())!;
+      const beside = (await neighbor.boundingBox())!;
+      return [beside.x - field.x, beside.y - field.y, beside.width, beside.height].map(Math.round);
+    };
+    const before = await layout();
+    expect(before[1]).toBe(0);
+    await edited.fill("NUID 1234");
+    await expect(page.getByRole("status").filter({ hasText: "looks personal" })).toBeVisible();
+    expect(await layout()).toEqual(before);
+    await edited.fill(original);
+    await expect(page.getByRole("status").filter({ hasText: "looks personal" })).toHaveCount(0);
+    expect(await layout()).toEqual(before);
+  }
+});
+
+test("a rejected substitution note fills a mounted status and returns focus on each attempt", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const note = page.getByLabel("Note", { exact: true });
+  const warning = await warningFor(note);
+  await countAnnouncements(warning.region);
+  await note.fill("Approved by test@example.invalid");
+  for (const attempt of ["1", "2"]) {
+    await page.getByRole("button", { name: "Add to the plan" }).click();
+    await expect(warning.region).toHaveText("This entry was not saved because it looks personal. Edit it and try again.");
+    await expect(warning.region).toHaveAttribute("data-additions", attempt);
+    await expect(note).toBeFocused();
+  }
+  expect(await warning.sameNode()).toBe(true);
+});
+
+test("a rejected professor name fills a mounted status on each attempt", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  const field = page.getByLabel("Prefer these professors");
+  const warning = await warningFor(field);
+  await countAnnouncements(warning.region);
+  await field.fill("test@example.invalid");
+  for (const attempt of ["1", "2"]) {
+    await field.press("Enter");
+    await expect(warning.region).toHaveText("This entry was not saved because it looks personal. Edit it and try again.");
+    await expect(warning.region).toHaveAttribute("data-additions", attempt);
+  }
+  expect(await warning.sameNode()).toBe(true);
+});
+
+/** Makes every save of the planner fail until the returned function is called. */
+async function fillStorage(page: Page) {
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1" && document.documentElement.dataset.storage !== "free") {
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+      return original(key, value);
+    };
+  });
+  return () => page.evaluate(() => { document.documentElement.dataset.storage = "free"; });
+}
+
+test("a substitution note that cannot be saved stays in the form with a message", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const note = page.getByLabel("Note", { exact: true });
+  const warning = await warningFor(note);
+  await countAnnouncements(warning.region);
+  const freeStorage = await fillStorage(page);
+  await note.fill("Approved by the advisor");
+  for (const attempt of ["1", "2"]) {
+    await page.getByRole("button", { name: "Add to the plan" }).click();
+    await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+    await expect(warning.region).toHaveAttribute("data-additions", attempt);
+    await expect(note).toHaveValue("Approved by the advisor");
+  }
+  expect(await warning.sameNode()).toBe(true);
+  await freeStorage();
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  await expect(note).toHaveValue("");
+  await expect(warning.region).toHaveText("");
+});
+
+test("a professor change that cannot be saved says so and keeps the typed name", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  const field = page.getByLabel("Prefer these professors");
+  const warning = await warningFor(field);
+  await field.fill("Ada Lovelace");
+  await field.press("Enter");
+  const chip = page.getByRole("button", { name: "Ada Lovelace ×" });
+  await expect(chip).toBeVisible();
+  const freeStorage = await fillStorage(page);
+
+  await field.fill("Alan Turing");
+  await field.press("Enter");
+  await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+  await expect(field).toHaveValue("Alan Turing");
+
+  await field.fill("");
+  await expect(warning.region).toHaveText("");
+  await chip.click();
+  await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+  await expect(chip).toBeVisible();
+
+  await freeStorage();
+  await chip.click();
+  await expect(chip).toHaveCount(0);
+  await expect(warning.region).toHaveText("");
+});
+
+test("removing a saved professor keeps the warning about an unsaved name", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  const field = page.getByLabel("Prefer these professors");
+  const warning = await warningFor(field);
+  for (const name of ["Ada Lovelace", "Grace Hopper"]) {
+    await field.fill(name);
+    await field.press("Enter");
+    await expect(page.getByRole("button", { name: `${name} ×` })).toBeVisible();
+  }
+  const personal = "This entry was not saved because it looks personal. Edit it and try again.";
+  const expectRejectedDraft = async () => {
+    await expect(warning.region).toHaveText(personal, { timeout: 5_000 });
+    await expect(field).toHaveAttribute("aria-describedby", (await warning.region.getAttribute("id"))!);
+    await expect(field).toHaveValue("test@example.invalid");
+  };
+  await field.fill("test@example.invalid");
+  await field.press("Enter");
+  await page.getByRole("button", { name: "Ada Lovelace ×" }).click();
+  await expect(page.getByRole("button", { name: "Ada Lovelace ×" })).toHaveCount(0);
+  await expectRejectedDraft();
+
+  // A removal that fails and then succeeds leaves the draft warning in place again.
+  const freeStorage = await fillStorage(page);
+  const chip = page.getByRole("button", { name: "Grace Hopper ×" });
+  await chip.click();
+  await expect(warning.region).toHaveText("This change was not saved.", { timeout: 5_000 });
+  await freeStorage();
+  await chip.click();
+  await expect(chip).toHaveCount(0);
+  await expectRejectedDraft();
+});
+
+test("a degree plan import that cannot be saved says so and keeps the import choice", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  const chooseSample = () => file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nCS 3000 (4 Hours) Algorithms"),
+  });
+  const status = page.getByRole("status").filter({ hasText: /import|saved/i });
+  const failure = "This plan was not saved. Check browser storage and try again.";
+  const freeStorage = await fillStorage(page);
+  await chooseSample();
+  await expect(status).toHaveText(failure, { timeout: 5_000 });
+  await freeStorage();
+  await chooseSample();
+  await expect(status).toHaveText("Imported Sample.");
+
+  const choices = page.getByRole("group", { name: "Import options" });
+  for (const [button, imported] of [["Import as new plan", "Imported Sample 2."], ["Update existing plan", "Imported Sample."]]) {
+    await chooseSample();
+    await expect(choices).toBeVisible();
+    await page.evaluate(() => { delete document.documentElement.dataset.storage; });
+    await choices.getByRole("button", { name: button }).click();
+    await expect(status).toHaveText(failure, { timeout: 5_000 });
+    await expect(choices).toBeVisible();
+    await freeStorage();
+    await choices.getByRole("button", { name: button }).click();
+    await expect(status).toHaveText(imported);
+    await expect(choices).toHaveCount(0);
+  }
+});
+
+test("Check now still reports seat alerts when the results cannot be saved", async ({ page }) => {
+  await page.route("**/api/banner/watch", (route) => route.fulfill({
+    json: {
+      sections: [{
+        crn: "12345", subject: "CS", number: "3000", title: "Algorithms and Data", sectionNumber: "01",
+        partOfTerm: "1", seatCapacity: 30, seatsRemaining: 5, enrollment: 25, waitlistCapacity: 0,
+        waitlistCount: 0, waitlistRemaining: 0, classType: "Lecture", honors: false, campus: "Boston",
+        meetings: [], crossListCRNs: [], attributes: [], restrictions: null,
+      }],
+    },
+  }));
+  // Seed before the app loads, so its first save cannot overwrite the watch.
+  await page.addInitScript(() => localStorage.setItem("term-organize.user.v1", JSON.stringify({
+    preferences: { selectedTermCode: "202710" },
+    watchlist: [{
+      termCode: "202710", crn: "12345", courseKey: { subject: "CS", number: "3000" }, courseTitle: "Algorithms and Data",
+      sectionLabel: "CS 3000 01", addedAt: 1, seatCapacity: 30, lastSeatsRemaining: 0, lastWaitlistRemaining: 0, notifyOnWaitlist: false,
+    }],
+  })));
+  await page.goto("/watchlist");
+  await expect(page.getByRole("link", { name: "CS 3000 · CRN 12345" })).toBeVisible();
+  await fillStorage(page);
+  await page.getByRole("button", { name: "Check now" }).click();
+  await expect(page.getByRole("status", { name: "Seat check" })).toHaveText("1 seat alert. These results could not be saved.", { timeout: 5_000 });
+});
+
+test("one click selects a day below a private blocked time name", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByRole("button", { name: "Add blocked time" }).click();
+  const name = page.getByLabel("Blocked time name");
+  await name.fill("NUID 1234");
+  const day = page.getByRole("button", { name: "Mon", exact: true });
+  // Measure from the field because the browser can scroll to hide a shift.
+  const distance = async () => Math.round((await day.boundingBox())!.y - (await name.boundingBox())!.y);
+  const before = await distance();
+  await name.blur();
+  expect(await distance()).toBe(before);
+  await name.focus();
+  await name.fill("NUID 12345");
+  await day.click();
+  await expect(page.getByRole("button", { name: "Mon blocked" })).toBeVisible({ timeout: 5_000 });
+  await expect(name).toHaveValue("NUID 12345");
+});
+
+async function importCourseRows(page: Page) {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nCS 3000 (4 Hours) Algorithms\nCS 4500 (4 Hours) Software\nElective (4 Hours) Workshop"),
+  });
+  const title = page.getByLabel("Title for Elective");
+  await expect(title).toHaveValue("Workshop");
+  const rows = page.getByRole("listitem").filter({ has: page.getByLabel(/^Title for/) });
+  await expect(rows).toHaveCount(3);
+  return { title, rows };
+}
+
+test("course rows without a warning stay compact and aligned", async ({ page }) => {
+  const { rows } = await importCourseRows(page);
+  const layout = await rows.evaluateAll((items) => items.map((item) => {
+    const box = (node: Element) => node.getBoundingClientRect();
+    const middle = (rect: DOMRect) => rect.top + rect.height / 2;
+    const field = box(item.querySelector('input[id]')!);
+    const controls = [...item.querySelectorAll("a, span.font-semibold, input, button")].map(box);
+    const sameLine = controls.filter((rect) => rect.top < field.bottom && rect.bottom > field.top);
+    return {
+      blank: box(item).bottom - Math.max(...controls.map((rect) => rect.bottom)),
+      offset: Math.max(...sameLine.map((rect) => Math.abs(middle(rect) - middle(field)))),
+    };
+  }));
+  for (const row of layout) {
+    expect(row.blank).toBeLessThanOrEqual(2);
+    expect(row.offset).toBeLessThanOrEqual(2);
+  }
+});
+
+for (const [kind, edited] of [["private", "NUID 12345"], ["corrected", "Workshop"]]) test(`one click removes a course beside a ${kind} title`, async ({ page }) => {
+  const { title, rows } = await importCourseRows(page);
+  const row = rows.filter({ has: title });
+  const remove = row.getByRole("button", { name: "Remove" });
+  const positions = () => row.evaluate((item) => {
+    const top = item.getBoundingClientRect().top;
+    return [...item.querySelectorAll("input, button")].map((node) => {
+      const rect = node.getBoundingClientRect();
+      return [rect.x, rect.y - top, rect.width].map(Math.round);
+    });
+  });
+  await title.fill("NUID 1234");
+  await expect(row.getByText(/looks personal/)).toBeVisible();
+  const before = await positions();
+  await title.blur();
+  await expect(title).toHaveValue("NUID 1234");
+  expect(await positions()).toEqual(before);
+  await title.fill(edited);
+  await remove.click();
+  await expect(title).toHaveCount(0, { timeout: 5_000 });
+  await expect(rows).toHaveCount(2);
+});
+
+test("private plan names and program codes stay editable and out of saved data", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  const name = page.getByLabel("Plan name");
+  const program = page.getByLabel("Program code");
+  await name.fill("NUID 1234");
+  await program.fill("NUID 5678");
+  await program.blur();
+  expect(await name.inputValue()).toBe("NUID 1234");
+  expect(await program.inputValue()).toBe("NUID 5678");
+  const warnings = page.getByRole("status").filter({ hasText: "looks personal" });
+  await expect(warnings.filter({ hasText: "Plan name" })).toBeVisible();
+  await expect(warnings.filter({ hasText: "Program code" })).toBeVisible();
+  await page.reload();
+  await expect(name).toHaveValue("Degree Plan");
+  await expect(program).toHaveValue("");
+});
+
+test("a rejected schedule name keeps a labeled plan button", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "My schedule", exact: true }).click();
+  const name = page.getByLabel("Plan name");
+  await name.fill("NUID 1234");
+  await name.blur();
+  await expect(page.getByRole("button", { name: "My schedule", exact: true })).toBeVisible();
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+  expect(stored.plans.some((plan: { name: string }) => plan.name === "")).toBe(true);
+  expect(JSON.stringify(stored)).not.toContain("NUID 1234");
+  await page.goto("/");
+  const summary = page.locator("section").filter({ has: page.getByRole("heading", { name: "Your schedule" }) });
+  await expect(summary).toContainText("CS 3000");
+  await expect(summary.getByText("My schedule", { exact: true })).toBeVisible();
+});
+
+test("the unsaved text notice covers no controls and keeps its space after a correction", async ({ page }) => {
+  await page.goto("/schedule");
+  const name = page.getByLabel("Plan name");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await expect(name).toHaveCount(1);
+  await name.fill("NUID 1234");
+  await name.blur();
+  const notice = page.getByRole("alert").filter({ hasText: "excluded from saves" });
+  await expect(notice).toBeVisible();
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const button = page.getByRole("button", { name: "New plan" });
+  const savedPlans = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).plans.length);
+  const count = await savedPlans();
+  const top = (await button.boundingBox())!;
+  // The old overlay covered only the upper half of this button on desktop.
+  await page.mouse.click(top.x + top.width / 2, top.y + 6);
+  await expect.poll(savedPlans, { timeout: 5_000 }).toBe(count + 1);
+
+  await name.fill("NUID 1234");
+  await name.blur();
+  await expect(notice).toBeVisible();
+  await name.fill("Morning");
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const link = page.getByRole("link", { name: "About and license" });
+  const before = (await link.boundingBox())!;
+  await name.evaluate((field) => field.blur());
+  await expect(notice).toHaveCount(0);
+  expect(Math.round((await link.boundingBox())!.y)).toBe(Math.round(before.y));
+  await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+  await expect(page).toHaveURL(/\/legal$/);
+});
+
+test("correcting a rejected title and clicking Export text downloads the plan", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nElective (4 Hours) Workshop"),
+  });
+  const title = page.getByLabel("Title for Elective");
+  await expect(title).toHaveValue("Workshop");
+  await title.fill("Workshop test@example.invalid notes");
+  await title.blur();
+  await expect(page.getByRole("alert").filter({ hasText: "excluded from saves" })).toBeVisible();
+  await title.fill("Studio");
+  const button = page.getByRole("button", { name: "Export text" });
+  await button.scrollIntoViewIfNeeded();
+  const box = await button.boundingBox();
+  expect(box).toBeTruthy();
+  const pending = page.waitForEvent("download");
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await pending;
+  await expect(title).toHaveValue("Studio");
+});
+
+test("a failed save keeps the draft and says so without moving the control being clicked", async ({ page, hasTouch }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1" && document.documentElement.dataset.storage !== "free") {
+        throw new DOMException("quota", "QuotaExceededError");
+      }
+      return original(key, value);
+    };
+  });
+  const name = page.getByLabel("Plan name");
+  const failure = page.getByRole("status").filter({ hasText: "This change was not saved." });
+  const button = page.getByRole("button", { name: "Export text" });
+  const edge = async (side: "top" | "bottom") => {
+    const box = (await button.boundingBox())!;
+    return [box.x + box.width / 2, side === "top" ? box.y + 4 : box.y + box.height - 4] as const;
+  };
+
+  await name.fill("Audit");
+  await name.press("Tab");
+  await expect(failure).toBeVisible();
+  await expect(name).toHaveValue("Audit");
+
+  // Press near the edge that would leave the pointer if the message moved the button.
+  await name.fill("Audit by mouse");
+  await expect(failure).toHaveCount(0);
+  await button.scrollIntoViewIfNeeded();
+  let download = page.waitForEvent("download", { timeout: 5_000 });
+  await page.mouse.click(...await edge("top"), { delay: 100 });
+  await download;
+  await expect(failure).toBeVisible();
+  await expect(name).toHaveValue("Audit by mouse");
+
+  if (hasTouch) {
+    await name.fill("Audit by touch");
+    await expect(failure).toHaveCount(0);
+    await button.scrollIntoViewIfNeeded();
+    download = page.waitForEvent("download", { timeout: 5_000 });
+    await page.touchscreen.tap(...await edge("top"));
+    await download;
+    await expect(failure).toBeVisible();
+  }
+
+  // Saving the same draft later removes the message, which must not move the button either.
+  await page.evaluate(() => { document.documentElement.dataset.storage = "free"; });
+  await name.focus();
+  await button.scrollIntoViewIfNeeded();
+  download = page.waitForEvent("download", { timeout: 5_000 });
+  await page.mouse.click(...await edge("bottom"), { delay: 100 });
+  await download;
+  await expect(failure).toHaveCount(0);
+});
+
+test("a failed save is shown after a press that never reports a pointer release", async ({ page }) => {
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1") throw new DOMException("quota", "QuotaExceededError");
+      return original(key, value);
+    };
+  });
+  const name = page.getByLabel("Plan name");
+  const failure = page.getByRole("status").filter({ hasText: "This change was not saved." });
+
+  // Chrome on Linux sends pointerdown and contextmenu but no pointerup when a context menu opens.
+  await name.fill("Audit");
+  await name.dispatchEvent("pointerdown");
+  await name.dispatchEvent("contextmenu");
+  await name.press("Tab");
+  await expect(failure).toBeVisible();
+
+  // Right-clicking another control blurs the field first, so the waiting message must still arrive.
+  await name.fill("Audit two");
+  await expect(failure).toHaveCount(0);
+  await name.dispatchEvent("pointerdown");
+  await name.evaluate((field) => (field as HTMLInputElement).blur());
+  await page.getByRole("button", { name: "Export text" }).dispatchEvent("contextmenu");
+  await expect(failure).toBeVisible();
+
+  // A key press also ends a press whose release was lost.
+  await name.fill("Audit three");
+  await expect(failure).toHaveCount(0);
+  await name.dispatchEvent("pointerdown");
+  await name.press("Enter");
+  await expect(failure).toBeVisible();
+});
+
+test("a save that succeeds during the same press leaves no failure message", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByRole("button", { name: "Add blocked time" }).click();
+  await page.evaluate(() => {
+    const original = localStorage.setItem.bind(localStorage);
+    let failures = 1;
+    localStorage.setItem = (key, value) => {
+      if (key === "term-organize.user.v1" && failures-- > 0) throw new DOMException("quota", "QuotaExceededError");
+      return original(key, value);
+    };
+  });
+  const name = page.getByLabel("Blocked time name");
+  await name.fill("Practice");
+  await page.getByRole("button", { name: "Club meeting" }).click({ delay: 100 });
+  await expect(name).toHaveValue("Club meeting");
+  // Let any message held back during the press arrive before checking for it.
+  await page.waitForTimeout(200);
+  await expect(page.getByText("This change was not saved.")).toHaveCount(0);
+});
+
+test("a filtered course title stays editable with a warning until corrected", async ({ page }) => {
+  await page.goto("/degree");
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
+    name: "sample.txt", mimeType: "text/plain",
+    buffer: Buffer.from("Plan Name: Sample\nCompleted Courses:\nElective (4 Hours) Workshop"),
+  });
+  const title = page.getByLabel("Title for Elective");
+  await expect(title).toHaveValue("Workshop");
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!).degreePlans[0].completed[0].title);
+  const draft = "Workshop test@example.invalid notes";
+  await title.press("End");
+  await title.pressSequentially(" test@example.in");
+  const notice = page.getByRole("status").filter({ hasText: "looks personal" });
+  await expect(notice).toBeVisible({ timeout: 3000 });
+  await title.pressSequentially("valid notes");
+  expect(await title.inputValue()).toBe(draft);
+  await expect(notice).toBeVisible();
+  await expect(notice).not.toContainText("example.invalid");
+  expect(await saved()).toBe("Workshop");
+  await title.press("Tab");
+  const warning = page.getByRole("status").filter({ hasText: "Title for Elective looks personal" });
+  await expect(warning).toBeVisible();
+  await expect(warning).not.toContainText("example.invalid");
+  await expect(title).toHaveValue(draft);
+  expect(await saved()).toBe("");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export text" }).click();
+  expect(await readFile(await (await pending).path(), "utf8")).not.toContain("example.invalid");
+  await title.press("End");
+  await title.pressSequentially(" continued");
+  await expect(title).toHaveValue(draft + " continued");
+  await expect(warning).toBeVisible();
+  await title.fill("Studio");
+  await title.blur();
+  await expect(warning).toHaveCount(0);
+  await page.reload();
+  await expect(title).toHaveValue("Studio");
+});
+
+test("a private substitution note stays in the form and is not saved", async ({ page }) => {
+  await mockAuditCatalog(page);
+  await page.goto("/degree");
+  await page.getByRole("button", { name: "New plan" }).click();
+  await page.getByRole("button", { name: "Load programs" }).click();
+  await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
+  const note = page.getByLabel("Note", { exact: true });
+  const draft = "Approved by jane.doe@northeastern.edu";
+  await note.fill(draft);
+  await page.getByRole("button", { name: "Add to the plan" }).click();
+  await expect(note).toHaveValue(draft);
+  await expect(page.getByRole("status").filter({ hasText: "This entry was not saved because it looks personal." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Saved requirement changes" })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("term-organize.user.v1"))).not.toContain("jane.doe@northeastern.edu");
+});
+
+test("a private professor name stays in the field and does not add a blank chip", async ({ page }) => {
+  await page.goto("/schedule");
+  await page.getByLabel("Add a course").fill("CS 3000");
+  await page.getByRole("button", { name: /CS 3000 · Algorithms and Data/ }).click();
+  const field = page.getByLabel("Prefer these professors");
+  const draft = "jane.doe@northeastern.edu";
+  await field.fill(draft);
+  await field.press("Enter");
+  await expect(field).toHaveValue(draft);
+  await expect(page.getByRole("status").filter({ hasText: "This entry was not saved because it looks personal." })).toBeVisible();
+  await expect(page.locator("button.chip").filter({ hasText: "×" })).toHaveCount(0);
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("term-organize.user.v1")!));
+  expect(stored.plans[0].preferences.preferredInstructors).toEqual([]);
+  expect(JSON.stringify(stored)).not.toContain("jane.doe@northeastern.edu");
+});
+
+test("schedule names and blocked time labels keep drafts until corrected", async ({ page }) => {
+  await page.goto("/schedule");
+  await expect(page.getByText(/Nothing to export\. Choose a section/)).toBeVisible();
+  const name = page.getByLabel("Plan name");
+  await name.fill("");
+  expect(await name.inputValue()).toBe("");
+  await name.pressSequentially("Morning");
+  await page.getByRole("button", { name: "Add blocked time" }).click();
+  const label = page.getByLabel("Blocked time name");
+  await label.pressSequentially("NUID 1234 meeting");
+  await label.blur();
+  expect(await label.inputValue()).toBe("NUID 1234 meeting");
+  const warning = page.getByRole("status").filter({ hasText: "Blocked time name looks personal" });
+  await expect(warning).toBeVisible();
+  await page.reload();
+  await expect(name).toHaveValue("Morning");
+  await expect(label).toHaveValue("");
+  await label.fill("NUID 1234");
+  await label.blur();
+  await expect(warning).toBeVisible();
+  await page.getByRole("button", { name: "Club meeting" }).click();
+  await expect(label).toHaveValue("Club meeting");
+  await expect(warning).toHaveCount(0);
+  await page.reload();
+  await expect(label).toHaveValue("Club meeting");
+});
+
+test("course lookups send only catalog keys and flags after import, reload and update", async ({ page }) => {
   const requests: unknown[] = [];
   await page.route("**/api/banner/course-info", async (route) => {
     requests.push(route.request().postDataJSON());
     await route.fulfill({ json: {} });
   });
   await page.goto("/degree");
+  await expect(page.getByLabel("Import PDF or text")).toBeEnabled();
   const upload = async (number: string) => {
-    await page.getByLabel("Save student name and ID").check();
     await page.getByLabel("Import PDF or text").setInputFiles({
       name: "private.txt",
       mimeType: "text/plain",
@@ -300,7 +1075,7 @@ test("course lookups send only catalog keys and flags after opt-in, reload and u
     });
   };
   const checkLookup = async (count: number, number: string) => {
-    await expect(page.getByLabel("Include student name and ID")).toBeVisible();
+    await expect(page.getByLabel("Plan name")).toHaveValue("Private");
     await expect.poll(() => requests.length).toBe(count);
     expect(requests[count - 1]).toEqual({ keys: [{ subject: "CS", number }], attributes: true, suggest: true });
   };
@@ -313,59 +1088,47 @@ test("course lookups send only catalog keys and flags after opt-in, reload and u
   await checkLookup(3, "3000");
 });
 
-test("student details need separate consent for each import and export", async ({ page }) => {
+test("student details stay out of repeated imports, updates and exports", async ({ page }) => {
   await page.goto("/degree");
-  const keep = page.getByLabel("Save student name and ID with the next imported plan");
-  const include = page.getByLabel("Include student name and ID in the next export");
   const file = page.locator('input[type="file"]');
   const sample = {
     name: "fixture.txt",
     mimeType: "text/plain",
     buffer: Buffer.from("Plan Name: Privacy\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\nCS 4973 (1 Hour) Seminar"),
   };
-  await expect(keep).not.toBeChecked();
-  await keep.check();
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample);
-  await expect(include).toBeVisible();
-  await expect(include).not.toBeChecked();
-  await expect(keep).not.toBeChecked();
-  await include.check();
-  const pdf = await checkPlanDownload(page, "PDF", "Privacy", true);
-  await expect(include).not.toBeChecked();
-  await checkPlanDownload(page, "PDF", "Privacy", false);
-  await include.check();
-  await checkPlanDownload(page, "text", "Privacy", true);
-  await expect(include).not.toBeChecked();
-  await checkPlanDownload(page, "text", "Privacy", false);
+  await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
+  await expect(page.getByLabel(/student name and ID/i)).toHaveCount(0);
+  const pdf = await checkPlanDownload(page, "PDF", "Privacy");
+  await checkPlanDownload(page, "text", "Privacy");
   await file.setInputFiles(pdf);
   await page.getByRole("button", { name: "Update existing plan" }).click();
-  await expect(include).toHaveCount(0);
-  await expect(page.getByLabel("Plan name")).toHaveValue("Privacy");
+  await expect(page.getByRole("status").first()).toHaveText("Imported Privacy.");
+  await checkPlanDownload(page, "PDF", "Privacy");
+  await checkPlanDownload(page, "text", "Privacy");
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/TEST ONLY|ID-FIXTURE/);
 });
 
-test("an unsupported student glyph explains the text option and consumes export consent", async ({ page }) => {
+test("an unsupported glyph explains the text option without disclosing student headers", async ({ page }) => {
   const downloads: string[] = [];
   page.on("download", (download) => downloads.push(download.suggestedFilename()));
   await page.goto("/degree");
-  await page.getByLabel("Save student name and ID").check();
-  await page.getByLabel("Import PDF or text").setInputFiles({
+  const file = page.getByLabel("Import PDF or text");
+  await expect(file).toBeEnabled();
+  await file.setInputFiles({
     name: "glyph.txt", mimeType: "text/plain",
-    buffer: Buffer.from("Plan Name: Glyph\nStudent: TEST ONLY \u738b\nStudentID: ID-FIXTURE"),
+    buffer: Buffer.from("Plan Name: Glyph \u738b\nStudent: TEST ONLY \u738b\nStudentID: ID-FIXTURE"),
   });
-  const include = page.getByLabel("Include student name and ID");
-  await include.check();
   await page.getByRole("button", { name: "Export PDF" }).click();
-  const status = page.getByRole("status");
-  await expect(status).toHaveText(/PDF font.*Export text.*check the box again/);
+  const status = page.getByRole("status").first();
+  await expect(status).toHaveText(/PDF font.*Export text/);
   await expect(status).not.toContainText(/TEST ONLY|ID-FIXTURE|\u738b/);
-  await expect(include).not.toBeChecked();
   expect(downloads).toEqual([]);
-  await checkPlanDownload(page, "PDF", "Glyph", false);
+  await checkPlanDownload(page, "text", "Glyph \u738b");
+  await page.getByLabel("Plan name").fill("Glyph");
+  await checkPlanDownload(page, "PDF", "Glyph");
   await expect(status).toHaveText("PDF export started.");
-  await include.check();
-  const textPath = await checkPlanDownload(page, "text", "Glyph", true);
-  expect(await readFile(textPath, "utf8")).toContain("TEST ONLY \u738b");
-  await expect(include).not.toBeChecked();
 });
 
 test("a late program response keeps the latest imported courses and discarded student headers private", async ({ page }) => {
@@ -378,21 +1141,18 @@ test("a late program response keeps the latest imported courses and discarded st
     mimeType: "text/plain",
     buffer: Buffer.from(`Plan Name: Sample\nProgram: CS\nStudent: TEST ONLY\nStudentID: ID-FIXTURE\nCompleted Courses:\n${code} (4 Hours) Sample`),
   });
-  await page.getByLabel("Save student name and ID").check();
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample("CS 3000"));
-  const consent = page.getByLabel("Include student name and ID");
-  await expect(consent).toBeVisible();
+  await expect(page.getByLabel("Plan name")).toHaveValue("Sample");
   await page.getByRole("button", { name: "Load programs" }).click();
   await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
   await expect(page.getByText(/Reading Computer Science/)).toBeVisible();
   await file.setInputFiles(sample("CS 4500"));
   await page.getByRole("button", { name: "Update existing plan" }).click();
-  await expect(consent).toHaveCount(0);
   gate.resolve();
   await expect(page.getByRole("heading", { name: "Substitutions, petitions, and waivers" })).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 4500" })).toBeVisible();
   await expect(page.getByRole("link", { name: "CS 3000" })).toHaveCount(0);
-  await expect(consent).toHaveCount(0);
   const saved = await page.evaluate(() => localStorage.getItem("term-organize.user.v1"));
   expect(saved).not.toMatch(/TEST ONLY|ID-FIXTURE/);
   expect(JSON.parse(saved!).degreePlans).toMatchObject([{
@@ -466,6 +1226,7 @@ test("a typed course-wide substitution can be bound to an imported copy", async 
     name: "copies.txt", mimeType: "text/plain",
     buffer: Buffer.from("Plan Name: Copies\nProgram: CS\nCompleted Courses:\n" + rows),
   });
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample(""));
   await page.getByRole("button", { name: "Load programs" }).click();
   await page.getByRole("button", { name: "Computer Science, BSCS" }).click();
@@ -500,6 +1261,7 @@ test("a missing substitution row stays visible after reimport and reload without
     mimeType: "text/plain",
     buffer: Buffer.from("Plan Name: Copies\nProgram: CS\n" + semester.repeat(copies)),
   });
+  await expect(file).toBeEnabled();
   await file.setInputFiles(sample(2));
   await expect(page.getByRole("link", { name: "CS 4973 (2)" })).toBeVisible();
   await page.getByRole("button", { name: "Load programs" }).click();

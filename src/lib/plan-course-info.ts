@@ -11,6 +11,7 @@
 
 "use client";
 
+import { COURSE_INFO_BATCH_SIZE, type CatalogAttributeAnswer, type CatalogCourseAnswer, type CourseCatalogLookup } from "./course-info-api";
 import { CourseEquivalences, equivalencesFromDeclarations } from "@/lib/equivalences";
 import {
   buildDegreeEquivalencePrompts,
@@ -18,41 +19,22 @@ import {
   DISMISSED_EQUIVALENCE_KEY,
   dismissPair,
   planCourseKeys,
+  TITLE_COMPARISON_LIMIT,
+  uniquePlanKeys,
   type DegreeEquivalencePrompts,
   rankEquivalenceSuggestions,
   type PrerequisiteEvidence,
 } from "@/lib/degree/suggestions";
 import type { CourseKey, Requisite } from "@/lib/models";
 import { keyId, offeringTermLabel, parseCourseKey } from "@/lib/models";
+import { catalogKey } from "@/lib/privacy";
 import type { DegreePlan } from "@/lib/requirements";
 import { useEffect, useMemo, useState } from "react";
 
-export interface CatalogEntry {
-  key: CourseKey;
-  title: string;
-  minCredits: number | null;
-  maxCredits: number | null;
-  prerequisites: Requisite | null;
-  corequisites: Requisite | null;
-  equivalents: CourseKey[];
-  sourceTerm: string;
-  isRetired: boolean | null;
-  fetchedAt: number;
-}
-
-export type CatalogCourseState = "unknown" | "loading" | "found" | "notFound" | "failed";
-
-interface CourseAnswer {
-  kind: "found" | "notFound" | "failed";
-  info?: CatalogEntry;
-  evidence?: PrerequisiteEvidence | null;
-}
-
-interface AttributeAnswer {
-  type: "found" | "notFound" | "failed";
-  codes?: string[];
-  term?: string;
-}
+export type CatalogEntry = NonNullable<CatalogCourseAnswer["info"]>;
+export type CatalogCourseState = "unknown" | "loading" | CatalogCourseAnswer["kind"];
+type CourseAnswer = Omit<CatalogCourseAnswer, "id">;
+type AttributeAnswer = Omit<CatalogAttributeAnswer, "id">;
 
 export interface CourseFactsRequest {
   keys: readonly CourseKey[];
@@ -92,7 +74,7 @@ function needsCourse(id: string, now: number): boolean {
 
 export function factsSignature(request: CourseFactsRequest): string {
   return JSON.stringify({
-    keys: request.keys.map((key) => keyId(key)).sort(),
+    keys: uniquePlanKeys(request.keys.map(catalogKey)),
     attributes: request.attributes,
     suggest: request.suggest,
   });
@@ -176,6 +158,7 @@ const emptyPending = new Set<string>();
 export function retryCourseFacts(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
   for (const key of request.keys) {
     const id = keyId(key);
+    if (request.attributes && memory.attributes.get(id)?.type === "failed") memory.attributes.delete(id);
     if (memory.courses.get(id)?.kind === "failed") {
       memory.courses.delete(id);
       memory.at.delete(id);
@@ -197,7 +180,7 @@ export function loadCourseFacts(request: CourseFactsRequest): Promise<CourseFact
 
 async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseFactsSnapshot> {
   const now = Date.now();
-  const missing = request.keys.filter((key) => {
+  const missing = uniquePlanKeys(request.keys.map(catalogKey)).filter((key) => {
     const id = keyId(key);
     return needsCourse(id, now)
       || (request.suggest && memory.courses.get(id)?.evidence === undefined)
@@ -207,44 +190,52 @@ async function loadCourseFactsOnce(request: CourseFactsRequest): Promise<CourseF
 
   for (const key of missing) loadingIds.add(keyId(key));
   notify();
+  // The server queues Banner lookups. Publish each batch as it finishes and
+  // keep later keys pending even if an earlier request fails.
+  for (let offset = 0; offset < missing.length; offset += COURSE_INFO_BATCH_SIZE) {
+    const keys = missing.slice(offset, offset + COURSE_INFO_BATCH_SIZE);
+    await loadCourseBatch({ ...request, keys });
+    for (const key of keys) loadingIds.delete(keyId(key));
+    notify();
+  }
+  return snapshotCourseFacts();
+}
+
+async function loadCourseBatch(request: CourseFactsRequest): Promise<void> {
+  const courses = new Map<string, CatalogCourseAnswer>();
+  const attributes = new Map<string, CatalogAttributeAnswer>();
   try {
     const res = await fetch("/api/banner/course-info", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        keys: missing.map((key) => ({ subject: key.subject, number: key.number })),
-        attributes: request.attributes,
-        suggest: request.suggest,
-      }),
+      body: factsSignature(request),
     });
-    if (!res.ok) throw new Error("Banner's course catalog did not answer.");
-    const body = (await res.json()) as {
-      courses?: (CourseAnswer & { id: string })[];
-      attributes?: (AttributeAnswer & { id: string })[];
-      equivalences?: CourseKey[][];
-    };
-    const stamp = Date.now();
-    for (const course of body.courses ?? []) {
-      const evidence = request.suggest ? course.evidence ?? null : memory.courses.get(course.id)?.evidence;
-      memory.courses.set(course.id, { kind: course.kind, info: course.info, evidence });
-      memory.at.set(course.id, stamp);
+    if (res.ok) {
+      const body: CourseCatalogLookup = await res.json();
+      for (const course of body.courses) courses.set(course.id, course);
+      if (request.attributes) {
+        for (const attribute of body.attributes ?? []) attributes.set(attribute.id, attribute);
+      }
+      if (body.equivalences?.length) {
+        memory.equivalenceGroups = new CourseEquivalences([...memory.equivalenceGroups, ...body.equivalences]).groups;
+      }
     }
-    if (request.attributes) {
-      for (const attribute of body.attributes ?? []) memory.attributes.set(attribute.id, attribute);
-    }
-    if (Array.isArray(body.equivalences)) memory.equivalenceGroups = body.equivalences;
   } catch {
-    const stamp = Date.now();
-    for (const key of missing) {
-      const id = keyId(key);
-      if (!memory.courses.has(id)) memory.courses.set(id, { kind: "failed" });
-      memory.at.set(id, stamp);
-    }
-  } finally {
-    for (const key of missing) loadingIds.delete(keyId(key));
+    // Missing answers below are retryable failures, even for a partial response.
   }
-  notify();
-  return snapshotCourseFacts();
+
+
+  const stamp = Date.now();
+  for (const key of request.keys) {
+    const id = keyId(key);
+    const course = courses.get(id);
+    const evidence = request.suggest ? course?.evidence ?? null : memory.courses.get(id)?.evidence;
+    memory.courses.set(id, { kind: course?.kind ?? "failed", info: course?.info, evidence });
+    memory.at.set(id, stamp);
+    if (request.attributes && !attributes.has(id)) memory.attributes.set(id, { type: "failed" });
+  }
+  // Banner can also return attributes for equivalent courses outside this batch.
+  for (const [id, attribute] of attributes) memory.attributes.set(id, attribute);
 }
 
 export function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -308,7 +299,11 @@ export function promptsForPlan(options: {
   for (const row of [...plan.completed, ...plan.terms.flatMap((term) => term.courses)]) {
     if (row.key && row.title.trim() && !titles.has(keyId(row.key))) titles.set(keyId(row.key), row.title);
   }
-  const titleCandidates = [...planKeys, ...Object.keys(catalogTitles).flatMap((code) => parseCourseKey(code) ?? [])];
+  const programKeys = uniquePlanKeys(Object.keys(catalogTitles).map((code) => catalogKey(parseCourseKey(code))));
+  const titleCandidates = [
+    ...planKeys.slice(0, TITLE_COMPARISON_LIMIT),
+    ...programKeys.slice(0, TITLE_COMPARISON_LIMIT),
+  ];
   return buildDegreeEquivalencePrompts({
     planKeys,
     listed: options.listed,

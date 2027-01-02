@@ -1,3 +1,4 @@
+import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { CatalogIndex } from "@/lib/catalog-index";
 import { loadBundledCatalog } from "@/lib/catalog-store";
@@ -105,12 +106,13 @@ function draftPlan(name: string): DegreePlan {
 
 describe("DegreePlanTests", () => {
   it("parsesTheExport", () => {
-    const result = parseDegreePlanText(sampleExport, "view-plan.pdf", true);
+    const result = parseDegreePlanText(sampleExport);
     const plan = result.plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
-    expect(plan.studentName).toBe("SAMPLE STUDENT");
-    expect(plan.importedFrom).toBe("view-plan.pdf");
+    expect(plan).not.toHaveProperty("studentName");
+    expect(plan).not.toHaveProperty("studentID");
+    expect(plan).not.toHaveProperty("importedFrom");
     expect(plan.printedAt != null).toBe(true);
     expect(plan.completed).toHaveLength(6);
     expect(plan.completed[1]!.credits).toBe(1);
@@ -121,7 +123,7 @@ describe("DegreePlanTests", () => {
     expect(plan.terms[0]!.courses).toHaveLength(3);
     expect(termCredits(plan.terms[0]!)).toBe(9);
     expect(plan.terms[2]!.courses).toEqual([]);
-    expect(result.skippedLines).toEqual([]);
+    expect(result.skippedLineCount).toBe(0);
   });
 
   it("parsesRawPaddedLines", () => {
@@ -161,10 +163,11 @@ describe("DegreePlanTests", () => {
       "-Spring 2027 (4.0 Hours)",
       "CS\u00A03484 (4.0 Hours) GUI Programming",
     ].join("\n");
-    const plan = parseDegreePlanText(text, undefined, true).plan;
+    const plan = parseDegreePlanText(text).plan;
     expect(plan.name).toBe("New Plan");
     expect(plan.program).toBe("CS-B-CSCI-BSCS");
-    expect(plan.studentName).toBe("SAMPLE STUDENT");
+    expect(plan).not.toHaveProperty("studentName");
+    expect(plan).not.toHaveProperty("studentID");
     expect(plan.completed.map((course) => course.label)).toEqual(["ENGW 3302", "CS 1800"]);
     expect(plan.completed[1]!.title).toBe("Discrete Structures");
     expect(plan.terms).toHaveLength(1);
@@ -179,27 +182,71 @@ describe("DegreePlanTests", () => {
     expect(termHeader(plan.terms[0]!)).toBe("Spring  2027 (9.0 Hours) ");
     expect(termHeader(plan.terms[1]!)).toBe("Summer Session A 2027 (4.0 Hours) ");
     expect(DEGREE_SEPARATOR).toHaveLength(115);
-    const text = degreePlanText(plan, new Date(), false);
+    const text = degreePlanText(plan, new Date());
     expect(text.includes("StudentID")).toBe(false);
     expect(text).toContain("Degree Audit Plan Name:\tNew Plan");
     expect(text).toContain("Program:\t\tCS-B-CSCI-BSCS");
   });
 
-  it("pdfRoundTrip", async () => {
-    const original = parseDegreePlanText(sampleExport, undefined, true).plan;
-    const pdf = await renderDegreePlanPDF(original, new Date(), true);
+  // The first PDF extraction loads PDF.js and its worker in this test process.
+  it("pdfRoundTrip", { timeout: 20_000 }, async () => {
+    const original = parseDegreePlanText(sampleExport).plan;
+    const pdf = await renderDegreePlanPDF(original, new Date());
     const text = await textFromPDF(pdf);
     expect(text.length).toBeGreaterThan(0);
-    const parsed = parseDegreePlanText(text, undefined, true).plan;
+    const parsed = parseDegreePlanText(text).plan;
     expect(parsed.name).toBe(original.name);
     expect(parsed.program).toBe(original.program);
-    expect(parsed.studentName).toBe(original.studentName);
+    expect(text).not.toMatch(/Student:|StudentID:|SAMPLE STUDENT|000000000/);
     expect(parsed.completed.map((course) => course.label)).toEqual(original.completed.map((course) => course.label));
     expect(parsed.completed.map((course) => course.credits)).toEqual(original.completed.map((course) => course.credits));
     expect(parsed.terms.map(termName)).toEqual(original.terms.map(termName));
     expect(parsed.terms.map((term) => term.courses.map((course) => course.label))).toEqual(
       original.terms.map((term) => term.courses.map((course) => course.label)),
     );
+  });
+
+  it("labels an unnamed degree plan in text and PDF exports without changing its name", { timeout: 20_000 }, async () => {
+    const plan = parseDegreePlanText(sampleExport).plan;
+    plan.name = "";
+    for (const text of [degreePlanText(plan), await textFromPDF(await renderDegreePlanPDF(plan))]) {
+      expect.soft(parseDegreePlanText(text).plan.name).toBe("Degree Plan");
+    }
+    expect(plan.name).toBe("");
+  });
+
+  it("keeps ordinary plan names and titles in text and PDF exports", { timeout: 20_000 }, async () => {
+    const plan = parseDegreePlanText([
+      "Plan Name: Fall @ Oakland", "Completed Courses:",
+      "CS 3000 (4.0 Hours) Approved at 4.0 credits",
+      "CS 4000 (4.0 Hours) Rooms 101 102 103",
+    ].join("\n")).plan;
+    for (const text of [degreePlanText(plan), await textFromPDF(await renderDegreePlanPDF(plan))]) {
+      expect(text).toContain("Fall @ Oakland");
+      expect(text).toContain("Approved at 4.0 credits");
+      expect(text).toContain("Rooms 101 102 103");
+    }
+  });
+
+  it("omits legacy identifiers from text, PDF metadata and extracted PDF pages", { timeout: 20_000 }, async () => {
+    const plan = {
+      ...parseDegreePlanText(sampleExport).plan,
+      name: "SAMPLE STUDENT - degree",
+      program: "student@example.invalid",
+      studentName: "Sample Student",
+      studentID: "000000000",
+      importedFrom: "Sample Student.pdf",
+    };
+    const privateFields = /sample|000000000|student|importedFrom|example\.invalid/i;
+    plan.terms[0]!.courses[0]!.title = "A long field with sample.student@example.invalid";
+    const text = degreePlanText(plan);
+    const pdf = await renderDegreePlanPDF(plan);
+    expect((await PDFDocument.load(pdf)).getTitle()).toBe("Degree Audit Plan");
+    for (const output of [text, await textFromPDF(pdf)]) {
+      expect(output).not.toMatch(privateFields);
+      expect(output).toContain("Algorithms");
+      expect(output).toContain("3650");
+    }
   });
 
   it("longPlansSpanPages", async () => {
@@ -211,7 +258,7 @@ describe("DegreePlanTests", () => {
       title: `Course ${index}`,
       credits: 4,
     }));
-    const pdf = await renderDegreePlanPDF(plan, new Date(), false);
+    const pdf = await renderDegreePlanPDF(plan, new Date());
     const text = await textFromPDF(pdf);
     expect(text.length).toBeGreaterThan(0);
     const parsed = parseDegreePlanText(text).plan;
@@ -257,6 +304,37 @@ describe("DegreePlanTests", () => {
     expect(beforeSummer.has("CS 3650")).toBe(true);
     expect(beforeSummer.has("CS 1800")).toBe(true);
     expect(beforeSummer.has("CS 4500")).toBe(false);
+  });
+
+  it("identifies an unnamed degree plan in schedule suggestions", () => {
+    const plan = parseDegreePlanText(sampleExport).plan;
+    plan.name = "";
+    const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
+    const [suggestion] = scheduleSuggestions({ term, degreePlans: [plan], schedulePlans: [], index: null });
+    expect(suggestion).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
+    plan.name = "   ";
+    const [spaced] = scheduleSuggestions({ term, degreePlans: [plan], schedulePlans: [], index: null });
+    expect(spaced).toMatchObject({ planName: "Degree Plan", title: "From “Degree Plan” · Spring 2027" });
+  });
+
+  it("labels an unnamed schedule in copy suggestions", () => {
+    const term = { code: "202730", bannerDescription: "Spring 2027 Semester" };
+    for (const name of ["", "   "]) {
+      const plan: SchedulePlan = {
+        id: newId(),
+        name,
+        termCode: term.code,
+        courses: [{ key: { subject: "CS", number: "3000" }, isRequired: true, excludedCRNs: [], colorIndex: 0 }],
+        selectedCRNs: [],
+        filters: emptyPlanFilters(),
+        favoriteCombinations: [],
+        isPrimary: true,
+        createdAt: 0,
+        updatedAt: 0,
+      };
+      const [suggestion] = scheduleSuggestions({ term, degreePlans: [], schedulePlans: [plan], index: null });
+      expect(suggestion).toMatchObject({ planName: "My schedule", title: "Copy \u201cMy schedule\u201d" });
+    }
   });
 
   it("autofillPrefersTheExactTermThenTheClosest", () => {

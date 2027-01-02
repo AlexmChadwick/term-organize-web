@@ -24,13 +24,16 @@ import {
   waitlistLabel,
   weeklyMeetings,
 } from "@/lib/models";
+import { catalogKey, isCRN, isTermCode } from "@/lib/privacy";
 import Link from "next/link";
 
 export function courseHref(term: string, key: CourseKey): string {
+  if (!isTermCode(term) || !catalogKey(key)) return "/search";
   return `/course/${term}/${encodeURIComponent(key.subject)}/${encodeURIComponent(key.number)}`;
 }
 
 export function sectionHref(term: string, crn: string): string {
+  if (!isTermCode(term) || !isCRN(crn)) return "/search";
   return `/section/${term}/${encodeURIComponent(crn)}`;
 }
 

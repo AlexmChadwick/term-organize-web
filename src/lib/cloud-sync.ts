@@ -9,6 +9,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { stored, storedFields } from "./user-fields";
+import { storedQuery } from "./search";
 
 /** Swift `Date.distantPast` as seconds since 1970 (year 1). */
 export const distantPast = -62_135_769_600;
@@ -429,7 +431,7 @@ export function remoteKey(value: CloudSyncRemoteValue): CloudSyncKey {
 }
 
 export function syncedForm(plan: DegreePlan): DegreePlan {
-  return { ...plan, studentName: null, studentID: null };
+  return { ...storedFields(plan, stored.degree), studentName: null, studentID: null, importedFrom: null };
 }
 
 function trackedForm(item: WatchItem): WatchItem {
@@ -515,7 +517,8 @@ function planCourseJSON(course: PlanCourse): Record<string, unknown> {
   };
 }
 
-function scheduleJSON(plan: SchedulePlan): Record<string, unknown> {
+function scheduleJSON(value: SchedulePlan): Record<string, unknown> {
+  const plan = storedFields(value, stored.schedule);
   return omitNulls({
     courses: plan.courses.map(planCourseJSON),
     createdAt: iso(plan.createdAt),
@@ -551,7 +554,8 @@ function degreeTermJSON(term: DegreePlanTerm): Record<string, unknown> {
   };
 }
 
-function degreeJSON(plan: DegreePlan): Record<string, unknown> {
+function degreeJSON(value: DegreePlan): Record<string, unknown> {
+  const plan = syncedForm(value);
   return omitNulls({
     catalogProgramPath: plan.catalogProgramPath,
     catalogProgramTitle: plan.catalogProgramTitle,
@@ -561,20 +565,18 @@ function degreeJSON(plan: DegreePlan): Record<string, unknown> {
     courseEquivalences: plan.courseEquivalences,
     createdAt: iso(plan.createdAt),
     id: plan.id,
-    importedFrom: plan.importedFrom,
     isPrimary: plan.isPrimary,
     name: plan.name,
     printedAt: plan.printedAt == null ? null : iso(plan.printedAt),
     program: plan.program,
-    studentID: plan.studentID,
-    studentName: plan.studentName,
     substitutions: plan.substitutions,
     terms: plan.terms.map(degreeTermJSON),
     updatedAt: iso(plan.updatedAt),
   });
 }
 
-function watchJSON(item: WatchItem): Record<string, unknown> {
+function watchJSON(value: WatchItem): Record<string, unknown> {
+  const item = storedFields(value, stored.watch);
   return omitNulls({
     addedAt: iso(item.addedAt),
     courseKey: courseJSON(item.courseKey),
@@ -625,7 +627,7 @@ export const CloudSyncCoding = {
       case "schedulePlan":
         return canonicalBytes(scheduleJSON(entity.plan));
       case "degreePlan":
-        return canonicalBytes(degreeJSON(syncedForm(entity.plan)));
+        return canonicalBytes(degreeJSON(entity.plan));
       case "watchItem":
         return canonicalBytes(watchJSON(entity.item));
       case "savedCourse":
@@ -656,7 +658,7 @@ export const CloudSyncCoding = {
       case "schedulePlan":
         return fingerprintOfJSON(scheduleJSON(entity.plan));
       case "degreePlan":
-        return fingerprintOfJSON(degreeJSON(syncedForm(entity.plan)));
+        return fingerprintOfJSON(degreeJSON(entity.plan));
       case "watchItem":
         return fingerprintOfJSON(watchJSON(trackedForm(entity.item)));
       case "savedCourse":
@@ -671,7 +673,7 @@ export const CloudSyncCoding = {
       case "schedulePlan":
         return fingerprintOfJSON(scheduleJSON(value.plan));
       case "degreePlan":
-        return fingerprintOfJSON(degreeJSON(syncedForm(value.plan)));
+        return fingerprintOfJSON(degreeJSON(value.plan));
       case "watchItem":
         return fingerprintOfJSON(watchJSON(trackedForm(value.item)));
       case "savedCourse":
@@ -781,8 +783,6 @@ function decodeDegree(value: unknown): DegreePlan {
   plan.id = reqString(o, "id", plan.id);
   plan.name = reqString(o, "name", "Degree Plan");
   plan.program = typeof o.program === "string" ? o.program : null;
-  plan.studentName = typeof o.studentName === "string" ? o.studentName : null;
-  plan.studentID = typeof o.studentID === "string" ? o.studentID : null;
   plan.completed = Array.isArray(o.completed) ? o.completed.map(decodeDegreeCourse) : [];
   plan.terms = Array.isArray(o.terms)
     ? o.terms.map((item) => {
@@ -796,7 +796,6 @@ function decodeDegree(value: unknown): DegreePlan {
       })
     : [];
   plan.isPrimary = o.isPrimary === true;
-  plan.importedFrom = typeof o.importedFrom === "string" ? o.importedFrom : null;
   plan.printedAt = parseIso(o.printedAt);
   plan.createdAt = parseIso(o.createdAt) ?? plan.createdAt;
   plan.updatedAt = parseIso(o.updatedAt) ?? plan.updatedAt;
@@ -1426,9 +1425,9 @@ function encodeUserValue(data: UserData): unknown {
       selectedTermCode: data.preferences.selectedTermCode,
       showWeekends: data.preferences.showWeekends,
     }),
-    recents: data.recents,
+    recents: data.recents.map((recent) => storedFields(recent, stored.recent)),
     saved: data.saved.map(savedJSON),
-    searchHistory: data.searchHistory,
+    searchHistory: data.searchHistory.map((item) => storedQuery(item)).filter(Boolean),
     version: data.version,
     watchlist: data.watchlist.map(watchJSON),
   };
@@ -1479,7 +1478,7 @@ export const userDataCodec = {
         return [];
       }
     }) : [];
-    data.searchHistory = Array.isArray(o.searchHistory) ? o.searchHistory.filter((item): item is string => typeof item === "string") : [];
+    data.searchHistory = Array.isArray(o.searchHistory) ? o.searchHistory.map((item) => storedQuery(item)).filter(Boolean) : [];
     data.degreePlans = Array.isArray(o.degreePlans) ? o.degreePlans.flatMap((item) => {
       try {
         return [decodeDegree(item)];

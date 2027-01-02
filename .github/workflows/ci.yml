@@ -18,3 +18,11 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Test the production server in Chromium
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 20
+        env:
+          PLAYWRIGHT_STANDALONE: "1"
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run e2e -- --workers=2

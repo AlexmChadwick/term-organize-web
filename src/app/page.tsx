@@ -6,11 +6,15 @@ import { UNOFFICIAL_NOTICE } from "@/lib/legal";
 import { keyId, timeLabel } from "@/lib/models";
 import { popularSubjects } from "@/lib/catalog-index";
 import { upcomingClasses } from "@/lib/upcoming";
+import { DEFAULT_SCHEDULE_PLAN_NAME, visiblePlanName } from "@/lib/requirements";
+import { catalogQuery } from "@/lib/search";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
 
 export default function HomePage() {
-  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready } = useApp();
+  const { index, catalogStatus, catalogDetail, catalogError, user, updateUser, plan, termCode, ready, freeTextSearch } = useApp();
+  const router = useRouter();
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const subjects = index ? popularSubjects(index, 8) : [];
@@ -31,11 +35,16 @@ export default function HomePage() {
         <p className="mt-3 max-w-2xl text-muted">
           Search the catalog, compare open seats, generate a conflict-free week, and check it against your degree plan. {UNOFFICIAL_NOTICE}
         </p>
-        <form role="search" aria-label="Course catalog" className="mt-6 flex flex-col gap-2 sm:flex-row" action="/search">
+        <form role="search" aria-label="Course catalog" className="mt-6 flex flex-col gap-2 sm:flex-row" action="/search" onSubmit={(event) => {
+          event.preventDefault();
+          const shared = catalogQuery(query, index);
+          freeTextSearch.current = shared ? "" : query;
+          router.push(shared ? `/search?q=${encodeURIComponent(shared)}` : "/search");
+        }}>
           <label className="sr-only" htmlFor="home-q">
             Search courses
           </label>
-          <input ref={search} id="home-q" name="q" className="field" placeholder="CS 3000, fundies, linear algebra, a CRN" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input ref={search} id="home-q" autoComplete="off" className="field" placeholder="CS 3000, fundies, linear algebra, a CRN" value={query} onChange={(event) => setQuery(event.target.value)} />
           <button className="btn" type="submit">
             Search
           </button>
@@ -48,7 +57,7 @@ export default function HomePage() {
           <h2 className="text-lg font-semibold">Before you register</h2>
           <ul className="mt-2 grid gap-1 text-sm leading-snug text-muted">
             <li>Unofficial tool. It reads public Banner and catalog pages. It cannot enroll you.</li>
-            <li>Schedules, plans, and seat alerts stay in this browser until you export them.</li>
+            <li>Schedules and plans stay in this browser. Course lookups send course codes to the server. Closed-browser alerts also store a push subscription and watch data there.</li>
             <li>Fall 2026 and Spring 2027 are already downloaded. Any other term Banner lists is fetched the first time you open it, including that term’s own course descriptions.</li>
           </ul>
           <button className="btn mt-3" type="button" onClick={() => {
@@ -92,7 +101,7 @@ export default function HomePage() {
           <h2 className="font-semibold">Your schedule</h2>
           {plan && plan.courses.length ? (
             <div className="mt-2 text-sm">
-              <p className="font-semibold">{plan.name}</p>
+              <p className="font-semibold">{visiblePlanName(plan.name, DEFAULT_SCHEDULE_PLAN_NAME)}</p>
               <p className="text-muted">{plan.courses.map((course) => keyId(course.key)).join(", ")}</p>
               <Link className="mt-3 inline-block underline" href="/schedule">
                 Open the week

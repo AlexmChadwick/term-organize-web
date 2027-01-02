@@ -6,7 +6,8 @@
  */
 
 import type { WatchAlert } from "./watchlist";
-import type { WatchItem } from "./user";
+import { isTermCode, isCRN } from "./privacy";
+import { pushWatchlist, type PushWatch } from "./watch-data";
 
 export interface PushSubscriptionKeys {
   p256dh: string;
@@ -16,7 +17,7 @@ export interface PushSubscriptionKeys {
 export interface PushSubscriptionRecord {
   endpoint: string;
   keys: PushSubscriptionKeys;
-  watchlist: WatchItem[];
+  watchlist: PushWatch[];
   intervalMinutes: number;
   lastRunAt: number;
 }
@@ -37,12 +38,14 @@ export function pushPayload(alert: WatchAlert): PushNotificationPayload {
   return {
     title: alert.title,
     body: alert.body,
-    url: `/section/${alert.termCode}/${encodeURIComponent(alert.crn)}`,
+    url: isTermCode(alert.termCode) && isCRN(alert.crn) ? `/section/${alert.termCode}/${alert.crn}` : "/watchlist",
   };
 }
 
-export function normalizeSubscription(input: unknown, watchlist: WatchItem[], intervalMinutes: number, now = Date.now()): PushSubscriptionRecord | null {
+export function normalizeSubscription(input: unknown, watches: unknown, intervalMinutes: unknown, now = Date.now()): PushSubscriptionRecord | null {
   if (!input || typeof input !== "object") return null;
+  const watchlist = pushWatchlist(watches);
+  if (!watchlist || typeof intervalMinutes !== "number" || !Number.isFinite(intervalMinutes)) return null;
   const body = input as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } };
   if (typeof body.endpoint !== "string" || !body.endpoint.startsWith("https://")) return null;
   const p256dh = body.keys?.p256dh;

@@ -248,6 +248,9 @@ body:has(.modal-overlay) .bottom-nav { visibility: hidden; }
   line-height: 1.5;
 }
 
+.unsaved-notice { display: flow-root; width: min(1120px, calc(100% - 32px)); margin: 0 auto; }
+.unsaved-notice p { margin: 0 0 28px; }
+
 .req {
   border-left: 2px solid var(--line);
   margin: 6px 0 6px 4px;
@@ -316,6 +319,9 @@ a.url { overflow-wrap: normal; word-break: normal; }
   .app-shell { padding-bottom: 72px; }
   .main { padding-bottom: 8px; }
   .footer-note { margin-bottom: 8px; }
+  /* Start in the space the shell keeps for the bottom navigation, then reserve that space again. */
+  .unsaved-notice { margin-top: -64px; }
+  .unsaved-notice p { margin-bottom: 80px; }
 }
 
 @media (max-width: 720px) {

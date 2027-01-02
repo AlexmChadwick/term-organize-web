@@ -9,6 +9,7 @@
  */
 
 import { equivalencesFromDeclarations, type CourseEquivalences } from "@/lib/equivalences";
+import { catalogKey } from "@/lib/privacy";
 import type { CourseKey, Requisite } from "@/lib/models";
 import {
   compareCourseKeys,
@@ -243,8 +244,16 @@ export function unorderedPairId(a: CourseKey, b: CourseKey): string {
 export const DISMISSED_EQUIVALENCE_KEY = "degreePlan.dismissedEquivalenceSuggestions";
 export const DISMISSED_EQUIVALENCE_LIMIT = 200;
 
+function catalogPair(line: string): boolean {
+  const parts = line.split("|");
+  return parts.length === 2 && parts.every((part) => {
+    const [subject, number, ...rest] = part.split(" ");
+    return rest.length === 0 && catalogKey({ subject, number }) != null;
+  });
+}
+
 export function decodeDismissed(raw: string): Set<string> {
-  return new Set(raw.split("\n").filter((line) => line.length > 0));
+  return new Set(raw.split("\n").filter(catalogPair));
 }
 
 export function isDismissedPair(a: CourseKey, b: CourseKey, raw: string): boolean {
@@ -253,8 +262,8 @@ export function isDismissedPair(a: CourseKey, b: CourseKey, raw: string): boolea
 }
 
 export function addingDismissal(id: string, raw: string, limit = DISMISSED_EQUIVALENCE_LIMIT): string {
-  const ids = raw.split("\n").filter((line) => line.length > 0 && line !== id);
-  ids.push(id);
+  const ids = [...decodeDismissed(raw)].filter((line) => line !== id);
+  if (catalogPair(id)) ids.push(id);
   return ids.slice(-limit).join("\n");
 }
 
@@ -409,6 +418,9 @@ export function buildDegreeEquivalencePrompts(options: {
     },
   };
 }
+
+/** Plan and program codes each get this many title comparisons per lookup. */
+export const TITLE_COMPARISON_LIMIT = 200;
 
 export function uniquePlanKeys(keys: readonly (CourseKey | null | undefined)[]): CourseKey[] {
   const seen = new Set<string>();

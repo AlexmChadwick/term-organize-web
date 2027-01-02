@@ -1,5 +1,6 @@
 "use client";
 
+import { pushWatchlist } from "@/lib/watch-data";
 import type { WatchItem } from "@/lib/user";
 
 export async function pushConfigured(): Promise<boolean> {
@@ -25,8 +26,12 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 }
 
 /** Turns on Web Push and stores the watched sections on this server. Returns an error string, or null. */
-export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, current: () => boolean): Promise<string | null> {
+  const revision = ++syncRevision;
+  const cancelled = "Your alert settings or watchlist changed. Try again.";
+  const stale = () => revision !== syncRevision || !current();
   const res = await fetch("/api/push/vapid");
+  if (stale()) return cancelled;
   const body = (await res.json().catch(() => null)) as { configured?: boolean; publicKey?: string | null } | null;
   if (!body?.configured || !body.publicKey) return "Web Push is not configured on this server.";
   if (typeof Notification === "undefined") return "This browser cannot show notifications.";
@@ -34,38 +39,67 @@ export async function enableClosedAlerts(watchlist: WatchItem[], intervalMinutes
   if (permission !== "granted") return "Notifications are blocked in this browser.";
   const registration = await navigator.serviceWorker.ready;
   const existing = await registration.pushManager.getSubscription();
+  if (stale()) return cancelled;
   const subscription =
     existing ??
     (await registration.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: urlBase64ToBytes(body.publicKey) as BufferSource,
     }));
-  return syncSubscription(subscription, watchlist, intervalMinutes);
+  const result = await queueWrite(() => stale() ? cancelled : syncSubscription(subscription, watchlist, intervalMinutes));
+  return stale() ? cancelled : result;
 }
 
-export async function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number): Promise<void> {
-  const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
-  await syncSubscription(subscription, watchlist, intervalMinutes);
+// Keep writes in order. A removal waits for any POST already sent and cancels queued syncs.
+let pendingSync = Promise.resolve();
+let syncRevision = 0;
+
+function queueWrite<T>(write: () => T | Promise<T>) {
+  const result = pendingSync.then(write);
+  pendingSync = result.then(() => undefined, () => undefined);
+  return result;
 }
 
-export async function disableClosedAlerts(): Promise<void> {
+export function syncClosedAlerts(watchlist: WatchItem[], intervalMinutes: number, current: () => boolean = () => true): Promise<void> {
+  const revision = ++syncRevision;
+  pendingSync = pendingSync.then(async () => {
+    if (revision !== syncRevision) return;
+    const subscription = await currentSubscription();
+    if (subscription && revision === syncRevision && current()) await syncSubscription(subscription, watchlist, intervalMinutes);
+  }).catch(() => undefined);
+  return pendingSync;
+}
+
+export function disableClosedAlerts(): Promise<string | null> {
+  syncRevision++;
+  return queueWrite(removeSubscription);
+}
+
+/** Keep the browser endpoint available for retries until the server confirms deletion. */
+async function removeSubscription(): Promise<string | null> {
   const subscription = await currentSubscription().catch(() => null);
-  if (!subscription) return;
-  const endpoint = subscription.endpoint;
-  await subscription.unsubscribe().catch(() => undefined);
-  await fetch("/api/push/unsubscribe", {
+  if (!subscription?.endpoint) return "Could not read the browser subscription to confirm removal.";
+  const response = await fetch("/api/push/unsubscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ endpoint }),
-  }).catch(() => undefined);
+    body: JSON.stringify({ endpoint: subscription.endpoint }),
+  }).catch(() => null);
+  if (!response?.ok || (await response.json().catch(() => null))?.ok !== true) {
+    return "The server did not confirm removal. Alerts may still arrive.";
+  }
+  if (!await subscription.unsubscribe().catch(() => false)) {
+    return "The server removed the subscription, but this browser could not unsubscribe.";
+  }
+  return null;
 }
 
 async function syncSubscription(subscription: PushSubscription, watchlist: WatchItem[], intervalMinutes: number): Promise<string | null> {
+  const covered = pushWatchlist(watchlist);
+  if (!covered) return "Could not sync an invalid watched section.";
   const res = await fetch("/api/push/subscribe", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist, intervalMinutes }),
+    body: JSON.stringify({ subscription: subscription.toJSON(), watchlist: covered, intervalMinutes }),
   });
   if (!res.ok) return "Could not save the push subscription.";
   return null;

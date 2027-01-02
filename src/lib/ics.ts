@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
+import { catalogKey, isCRN, isPlanId, publicLabel } from "./privacy";
 import type { CourseKey, CourseSection, Meeting } from "./models";
 import {
   dayIndices,
@@ -21,7 +22,8 @@ import {
 
 function escapeText(text: string): string {
   return text
-    .replace(/\r\n|\r|\n/g, "\n")
+    .replace(/\r\n|[\r\n\u0085\u2028\u2029]/g, "\n")
+    .replace(/\p{Cc}/gu, (ch) => ch === "\n" ? ch : " ")
     .replace(/\\/g, "\\\\")
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
@@ -54,6 +56,15 @@ function foldLine(line: string): string {
 function parseIso(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(Date.UTC(y!, (m ?? 1) - 1, d!));
+}
+
+function validDate(iso: string | null | undefined): iso is string {
+  if (typeof iso !== "string" || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(iso)) return false;
+  return parseIso(iso).toISOString().slice(0, 10) === iso;
+}
+
+function validTime(start: number, end: number): boolean {
+  return Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start < end && end < 1440;
 }
 
 function icsDateTime(iso: string, minutes: number): string {
@@ -124,16 +135,17 @@ function utcStamp(date: Date): string {
 function eventLocation(section: CourseSection, meeting: Meeting): string | null {
   if (meetingIsOnline(meeting) || sectionIsOnline(section)) return "Online";
   const location = meetingLongLocation(meeting);
-  return location === "Location TBA" ? null : location;
+  return location === "Location TBA" ? null : publicLabel(location);
 }
 
 function eventDescription(section: CourseSection, title: string, final: boolean): string {
   const sectionTitle = section.sectionNumber
     ? `${section.classType} ${section.sectionNumber}`
     : section.classType;
-  const notes = [title, `CRN ${section.crn} · ${sectionTitle}`];
+  const notes = [publicLabel(title, keyId(sectionKey(section))), `CRN ${section.crn} · ${publicLabel(sectionTitle, "Class")}`];
   if (section.instructors?.length) {
-    notes.push(`Instructor: ${instructorLabel(section)}`);
+    const instructors = publicLabel(instructorLabel(section));
+    if (instructors) notes.push(`Instructor: ${instructors}`);
   }
   notes.push("Added from Term Organize");
   if (final) notes.unshift("Final exam");
@@ -154,8 +166,9 @@ function eventForWeekly(
     !meetingHasTime(meeting) ||
     meeting.start == null ||
     meeting.end == null ||
-    !meeting.startDate ||
-    !meeting.endDate
+    !validTime(meeting.start, meeting.end) ||
+    !validDate(meeting.startDate) ||
+    !validDate(meeting.endDate)
   ) {
     return null;
   }
@@ -169,7 +182,7 @@ function eventForWeekly(
   const days = weekdays.map((d) => DAY_ICS[d]).join(",");
   const code = keyId(sectionKey(section));
   const uid = `${calendarId}-${section.crn}-${index}@neuclasssearch`;
-  const summary = escapeText(`${code} ${section.classType}`);
+  const summary = escapeText(`${code} ${publicLabel(section.classType, "Class")}`);
   const description = escapeText(eventDescription(section, title, false));
   const location = eventLocation(section, meeting);
 
@@ -196,7 +209,10 @@ function eventForFinal(
   stamp: string,
   title: string,
 ): string[] | null {
-  if (!exam.startDate) return null;
+  if (!validDate(exam.startDate)) return null;
+  if (exam.start != null || exam.end != null) {
+    if (exam.start == null || exam.end == null || !validTime(exam.start, exam.end)) return null;
+  }
   const code = keyId(sectionKey(section));
   const uid = `${calendarId}-${section.crn}-final@neuclasssearch`;
   const summary = escapeText(`${code} Final Exam`);
@@ -232,9 +248,16 @@ function eventForFinal(
   return lines;
 }
 
-/** `Plan - Term`, or the term alone when the plan name is blank. Used for both the calendar name and the file name. */
+/** The clipboard format is a single comma-separated list of five-digit CRNs. */
+export function crnList(sections: readonly Pick<CourseSection, "crn">[]): string {
+  return sections.map(({ crn }) => crn).filter(isCRN).join(", ");
+}
+
+/** Use the term alone when the plan name is blank or contains personal details. */
 export function calendarName(planName: string, termLabel: string): string {
-  return planName.trim() ? `${planName} - ${termLabel}` : termLabel;
+  const plan = publicLabel(planName).replace(/\p{Cc}/gu, " ").trim();
+  const term = publicLabel(termLabel, "Schedule").replace(/\p{Cc}/gu, " ").trim();
+  return plan ? `${plan} - ${term}` : term;
 }
 
 export function sectionsToICS(
@@ -245,14 +268,14 @@ export function sectionsToICS(
   courseTitle?: (key: CourseKey) => string | undefined,
 ): string {
   const stamp = utcStamp(now);
-  const planId = calendarId.toLowerCase();
+  const planId = isPlanId(calendarId) ? calendarId.toLowerCase() : "schedule";
   const lines: string[] = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Term Organize//Web//EN",
     "CALSCALE:GREGORIAN",
     "METHOD:PUBLISH",
-    `X-WR-CALNAME:${escapeText(calendarName)}`,
+    `X-WR-CALNAME:${escapeText(publicLabel(calendarName, "Schedule"))}`,
     "X-WR-TIMEZONE:America/New_York",
     "BEGIN:VTIMEZONE",
     "TZID:America/New_York",
@@ -275,6 +298,7 @@ export function sectionsToICS(
   ];
 
   for (const section of sections) {
+    if (!isCRN(section.crn) || !catalogKey(section)) continue;
     const title = courseTitle?.(sectionKey(section)) || section.title;
     const weekly = weeklyMeetings(section);
     weekly.forEach((m, i) => {

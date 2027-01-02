@@ -7,7 +7,51 @@ that Northeastern’s course data is not part of the license grant.
 
 **Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.**
 
-The original notice follows.
+## Web dependencies
+
+The [Web source](https://github.com/AlexmChadwick/term-organize-web) includes the lockfile for these direct dependencies.
+Both the standalone server directory and the release archive include `WEB-LICENSES.txt` with the package notices and license texts.
+It covers the installed production dependencies, additional packages included by Next.js in the standalone server,
+and the license files for libraries bundled with Next.js. Some packages support optional features or other platforms.
+
+| Package | Version | License | Attribution |
+| --- | --- | --- | --- |
+| `@radix-ui/react-checkbox` | 1.4.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-dialog` | 1.3.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-dropdown-menu` | 2.2.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-label` | 2.1.17 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-popover` | 1.3.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-scroll-area` | 1.4.0 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-select` | 2.4.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-separator` | 1.2.0 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-slider` | 1.6.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-slot` | 1.5.0 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-switch` | 1.4.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-tabs` | 1.2.1 | MIT | Copyright (c) 2022 WorkOS |
+| `@radix-ui/react-tooltip` | 1.4.1 | MIT | Copyright (c) 2022 WorkOS |
+| `class-variance-authority` | 0.7.1 | Apache-2.0 | Copyright 2022 Joe Bell. All rights reserved. |
+| `clsx` | 2.1.1 | MIT | Copyright (c) Luke Edwards |
+| `lucide-react` | 1.56.0 | ISC and MIT | Copyright (c) 2026 Lucide Icons and Contributors. Feather icons copyright (c) 2013-present Cole Bemis. |
+| `next` | 15.5.31 | MIT | Copyright (c) 2025 Vercel, Inc. |
+| `pdf-lib` | 1.17.1 | MIT | Copyright (c) 2019 Andrew Dillon |
+| `pdfjs-dist` | 6.4.299 | Apache-2.0 | PDF.js and its worker, Copyright 2024 Mozilla Foundation |
+| `react` | 19.1.10 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
+| `react-dom` | 19.1.10 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. |
+| `server-only` | 0.0.1 | MIT | React marker package, Meta Platforms, Inc. and affiliates. |
+| `tailwind-merge` | 3.7.0 | MIT | Copyright (c) 2021 Dany Castillo |
+| `web-push` | 3.6.7 | MPL-2.0 | Copyright 2015 Marco Castelluccio |
+
+The Lucide notice lists the icons derived from Feather. The PDF.js worker in `public/pdf.worker.min.mjs`
+retains its license header. The PDF fonts carry the [Foxit](public/standard_fonts/LICENSE_FOXIT)
+and [Liberation](public/standard_fonts/LICENSE_LIBERATION) notices. Geist and Geist Mono are copyright
+2024 The Geist Project Authors and use the SIL Open Font License 1.1. Tailwind CSS is copyright (c)
+Tailwind Labs, Inc. and uses the MIT license.
+
+The archive includes the Mozilla Public License 2.0 for [web-push source](https://www.npmjs.com/package/web-push/v/3.6.7)
+and the GNU LGPL and GPL version 3 texts for the [libvips builds](https://github.com/lovell/sharp-libvips)
+used by sharp. The libvips package readme lists its component licenses.
+
+## Upstream Apple app notice
 
 **Term Organize** — an unofficial iPhone, iPad and Mac app for searching Northeastern
 University courses, building class schedules, planning degrees, and getting seat alerts.
