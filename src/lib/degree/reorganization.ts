@@ -53,10 +53,35 @@ function label(row: DegreePlanCourse) {
   return row.key ? keyId(row.key) : row.label;
 }
 
+function termRequisites(input: ReorganizationInput, term: DegreePlanTerm, row: DegreePlanCourse) {
+  return input.requisites.get(label(row))?.byTerm?.get(bannerCode(term));
+}
+
 function requisitesFor(input: ReorganizationInput, term: DegreePlanTerm, row: DegreePlanCourse) {
   const record = input.requisites.get(label(row));
   // A detailed record with no requirements is conclusive for this semester.
   return record?.byTerm?.get(bannerCode(term)) ?? record;
+}
+
+function mismatchReason(
+  kind: keyof Requisites, name: string, from: DegreePlanTerm, to: DegreePlanTerm,
+  source: Requisites | undefined, destination: Requisites | undefined, originallyUnmet: boolean,
+) {
+  const noun = kind === "prereqs" ? "prerequisites" : "corequisites";
+  const fromName = semesterName(from);
+  const dest = semesterName(to);
+  if (!destination) {
+    return source
+      ? `${fromName} lists ${noun} ${originallyUnmet ? "this plan does not meet" : `not met in ${dest}`}. ${dest} requisites are not available yet.`
+      : `${fromName} and ${dest} requisites are not available yet.`;
+  }
+  if (!destination[kind]) {
+    return source
+      ? `${fromName} lists ${noun} for ${name}. ${dest} lists none.`
+      : `${fromName} requisites are not available yet. ${dest} lists none.`;
+  }
+  if (!source) return `${fromName} requisites are not available yet. ${dest} has stored ${noun} for ${name}.`;
+  return `${fromName} and ${dest} list different ${noun} for ${name}.`;
 }
 
 /** Preview and commit use the same operation. Reject a stale selection as a unit. */
@@ -170,27 +195,31 @@ function description(
   }
   if (problem) return problem.text;
   const needs = requisitesFor(input, from, row);
-  const destination = input.requisites.get(name)?.byTerm?.get(bannerCode(to));
+  const source = termRequisites(input, from, row);
+  const destination = termRequisites(input, to, row);
   if (needs?.prereqs && unmet !== "coreqs") {
-    if (destination && !destination.prereqs) return `${semesterName(from)} lists prerequisites for ${name}. ${dest} lists none.`;
+    if (destination && !destination.prereqs) return mismatchReason("prereqs", name, from, to, source, destination, unmet === "prereqs");
     const original = referencedCourses(needs.prereqs).map(keyId);
     const moved = changes.filter((c) => !c.replacement && original.includes(label(c.row)));
     const prereqs = requisitesFor(input, to, row)?.prereqs;
     const required = prereqs ? referencedCourses(prereqs).map(keyId) : [];
     const earlier = moved.find((c) => required.includes(label(c.row)) && chronological(c.to, to) < 0 && !concurrentTerms(c.to, to));
     if (earlier) return `${label(earlier.row)} moved, so ${name} moved to ${dest} to come after it.`;
-    const different = `${semesterName(from)} and ${dest} list different prerequisites for ${name}.`;
-    // The original prerequisites are still unmet at the destination, so its own record allowed the move.
+    // The original prerequisites are still unmet at the destination, so its own or fallback record allowed the move.
     if (unmet === "prereqs") {
       return unmetAtDestination(needs.prereqs, "prereqs", next, to, equivalences)
-        ? different : `${name} needs its prerequisites in an earlier semester.`;
+        ? mismatchReason("prereqs", name, from, to, source, destination, true)
+        : `${name} needs its prerequisites in an earlier semester.`;
     }
-    if (destination && moved.some((c) => !required.includes(label(c.row)))) return different;
+    if (moved.some((c) => !required.includes(label(c.row)))
+      && ((source && destination) || unmetAtDestination(needs.prereqs, "prereqs", next, to, equivalences))) {
+      return mismatchReason("prereqs", name, from, to, source, destination, false);
+    }
   }
   if (needs?.coreqs) {
-    if (destination && !destination.coreqs) return `${semesterName(from)} lists corequisites for ${name}. ${dest} lists none.`;
-    if (unmet === "coreqs" && unmetAtDestination(needs.coreqs, "coreqs", next, to, equivalences)) {
-      return `${semesterName(from)} and ${dest} list different corequisites for ${name}.`;
+    if (destination && !destination.coreqs) return mismatchReason("coreqs", name, from, to, source, destination, unmet === "coreqs");
+    if (unmetAtDestination(needs.coreqs, "coreqs", next, to, equivalences)) {
+      return mismatchReason("coreqs", name, from, to, source, destination, unmet === "coreqs");
     }
     return `${name} needs its corequisites by ${dest}.`;
   }
@@ -332,9 +361,15 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
       const status = statusOf(requisitesFor(input, originalFinish, lateRow)?.prereqs, beforeFinish, equivalences);
       if (status.kind === "missing") {
         const prereqs = requisitesFor(input, originalFinish, lateRow)?.prereqs;
-        delay = prereqs && unmetAtDestination(prereqs, "prereqs", next, late!.to, equivalences)
-          ? `${semesterName(originalFinish)} and ${semesterName(late!.to)} list different prerequisites for ${label(lateRow)}.`
-          : `${label(lateRow)} needs ${status.text} in an earlier semester.`;
+        if (prereqs && unmetAtDestination(prereqs, "prereqs", next, late!.to, equivalences)) {
+          const sameSource = !late!.replacement && late!.from.id === originalFinish.id && originalMissing.get(late!.row.id) === "prereqs";
+          const source = termRequisites(input, originalFinish, lateRow);
+          const destination = termRequisites(input, late!.to, lateRow);
+          delay = mismatchReason("prereqs", label(lateRow), originalFinish, late!.to, source, destination, sameSource);
+        } else {
+          delay = `${label(lateRow)} needs ${status.text} in an earlier semester.`;
+        }
+        if (late?.reason === delay) delay = null;
       }
     }
     const uncertain = new Set<string>();
@@ -342,7 +377,9 @@ export function reorganize(input: ReorganizationInput, nodeLimit = 60_000): Sear
       if (past.some((t) => t.id === term.id)) continue;
       for (const row of term.courses) {
         if (!row.key || isCoop(row)) continue;
-        if (!requisites.has(label(row)) || (!catalogs.has(bannerCode(term)) && history.isLikelyOffered(row.key, term.season) == null)) {
+        const record = requisites.get(label(row));
+        if (!record || (record.byTerm && !record.byTerm.has(bannerCode(term)))
+          || (!catalogs.has(bannerCode(term)) && history.isLikelyOffered(row.key, term.season) == null)) {
           uncertain.add(label(row));
         }
       }
