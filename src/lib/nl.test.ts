@@ -143,7 +143,7 @@ describe("natural language time bounds", () => {
     ["I have no car so I need to be done by 5pm", "latestEnd", 1020, {}, 0],
     ["I need to avoid traffic so start after 10am", "earliestStart", 600, {}, 0],
     ["No Friday classes done by 5pm", "latestEnd", 1020, {}, Day.friday],
-    ["I can't drive because I work nights, start after 10am", "earliestStart", 600, {}, 0],
+    ["I can't drive because I work nights, start after 10am", "earliestStart", 600, { night: "avoid" }, 0],
     ["I have no car since the move and I finish by 5pm", "latestEnd", 1020, {}, 0],
     ["I don't like mornings because I commute, starting after 10am", "earliestStart", 600, { morning: "avoid", earlyMorning: "avoid" }, 0],
     ["No Friday classes, starting after 10am", "earliestStart", 600, {}, Day.friday],
@@ -863,6 +863,7 @@ describe("class format", () => {
     ["avoid in-person, prefer remote", "online"],
     ["avoid online or hybrid but prefer in person", "inPerson"],
     ["no hybrid and I prefer remote", "online"],
+    ["I won't drive so I want online", "online"],
   ] as const)("reads %s", (phrase, format) => {
     const { draft, preferences } = interpretPreferences(phrase + " classes");
     expect(draft.format).toBe(format);
@@ -875,7 +876,7 @@ describe("class format", () => {
     "No online classes, or hybrid classes", "No online sections, or hybrid sections", "I can't take online or hybrid classes",
     "without online, hybrid, or in-person classes", "I don't want online classes or hybrid sections",
     "no online classes", "avoid hybrid", "I don't want in person", "virtualization",
-    "I won't take online classes", "I refuse to take hybrid classes",
+    "I won't take online classes", "I refuse to take hybrid classes", "I don't like online classes", "I'd rather not have online classes",
     "zooming", "remotely", "fewer days on campus", "online or in person", ""])(
     "keeps the existing format for %s", (text) => {
       const base = emptyPreferences();
