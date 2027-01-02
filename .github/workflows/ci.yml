@@ -18,3 +18,26 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  browser:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, mobile]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: |
+          node_modules/.bin/next start --hostname 127.0.0.1 --port 43123 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 1 --silent --show-error -o /dev/null http://127.0.0.1:43123
+          npm run e2e -- --project=${{ matrix.project }} --workers=2 --reporter=list
