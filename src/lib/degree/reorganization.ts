@@ -78,7 +78,7 @@ function mismatchReason(
   if (!destination[kind]) {
     return source
       ? `${fromName} lists ${noun} for ${name}. ${dest} lists none.`
-      : `${fromName} requisites are not available yet. ${dest} lists none.`;
+      : `${fromName} requisites are not available yet. ${dest} lists no ${noun} for ${name}.`;
   }
   if (!source) return `${fromName} requisites are not available yet. ${dest} has stored ${noun} for ${name}.`;
   return `${fromName} and ${dest} list different ${noun} for ${name}.`;
@@ -205,6 +205,13 @@ function description(
     const required = prereqs ? referencedCourses(prereqs).map(keyId) : [];
     const earlier = moved.find((c) => required.includes(label(c.row)) && chronological(c.to, to) < 0 && !concurrentTerms(c.to, to));
     if (earlier) return `${label(earlier.row)} moved, so ${name} moved to ${dest} to come after it.`;
+    if (source && !destination && !unmetAtDestination(needs.prereqs, "prereqs", next, to, equivalences)) {
+      const dependent = moved.find((c) => (chronological(c.to, from) >= 0 || concurrentTerms(c.to, from))
+        && chronological(c.to, to) < 0 && !concurrentTerms(c.to, to));
+      if (dependent && unmetAtDestination(needs.prereqs, "prereqs", next, from, equivalences)) {
+        return `${semesterName(from)} lists ${label(dependent.row)} as a prerequisite for ${name}. ${dest} requisites are not available yet.`;
+      }
+    }
     // The original prerequisites are still unmet at the destination, so its own or fallback record allowed the move.
     if (unmet === "prereqs") {
       return unmetAtDestination(needs.prereqs, "prereqs", next, to, equivalences)
