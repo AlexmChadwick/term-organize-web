@@ -853,6 +853,7 @@ function SubstitutionForm({
   const courseInput = useRef<HTMLInputElement>(null);
   const [note, setNote] = useState("");
   const [noteRejections, setNoteRejections] = useState(0);
+  const [noteMessage, setNoteMessage] = useState<string>();
   const noteInput = useRef<HTMLInputElement>(null);
   const noteId = useId();
   const [equivFrom, setEquivFrom] = useState("");
@@ -949,7 +950,7 @@ function SubstitutionForm({
             aria-describedby={noteRejections ? `${noteId}-warning` : undefined}
           />
         </label>
-        <RejectedEntryStatus id={`${noteId}-warning`} attempt={noteRejections} className="md:col-span-2" />
+        <RejectedEntryStatus id={`${noteId}-warning`} attempt={noteRejections} message={noteMessage} className="md:col-span-2" />
       </div>
       <Button
         variant="soft"
@@ -957,7 +958,8 @@ function SubstitutionForm({
         onClick={() => {
           const rule = rules.find((item) => item.id === ruleID);
           if (!rule) return;
-          const rejectNote = () => {
+          const rejectNote = (message?: string) => {
+            setNoteMessage(message);
             setNoteRejections((count) => count + 1);
             noteInput.current?.focus();
           };
@@ -984,13 +986,19 @@ function SubstitutionForm({
           } else {
             change = { type: kind };
           }
-          const removed = onChange({
-            ...plan,
-            substitutions: [
-              ...plan.substitutions,
-              { id: newId(), ruleID: rule.id, ruleTitle: rule.label, change, note, createdAt: Date.now() },
-            ],
-          });
+          let removed: string[];
+          try {
+            removed = onChange({
+              ...plan,
+              substitutions: [
+                ...plan.substitutions,
+                { id: newId(), ruleID: rule.id, ruleTitle: rule.label, change, note, createdAt: Date.now() },
+              ],
+            });
+          } catch {
+            rejectNote("This change was not saved.");
+            return;
+          }
           if (removed.includes("note")) {
             rejectNote();
             return;
