@@ -71,7 +71,9 @@ async function openWithPush(page: Page, current: UserData, path = "/settings") {
     };
     const showNotification = async (title: string) => sessionStorage.setItem("seatAlert", title);
     Object.defineProperty(window, "Notification", { value: { permission: "granted" } });
-    Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve({ pushManager, showNotification }) });
+    const registration = { pushManager, showNotification };
+    Object.defineProperty(navigator.serviceWorker, "ready", { value: Promise.resolve(registration) });
+    Object.defineProperty(navigator.serviceWorker, "getRegistration", { value: async () => registration });
   }, { key: storageKey, data: current, subscription });
 
   const uploads: unknown[] = [];
@@ -801,6 +803,74 @@ test("an enabling error before any subscription exists clears when another tab e
   await expect(otherToggle).toBeChecked({ timeout: 5000 });
   await expect(error).toHaveCount(0, { timeout: 5000 });
   await expect(retry).toHaveCount(0);
+});
+
+test("a failed enable reports at once when no service worker is active and clears once one subscribes", async ({ page }) => {
+  await page.addInitScript((subscription) => {
+    const ready = Promise.withResolvers<unknown>();
+    const browserSubscription = { endpoint: subscription.endpoint, toJSON: () => subscription };
+    Object.assign(window, {
+      activateWorker: () => ready.resolve({ pushManager: { getSubscription: async () => browserSubscription } }),
+    });
+    Object.defineProperty(navigator.serviceWorker, "ready", { value: ready.promise });
+    Object.defineProperty(navigator.serviceWorker, "getRegistration", { value: async () => undefined });
+  }, subscription);
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true, publicKey: "AQID" } }));
+  await page.route("**/api/push/subscribe", (route) => route.fulfill({ json: { ok: true } }));
+  await page.goto("/watchlist");
+  const toggle = page.getByLabel("Also alert when this browser is closed");
+  await expect(toggle).toBeEnabled();
+  await page.route("**/api/push/vapid", (route) => route.abort());
+  await toggle.click();
+  const error = page.getByRole("main").getByRole("alert");
+  const retry = page.getByRole("button", { name: "Retry enabling" });
+  await expect(error).toContainText("Could not enable closed-browser alerts.", { timeout: 5000 });
+  await expect(retry).toBeEnabled({ timeout: 5000 });
+  await expect(toggle).toBeEnabled();
+  await expect(page.getByText("Asking this browser for push")).toHaveCount(0);
+
+  // Another tab registers the worker and subscribes.
+  await page.evaluate(() => {
+    (window as unknown as { activateWorker: () => void }).activateWorker();
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(toggle).toBeChecked({ timeout: 5000 });
+  await expect(error).toHaveCount(0, { timeout: 5000 });
+  await expect(retry).toHaveCount(0);
+});
+
+test("an enabling error stays when the follow-up subscription lookup fails", async ({ page }) => {
+  await page.route("**/api/push/vapid", (route) => route.fulfill({ json: { configured: true, publicKey: "AQID" } }));
+  await openWithPush(page, emptyUserData(), "/watchlist");
+  const toggle = page.getByLabel("Also alert when this browser is closed");
+  await page.evaluate(() => {
+    sessionStorage.setItem("unsubscribed", "yes");
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(toggle).not.toBeChecked({ timeout: 5000 });
+  await page.evaluate(async () => {
+    const { pushManager } = await navigator.serviceWorker.ready;
+    const read = pushManager.getSubscription;
+    pushManager.getSubscription = async () => {
+      pushManager.getSubscription = read;
+      sessionStorage.setItem("lookupFailed", "yes");
+      throw new DOMException("Lookup failed", "AbortError");
+    };
+  });
+  await page.route("**/api/push/vapid", (route) => route.abort());
+  await toggle.click();
+  const error = page.getByRole("main").getByRole("alert");
+  await expect(error).toContainText("Could not enable closed-browser alerts.", { timeout: 5000 });
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("lookupFailed"))).toBe("yes");
+
+  await page.evaluate(() => {
+    sessionStorage.removeItem("unsubscribed");
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(toggle).toBeChecked({ timeout: 5000 });
+  await page.waitForTimeout(200);
+  await expect(error).toContainText("Could not enable closed-browser alerts.");
+  await expect(page.getByRole("button", { name: "Retry enabling" })).toBeVisible();
 });
 
 test("erasing plans after a failed unsubscribe keeps sync paused through import and reload", async ({ page }) => {
