@@ -10,7 +10,7 @@ function outcome(request: string): string {
   const { preferences: saved, summary } = interpretPreferences(request);
   const letters = (mask: number) => [..."SMTWRFA"].filter((_, day) => mask & (1 << day)).join("");
   const bands = (wish: string) => Object.entries(saved.timeOfDay).filter(([, value]) => value === wish).map(([band]) => band).sort().join(",");
-  const limit = (name: string, value?: { minutes: number; strength: string }) => value && `${name}${value.minutes}${value.strength === "preferred" ? "~" : ""}`;
+  const limit = (name: string, value?: { minutes: number; strength: string } | null) => value && `${name}${value.minutes}${value.strength === "preferred" ? "~" : ""}`;
   const notes = summary.flatMap((note) => {
     const skipped = note.match(/^Skipped an unclear time limit at (\S+?)(?: for (.+))?\.$/);
     if (skipped) return `skip:${skipped[1]}${skipped[2] ? ` (${skipped[2]})` : ""}`;
