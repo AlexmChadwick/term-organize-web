@@ -868,21 +868,51 @@ function InstructorNames({
   const [draft, setDraft] = useState("");
   const [rejections, setRejections] = useState(0);
   const [message, setMessage] = useState<string>();
+  // The typed name stays unsaved after a rejection, even if a failed removal replaces its message.
+  const [draftRejection, setDraftRejection] = useState<{ message?: string } | null>(null);
+  const [removalFailed, setRemovalFailed] = useState(false);
   const visible = names.filter((name) => name);
   const reject = (text?: string) => {
     setMessage(text);
     setRejections((count) => count + 1);
   };
-  /** Returns null and says so when the browser cannot save. */
-  const save = (next: string[]) => {
+  const rejectDraft = (text?: string) => {
+    setDraftRejection({ message: text });
+    setRemovalFailed(false);
+    reject(text);
+  };
+  const clearStatus = () => {
+    setDraftRejection(null);
+    setRemovalFailed(false);
+    setRejections(0);
+  };
+  const add = (name: string) => {
+    let removed: string[];
     try {
-      const removed = onChange(next);
-      setRejections(0);
-      return removed;
+      removed = onChange([...names, name]);
     } catch {
-      reject("This change was not saved.");
-      return null;
+      rejectDraft("This change was not saved.");
+      return;
     }
+    if (removed.length) {
+      rejectDraft();
+      return;
+    }
+    setDraft("");
+    clearStatus();
+  };
+  const remove = (name: string) => {
+    try {
+      onChange(names.filter((item) => item !== name));
+    } catch {
+      setRemovalFailed(true);
+      reject("This change was not saved.");
+      return;
+    }
+    if (!removalFailed) return;
+    setRemovalFailed(false);
+    if (draftRejection) reject(draftRejection.message);
+    else setRejections(0);
   };
   return (
     <div className="grid gap-1">
@@ -890,7 +920,7 @@ function InstructorNames({
       {visible.length ? (
         <div className="flex flex-wrap gap-1">
           {visible.map((name) => (
-            <button key={name} className="chip" type="button" onClick={() => save(names.filter((item) => item !== name))}>
+            <button key={name} className="chip" type="button" onClick={() => remove(name)}>
               {name} ×
             </button>
           ))}
@@ -904,7 +934,7 @@ function InstructorNames({
         aria-describedby={rejections ? `${id}-warning` : undefined}
         onChange={(event) => {
           setDraft(event.target.value);
-          setRejections(0);
+          clearStatus();
         }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -912,16 +942,10 @@ function InstructorNames({
           const name = draft.trim();
           if (!name || names.some((item) => item.toLowerCase() === name.toLowerCase())) return;
           if (privateText(name)) {
-            reject();
+            rejectDraft();
             return;
           }
-          const removed = save([...names, name]);
-          if (!removed) return;
-          if (removed.length) {
-            reject();
-            return;
-          }
-          setDraft("");
+          add(name);
         }}
       />
       <RejectedEntryStatus id={`${id}-warning`} attempt={rejections} message={message} />

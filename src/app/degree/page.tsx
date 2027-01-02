@@ -147,12 +147,17 @@ export default function DegreePage() {
       ? { termCode, course: (key) => index.course(key) }
       : undefined);
     if (!existing) imported.name = uniqueName(imported.name, plans.map((item) => item.name));
-    updateUser((prev) => {
-      if (existing) {
-        return { ...prev, degreePlans: prev.degreePlans.map((item) => item.id === existing.id ? imported : item) };
-      }
-      return { ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, imported], imported.id) };
-    });
+    try {
+      updateUser((prev) => {
+        if (existing) {
+          return { ...prev, degreePlans: prev.degreePlans.map((item) => item.id === existing.id ? imported : item) };
+        }
+        return { ...prev, degreePlans: keepOnePrimaryDegree([...prev.degreePlans, imported], imported.id) };
+      });
+    } catch {
+      setNotice("This plan was not saved. Check browser storage and try again.");
+      return;
+    }
     setPending(null);
     const summary = `Imported ${imported.name}.` + (skippedLineCount ? ` Skipped ${skippedLineCount} lines.` : "");
     setNotice(removedFields.length
