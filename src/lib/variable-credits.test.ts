@@ -680,6 +680,52 @@ describe("schedule credits in degree autofill", () => {
     expect(setScheduleRowCredits(edited, schedule.id, 0, 3).degreePlans[0]!.terms[0]!.courses.map((item) => item.credits)).toEqual([3, 2]);
   });
 
+  it("syncs a pinned sibling credit edit while another row stays linked to the schedule", () => {
+    const ranged = CatalogIndex.build(mergeCatalog({
+      term: { code: "202710", bannerDescription: "Fall" },
+      fresh: ["10001", "10002"].map((courseReferenceNumber) => ({ ...base, courseReferenceNumber, creditHourLow: 1, creditHourHigh: 4, creditHours: 4 })),
+    }));
+    const schedule = makeSchedule([
+      { ...row("8982", 4, [1, 4]), pinnedCRN: "10001" },
+      { ...row("8982", 4, [1, 4]), pinnedCRN: "10002" },
+      row("8982", 4, [1, 4]),
+    ]);
+    schedule.selectedCRNs = ["10001", "10002"];
+    const linked = { ...course("CS 8982", 4), crn: "10001", creditLow: 1, creditHigh: 4, autofillScheduleId: schedule.id };
+    const pinnedSibling = { ...course("CS 8982", 4), crn: "10002", creditLow: 1, creditHigh: 4 };
+    const unpinnedSibling = { ...course("CS 8982", 4), creditLow: 1, creditHigh: 4 };
+    const blankCrnSibling = { ...course("CS 8982", 4), crn: "   ", creditLow: 1, creditHigh: 4 };
+    const draft = emptyPlan("Linked sibling");
+    draft.terms = [term("fall", "fall", 2026, [linked, pinnedSibling, unpinnedSibling])];
+    const data = withData(draft, [schedule]);
+    const sectionOf = (crn: string) => ranged.sectionByCRN(crn);
+
+    expect(data.degreePlans[0]!.terms[0]!.courses[0]!.autofillScheduleId).toBe(schedule.id);
+
+    const editedPinned = setDegreeRowCredits(data, draft.id, pinnedSibling.id, 2, sectionOf);
+    expect(editedPinned.degreePlans[0]!.terms[0]!.courses[1]!.credits).toBe(2);
+    expect(editedPinned.plans[0]!.courses.map((item) => item.credits)).toEqual([4, 2, 4]);
+
+    const paddedDraft = {
+      ...draft,
+      terms: [term("fall", "fall", 2026, [linked, { ...pinnedSibling, crn: " 10002 " }])],
+    };
+    const editedPadded = setDegreeRowCredits(withData(paddedDraft, [schedule]), paddedDraft.id, pinnedSibling.id, 3, sectionOf);
+    expect(editedPadded.plans[0]!.courses.map((item) => item.credits)).toEqual([4, 3, 4]);
+
+    const editedUnpinned = setDegreeRowCredits(data, draft.id, unpinnedSibling.id, 3, sectionOf);
+    expect(editedUnpinned.degreePlans[0]!.terms[0]!.courses[2]!.credits).toBe(3);
+    expect(editedUnpinned.plans[0]).toEqual(schedule);
+
+    const blankDraft = {
+      ...draft,
+      terms: [term("fall", "fall", 2026, [linked, blankCrnSibling])],
+    };
+    const editedBlank = setDegreeRowCredits(withData(blankDraft, [schedule]), blankDraft.id, blankCrnSibling.id, 3, sectionOf);
+    expect(editedBlank.degreePlans[0]!.terms[0]!.courses[1]!.credits).toBe(3);
+    expect(editedBlank.plans[0]).toEqual(schedule);
+  });
+
   it("writes degree edits through only when the generated section is uniquely resolved", () => {
     const schedule = makeSchedule([row("8982", 4, [1, 4])]);
     schedule.selectedCRNs = ["10001"];
