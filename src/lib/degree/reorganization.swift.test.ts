@@ -301,6 +301,43 @@ describe("DegreePlanReorganization", () => {
     expect(found.changes[0].reason).toBe("Fall 2027 requisites are not available yet. Spring 2027 has stored prerequisites for CS 4500.");
   });
 
+  it.each([
+    { missing: "prereqs", other: "coreqs", noun: "prerequisites" },
+    { missing: "coreqs", other: "prereqs", noun: "corequisites" },
+  ] as const)("names $noun when the source has no record and the destination lists only $other", ({ missing, other, noun }) => {
+    const ctx = input([semester("spring", []), semester("fall", ["CS 4500"])], { "CS 4500": both });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.requisites.set("CS 4500", {
+      prereqs: missing === "prereqs" ? reqCourse(key("CS 9000")) : null,
+      coreqs: missing === "coreqs" ? reqCourse(key("CS 9000")) : null,
+      byTerm: new Map([["202730", {
+        prereqs: other === "prereqs" ? reqCourse(key("CS 1200")) : null,
+        coreqs: other === "coreqs" ? reqCourse(key("CS 1200")) : null,
+      }]]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([["CS 4500"], []]);
+    expect(found.changes[0].reason).toBe(`Fall 2027 requisites are not available yet. Spring 2027 lists no ${noun} for CS 4500.`);
+    expect(found.uncertain).toContain("CS 4500");
+  });
+
+  it("explains a dependent move when the source lists the moved prerequisite and the destination has no record", () => {
+    const ctx = input([semester("fall", ["CS 3500"], 2026), semester("spring", ["CS 4500"]), semester("fall", [])],
+      { "CS 3500": spring, "CS 4500": both });
+    ctx.plan.completed.push(course("CS 1200"));
+    ctx.catalogs.set("202710", new Map());
+    ctx.requisites.set("CS 4500", {
+      prereqs: reqCourse(key("CS 1200")),
+      byTerm: new Map([["202730", { prereqs: reqCourse(key("CS 3500")) }]]),
+    });
+    const found = propose(ctx);
+    expect(found.codes).toEqual([[], ["CS 3500"], ["CS 4500"]]);
+    const moved = found.changes.find((change) => change.row.label === "CS 4500");
+    expect(moved?.reason).toBe("Spring 2027 lists CS 3500 as a prerequisite for CS 4500. Fall 2027 requisites are not available yet.");
+    expect(found.delay).toBe("CS 4500 needs CS 3500 in an earlier semester.");
+    expect(found.uncertain).toContain("CS 4500");
+  });
+
   it("says the semesters list different prerequisites when the original one stays in the destination semester", () => {
     const ctx = input([semester("spring", ["CS 4500"]), semester("fall", ["CS 9000"])], { "CS 4500": both, "CS 9000": fall });
     ctx.plan.completed.push(course("CS 1200"));
