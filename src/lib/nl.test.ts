@@ -159,6 +159,7 @@ describe("natural language time bounds", () => {
     "I wouldn't want classes later than 5pm",
     "I shouldn't have classes later than 5pm",
     "I hate classes later than 5pm",
+    "I hate lectures that start at 8am",
     "I dislike classes later than 5pm",
     "I'm unable to start earlier than 9am",
     "I won't start earlier than 9am",
@@ -932,6 +933,9 @@ describe("blocked time feedback", () => {
     "I'd like Tuesdays from 6pm to 8pm",
     "I'd like classes on Tuesdays from 6pm to 8pm",
     "I'd like Tuesdays 6-8pm",
+    "I'd really like Tuesdays 6-8pm",
+    "I'd love to take classes Tuesdays 6-8pm",
+    "I need some classes Tuesdays 6-8pm",
     "I’d like Tuesdays 6-8pm",
     "I am not busy Tuesdays from 6pm to 8pm",
   ])("leaves reworded availability unblocked in %s", (text) => {

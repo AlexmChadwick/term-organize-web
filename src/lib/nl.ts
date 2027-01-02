@@ -81,7 +81,7 @@ function hasNegation(clause: string): boolean {
 // into one, as in "I don't want to be done by 5", makes it unclear.
 const POSITIVE_CUE = /^(?:(?:done|out|home|finished|finish|end) by|start(?:ing)? (?:at|after))\b/;
 const LEADS_INTO_CUE = new RegExp("\\b" + NEGATION +
-  "(?: (?:want(?:ing)?|to|be|get|have|like|really|even|ever|possibly|actually|going|plan(?:ning)?|willing|able|a|any|my|the|day|that|which))* *$");
+  "(?: (?:want(?:ing)?|to|be|get|have|like|really|even|ever|possibly|actually|going|plan(?:ning)?|willing|able|a|any|my|the|day|lectures?|labs?|sections?|courses?|that|which))* *$");
 
 function readBands(text: string, draft: PreferenceDraft) {
   const cues = new RegExp(BAND_CUES.map(([, pattern]) => pattern.source).join("|"), "g");
@@ -251,7 +251,7 @@ interface BlockMatch {
   block: PreferenceDraft["blockedTimes"][number];
 }
 
-const COURSE_WISH = "(?:(?:any|a) )?(?:" + MODIFIERS + " )?" + CLASS_NOUN;
+const COURSE_WISH = "(?:(?:any|a|some|more) )?(?:" + MODIFIERS + " )?" + CLASS_NOUN;
 const FORMAT_CONTRAST = new RegExp("(\\b(?:" + FORMAT_CUES.join("|") + "|" + CLASS_NOUN + "),?) not (?:" + FORMAT_CUES.join("|") + ")\\b", "g");
 const WISH_WORD = "(?:want|like|love|prefer|need)";
 // A negation counts against a wish only when it governs the wish or the classes.
@@ -286,7 +286,7 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
     const request = clause.replace(FORMAT_CONTRAST, "$1");
     const missed = MISS.test(request);
     // "Like" and "love" also name ordinary commitments, so keep their wish forms narrow.
-    const wish = !missed && (/\b(?:prefer|want)\b|\b(?:i'd|id|would) like\b|\blike (?:to )?(?=(?:avoid|skip|not|no)\b)/.test(request) ||
+    const wish = !missed && (/\b(?:prefer|want)\b|\b(?:i'd|id|would) (?:(?:really|also) )?(?:like|love)\b|\blike (?:to )?(?=(?:avoid|skip|not|no)\b)/.test(request) ||
       new RegExp("\\b" + NEGATION + " like\\b").test(request) ||
       new RegExp("\\b(?:love|need) " + COURSE_WISH + "\\b").test(request) ||
       (!!classes && /\b(?:love|need)$/.test(request)));
