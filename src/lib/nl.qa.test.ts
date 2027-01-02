@@ -385,6 +385,12 @@ describe("schedule requests from QA", () => {
   });
 
   it.each([
+    ["No classes Tuesdays 6-8pm off", "[No classes: T 1080-1200]"],
+    ["I don't need Tuesdays 6-8pm off", "partial"],
+    ["I can't have Tuesdays 6-8pm off", "partial"],
+    ["I'd like to take Tuesdays 6-8pm off", "[No classes: T 1080-1200]"],
+    ["No Fridays or online classes", "off:F"],
+    ["Ideally after 10am! I need Fridays off", "start>=600~ off:F!"],
     ["No Fridays, classes after 10am", "start>=600 off:F"],
     ["No Mondays, Wednesdays or Fridays, after 10am", "start>=600 off:MWF"],
     ["No Monday, Wednesday classes after 3pm", "[No classes: MW 900-1440]"],

@@ -406,12 +406,13 @@ function extractRanges(text: string, blocks: BlockMatch[], notes: string[]): str
     // "I want Tuesdays 6-8pm off" asks for the hours to stay clear.
     const ending = timeOffWord(source.slice(offset + match.length));
     const asks = (ending === "off" && !name) || (wish && !available.test(clause)) || /\b(?:need|keep)$/.test(request);
-    const exclusion = ending && asks ? !refused : refused;
+    const declined = /\b(?:[a-z]+n't|not|never|cannot) (?:really )?(?:want|need|like|have|take|get)\b/.test(phrase);
+    const exclusion = ending && asks ? !declined : refused;
     // Leave positive format cues for requestedFormat and keep later block offsets intact.
     const formatWords = contrast ? [name, classes].filter(Boolean).join(" ") : classes;
     const consumed = (!exclusion && formatWords ? ", " + formatWords + "," : ",").padEnd(match.length);
     if (!exclusion) {
-      const availability = wish || (ending && refused) || available.test(clause) || open.test(clause) || (!name && classes);
+      const availability = wish || (ending && declined) || available.test(clause) || open.test(clause) || (!name && classes);
       if (!name || availability) {
         notes.push(availability
           ? "Cannot set availability for part of a day. No block was added for this request."
@@ -546,7 +547,7 @@ function requestedFormat(text: string): PreferenceDraft["format"] {
   const excluded = new RegExp("\\b" + NEGATION + "(?: (?:want|like|love|prefer|enjoy|have|having|take|taking|do|doing|attend|attending|be|being|to|in|on|" +
     "available|interested in|a fan of|any|all|my|fully|asynchronous|" + CLASS_TERM + "))* $");
   // Connectors within a weekday list must not split "no Monday and Wednesday online classes".
-  const withoutDays = text.replace(new RegExp("\\b(?:on )?" + DAY_LIST + " ", "g"), "");
+  const withoutDays = text.replace(new RegExp("\\b(?:on )?" + DAY_LIST + " (?:(?:or|nor) )?", "g"), "");
   for (const { word, prefix } of cueContexts(withoutDays, cues)) {
     if (REFUSAL.test(prefix) || excluded.test(prefix)) continue;
     if (word === "on campus" && /\bdays $/.test(prefix)) continue;
